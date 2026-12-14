@@ -24,6 +24,7 @@ type Props = IEditorProps & {
 
 export function EditorWrapper(props: Props) {
   const {
+    aiHandler,
     children,
     containerClassName,
     disabledExtensions,
@@ -53,6 +54,7 @@ export function EditorWrapper(props: Props) {
   } = props;
 
   const editor = useEditor({
+    aiHandler,
     editable,
     disabledExtensions,
     editorClassName,

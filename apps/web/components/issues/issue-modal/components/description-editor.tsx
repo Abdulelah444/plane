@@ -11,6 +11,7 @@ import { Controller } from "react-hook-form";
 import { AiStar1Outline } from "@makeplane/propel/icons";
 // plane imports
 import { ETabIndices } from "@plane/constants";
+import { ESectionLayout } from "@plane/editor";
 import type { EditorRefApi } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
@@ -19,6 +20,7 @@ import { EFileAssetType } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
 import { getDescriptionPlaceholderI18n, getTabIndex } from "@plane/utils";
 // components
+import { GenerateSectionsModal } from "@/components/copilot/generate-sections-modal";
 import { GptAssistantPopover } from "@/components/core/modals/gpt-assistant-popover";
 import { RichTextEditor } from "@/components/editor/rich-text";
 // helpers
@@ -77,6 +79,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   const { t } = useTranslation();
   // states
   const [iAmFeelingLucky, setIAmFeelingLucky] = useState(false);
+  const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
   // store hooks
   const { getWorkspaceBySlug } = useWorkspace();
   const workspaceId = getWorkspaceBySlug(workspaceSlug?.toString())?.id ?? "";
@@ -125,14 +128,17 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
         task: "Generate a proper description for this work item.",
       })
       .then((res) => {
-        if (res.response === "")
+        if (res.response === "") {
           setToast({
             type: "error",
             title: "Error!",
             message:
               "Work item title isn't informative enough to generate the description. Please try with a different title.",
           });
-        else handleAiAssistance(res.response_html);
+          return null;
+        }
+        handleAiAssistance(res.response_html);
+        return res.response_html;
       })
       .catch((err) => {
         const error = err?.data?.error;
@@ -290,6 +296,27 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 workspaceSlug={workspaceSlug}
                 projectId={projectId}
               />
+            )}
+            {projectId && (
+              <>
+                <button
+                  type="button"
+                  className="flex items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-1 text-caption-sm-regular hover:bg-layer-1"
+                  onClick={() => setIsSectionModalOpen(true)}
+                  tabIndex={-1}
+                  title="Generate the project's document sections from a source document"
+                >
+                  Sections
+                </button>
+                <GenerateSectionsModal
+                  isOpen={isSectionModalOpen}
+                  onClose={() => setIsSectionModalOpen(false)}
+                  workspaceSlug={workspaceSlug.toString()}
+                  projectId={projectId}
+                  layout={ESectionLayout.ISSUE}
+                  getEditorRef={() => editorRef.current}
+                />
+              </>
             )}
           </div>
         </>

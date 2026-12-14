@@ -60,6 +60,35 @@ class TestSectionSanitizerRoundTrip:
         assert "<h2>API design</h2>" in clean
         assert "<p>POST /v1/things</p>" in clean
 
+    def test_layout_attribute_survives(self):
+        """The editor serializes ``data-layout`` so a section knows where it lives."""
+        html = SECTION_HTML.replace('data-status="generated"', 'data-status="generated" data-layout="issue"')
+
+        _, _, clean = validate_html_content(html)
+
+        assert 'data-layout="issue"' in clean
+
+    def test_every_editor_attribute_is_allowlisted(self):
+        """Guards the editor/API contract for section attributes.
+
+        The editor writes these exact names (see
+        ``packages/editor/src/extensions/ai-section/types.ts``); anything
+        missing here is stripped on the next save, silently.
+        """
+        from plane.utils.content_validator import ATTRIBUTES
+
+        editor_attributes = {
+            "data-section-key",
+            "data-section-name",
+            "data-template-version",
+            "data-status",
+            "data-layout",
+        }
+
+        missing = editor_attributes - set(ATTRIBUTES["ai-section"])
+
+        assert missing == set(), f"Attributes the editor writes but the API strips: {sorted(missing)}"
+
 
 @pytest.mark.unit
 class TestMarkdownToHtml:

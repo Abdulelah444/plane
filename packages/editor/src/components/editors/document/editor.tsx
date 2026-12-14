@@ -26,6 +26,7 @@ import type { EditorRefApi, IDocumentEditorProps } from "@/types";
 
 function DocumentEditor(props: IDocumentEditorProps) {
   const {
+    aiHandler,
     bubbleMenuEnabled = false,
     containerClassName,
     disabledExtensions,
@@ -70,6 +71,7 @@ function DocumentEditor(props: IDocumentEditorProps) {
   }, [disabledExtensions, editable, extendedEditorProps, fileHandler, flaggedExtensions, user]);
 
   const editor = useEditor({
+    aiHandler,
     disabledExtensions,
     editable,
     editorClassName,

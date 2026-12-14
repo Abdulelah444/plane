@@ -29,3 +29,4 @@ export * from "./utility";
 export * from "./core";
 export * from "./document-extensions";
 export * from "./additional-slash-command-options";
+export * from "./ai-section";

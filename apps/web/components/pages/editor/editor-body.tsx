@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { LIVE_BASE_PATH, LIVE_BASE_URL } from "@plane/constants";
@@ -44,6 +44,9 @@ import type { TPageInstance } from "@/store/pages/base-page";
 import { PageContentLoader } from "../loaders/page-content-loader";
 import { PageEditorHeaderRoot } from "./header";
 import { PageContentBrowser } from "./summary";
+import { ESectionLayout } from "@plane/editor";
+import { useSectionGeneration } from "@/hooks/use-section-generation";
+import { GenerateSectionsModal } from "@/components/copilot/generate-sections-modal";
 import { EditorAIMenu } from "./ai/menu";
 
 export type TEditorBodyConfig = {
@@ -124,6 +127,8 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   } = props;
   // refs
   const titleEditorRef = useRef<EditorTitleRefApi>(null);
+  // states — sections dialog
+  const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
   // store hooks
   const { data: currentUser } = useUser();
   const { getWorkspaceBySlug } = useWorkspace();
@@ -183,6 +188,20 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
       isServerDisconnected: false,
     });
   }, [pageId, setSyncingStatus, onCollaborationStateChange]);
+
+  // Section handlers are read by the ai-section node view: it needs to know
+  // whether a block's prompt is outdated and how to regenerate that block.
+  const { currentSectionVersion } = useSectionGeneration({
+    workspaceSlug,
+    projectId: projectId ?? null,
+    layout: ESectionLayout.PAGE,
+  });
+
+  const handleRefreshSection = useCallback(() => {
+    // The source document is not stored on a block, so regeneration asks for
+    // it again rather than guessing what produced the section.
+    setIsSectionModalOpen(true);
+  }, []);
 
   const getAIMenu = useCallback(
     ({ isOpen, onClose }: TAIMenuProps) => (
@@ -302,10 +321,20 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             flaggedExtensions={documentEditorExtensions.flagged}
             aiHandler={{
               menu: getAIMenu,
+              currentSectionVersion,
+              onRefreshSection: handleRefreshSection,
             }}
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}
             isFetchingFallbackBinary={isFetchingFallbackBinary}
+          />
+          <GenerateSectionsModal
+            isOpen={isSectionModalOpen}
+            onClose={() => setIsSectionModalOpen(false)}
+            workspaceSlug={workspaceSlug}
+            projectId={projectId ?? null}
+            layout={ESectionLayout.PAGE}
+            getEditorRef={() => editorRef}
           />
         </div>
       </div>

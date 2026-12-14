@@ -26,6 +26,7 @@ type TCoreHookProps = Pick<
 export type TEditorHookProps = TCoreHookProps &
   Pick<
     IEditorProps,
+    | "aiHandler"
     | "autofocus"
     | "fileHandler"
     | "forwardedRef"

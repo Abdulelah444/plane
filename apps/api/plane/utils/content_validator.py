@@ -145,6 +145,7 @@ ATTRIBUTES = {
         "data-template-version",
         "data-status",
         "data-section-name",
+        "data-layout",
         "contenteditable",
     },
     "th": {

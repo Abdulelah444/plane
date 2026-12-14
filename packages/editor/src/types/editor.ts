@@ -129,6 +129,18 @@ export type CoreEditorRefApi = {
   copyMarkdownToClipboard: () => void;
   getSelectedText: () => string | null;
   insertText: (contentHTML: string, insertOnNextLine?: boolean) => void;
+  /**
+   * Insert a copilot section block at the cursor. The block keeps its template
+   * key so it can be regenerated later; the editor decides how to parse the
+   * generated HTML into block nodes.
+   */
+  insertAISectionBlock: (props: {
+    sectionKey: string;
+    name: string;
+    version: string;
+    contentHTML?: string;
+    layout: "issue" | "module" | "page";
+  }) => void;
   isAnyDropbarOpen: () => boolean;
   isEditorReadyToDiscard: () => boolean;
   isMenuItemActive: <T extends TEditorCommands>(props: TCommandWithPropsWithItemKey<T>) => boolean;
@@ -153,6 +165,7 @@ export type EditorTitleRefApi = EditorRefApi;
 
 // editor props
 export type IEditorProps = {
+  aiHandler?: TAIHandler;
   autofocus?: boolean;
   bubbleMenuEnabled?: boolean;
   containerClassName?: string;

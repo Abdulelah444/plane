@@ -13,6 +13,7 @@ import { CharacterCount } from "@tiptap/extensions";
 import { Markdown } from "tiptap-markdown";
 // extensions
 import {
+  AISectionExtension,
   CustomCalloutExtension,
   CustomCodeBlockExtension,
   CustomCodeInlineExtension,
@@ -46,6 +47,7 @@ import { UniqueID } from "./unique-id/extension";
 
 type TArguments = Pick<
   IEditorProps,
+  | "aiHandler"
   | "disabledExtensions"
   | "flaggedExtensions"
   | "fileHandler"
@@ -64,6 +66,7 @@ type TArguments = Pick<
 
 export const CoreEditorExtensions = (args: TArguments): Extensions => {
   const {
+    aiHandler,
     disabledExtensions,
     enableHistory,
     fileHandler,
@@ -121,6 +124,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     CustomColorExtension,
     CustomTextAlignExtension,
     CustomCalloutExtension,
+    AISectionExtension(aiHandler),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,

@@ -24,6 +24,7 @@ declare module "@tiptap/core" {
 
 export const useEditor = (props: TEditorHookProps) => {
   const {
+    aiHandler,
     autofocus = false,
     disabledExtensions,
     editable = true,
@@ -67,6 +68,7 @@ export const useEditor = (props: TEditorHookProps) => {
       },
       extensions: [
         ...CoreEditorExtensions({
+          aiHandler,
           disabledExtensions,
           editable,
           enableHistory,

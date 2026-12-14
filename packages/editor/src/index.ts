@@ -27,3 +27,5 @@ export * from "@/types";
 
 // additional exports
 export { TrailingNode } from "@/extensions/trailing-node";
+export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
+export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";

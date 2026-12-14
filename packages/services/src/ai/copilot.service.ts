@@ -88,6 +88,24 @@ export class AICopilotService extends APIService {
       });
   }
 
+  /**
+   * Regenerate a single section. Used by the refresh control on a section
+   * block; the source document is whatever the block already holds upstream,
+   * or the one the user supplies at regenerate time.
+   */
+  async regenerateSection(
+    workspaceSlug: string,
+    projectId: string,
+    data: { source: string; sectionKey: string }
+  ): Promise<TAISectionGenerationResult> {
+    return this.generateSections(workspaceSlug, projectId, {
+      source: data.source,
+      section_keys: [data.sectionKey],
+      include_html: true,
+      include_json: false,
+    });
+  }
+
   async generateSections(
     workspaceSlug: string,
     projectId: string,

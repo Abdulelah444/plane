@@ -188,6 +188,10 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
         editor.chain().focus().deleteRange({ from, to }).insertContent(contentHTML).run();
       }
     },
+    insertAISectionBlock: ({ sectionKey, name, version, contentHTML, layout }) => {
+      if (!editor) return;
+      editor.commands.insertAISection({ sectionKey, name, version, contentHTML, layout: layout as never });
+    },
     isEditorReadyToDiscard: () => editor?.storage?.utility?.uploadInProgress === false,
     isMenuItemActive: (props) => {
       const { itemKey } = props;

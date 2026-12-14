@@ -59,6 +59,7 @@ Strings live in `packages/i18n/src/locales/<lang>/<namespace>.json`; `en` is the
 - Provider resolution lives in `apps/api/plane/utils/ai_provider.py` (per-user provider → user default → instance key). There is no model allowlist any more: OpenRouter and local endpoints are supported through `base_url`, and local/private URLs are allowed deliberately.
 - Any HTML the editor stores in a work item is sanitized by an **explicit** allowlist in `apps/api/plane/utils/content_validator.py`. nh3 has no `data-*` wildcard, so a new editor node needs both its tag in `CUSTOM_TAGS` and each attribute in `ATTRIBUTES` — otherwise it is silently stripped on every save. `ai-section` is registered there; keep it that way.
 - `Module.description_html` is ProseMirror **JSON**; `Issue.description_html` is an **HTML string**. Anything generating both must emit both shapes.
+- **Modules have no rich-text body in the UI.** The module form edits the plain `description` textarea only; nothing writes `Module.description_html`. So copilot section blocks (`aiSection`) can live in work item descriptions and Pages, not module bodies — a module would need a rich editor built first.
 - Local Django tooling: uv is pinned exactly (`uv self update <required-version>` from `apps/api/pyproject.toml`) and needs Python 3.12. `manage.py` needs `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` and the RabbitMQ vars set or it fails at import.
 
 ## Pull requests
