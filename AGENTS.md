@@ -54,6 +54,13 @@ See `apps/api/tests/RUNNING_TESTS.md` for the full walkthrough and troubleshooti
 
 Strings live in `packages/i18n/src/locales/<lang>/<namespace>.json`; `en` is the source of truth and every locale must have the same keys. Use the `translate` skill when changing locale files, and run `pnpm --filter=@plane/i18n sync:check` (CI runs it with `--ci`).
 
+## AI / Copilot
+
+- Provider resolution lives in `apps/api/plane/utils/ai_provider.py` (per-user provider → user default → instance key). There is no model allowlist any more: OpenRouter and local endpoints are supported through `base_url`, and local/private URLs are allowed deliberately.
+- Any HTML the editor stores in a work item is sanitized by an **explicit** allowlist in `apps/api/plane/utils/content_validator.py`. nh3 has no `data-*` wildcard, so a new editor node needs both its tag in `CUSTOM_TAGS` and each attribute in `ATTRIBUTES` — otherwise it is silently stripped on every save. `ai-section` is registered there; keep it that way.
+- `Module.description_html` is ProseMirror **JSON**; `Issue.description_html` is an **HTML string**. Anything generating both must emit both shapes.
+- Local Django tooling: uv is pinned exactly (`uv self update <required-version>` from `apps/api/pyproject.toml`) and needs Python 3.12. `manage.py` needs `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL` and the RabbitMQ vars set or it fails at import.
+
 ## Pull requests
 
 Open PRs against `preview`. New `.py`, `.ts` and `.tsx` files need the `COPYRIGHT.txt` header (checked in CI, see `COPYRIGHT_CHECK.md`).
