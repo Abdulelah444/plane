@@ -8,9 +8,13 @@
  * Where a section came from, so the host app can regenerate it with the right
  * document context. Stored on the node because a section can be moved between
  * work items by copy/paste and must still know which template produced it.
+ *
+ * Values match the backend section-template ``target`` (see
+ * ``ProjectAISectionSerializer``), so a template targeted at a work item —
+ * whose target is ``task`` — lines up with a task editor.
  */
 export enum ESectionLayout {
-  ISSUE = "issue",
+  TASK = "task",
   MODULE = "module",
   PAGE = "page",
 }
@@ -39,5 +43,5 @@ export const DEFAULT_SECTION_BLOCK_ATTRIBUTES: TSectionBlockAttributes = {
   // New sections are "generated"; the view flags them "stale" when the
   // project's prompt no longer matches the stored version.
   [ESectionAttributeNames.STATUS]: ESectionStatus.GENERATED,
-  [ESectionAttributeNames.LAYOUT]: ESectionLayout.ISSUE,
+  [ESectionAttributeNames.LAYOUT]: ESectionLayout.TASK,
 };

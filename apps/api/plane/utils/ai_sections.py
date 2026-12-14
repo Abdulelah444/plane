@@ -93,8 +93,11 @@ def _section_system_prompt(section: dict) -> str:
         "- Write only the body of this section. Do not repeat the section title.\n"
         "- Ground every statement in the source document. If the source does not "
         "support a claim, omit it rather than inventing detail.\n"
-        "- Use Markdown. Prefer short paragraphs and bullet lists. Use a table only "
-        "when comparing items across the same fields.\n"
+        "- Use Markdown and make full use of structure: headings for sub-parts, "
+        "bullet lists for unordered points, and task lists (`- [ ] item`, `- [x] item`) "
+        "for checklists, acceptance criteria, to-dos and requirements. Use bold for key "
+        "terms and inline `code` for identifiers, fields, endpoints and file names.\n"
+        "- Do not use tables; use lists instead.\n"
         "- Keep it under 400 words unless the instructions ask for more."
     )
 
@@ -128,8 +131,9 @@ def _generate_one(provider: ResolvedAIProvider, section: dict, source: str) -> d
 # Markdown → HTML / ProseMirror JSON
 # ---------------------------------------------------------------------------
 # A deliberately small renderer: headings, bold, italic, inline code, code
-# blocks, bullet and ordered lists, and paragraphs. It covers what the section
-# prompts are asked to produce without pulling in a Markdown dependency.
+# blocks, bullet, ordered and task lists (checkboxes), and paragraphs. It covers
+# what the section prompts are asked to produce without pulling in a Markdown
+# dependency.
 
 
 def _escape(text: str) -> str:
@@ -150,6 +154,7 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
     paragraph: list[str] = []
     list_items: list[str] = []
     list_ordered = False
+    task_items: list[dict] = []
     in_code = False
     code_lines: list[str] = []
 
@@ -164,6 +169,12 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
             blocks.append({"type": "list", "ordered": list_ordered, "items": list(list_items)})
             list_items = []
 
+    def flush_task_list():
+        nonlocal task_items
+        if task_items:
+            blocks.append({"type": "task_list", "items": list(task_items)})
+            task_items = []
+
     for raw_line in markdown.splitlines():
         line = raw_line.rstrip()
 
@@ -175,6 +186,7 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
             else:
                 flush_paragraph()
                 flush_list()
+                flush_task_list()
                 in_code = True
             continue
 
@@ -185,6 +197,7 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
         if not line.strip():
             flush_paragraph()
             flush_list()
+            flush_task_list()
             continue
 
         # Accept one or more hashes: a model occasionally emits ####### for a
@@ -194,13 +207,24 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
         if heading:
             flush_paragraph()
             flush_list()
+            flush_task_list()
             blocks.append({"type": "heading", "level": len(heading.group(1)), "text": heading.group(2).strip()})
+            continue
+
+        # A task item must be checked before a plain bullet: "- [ ]" also
+        # matches "- " and would otherwise be read as a bullet.
+        task = re.match(r"^\s*[-*+]\s+\[([ xX])\]\s+(.*)$", line)
+        if task:
+            flush_paragraph()
+            flush_list()
+            task_items.append({"text": task.group(2).strip(), "checked": task.group(1).lower() == "x"})
             continue
 
         bullet = re.match(r"^\s*[-*+]\s+(.*)$", line)
         ordered = re.match(r"^\s*\d+[.)]\s+(.*)$", line)
         if bullet or ordered:
             flush_paragraph()
+            flush_task_list()
             is_ordered = ordered is not None
             if list_items and is_ordered != list_ordered:
                 flush_list()
@@ -214,6 +238,7 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
         blocks.append({"type": "code", "text": "\n".join(code_lines)})
     flush_paragraph()
     flush_list()
+    flush_task_list()
     return blocks
 
 
@@ -230,6 +255,20 @@ def _blocks_to_html(blocks: Iterable[dict]) -> str:
 
     for block in blocks:
         kind = block["type"]
+        if kind == "task_list":
+            close_list()
+            output.append('<ul data-type="taskList">')
+            for item in block["items"]:
+                checked = "true" if item.get("checked") else "false"
+                checkbox = 'checked="checked"' if item.get("checked") else ""
+                output.append(
+                    f'<li data-type="taskItem" data-checked="{checked}">'
+                    f'<label><input type="checkbox" {checkbox}><span></span></label>'
+                    f'<div><p>{_inline_html(item["text"])}</p></div></li>'
+                )
+            output.append("</ul>")
+            continue
+
         if kind == "list":
             tag = "ol" if block.get("ordered") else "ul"
             if not list_open or tag != list_tag:
@@ -273,6 +312,18 @@ def _block_to_prosemirror(block: dict) -> dict:
         }
     if kind == "code":
         return {"type": "codeBlock", "content": [_text_node(block["text"])]}
+    if kind == "task_list":
+        return {
+            "type": "taskList",
+            "content": [
+                {
+                    "type": "taskItem",
+                    "attrs": {"checked": item.get("checked", False)},
+                    "content": [{"type": "paragraph", "content": [_text_node(item["text"])]}],
+                }
+                for item in block["items"]
+            ],
+        }
     if kind == "list":
         list_type = "orderedList" if block.get("ordered") else "bulletList"
         return {

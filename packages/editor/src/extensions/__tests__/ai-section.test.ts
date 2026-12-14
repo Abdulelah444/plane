@@ -6,6 +6,8 @@
 
 import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
+import { TaskItem } from "@tiptap/extension-task-item";
+import { TaskList } from "@tiptap/extension-task-list";
 import { afterEach, describe, expect, it } from "vitest";
 // local imports
 import { AISectionExtension } from "../ai-section/extension";
@@ -18,7 +20,9 @@ const createEditor = (content = "<p></p>") => {
   editor = new Editor({
     element: document.createElement("div"),
     content,
-    extensions: [StarterKit, AISectionExtension()],
+    // TaskList/TaskItem mirror the real CoreEditorExtensions, so generated
+    // checkboxes parse into real nodes rather than plain text.
+    extensions: [StarterKit, TaskList, TaskItem, AISectionExtension()],
   });
   return editor;
 };
@@ -36,7 +40,7 @@ describe("ai-section node", () => {
       sectionKey: "api-design",
       name: "API design",
       version: "v1",
-      layout: ESectionLayout.ISSUE,
+      layout: ESectionLayout.TASK,
       contentHTML: "<p>POST /v1/things</p>",
     });
 
@@ -50,7 +54,7 @@ describe("ai-section node", () => {
     expect(html).toContain('data-section-name="API design"');
     expect(html).toContain('data-template-version="v1"');
     expect(html).toContain('data-status="generated"');
-    expect(html).toContain('data-layout="issue"');
+    expect(html).toContain('data-layout="task"');
   });
 
   it("parses its own output back into a section node", () => {
@@ -59,7 +63,7 @@ describe("ai-section node", () => {
       sectionKey: "api-design",
       name: "API design",
       version: "v1",
-      layout: ESectionLayout.ISSUE,
+      layout: ESectionLayout.TASK,
       contentHTML: "<p>POST /v1/things</p>",
     });
     const html = instance.getHTML();
@@ -73,7 +77,7 @@ describe("ai-section node", () => {
     expect(node?.attrs[ESectionAttributeNames.NAME]).toBe("API design");
     expect(node?.attrs[ESectionAttributeNames.VERSION]).toBe("v1");
     expect(node?.attrs[ESectionAttributeNames.STATUS]).toBe(ESectionStatus.GENERATED);
-    expect(node?.attrs[ESectionAttributeNames.LAYOUT]).toBe(ESectionLayout.ISSUE);
+    expect(node?.attrs[ESectionAttributeNames.LAYOUT]).toBe(ESectionLayout.TASK);
   });
 
   it("keeps generated block structure, not escaped text", () => {
@@ -99,7 +103,7 @@ describe("ai-section node", () => {
       sectionKey: "empty",
       name: "Empty",
       version: "v1",
-      layout: ESectionLayout.ISSUE,
+      layout: ESectionLayout.TASK,
     });
 
     expect(instance.state.doc.firstChild?.type.name).toBe("aiSection");
@@ -114,7 +118,7 @@ describe("ai-section node", () => {
       sectionKey: "",
       name: "No key",
       version: "v1",
-      layout: ESectionLayout.ISSUE,
+      layout: ESectionLayout.TASK,
     });
 
     expect(result).toBe(false);
@@ -142,7 +146,7 @@ describe("ai-section node", () => {
 
   it("keeps user edits inside a section", () => {
     const instance = createEditor(
-      '<ai-section data-section-key="k" data-section-name="N" data-template-version="v1" data-status="generated" data-layout="issue"><p>generated</p></ai-section>'
+      '<ai-section data-section-key="k" data-section-name="N" data-template-version="v1" data-status="generated" data-layout="task"><p>generated</p></ai-section>'
     );
 
     instance.commands.insertContentAt({ from: 3, to: 3 }, "<p>typed</p>");
@@ -178,12 +182,59 @@ describe("ai-section node config", () => {
       sectionKey: "k",
       name: "N",
       version: "v1",
-      layout: ESectionLayout.ISSUE,
+      layout: ESectionLayout.TASK,
       contentHTML: "<p>body</p>",
     });
 
     // A canvas node view wraps content in a div, so the serialized output is
     // the source of truth for what reaches stored HTML.
     expect(instance.getHTML()).toContain("<ai-section");
+  });
+});
+
+describe("ai-section task lists", () => {
+  it("parses generated checkbox HTML into taskList/taskItem nodes", () => {
+    const instance = createEditor();
+    const generatedHtml =
+      '<ul data-type="taskList">' +
+      '<li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked="checked"><span></span></label><div><p>Done</p></div></li>' +
+      '<li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Todo</p></div></li>' +
+      "</ul>";
+
+    instance.commands.insertAISection({
+      sectionKey: "criteria",
+      name: "Acceptance criteria",
+      version: "v1",
+      layout: ESectionLayout.TASK,
+      contentHTML: generatedHtml,
+    });
+
+    const section = instance.state.doc.firstChild;
+    const firstChild = section?.firstChild;
+
+    expect(section?.type.name).toBe("aiSection");
+    expect(firstChild?.type.name).toBe("taskList");
+    expect(firstChild?.childCount).toBe(2);
+    expect(firstChild?.firstChild?.type.name).toBe("taskItem");
+    expect(firstChild?.firstChild?.attrs.checked).toBe(true);
+    expect(firstChild?.child(1)?.attrs.checked).toBe(false);
+  });
+
+  it("round-trips task lists through getHTML", () => {
+    const instance = createEditor();
+    instance.commands.insertAISection({
+      sectionKey: "todo",
+      name: "Todo",
+      version: "v1",
+      layout: ESectionLayout.TASK,
+      contentHTML:
+        '<ul data-type="taskList"><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Item</p></div></li></ul>',
+    });
+
+    const html = instance.getHTML();
+
+    expect(html).toContain('data-type="taskList"');
+    expect(html).toContain('data-type="taskItem"');
+    expect(html).toContain('data-checked="false"');
   });
 });

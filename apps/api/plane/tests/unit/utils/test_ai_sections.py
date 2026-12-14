@@ -91,6 +91,59 @@ class TestSectionSanitizerRoundTrip:
 
 
 @pytest.mark.unit
+class TestMarkdownToHtmlTaskLists:
+    def test_unchecked_task_item(self):
+        html = markdown_to_html("- [ ] Do the thing")
+
+        assert '<ul data-type="taskList">' in html
+        assert '<li data-type="taskItem" data-checked="false">' in html
+        # The checkbox is present but not marked checked.
+        assert '<input type="checkbox"' in html
+        assert 'checked="checked"' not in html
+        assert "Do the thing" in html
+
+    def test_checked_task_item(self):
+        html = markdown_to_html("- [x] Done item")
+
+        assert '<li data-type="taskItem" data-checked="true">' in html
+        assert 'checked="checked"' in html
+
+    def test_capital_x_is_checked(self):
+        html = markdown_to_html("- [X] Done item")
+
+        assert '<li data-type="taskItem" data-checked="true">' in html
+
+    def test_task_list_produces_content_inside_a_div(self):
+        """tiptap parses the task item's content from its inner div."""
+        html = markdown_to_html("- [ ] item")
+
+        assert "<div><p>item</p></div>" in html
+
+    def test_asterisk_and_plus_variants(self):
+        html = markdown_to_html("* [ ] a\n+ [x] b")
+
+        assert html.count('<li data-type="taskItem"') == 2
+        assert "a" in html and "b" in html
+
+    def test_task_list_is_closed(self):
+        html = markdown_to_html("- [ ] a\n\nnormal paragraph")
+
+        assert html.count("</ul>") == 1
+
+    def test_task_list_survives_the_api_sanitizer(self):
+        """Work item descriptions pass through nh3; the checkbox markup must persist."""
+        html = markdown_to_html("- [x] Done\n- [ ] Todo")
+
+        is_valid, error, clean = validate_html_content(html)
+
+        assert is_valid is True, error
+        assert 'data-type="taskList"' in clean
+        assert 'data-type="taskItem"' in clean
+        assert 'data-checked="true"' in clean
+        assert "<input" in clean and "checkbox" in clean
+
+
+@pytest.mark.unit
 class TestMarkdownToHtml:
     def test_paragraph_and_inline_formatting(self):
         html = markdown_to_html("A **bold** word and `code`.")

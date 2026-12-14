@@ -139,7 +139,7 @@ export type CoreEditorRefApi = {
     name: string;
     version: string;
     contentHTML?: string;
-    layout: "issue" | "module" | "page";
+    layout: "task" | "module" | "page";
   }) => void;
   isAnyDropbarOpen: () => boolean;
   isEditorReadyToDiscard: () => boolean;

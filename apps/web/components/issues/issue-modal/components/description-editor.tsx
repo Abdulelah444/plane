@@ -316,7 +316,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                   onClose={() => setIsSectionModalOpen(false)}
                   workspaceSlug={workspaceSlug.toString()}
                   projectId={projectId}
-                  layout={ESectionLayout.ISSUE}
+                  layout={ESectionLayout.TASK}
                   getEditorRef={() => editorRef.current}
                 />
               </>
