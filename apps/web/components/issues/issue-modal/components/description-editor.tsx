@@ -25,6 +25,7 @@ import { GptAssistantPopover } from "@/components/core/modals/gpt-assistant-popo
 import { RichTextEditor } from "@/components/editor/rich-text";
 // helpers
 // hooks
+import { useAIStatus } from "@/hooks/use-ai-status";
 import { useEditorAsset } from "@/hooks/store/use-editor-asset";
 import { useInstance } from "@/hooks/store/use-instance";
 import { useWorkspace } from "@/hooks/store/use-workspace";
@@ -84,6 +85,8 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   const { getWorkspaceBySlug } = useWorkspace();
   const workspaceId = getWorkspaceBySlug(workspaceSlug?.toString())?.id ?? "";
   const { config } = useInstance();
+  // Per-user availability: an instance key is not the only way to have AI.
+  const { isAIConfigured } = useAIStatus();
   const { uploadEditorAsset, duplicateEditorAsset } = useEditorAsset();
   // platform
   const { isMobile } = usePlatformOS();
@@ -250,7 +253,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
             )}
           />
           <div className="border-0.5 z-10 flex items-center justify-end gap-2 p-3">
-            {issueName && issueName.trim() !== "" && config?.has_llm_configured && (
+            {issueName && issueName.trim() !== "" && (config?.has_llm_configured || isAIConfigured) && (
               <button
                 type="button"
                 className={`flex items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-1 text-caption-sm-regular hover:bg-layer-1 ${
@@ -269,7 +272,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 )}
               </button>
             )}
-            {config?.has_llm_configured && projectId && (
+            {(config?.has_llm_configured || isAIConfigured) && projectId && (
               <GptAssistantPopover
                 isOpen={gptAssistantModal}
                 handleClose={() => {

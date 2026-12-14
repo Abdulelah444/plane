@@ -34,6 +34,16 @@ export class AICopilotService extends APIService {
       });
   }
 
+  /**
+   * Whether AI is usable for the signed-in user. Unlike the instance config,
+   * this is per-user and reflects a provider the user configured themselves.
+   */
+  async getAIStatus(): Promise<{ is_ai_configured: boolean; provider_count: number }> {
+    return this.get("/api/users/me/ai-status/")
+      .then((response) => response?.data)
+      .catch(() => ({ is_ai_configured: false, provider_count: 0 }));
+  }
+
   async retrieveProvider(providerId: string): Promise<TAIProvider> {
     return this.get(`${AI_PROVIDERS_URL}${providerId}/`)
       .then((response) => response?.data)

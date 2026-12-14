@@ -51,7 +51,6 @@ class UserAIProviderEndpoint(BaseAPIView):
 
     def get_queryset(self):
         return UserAIProvider.objects.filter(user=self.request.user)
-
     def get(self, request, provider_id=None):
         if provider_id:
             provider = self.get_queryset().filter(pk=provider_id).first()
@@ -123,3 +122,23 @@ class ProjectAISettingsEndpoint(BaseAPIView):
         project.ai_settings = serializer.validated_data
         project.save(update_fields=["ai_settings", "updated_at"])
         return Response(project.ai_settings, status=status.HTTP_200_OK)
+
+
+class UserAIStatusEndpoint(BaseAPIView):
+    """Whether the requesting user can use AI features right now.
+
+    This exists because ``/api/instances/`` is cached server-wide (and is not
+    user-specific), so it can only report the instance key. A user with their
+    own provider must still see the AI affordances.
+    """
+
+    def get(self, request):
+        from plane.utils.ai_provider import has_any_provider
+
+        return Response(
+            {
+                "is_ai_configured": has_any_provider(request.user),
+                "provider_count": UserAIProvider.objects.filter(user=request.user).count(),
+            },
+            status=status.HTTP_200_OK,
+        )

@@ -10,9 +10,17 @@ from plane.app.views import (
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
     UserAIProviderEndpoint,
+    UserAIStatusEndpoint,
 )
 
 urlpatterns = [
+    # Whether AI is usable for the current user (per-user, so not cached like
+    # the instance endpoint).
+    path(
+        "users/me/ai-status/",
+        UserAIStatusEndpoint.as_view(),
+        name="user-ai-status",
+    ),
     # Per-user AI providers
     path(
         "users/me/ai-providers/",

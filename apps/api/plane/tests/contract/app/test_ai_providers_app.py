@@ -173,6 +173,47 @@ class TestUserAIProviderEndpoint:
         assert provider.deleted_at is not None
 
     @pytest.mark.django_db
+    def test_status_reports_no_ai_without_a_provider(self, session_client, create_user):
+        """The instance key is not the only route to AI; this endpoint is per-user."""
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.get(reverse("user-ai-status"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["is_ai_configured"] is False
+        assert response.data["provider_count"] == 0
+
+    @pytest.mark.django_db
+    def test_status_reports_ai_once_the_user_has_a_provider(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+        session_client.post(reverse("user-ai-providers"), PROVIDER_PAYLOAD, format="json")
+
+        response = session_client.get(reverse("user-ai-status"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["is_ai_configured"] is True
+        assert response.data["provider_count"] == 1
+
+    @pytest.mark.django_db
+    def test_status_ignores_another_users_provider(self, session_client, create_user):
+        from plane.db.models import User
+
+        stranger = User.objects.create(email="stranger-status@example.com", username="strangerstatus")
+        UserAIProvider.objects.create(
+            user=stranger,
+            label="Theirs",
+            model="m",
+            base_url="https://example.com/v1",
+            api_key_encrypted="y",
+        )
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.get(reverse("user-ai-status"))
+
+        assert response.data["is_ai_configured"] is False
+        assert response.data["provider_count"] == 0
+
+    @pytest.mark.django_db
     def test_unknown_task_override_is_rejected(self, session_client, create_user):
         session_client.force_authenticate(user=create_user)
         payload = {**PROVIDER_PAYLOAD, "task_overrides": ["not-a-task"]}

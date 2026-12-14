@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
+import { mutate as globalMutate } from "swr";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { InputField } from "@makeplane/propel/components/input-field";
@@ -265,10 +266,13 @@ export const AIProvidersProfileSettings = observer(function AIProvidersProfileSe
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // A single default is enforced server-side; refresh after any mutation.
+  // The AI-status key is shared app-wide so the copilot affordances appear as
+  // soon as a provider exists.
   const refresh = () => {
     setIsCreating(false);
     setEditingId(null);
     void mutate();
+    void globalMutate("USER_AI_STATUS");
   };
 
   const handleDelete = async (provider: TAIProvider) => {
@@ -277,6 +281,7 @@ export const AIProvidersProfileSettings = observer(function AIProvidersProfileSe
       await copilotService.deleteProvider(provider.id);
       setToast({ type: "success", title: "Deleted", message: "Provider deleted." });
       void mutate();
+      void globalMutate("USER_AI_STATUS");
     } catch {
       setToast({ type: "error", title: "Error", message: "Could not delete the provider." });
     }
