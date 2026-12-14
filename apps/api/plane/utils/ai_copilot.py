@@ -78,7 +78,7 @@ def _tool_schemas() -> list[dict]:
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "project_id": {"type": "string", "description": "Project UUID"},
+                        "project_id": {"type": "string", "description": "Project id (UUID) or identifier, e.g. OWNIT"},
                         "query": {"type": "string", "description": "Optional text to match against titles"},
                     },
                     "required": ["project_id"],
@@ -219,10 +219,30 @@ def _accessible_projects(user, slug: str):
     return Project.objects.filter(workspace__slug=slug, pk__in=project_ids)
 
 
-def _resolve_issue(user, slug: str, project_id: str, identifier: str) -> Optional[Issue]:
-    if not _accessible_projects(user, slug).filter(pk=project_id).exists():
+def _resolve_project(user, slug: str, project_ref: str) -> Optional[Project]:
+    """Resolve a project the user can access, by UUID or identifier.
+
+    Models frequently pass the project's identifier (``OWNIT``) rather than its
+    UUID. ``filter(pk=<non-uuid>)`` raises ``ValidationError`` on a UUIDField,
+    so resolve defensively and return None when nothing matches.
+    """
+    if not project_ref:
         return None
-    queryset = Issue.issue_objects.filter(project_id=project_id, workspace__slug=slug)
+    projects = _accessible_projects(user, slug)
+    try:
+        project = projects.filter(pk=project_ref).first()
+    except Exception:
+        project = None
+    if project is None:
+        project = projects.filter(identifier__iexact=str(project_ref)).first()
+    return project
+
+
+def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Optional[Issue]:
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+    queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
     issue = queryset.filter(identifier__iexact=identifier).first()
     if issue is None:
         try:
@@ -244,10 +264,10 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         }
 
     if name == "search_work_items":
-        project_id = args.get("project_id")
-        if not _accessible_projects(user, slug).filter(pk=project_id).exists():
+        project = _resolve_project(user, slug, args.get("project_id"))
+        if project is None:
             return {"error": "Project not found or access denied"}
-        queryset = Issue.issue_objects.filter(project_id=project_id, workspace__slug=slug)
+        queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
         query = (args.get("query") or "").strip()
         if query:
             queryset = queryset.filter(name__icontains=query)
@@ -280,12 +300,11 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         }
 
     if name == "get_project_context":
-        project_id = args.get("project_id")
-        project = _accessible_projects(user, slug).filter(pk=project_id).first()
+        project = _resolve_project(user, slug, args.get("project_id"))
         if project is None:
             return {"error": "Project not found or access denied"}
-        states = State.objects.filter(project_id=project_id).values("id", "name", "group")
-        modules = Module.objects.filter(project_id=project_id, archived_at__isnull=True).values(
+        states = State.objects.filter(project_id=project.id).values("id", "name", "group")
+        modules = Module.objects.filter(project_id=project.id, archived_at__isnull=True).values(
             "id", "name"
         )[:30]
         return {
@@ -297,14 +316,14 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     if name == "search_pages":
         from plane.db.models import Page, ProjectPage
 
-        project_id = args.get("project_id")
-        if not _accessible_projects(user, slug).filter(pk=project_id).exists():
+        project = _resolve_project(user, slug, args.get("project_id"))
+        if project is None:
             return {"error": "Project not found or access denied"}
 
         # Only pages shared into this project, and never someone else's
         # private page.
         page_ids = ProjectPage.objects.filter(
-            project_id=project_id, deleted_at__isnull=True
+            project_id=project.id, deleted_at__isnull=True
         ).values_list("page_id", flat=True)
         # Same visibility rule as the pages API: your own pages, plus any page
         # someone made public. A private page owned by another member is not
@@ -533,10 +552,12 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
     from plane.app.serializers import IssueCreateSerializer
     from plane.db.models import Page, ProjectPage
 
-    project_id = args.get("project_id")
-    project = _accessible_projects(user, slug).filter(pk=project_id).first()
+    project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
         return {"error": "Project not found or access denied"}
+    # From here on, use the resolved UUID — never whatever string the model
+    # passed (it may have handed us the identifier, e.g. "OWNIT").
+    project_id = str(project.id)
 
     if tool == "create_work_item":
         payload = {

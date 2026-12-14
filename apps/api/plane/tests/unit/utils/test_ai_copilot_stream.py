@@ -303,3 +303,41 @@ class TestRealReadToolsAgainstDb:
         result = run_read_tool(create_user, workspace.slug, "list_projects", {})
 
         assert result == {"projects": []}
+
+
+@pytest.mark.contract
+class TestToolArgsWithIdentifier:
+    @pytest.mark.django_db
+    def test_get_project_context_with_identifier_not_uuid(self, workspace, create_user):
+        """Models often pass the project identifier (OWNIT) instead of the UUID."""
+        from plane.db.models import Project, ProjectMember
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+
+        result = run_read_tool(create_user, workspace.slug, "get_project_context", {"project_id": "OWNIT"})
+
+        # Should resolve the identifier, not crash on a UUID parse.
+        assert result["project"]["identifier"] == "OWNIT"
+
+    @pytest.mark.django_db
+    def test_search_work_items_with_identifier_not_uuid(self, workspace, create_user):
+        from plane.db.models import Project, ProjectMember
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+
+        result = run_read_tool(create_user, workspace.slug, "search_work_items", {"project_id": "OWNIT"})
+
+        assert result.get("work_items") == []
+
+    @pytest.mark.django_db
+    def test_bad_project_id_does_not_raise(self, workspace, create_user):
+        """A malformed id must become an error, not a ValidationError crash."""
+        from plane.utils.ai_copilot import run_read_tool
+
+        result = run_read_tool(create_user, workspace.slug, "get_project_context", {"project_id": "not-an-id"})
+
+        assert "error" in result
