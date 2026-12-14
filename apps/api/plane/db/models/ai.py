@@ -66,3 +66,68 @@ class UserAIProvider(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.user_id} <{self.label}: {self.model}>"
+
+
+class CopilotSession(BaseModel):
+    """A user's copilot conversation in a workspace.
+
+    One active session per (user, workspace). Messages are stored as a flat
+    list; the frontend sends a full snapshot after each turn, so the server is
+    a dumb store and never has to reconcile appends.
+    """
+
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_sessions",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_sessions",
+    )
+    title = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Session"
+        verbose_name_plural = "Copilot Sessions"
+        db_table = "copilot_sessions"
+        ordering = ("-updated_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "user"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uniq_live_copilot_session_per_workspace_user",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} <{self.workspace_id}: {self.title or 'untitled'}>"
+
+
+class CopilotMessage(BaseModel):
+    """One user or assistant message in a copilot session."""
+
+    ROLE_USER = "user"
+    ROLE_ASSISTANT = "assistant"
+    ROLE_CHOICES = ((ROLE_USER, "User"), (ROLE_ASSISTANT, "Assistant"))
+
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+    role = models.CharField(max_length=16, choices=ROLE_CHOICES)
+    content = models.TextField(blank=True)
+    # Explicit ordering: a snapshot replace recreates every row in one pass, so
+    # created_at timestamps alone would not reliably sort.
+    sequence = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Copilot Message"
+        verbose_name_plural = "Copilot Messages"
+        db_table = "copilot_messages"
+        ordering = ("sequence", "created_at")
+
+    def __str__(self) -> str:
+        return f"{self.session_id} <{self.role}: {self.content[:40]}>"

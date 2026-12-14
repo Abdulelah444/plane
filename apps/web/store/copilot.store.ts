@@ -25,12 +25,17 @@ export interface ICopilotStore {
   isStreaming: boolean;
   turns: TCopilotTurn[];
   abortController: AbortController | null;
+  /** Which workspace the loaded/active conversation belongs to. */
+  workspaceSlug: string | null;
+  isLoadingSession: boolean;
 
   toggle: (value?: boolean) => void;
   reset: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string) => Promise<void>;
   reject: (actionId: string) => void;
+  loadSession: (workspaceSlug: string) => Promise<void>;
+  newChat: (workspaceSlug: string) => Promise<void>;
 }
 
 export class CopilotStore implements ICopilotStore {
@@ -38,6 +43,8 @@ export class CopilotStore implements ICopilotStore {
   isStreaming = false;
   turns: TCopilotTurn[] = [];
   abortController: AbortController | null = null;
+  workspaceSlug: string | null = null;
+  isLoadingSession = false;
 
   constructor() {
     makeObservable(this, {
@@ -45,11 +52,15 @@ export class CopilotStore implements ICopilotStore {
       isStreaming: observable,
       turns: observable,
       abortController: observable.ref,
+      workspaceSlug: observable,
+      isLoadingSession: observable,
       toggle: action,
       reset: action,
       send: action,
       approve: action,
       reject: action,
+      loadSession: action,
+      newChat: action,
     });
   }
 
@@ -156,6 +167,9 @@ export class CopilotStore implements ICopilotStore {
         this.isStreaming = false;
         this.abortController = null;
       });
+      // Persist the full transcript once the turn settles, whatever the
+      // outcome, so a reload returns the user to where they were.
+      this.persist(workspaceSlug);
     }
   };
 
@@ -182,5 +196,58 @@ export class CopilotStore implements ICopilotStore {
   reject = (actionId: string) => {
     const pendingAction = this.findAction(actionId);
     if (pendingAction && pendingAction.status === "pending") pendingAction.status = "rejected";
+  };
+
+  private persistable = (): TAICopilotMessage[] =>
+    this.turns
+      .filter((turn) => turn.state === "complete" && turn.content.trim().length > 0)
+      .map((turn) => ({ role: turn.role, content: turn.content }));
+
+  /**
+   * Load the persisted conversation for a workspace. Switches the panel to
+   * that workspace's history (the copilot is per-workspace).
+   */
+  loadSession = async (workspaceSlug: string) => {
+    this.workspaceSlug = workspaceSlug;
+    this.turns = [];
+    this.isLoadingSession = true;
+    try {
+      const session = await copilotService.getCopilotSession(workspaceSlug);
+      runInAction(() => {
+        this.turns = session.messages.map((message, index) => ({
+          id: `loaded-${index}-${message.role}`,
+          role: message.role,
+          content: message.content,
+          state: "complete" as const,
+          actions: [],
+        }));
+      });
+    } catch {
+      // A failed load must not block the chat; it just starts empty.
+      runInAction(() => {
+        this.turns = [];
+      });
+    } finally {
+      runInAction(() => {
+        this.isLoadingSession = false;
+      });
+    }
+  };
+
+  /** Persist the current transcript (fire-and-forget). */
+  private persist = (workspaceSlug: string) => {
+    const messages = this.persistable();
+    void copilotService.saveCopilotSession(workspaceSlug, { messages }).catch(() => {
+      // Persistence is best-effort; a failed save must not disturb the chat.
+    });
+  };
+
+  newChat = async (workspaceSlug: string) => {
+    this.abortController?.abort();
+    await copilotService.clearCopilotSession(workspaceSlug).catch(() => {});
+    runInAction(() => {
+      this.turns = [];
+      this.isStreaming = false;
+    });
   };
 }

@@ -13,6 +13,7 @@ from plane.app.views import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    CopilotSessionEndpoint,
     WorkspaceAISettingsEndpoint,
 )
 
@@ -63,6 +64,12 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/ai/sections/generate/",
         ProjectSectionGenerateEndpoint.as_view(),
         name="project-ai-sections-generate",
+    ),
+    # Copilot conversation persistence
+    path(
+        "workspaces/<str:slug>/ai/copilot/session/",
+        CopilotSessionEndpoint.as_view(),
+        name="copilot-session",
     ),
     # Copilot conversation
     path(

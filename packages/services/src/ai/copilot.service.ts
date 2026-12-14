@@ -189,6 +189,37 @@ export class AICopilotService extends APIService {
       });
   }
 
+  // Copilot conversation persistence --------------------------------------
+
+  async getCopilotSession(
+    workspaceSlug: string
+  ): Promise<{ session_id: string | null; title: string; messages: TAICopilotMessage[] }> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async saveCopilotSession(
+    workspaceSlug: string,
+    data: { messages: TAICopilotMessage[] }
+  ): Promise<{ session_id: string; title: string; messages: TAICopilotMessage[] }> {
+    return this.put(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async clearCopilotSession(workspaceSlug: string): Promise<void> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
   // Copilot ----------------------------------------------------------------
 
   async executeAction(

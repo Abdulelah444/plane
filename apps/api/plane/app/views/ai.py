@@ -9,7 +9,7 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer, UserAIProviderSerializer
-from plane.db.models import Project, UserAIProvider, Workspace
+from plane.db.models import CopilotMessage, CopilotSession, Project, UserAIProvider, Workspace
 from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_provider_check import discover_models, test_provider
 
@@ -239,3 +239,97 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
         }
         workspace.save(update_fields=["ai_settings", "updated_at"])
         return Response(self._payload(workspace), status=status.HTTP_200_OK)
+
+
+class CopilotSessionEndpoint(BaseAPIView):
+    """The current user's persisted copilot conversation in a workspace.
+
+    The client owns the transcript and sends a full snapshot after each turn;
+    the server is a dumb store keyed by (user, workspace).
+    """
+
+    MAX_MESSAGES = 200
+    MAX_MESSAGE_LENGTH = 8000
+
+    def _session(self, slug):
+        return CopilotSession.objects.filter(
+            user=self.request.user,
+            workspace__slug=slug,
+            deleted_at__isnull=True,
+        ).first()
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        session = self._session(slug)
+        if session is None:
+            return Response({"session_id": None, "title": "", "messages": []}, status=status.HTTP_200_OK)
+
+        messages = [
+            {"role": message.role, "content": message.content}
+            for message in session.messages.order_by("sequence", "created_at")
+        ]
+        return Response(
+            {"session_id": str(session.id), "title": session.title, "messages": messages},
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def put(self, request, slug):
+        messages = request.data.get("messages")
+        if not isinstance(messages, list):
+            return Response({"error": "messages must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+
+        sanitized = []
+        for message in messages[-self.MAX_MESSAGES :]:
+            role = message.get("role") if isinstance(message, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if role not in (CopilotMessage.ROLE_USER, CopilotMessage.ROLE_ASSISTANT):
+                return Response({"error": "Invalid message role"}, status=status.HTTP_400_BAD_REQUEST)
+            if not isinstance(content, str):
+                return Response({"error": "Invalid message content"}, status=status.HTTP_400_BAD_REQUEST)
+            sanitized.append((role, content[: self.MAX_MESSAGE_LENGTH]))
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        session = self._session(slug)
+        if session is None:
+            session = CopilotSession.objects.create(workspace=workspace, user=self.request.user)
+
+        # Title from the first non-empty user message.
+        first_user = next(
+            (content for role, content in sanitized if role == CopilotMessage.ROLE_USER and content.strip()),
+            "",
+        )
+        if first_user and not session.title:
+            session.title = first_user[:120]
+
+        # Snapshot replace: delete the live rows, then recreate in order.
+        CopilotMessage.objects.filter(session=session).delete()
+        CopilotMessage.objects.bulk_create(
+            [
+                CopilotMessage(session=session, role=role, content=content, sequence=index)
+                for index, (role, content) in enumerate(sanitized)
+            ]
+        )
+        session.title = session.title or first_user[:120]
+        session.save(update_fields=["title", "updated_at"])
+
+        return Response(
+            {
+                "session_id": str(session.id),
+                "title": session.title,
+                "messages": [{"role": role, "content": content} for role, content in sanitized],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def delete(self, request, slug):
+        session = self._session(slug)
+        if session is not None:
+            session.deleted_at = timezone.now()
+            session.save(update_fields=["deleted_at", "updated_at"])
+            CopilotMessage.objects.filter(session=session).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
