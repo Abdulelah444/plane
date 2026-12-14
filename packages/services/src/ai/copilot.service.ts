@@ -7,6 +7,8 @@
 // plane imports
 import { API_BASE_URL } from "@plane/constants";
 import type {
+  TAIModelDiscovery,
+  TAIProviderTestResult,
   TAICopilotMessage,
   TAICopilotStreamEvent,
   TAIProvider,
@@ -65,6 +67,42 @@ export class AICopilotService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
+      });
+  }
+
+  /**
+   * List the models an endpoint offers. For a saved provider the stored key is
+   * used server-side, so ``api_key`` is only needed while adding a new one.
+   */
+  async discoverModels(data: { base_url: string; api_key?: string; provider_id?: string }): Promise<TAIModelDiscovery> {
+    return this.post(`${AI_PROVIDERS_URL}models/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        const payload = error?.response?.data;
+        return { models: [], error: payload?.error ?? "Could not reach this endpoint." } as TAIModelDiscovery;
+      });
+  }
+
+  /**
+   * Prove a provider works by running a one-line completion. Listing models
+   * only validates the URL and auth header, not that the key can generate.
+   */
+  async testProvider(data: {
+    base_url: string;
+    model: string;
+    api_key?: string;
+    provider_id?: string;
+  }): Promise<TAIProviderTestResult> {
+    return this.post(`${AI_PROVIDERS_URL}test/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        const payload = error?.response?.data;
+        return {
+          ok: false,
+          error: payload?.error ?? "Could not run the test.",
+          latency_ms: null,
+          message: null,
+        } as TAIProviderTestResult;
       });
   }
 

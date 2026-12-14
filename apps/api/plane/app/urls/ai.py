@@ -10,6 +10,8 @@ from plane.app.views import (
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
     UserAIProviderEndpoint,
+    UserAIProviderModelsEndpoint,
+    UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
 )
 
@@ -31,6 +33,17 @@ urlpatterns = [
         "users/me/ai-providers/<uuid:provider_id>/",
         UserAIProviderEndpoint.as_view(),
         name="user-ai-provider",
+    ),
+    # Model discovery and a real completion test for the settings screen
+    path(
+        "users/me/ai-providers/models/",
+        UserAIProviderModelsEndpoint.as_view(),
+        name="user-ai-provider-models",
+    ),
+    path(
+        "users/me/ai-providers/test/",
+        UserAIProviderTestEndpoint.as_view(),
+        name="user-ai-provider-test",
     ),
     # Project copilot settings (section templates)
     path(

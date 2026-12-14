@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-import httpx
+from asgiref.sync import async_to_sync
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -10,36 +10,10 @@ from rest_framework.response import Response
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer, UserAIProviderSerializer
 from plane.db.models import Project, UserAIProvider
-from plane.utils.exception_logger import log_exception
+from plane.license.utils.encryption import decrypt_data
+from plane.utils.ai_provider_check import discover_models, test_provider
 
 from .base import BaseAPIView
-
-
-def _probe_endpoint(provider: UserAIProvider) -> bool | None:
-    """Best-effort reachability check for a provider endpoint.
-
-    Returns ``None`` when the check cannot be made (no key stored), so the UI
-    can distinguish "not checked" from "unreachable".
-    """
-    from plane.license.utils.encryption import decrypt_data
-
-    if not provider.api_key_encrypted:
-        return None
-
-    api_key = decrypt_data(provider.api_key_encrypted)
-    if not api_key:
-        return None
-
-    try:
-        response = httpx.get(
-            f"{provider.base_url.rstrip('/')}/models",
-            headers={"Authorization": f"Bearer {api_key}"},
-            timeout=5.0,
-        )
-        return response.status_code < 400
-    except Exception as e:
-        log_exception(e)
-        return False
 
 
 class UserAIProviderEndpoint(BaseAPIView):
@@ -56,10 +30,10 @@ class UserAIProviderEndpoint(BaseAPIView):
             provider = self.get_queryset().filter(pk=provider_id).first()
             if not provider:
                 return Response({"error": "Provider not found"}, status=status.HTTP_404_NOT_FOUND)
-            serializer = UserAIProviderSerializer(
-                provider,
-                context={"request": request, "endpoint_reachable": _probe_endpoint(provider)},
-            )
+            # Reachability is deliberately not probed here: a detail fetch
+            # should be instant. The settings screen calls /models/ and /test/
+            # explicitly, which is where a slow endpoint is expected.
+            serializer = UserAIProviderSerializer(provider, context={"request": request})
             return Response(serializer.data, status=status.HTTP_200_OK)
 
         serializer = UserAIProviderSerializer(self.get_queryset(), many=True, context={"request": request})
@@ -142,3 +116,60 @@ class UserAIStatusEndpoint(BaseAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _resolve_credentials(request):
+    """Credentials for discovery/testing.
+
+    A saved provider is probed with its stored key, so the UI never has to send
+    a secret back. An unsaved one (setting up a new provider) uses the key in
+    the request body.
+    """
+    provider_id = request.data.get("provider_id")
+    if provider_id:
+        provider = UserAIProvider.objects.filter(user=request.user, pk=provider_id).first()
+        if provider is None:
+            return None, None, None, Response({"error": "Provider not found"}, status=status.HTTP_404_NOT_FOUND)
+        base_url = request.data.get("base_url") or provider.base_url
+        model = request.data.get("model") or provider.model
+        api_key = decrypt_data(provider.api_key_encrypted) if provider.api_key_encrypted else ""
+        return base_url, model, api_key, None
+
+    base_url = request.data.get("base_url") or ""
+    model = request.data.get("model") or ""
+    api_key = request.data.get("api_key") or ""
+    if not base_url:
+        return None, None, None, Response({"error": "A base URL is required"}, status=status.HTTP_400_BAD_REQUEST)
+    return base_url, model, api_key, None
+
+
+class UserAIProviderModelsEndpoint(BaseAPIView):
+    """Discover the models an endpoint offers, for the settings dropdown."""
+
+    def post(self, request):
+        base_url, _model, api_key, error_response = _resolve_credentials(request)
+        if error_response:
+            return error_response
+
+        # Endpoint calls block; keep them off the request thread.
+        result = async_to_sync(_in_thread)(discover_models, base_url, api_key)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class UserAIProviderTestEndpoint(BaseAPIView):
+    """Prove a provider works by running a real completion against it."""
+
+    def post(self, request):
+        base_url, model, api_key, error_response = _resolve_credentials(request)
+        if error_response:
+            return error_response
+
+        result = async_to_sync(_in_thread)(test_provider, base_url, api_key, model)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+async def _in_thread(func, *args):
+    """Run a blocking provider call in the shared thread pool."""
+    from asgiref.sync import sync_to_async
+
+    return await sync_to_async(func, thread_sensitive=False)(*args)

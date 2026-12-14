@@ -162,6 +162,135 @@ class TestUserAIProviderEndpoint:
         assert UserAIProvider.objects.filter(pk=theirs.id).exists()
 
     @pytest.mark.django_db
+    def test_models_endpoint_uses_the_stored_key_and_hides_it(
+        self, session_client, create_user, monkeypatch
+    ):
+        """The UI must never have to send a secret back to list models."""
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(reverse("user-ai-providers"), PROVIDER_PAYLOAD, format="json").data
+
+        captured = {}
+
+        def fake_discover(base_url, api_key):
+            captured["base_url"] = base_url
+            captured["api_key"] = api_key
+            return {"models": ["qwen2.5:14b"], "error": None}
+
+        monkeypatch.setattr("plane.app.views.ai.discover_models", fake_discover)
+
+        response = session_client.post(
+            reverse("user-ai-provider-models"), {"provider_id": created["id"]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["models"] == ["qwen2.5:14b"]
+        # The stored (decrypted) key was used, and the body carried no key.
+        assert captured["api_key"] == "local-secret"
+        assert "api_key" not in response.data
+
+    @pytest.mark.django_db
+    def test_models_endpoint_accepts_an_unsaved_provider(self, session_client, create_user, monkeypatch):
+        session_client.force_authenticate(user=create_user)
+        captured = {}
+
+        def fake_discover(base_url, api_key):
+            captured.update({"base_url": base_url, "api_key": api_key})
+            return {"models": [], "error": "Could not reach this endpoint."}
+
+        monkeypatch.setattr("plane.app.views.ai.discover_models", fake_discover)
+
+        response = session_client.post(
+            reverse("user-ai-provider-models"),
+            {"base_url": "http://localhost:11434/v1", "api_key": "sk-live"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert captured["api_key"] == "sk-live"
+        # Discovery failures are reported, not raised, so the form can still
+        # accept a hand-typed model.
+        assert response.data["error"]
+
+    @pytest.mark.django_db
+    def test_models_endpoint_requires_a_base_url(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(reverse("user-ai-provider-models"), {}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_models_endpoint_cannot_probe_another_users_provider(
+        self, session_client, create_user, monkeypatch
+    ):
+        from plane.db.models import User
+
+        stranger = User.objects.create(email="stranger-probe@example.com", username="strangerprobe")
+        theirs = UserAIProvider.objects.create(
+            user=stranger,
+            label="Theirs",
+            model="m",
+            base_url="https://example.com/v1",
+            api_key_encrypted="y",
+        )
+
+        calls = []
+        monkeypatch.setattr(
+            "plane.app.views.ai.discover_models", lambda *a, **k: calls.append(a) or {"models": [], "error": None}
+        )
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.post(
+            reverse("user-ai-provider-models"), {"provider_id": theirs.id}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        # Nothing was sent to a stranger's endpoint.
+        assert calls == []
+
+    @pytest.mark.django_db
+    def test_test_endpoint_reports_the_completion_result(self, session_client, create_user, monkeypatch):
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(reverse("user-ai-providers"), PROVIDER_PAYLOAD, format="json").data
+
+        monkeypatch.setattr(
+            "plane.app.views.ai.test_provider",
+            lambda base_url, api_key, model: {"ok": True, "error": None, "latency_ms": 42, "message": "ok"},
+        )
+
+        response = session_client.post(
+            reverse("user-ai-provider-test"), {"provider_id": created["id"]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["ok"] is True
+        assert response.data["latency_ms"] == 42
+
+    @pytest.mark.django_db
+    def test_test_endpoint_returns_200_with_a_failure_payload(self, session_client, create_user, monkeypatch):
+        """A failed test is a normal result, not an HTTP error."""
+        session_client.force_authenticate(user=create_user)
+        monkeypatch.setattr(
+            "plane.app.views.ai.test_provider",
+            lambda base_url, api_key, model: {
+                "ok": False,
+                "error": "The API key was rejected by this endpoint.",
+                "latency_ms": None,
+                "message": None,
+            },
+        )
+
+        response = session_client.post(
+            reverse("user-ai-provider-test"),
+            {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-bad"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["ok"] is False
+        assert "API key was rejected" in response.data["error"]
+
+    @pytest.mark.django_db
     def test_delete_is_soft(self, session_client, create_user):
         session_client.force_authenticate(user=create_user)
         created = session_client.post(reverse("user-ai-providers"), PROVIDER_PAYLOAD, format="json").data

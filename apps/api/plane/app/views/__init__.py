@@ -240,7 +240,13 @@ from .user.base import AccountEndpoint, ProfileEndpoint, UserSessionEndpoint
 
 from .timezone.base import TimezoneEndpoint
 
-from .ai import ProjectAISettingsEndpoint, UserAIProviderEndpoint, UserAIStatusEndpoint
+from .ai import (
+    ProjectAISettingsEndpoint,
+    UserAIProviderEndpoint,
+    UserAIProviderModelsEndpoint,
+    UserAIProviderTestEndpoint,
+    UserAIStatusEndpoint,
+)
 from .ai_copilot import (
     CopilotActionEndpoint,
     CopilotStreamEndpoint,

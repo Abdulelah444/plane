@@ -50,6 +50,21 @@ export type TAIProviderInput = {
   api_key?: string;
 };
 
+/** Result of listing a provider endpoint's models. */
+export type TAIModelDiscovery = {
+  models: string[];
+  /** Present when the endpoint could not be queried; the form then allows manual entry. */
+  error: string | null;
+};
+
+/** Result of a real completion against a provider. */
+export type TAIProviderTestResult = {
+  ok: boolean;
+  error: string | null;
+  latency_ms: number | null;
+  message: string | null;
+};
+
 /** A named section of a project's document template. */
 export type TAISectionTemplate = {
   key: string;

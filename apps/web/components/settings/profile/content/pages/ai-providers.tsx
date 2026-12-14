@@ -4,12 +4,14 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
 import { mutate as globalMutate } from "swr";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
+import { ComboboxField } from "@makeplane/propel/components/combobox-field";
+import { useFilter } from "@makeplane/propel/components/combobox";
 import { InputField } from "@makeplane/propel/components/input-field";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
@@ -61,6 +63,12 @@ const emptyForm = (): TFormState => ({
   api_key: "",
 });
 
+type TTestState =
+  | { status: "idle" }
+  | { status: "testing" }
+  | { status: "ok"; message: string; latencyMs: number | null }
+  | { status: "error"; message: string };
+
 function ProviderForm(props: {
   initial?: TAIProvider;
   onCancel: () => void;
@@ -83,21 +91,95 @@ function ProviderForm(props: {
   );
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [test, setTest] = useState<TTestState>({ status: "idle" });
+  // Discovery results, keyed by the (base_url, key) they were fetched for so a
+  // changed URL cannot show a stale model list.
+  const [discovery, setDiscovery] = useState<{
+    key: string;
+    status: "loading" | "ready" | "error";
+    models: string[];
+    error?: string;
+  } | null>(null);
+  const { contains } = useFilter();
 
   const update = <K extends keyof TFormState>(key: K, value: TFormState[K]) =>
     setForm((previous) => ({ ...previous, [key]: value }));
+
+  const credentialKey = `${form.base_url.trim()}|${form.api_key.trim()}|${initial?.id ?? "new"}`;
+
+  // Discover models as soon as there is a URL and (for a new provider) a key.
+  // A saved provider can discover with its stored key, so only the URL is
+  // needed there.
+  useEffect(() => {
+    const baseUrl = form.base_url.trim();
+    const hasCredentials = Boolean(initial) || Boolean(form.api_key.trim());
+    if (!baseUrl || !hasCredentials) return;
+    if (discovery?.key === credentialKey && discovery.status !== "error") return;
+
+    let cancelled = false;
+    setDiscovery({ key: credentialKey, status: "loading", models: [] });
+
+    copilotService
+      .discoverModels({
+        base_url: baseUrl,
+        api_key: form.api_key.trim() || undefined,
+        provider_id: initial?.id,
+      })
+      .then((result) => {
+        if (cancelled) return null;
+        setDiscovery({
+          key: credentialKey,
+          status: result.error ? "error" : "ready",
+          models: result.models ?? [],
+          error: result.error ?? undefined,
+        });
+        return result;
+      })
+      .catch(() => {
+        if (cancelled) return null;
+        setDiscovery({
+          key: credentialKey,
+          status: "error",
+          models: [],
+          error: "Could not load the model list. You can still type a model name.",
+        });
+        return null;
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // `discovery` is intentionally excluded: including it would re-run the
+    // effect on every result and loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [credentialKey]);
+
+  // Keep the fetched list even if the user then edits the URL: it is still the
+  // right list until a new fetch lands.
+  const models = useMemo(() => discovery?.models ?? [], [discovery]);
+  const isDiscovering = discovery?.status === "loading";
+
+  const modelOptions = useMemo(() => {
+    const options = models.map((model) => ({ value: model, label: model, query: model }));
+    // A model already saved (or typed) must remain selectable even when it is
+    // not in the fetched list, e.g. a local model that was removed.
+    if (form.model && !models.includes(form.model)) {
+      options.unshift({ value: form.model, label: form.model, query: form.model });
+    }
+    return options;
+  }, [models, form.model]);
 
   const handleKindChange = (kind: TAIProviderKind) => {
     const preset = KIND_OPTIONS.find((option) => option.value === kind);
     setForm((previous) => ({
       ...previous,
       kind,
-      // Only follow the preset if the user has not typed a custom URL.
       base_url:
         preset && (!previous.base_url || KIND_OPTIONS.some((option) => option.baseUrl === previous.base_url))
           ? preset.baseUrl
           : previous.base_url,
     }));
+    setTest({ status: "idle" });
   };
 
   const toggleTask = (task: TAIProviderTask) => {
@@ -106,6 +188,29 @@ function ProviderForm(props: {
       const next = current.includes(task) ? current.filter((item) => item !== task) : [...current, task];
       return { ...previous, task_overrides: next };
     });
+  };
+
+  const handleTest = async () => {
+    if (!form.base_url.trim() || !form.model.trim()) {
+      setTest({ status: "error", message: "Choose a model and base URL first." });
+      return;
+    }
+    setTest({ status: "testing" });
+    try {
+      const result = await copilotService.testProvider({
+        base_url: form.base_url.trim(),
+        model: form.model.trim(),
+        api_key: form.api_key.trim() || undefined,
+        provider_id: initial?.id,
+      });
+      if (result.ok) {
+        setTest({ status: "ok", message: result.message ?? "ok", latencyMs: result.latency_ms });
+      } else {
+        setTest({ status: "error", message: result.error ?? "The provider did not answer." });
+      }
+    } catch {
+      setTest({ status: "error", message: "Could not run the test." });
+    }
   };
 
   const handleSubmit = async () => {
@@ -189,14 +294,6 @@ function ProviderForm(props: {
           orientation="vertical"
           size="lg"
         />
-        <InputField
-          label="Model"
-          placeholder="anthropic/claude-sonnet-4"
-          value={form.model}
-          onChange={(e) => update("model", e.target.value)}
-          orientation="vertical"
-          size="lg"
-        />
         <div className="sm:col-span-2">
           <InputField
             label={initial ? "API key (leave blank to keep the current one)" : "API key"}
@@ -207,6 +304,54 @@ function ProviderForm(props: {
             orientation="vertical"
             size="lg"
           />
+        </div>
+
+        <div className="flex flex-col gap-1 sm:col-span-2">
+          <ComboboxField<string, { value: string; label: string; query: string }>
+            label="Model"
+            aria-label="Model"
+            size="lg"
+            items={modelOptions}
+            value={form.model || null}
+            onValueChange={(nextValue) => {
+              if (nextValue !== null) update("model", nextValue);
+              setTest({ status: "idle" });
+            }}
+            getItemValue={(option) => option.value}
+            getItemLabel={(option) => option.label}
+            filter={(option, query) => contains(option.query, query)}
+            empty={
+              isDiscovering
+                ? "Loading models…"
+                : discovery?.status === "error"
+                  ? "No models found — type a name below"
+                  : "No matching model"
+            }
+            searchLabel="Search models"
+            placeholder={isDiscovering ? "Loading models…" : "Select a model"}
+          />
+          {/* Fallback for endpoints without a working /models route, and a
+              manual entry field for models added out of band. */}
+          <InputField
+            label="Or type a model name"
+            placeholder="anthropic/claude-sonnet-4"
+            value={form.model}
+            onChange={(e) => {
+              update("model", e.target.value);
+              setTest({ status: "idle" });
+            }}
+            orientation="vertical"
+            size="md"
+          />
+          {isDiscovering && <span className="text-caption-sm-regular text-tertiary">Discovering models…</span>}
+          {discovery?.status === "error" && discovery.error && (
+            <span className="text-caption-sm-regular text-warning-primary">{discovery.error}</span>
+          )}
+          {discovery?.status === "ready" && (
+            <span className="text-caption-sm-regular text-tertiary">
+              {models.length} model(s) available from this endpoint.
+            </span>
+          )}
         </div>
       </div>
 
@@ -241,6 +386,33 @@ function ProviderForm(props: {
           />
           Use as my default provider
         </label>
+      </div>
+
+      <div className="flex flex-col gap-2 rounded-sm border border-subtle bg-layer-1/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col">
+            <span className="text-body-sm-medium text-primary">Test this provider</span>
+            <span className="text-caption-sm-regular text-tertiary">
+              Sends a one-line prompt. This is the only check that proves the key, model and quota really work.
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="md"
+            stretch="auto"
+            label={test.status === "testing" ? "Testing…" : "Run test"}
+            onClick={() => void handleTest()}
+            loading={test.status === "testing"}
+            disabled={!form.base_url.trim() || !form.model.trim()}
+          />
+        </div>
+        {test.status === "ok" && (
+          <span className="text-caption-sm-regular text-success-primary">
+            Working — the model replied{test.latencyMs ? ` in ${test.latencyMs} ms` : ""}.
+            {test.message && test.message !== "ok" ? ` Response: “${test.message}”` : ""}
+          </span>
+        )}
+        {test.status === "error" && <span className="text-caption-sm-regular text-danger-primary">{test.message}</span>}
       </div>
 
       {error && <p className="text-body-sm-regular text-danger-primary">{error}</p>}
