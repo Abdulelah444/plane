@@ -60,7 +60,19 @@ class CopilotStreamEndpoint(BaseAPIView):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
                 log_exception(e)
-                yield f"data: {json.dumps({'type': 'error', 'message': 'The copilot stopped unexpectedly.'})}\n\n"
+                # Names the actual failure so the user can report it, instead of
+                # the generic wording that hid every bug behind one string.
+                detail = str(e)[:200] or e.__class__.__name__
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "message": f"The copilot stopped unexpectedly ({e.__class__.__name__}: {detail}).",
+                        }
+                    )
+                    + "\n\n"
+                )
 
         response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"

@@ -1,0 +1,305 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Drive propose_turn with a mocked OpenAI stream to surface real errors.
+
+The view wraps the generator in a blanket handler that reports "The copilot
+stopped unexpectedly.", which hides the actual exception. These tests run the
+generator directly so a tool or streaming bug fails the test with its real
+traceback instead of a vapour message.
+"""
+
+import pytest
+
+from plane.utils import ai_copilot
+
+
+class _FakeDelta:
+    def __init__(self, content=None, tool_calls=None):
+        self.content = content
+        self.tool_calls = tool_calls
+
+
+class _FakeChoice:
+    def __init__(self, delta):
+        self.delta = delta
+
+
+class _FakeChunk:
+    def __init__(self, choices):
+        self.choices = choices
+
+
+class _FakeStream:
+    def __init__(self, chunks):
+        self._chunks = chunks
+
+    def __iter__(self):
+        return iter(self._chunks)
+
+
+class _FakeCompletions:
+    def __init__(self, rounds):
+        # rounds: list of list-of-chunks, one list per model round
+        self._rounds = rounds
+        self.calls = 0
+
+    def create(self, **kwargs):
+        chunks = self._rounds[self.calls]
+        self.calls += 1
+        return _FakeStream(chunks)
+
+
+class _FakeChat:
+    def __init__(self, rounds):
+        self.completions = _FakeCompletions(rounds)
+
+
+class _FakeClient:
+    def __init__(self, rounds):
+        self.chat = _FakeChat(rounds)
+
+
+class _ToolCall:
+    def __init__(self, index, id=None, name=None, arguments=None):
+        self.index = index
+        self.id = id
+        self.function = _Fn(name, arguments)
+
+
+class _Fn:
+    def __init__(self, name, arguments):
+        self.name = name
+        self.arguments = arguments
+
+
+class _FakeUser:
+    is_authenticated = True
+
+
+def _provider():
+    return _FakeClient_provider()
+
+
+class _FakeClient_provider:
+    pass
+
+
+def _events(generator):
+    return list(generator)
+
+
+@pytest.mark.unit
+class TestProposeTurnToolRound:
+    def _run(self, monkeypatch, rounds, tool_result_fn=None):
+        """Returns the list of events yielded by propose_turn."""
+        fake = _FakeClient(rounds)
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+
+        provider = {
+            "api_key": "k",
+            "base_url": "https://x/v1",
+            "model": "m",
+            "label": "x",
+            "source": "user",
+        }
+        provider_obj = type("P", (), provider)()
+
+        user = _FakeUser()
+        captured_tool_result = {}
+
+        if tool_result_fn:
+            monkeypatch.setattr(ai_copilot, "run_read_tool", tool_result_fn)
+
+        for event in ai_copilot.propose_turn(provider_obj, user, "ws", [{"role": "user", "content": "hi"}]):
+            captured_tool_result[event.get("type", "")] = event
+            yield event
+
+    def test_list_projects_round_trip(self, monkeypatch):
+        """Text -> list_projects tool call -> final answer, exactly like the report."""
+        chunks_round1 = [
+            _FakeChunk([_FakeChoice(_FakeDelta(content="Listing projects"))]),
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(
+                                    0,
+                                    id="call_1",
+                                    name="list_projects",
+                                    arguments="{}",
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="You have one project: Demo."))])]
+
+        seen = {}
+
+        def fake_run_read_tool(user, slug, name, args):
+            seen["tool"] = name
+            return {"projects": [{"id": "x", "name": "Demo", "identifier": "DEMO"}]}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        assert seen["tool"] == "list_projects"
+        types = [e["type"] for e in events]
+        assert "tool_result" in types
+        assert types[-1] == "done"
+
+    def test_streamed_arguments_are_split_and_reassembled(self, monkeypatch):
+        """Arguments arrive in fragments; name must not be concatenated wrongly."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(0, id="call_1", name="search_work_items", arguments='{"project'),
+                            ]
+                        )
+                    )
+                ]
+            ),
+            _FakeChunk(
+                [_FakeChoice(_FakeDelta(tool_calls=[_ToolCall(0, arguments='_id":"p1"}')]))]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Found nothing."))])]
+
+        captured = {}
+
+        def fake_run_read_tool(user, slug, name, args):
+            captured["args"] = args
+            return {"work_items": []}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        assert captured["args"] == {"project_id": "p1"}
+
+
+    def test_missing_tool_call_id_gets_a_synthetic_one(self, monkeypatch):
+        """Ollama/local servers may stream tool calls without an id."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[_ToolCall(0, id=None, name="list_projects", arguments="{}")]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="done."))])]
+
+        sent_messages = {}
+
+        class _CapturingCompletions:
+            def create(self, **kwargs):
+                if "messages" in kwargs:
+                    sent_messages["messages"] = kwargs["messages"]
+                if not hasattr(self, "_n"):
+                    self._n = 0
+                chunks = [chunks_round1, chunks_round2][self._n]
+                self._n += 1
+                return _FakeStream(chunks)
+
+        class _CapturingChat:
+            def __init__(self):
+                self.completions = _CapturingCompletions()
+
+        class _CapturingClient:
+            def __init__(self):
+                self.chat = _CapturingChat()
+
+        fake = _CapturingClient()
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(
+            ai_copilot,
+            "run_read_tool",
+            lambda user, slug, name, args: {"projects": []},
+        )
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        # The assistant message and the tool message carry a non-empty, matching id.
+        assistant = next(m for m in sent_messages["messages"] if m["role"] == "assistant")
+        tool_msg = next(m for m in sent_messages["messages"] if m["role"] == "tool")
+        assert assistant["tool_calls"][0]["id"] == "call_0"
+        assert tool_msg["tool_call_id"] == "call_0"
+
+    def test_failing_read_tool_yields_error_not_exception(self, monkeypatch):
+        """A tool exception becomes a tool_result error, not a crashed turn."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(tool_calls=[_ToolCall(0, id="call_1", name="list_projects", arguments="{}")])
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Sorry, something went wrong."))])]
+
+        def boom(user, slug, name, args):
+            raise RuntimeError("db down")
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", boom)
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        tool_result = next(e for e in events if e["type"] == "tool_result")
+        assert "failed" in tool_result["result"]["error"]
+        assert events[-1]["type"] == "done"
+
+
+@pytest.mark.contract
+class TestRealReadToolsAgainstDb:
+    @pytest.mark.django_db
+    def test_list_projects_real_db(self, workspace, create_user):
+        from plane.db.models import Project, ProjectMember
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Demo", identifier="DEMO", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+
+        result = run_read_tool(create_user, workspace.slug, "list_projects", {})
+
+        assert [p["identifier"] for p in result["projects"]] == ["DEMO"]
+
+    @pytest.mark.django_db
+    def test_list_projects_no_projects(self, workspace, create_user):
+        from plane.utils.ai_copilot import run_read_tool
+
+        result = run_read_tool(create_user, workspace.slug, "list_projects", {})
+
+        assert result == {"projects": []}

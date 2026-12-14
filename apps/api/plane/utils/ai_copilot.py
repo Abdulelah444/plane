@@ -442,6 +442,14 @@ def propose_turn(
         if not tool_calls:
             break
 
+        # Some providers (Ollama and several local servers) do not stream a
+        # tool-call id, and others mistake the first chunk for the whole call.
+        # Without an id the follow-up tool message is rejected, so synthesise a
+        # stable one when the stream did not supply it.
+        for index, slot in tool_calls.items():
+            if not slot["id"]:
+                slot["id"] = f"call_{index}"
+
         conversation.append(
             {
                 "role": "assistant",
@@ -464,7 +472,14 @@ def propose_turn(
                 args = {}
 
             if call["name"] in READ_TOOLS:
-                result = run_read_tool(user, slug, call["name"], args)
+                # A failing tool must not kill the whole turn: surface the
+                # error as a tool result so the model can explain or retry,
+                # rather than leaking a bare exception to the client.
+                try:
+                    result = run_read_tool(user, slug, call["name"], args)
+                except Exception as e:
+                    log_exception(e)
+                    result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
                 yield {"type": "tool_result", "tool": call["name"], "result": result}
                 conversation.append(
                     {
