@@ -7,6 +7,7 @@
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { AiStar1Outline, CloseOutline } from "@makeplane/propel/icons";
@@ -25,6 +26,18 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { isOpen, toggle, turns, isStreaming, send, approve, reject } = useCopilot();
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const location = useLocation();
+
+  // The panel is fixed-positioned, so it survives navigation. On mobile that
+  // means pressing back leaves it covering the new screen. Collapse it
+  // whenever the route changes; the conversation stays in the store.
+  const previousPathname = useRef(location.pathname);
+  useEffect(() => {
+    if (previousPathname.current !== location.pathname) {
+      previousPathname.current = location.pathname;
+      toggle(false);
+    }
+  }, [location.pathname, toggle]);
 
   // Follow the stream unless the user has scrolled up to read something.
   useEffect(() => {
