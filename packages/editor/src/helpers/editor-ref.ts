@@ -192,6 +192,10 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       if (!editor) return;
       editor.commands.insertAISection({ sectionKey, name, version, contentHTML, layout: layout as never });
     },
+    insertAISectionBlocks: (blocks) => {
+      if (!editor) return;
+      editor.commands.insertAISections(blocks.map((block) => ({ ...block, layout: block.layout as never })));
+    },
     isEditorReadyToDiscard: () => editor?.storage?.utility?.uploadInProgress === false,
     isMenuItemActive: (props) => {
       const { itemKey } = props;

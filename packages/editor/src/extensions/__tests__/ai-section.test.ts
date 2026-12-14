@@ -238,3 +238,49 @@ describe("ai-section task lists", () => {
     expect(html).toContain('data-checked="false"');
   });
 });
+
+describe("ai-section empty template", () => {
+  it("inserts a batch of empty sections in order", () => {
+    const instance = createEditor();
+
+    instance.commands.insertAISections([
+      { sectionKey: "what-it-is", name: "What it is", version: "v1", layout: ESectionLayout.TASK },
+      { sectionKey: "api-design", name: "API design", version: "v1", layout: ESectionLayout.TASK },
+      { sectionKey: "open-questions", name: "Open questions", version: "v1", layout: ESectionLayout.TASK },
+    ]);
+
+    const nodes = instance.state.doc.content.content.filter((node) => node.type.name === "aiSection");
+    expect(nodes.length).toBe(3);
+    expect(nodes.map((node) => node.attrs[ESectionAttributeNames.NAME])).toEqual([
+      "What it is",
+      "API design",
+      "Open questions",
+    ]);
+  });
+
+  it("each empty section has an editable paragraph", () => {
+    const instance = createEditor();
+    instance.commands.insertAISection({ sectionKey: "k", name: "N", version: "v1", layout: ESectionLayout.TASK });
+
+    const section = instance.state.doc.firstChild;
+    expect(section?.type.name).toBe("aiSection");
+    expect(section?.firstChild?.type.name).toBe("paragraph");
+  });
+
+  it("empty sections survive a full HTML round-trip", () => {
+    const instance = createEditor();
+    instance.commands.insertAISections([
+      { sectionKey: "k", name: "N", version: "v1", layout: ESectionLayout.TASK },
+      { sectionKey: "k2", name: "N2", version: "v1", layout: ESectionLayout.TASK },
+    ]);
+
+    const html = instance.getHTML();
+    const restored = createEditor(html);
+
+    const names = restored.state.doc.content.content
+      .filter((node) => node.type.name === "aiSection")
+      .map((node) => node.attrs[ESectionAttributeNames.NAME]);
+
+    expect(names).toEqual(["N", "N2"]);
+  });
+});

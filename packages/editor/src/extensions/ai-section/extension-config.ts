@@ -5,6 +5,7 @@
  */
 
 import { Node, mergeAttributes } from "@tiptap/core";
+import type { Editor } from "@tiptap/core";
 import { DOMParser } from "@tiptap/pm/model";
 import type { MarkdownSerializerState } from "prosemirror-markdown";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -28,6 +29,20 @@ declare module "@tiptap/core" {
         contentHTML?: string;
         layout: ESectionLayout;
       }) => ReturnType;
+      /**
+       * Insert several copilot section blocks at once, in order. This is the
+       * correct way to add a template: inserting one at a time nests each block
+       * inside the previous one.
+       */
+      insertAISections: (
+        sections: Array<{
+          sectionKey: string;
+          name: string;
+          version: string;
+          contentHTML?: string;
+          layout: ESectionLayout;
+        }>
+      ) => ReturnType;
     };
   }
 }
@@ -103,38 +118,50 @@ export const AISectionExtensionConfig = Node.create({
   },
 
   addCommands() {
+    const parseBody = (editor: Editor, contentHTML?: string): unknown => {
+      if (!contentHTML) return [{ type: "paragraph" }];
+      const container = document.createElement("div");
+      container.innerHTML = contentHTML;
+      const parsed = DOMParser.fromSchema(editor.schema).parse(container);
+      const nodes: unknown[] = [];
+      parsed.forEach((child) => {
+        // A section requires at least one block; an empty document falls back
+        // to the placeholder paragraph below.
+        nodes.push(child.toJSON());
+      });
+      return nodes.length > 0 ? nodes : [{ type: "paragraph" }];
+    };
+
+    const attrsFor = (props: { sectionKey: string; name: string; version: string; layout: ESectionLayout }) => ({
+      [ESectionAttributeNames.KEY]: props.sectionKey,
+      [ESectionAttributeNames.NAME]: props.name,
+      [ESectionAttributeNames.VERSION]: props.version,
+      [ESectionAttributeNames.LAYOUT]: props.layout,
+    });
+
     return {
       insertAISection:
         (props) =>
         ({ commands, editor }) => {
           if (!props.sectionKey) return false;
-
-          // Parse the generated HTML with this editor's own schema so a body
-          // containing lists or tables becomes real nodes rather than text.
-          let content: unknown = [{ type: "paragraph" }];
-          if (props.contentHTML && editor) {
-            const container = document.createElement("div");
-            container.innerHTML = props.contentHTML;
-            const parsed = DOMParser.fromSchema(editor.schema).parse(container);
-            const nodes: unknown[] = [];
-            parsed.forEach((child) => {
-              // A section requires at least one block; empty documents are
-              // replaced by a placeholder paragraph below.
-              nodes.push(child.toJSON());
-            });
-            if (nodes.length > 0) content = nodes;
-          }
-
           return commands.insertContent({
             type: this.name,
-            attrs: {
-              [ESectionAttributeNames.KEY]: props.sectionKey,
-              [ESectionAttributeNames.NAME]: props.name,
-              [ESectionAttributeNames.VERSION]: props.version,
-              [ESectionAttributeNames.LAYOUT]: props.layout,
-            },
-            content: content as never,
+            attrs: attrsFor(props),
+            content: parseBody(editor, props.contentHTML) as never,
           });
+        },
+      insertAISections:
+        (sections) =>
+        ({ commands, editor }) => {
+          if (!sections.length) return false;
+          const nodes = sections
+            .filter((section) => Boolean(section.sectionKey))
+            .map((section) => ({
+              type: this.name,
+              attrs: attrsFor(section),
+              content: parseBody(editor, section.contentHTML) as never,
+            }));
+          return commands.insertContent(nodes as never);
         },
     };
   },

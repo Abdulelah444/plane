@@ -141,6 +141,19 @@ export type CoreEditorRefApi = {
     contentHTML?: string;
     layout: "task" | "module" | "page";
   }) => void;
+  /**
+   * Insert several copilot section blocks at once, in order (the correct way to
+   * add a template — inserting one at a time nests them into each other).
+   */
+  insertAISectionBlocks: (
+    blocks: Array<{
+      sectionKey: string;
+      name: string;
+      version: string;
+      contentHTML?: string;
+      layout: "task" | "module" | "page";
+    }>
+  ) => void;
   isAnyDropbarOpen: () => boolean;
   isEditorReadyToDiscard: () => boolean;
   isMenuItemActive: <T extends TEditorCommands>(props: TCommandWithPropsWithItemKey<T>) => boolean;

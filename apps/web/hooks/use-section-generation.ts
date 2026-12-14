@@ -64,6 +64,26 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
   );
 
   /**
+   * Insert the section template as empty, named, editable blocks — the
+   * "dividers" the user fills in by hand. No document or model call needed.
+   */
+  const insertEmptySections = useCallback(
+    (getEditorRef: () => EditorRefApi | null) => {
+      const editor = getEditorRef();
+      if (!editor) return;
+      editor.insertAISectionBlocks(
+        sectionsForLayout.map((section) => ({
+          sectionKey: section.key,
+          name: section.name,
+          version: getSectionVersion(section),
+          layout,
+        }))
+      );
+    },
+    [layout, sectionsForLayout]
+  );
+
+  /**
    * Generate sections from a source document and insert them at the cursor.
    * Editing an existing block's content is still possible; this only adds.
    */
@@ -95,21 +115,25 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
         });
 
         const byKey = new Map(result.sections.map((section) => [section.key, section]));
-        // Insert in template order, not response order, and as real section
-        // blocks so each one keeps its key and can be regenerated later.
-        for (const template of sectionsForLayout) {
-          const generated = byKey.get(template.key);
-          if (!generated) continue;
-          getEditorRef()?.insertAISectionBlock({
-            sectionKey: template.key,
-            name: template.name,
-            version: getSectionVersion(template),
-            // A failed section is still inserted, empty, so the gap is visible
-            // in the document instead of silently missing.
-            contentHTML: generated.error ? undefined : generated.html,
-            layout,
-          });
-        }
+        // Build all blocks first, then insert them in one batch: template order
+        // preserved, and inserting one at a time would nest them into each other.
+        const blocks = sectionsForLayout
+          .map((template) => {
+            const generated = byKey.get(template.key);
+            if (!generated) return null;
+            return {
+              sectionKey: template.key,
+              name: template.name,
+              version: getSectionVersion(template),
+              // A failed section is still inserted, empty, so the gap is visible
+              // in the document instead of silently missing.
+              contentHTML: generated.error ? undefined : generated.html,
+              layout,
+            };
+          })
+          .filter((block): block is NonNullable<typeof block> => block !== null);
+
+        getEditorRef()?.insertAISectionBlocks(blocks);
 
         const failed = result.sections.filter((section) => section.error);
         if (failed.length > 0) {
@@ -145,5 +169,6 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
     hasTemplate: sections.length > 0,
     currentSectionVersion,
     generateAndInsert,
+    insertEmptySections,
   };
 };
