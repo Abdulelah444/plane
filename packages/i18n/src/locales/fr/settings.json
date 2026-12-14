@@ -103,7 +103,8 @@
       "preferences": "Préférences",
       "notifications": "Notifications",
       "api-tokens": "Jetons d’accès personnel",
-      "connections": "Connexions"
+      "connections": "Connexions",
+      "ai_providers": "Fournisseurs d'IA"
     },
     "tabs": {
       "summary": "Résumé",

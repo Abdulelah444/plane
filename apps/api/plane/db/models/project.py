@@ -65,6 +65,16 @@ def get_default_preferences():
     return {"pages": {"block_display": True}, "navigation": {"default_tab": "work_items", "hide_in_more_menu": []}}
 
 
+def get_default_ai_settings():
+    """Default copilot settings for a project.
+
+    ``sections`` holds the document template: each entry becomes an
+    ``aiSection`` node in a work item or module body, generated with that
+    entry's own system prompt.
+    """
+    return {"sections": []}
+
+
 class Project(ChangeTrackerMixin, BaseModel):
     TRACKED_FIELDS = ["timezone"]
 
@@ -120,6 +130,10 @@ class Project(ChangeTrackerMixin, BaseModel):
     # external_id for imports
     external_source = models.CharField(max_length=255, null=True, blank=True)
     external_id = models.CharField(max_length=255, blank=True, null=True)
+    # Copilot settings: section templates the AI generates into work items and
+    # modules. Validated by ``ProjectAISettingsSerializer``; the client never
+    # edits this JSON directly.
+    ai_settings = models.JSONField(default=get_default_ai_settings, blank=True)
 
     def __init__(self, *args, **kwargs):
         # Track if timezone is provided, if so, don't override it with the workspace timezone when saving

@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Copilot'ın iş öğelerine ve modüllere yazacağı bölümleri tanımlayın. Her bölümün kendi talimatları vardır, böylece her belge aynı yapıyı izler."
     }
   }
 }

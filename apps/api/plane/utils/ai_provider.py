@@ -1,0 +1,138 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""AI provider resolution.
+
+The old implementation kept a hardcoded allowlist of models per vendor and ran
+every request through ``OpenAI(api_key=...)`` with no base URL. That made
+OpenRouter keys and local endpoints (Ollama, vLLM, LM Studio) impossible to use:
+their model names were rejected and the whole feature silently disabled.
+
+Providers are now resolved in this order, first match wins:
+
+1. the user's provider for the requested task (see ``UserAIProvider``)
+2. the user's default provider
+3. the instance-level provider (the admin panel / environment variables)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+from plane.license.utils.encryption import decrypt_data
+
+# Task keys a provider can be pinned to. ``chat`` covers the copilot, the
+# others back a specific generation flow.
+AI_TASK_KEYS = ("chat", "description", "sections")
+
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+
+
+class AIProviderError(Exception):
+    """Raised when a provider cannot be resolved or is misconfigured."""
+
+    def __init__(self, message: str, code: str = "provider_error") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class ResolvedAIProvider:
+    """A provider ready to be handed to an HTTP client."""
+
+    base_url: str
+    model: str
+    api_key: str
+    label: str
+    source: str  # "user" | "instance"
+    provider_id: Optional[str] = None
+
+    def is_configured(self) -> bool:
+        return bool(self.base_url and self.model)
+
+
+def _instance_provider() -> Optional[ResolvedAIProvider]:
+    """Build a provider from instance configuration."""
+    # Import here: the module pulls in Django settings at import time.
+    from plane.app.views.external.base import get_llm_config
+
+    api_key, model, provider = get_llm_config()
+    if not api_key or not model:
+        return None
+
+    base_url = OPENAI_DEFAULT_BASE_URL
+    if provider and provider != "openai":
+        # Legacy vendors without an OpenAI-compatible endpoint are only
+        # usable through their own base URLs; these are the documented ones.
+        from plane.app.views.external.base import SUPPORTED_BASE_URLS
+
+        base_url = SUPPORTED_BASE_URLS.get(provider, OPENAI_DEFAULT_BASE_URL)
+
+    return ResolvedAIProvider(
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        label=f"Instance ({provider or 'openai'})",
+        source="instance",
+    )
+
+
+def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
+    """Build a provider from the acting user's configuration."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+
+    # Import here to avoid a circular import through plane.db.models.
+    from plane.db.models.ai import UserAIProvider
+
+    queryset = UserAIProvider.objects.filter(user=user)
+
+    provider = None
+    if task in AI_TASK_KEYS:
+        provider = queryset.filter(task_overrides__contains=[task]).order_by("created_at").first()
+    if provider is None:
+        provider = queryset.filter(is_default=True).order_by("created_at").first()
+
+    if provider is None:
+        return None
+
+    api_key = decrypt_data(provider.api_key_encrypted) if provider.api_key_encrypted else ""
+    if not api_key:
+        # A provider without a usable key cannot serve requests; fall through to
+        # the instance provider rather than failing the whole request.
+        return None
+
+    return ResolvedAIProvider(
+        base_url=provider.base_url or OPENAI_DEFAULT_BASE_URL,
+        model=provider.model,
+        api_key=api_key,
+        label=provider.label or provider.kind,
+        source="user",
+        provider_id=str(provider.id),
+    )
+
+
+def resolve_provider(user, task: str = "chat") -> ResolvedAIProvider:
+    """Resolve the provider that should serve ``task`` for ``user``.
+
+    Raises ``AIProviderError`` when nothing is configured, so callers can return
+    a useful message instead of a generic 500.
+    """
+    provider = _user_provider(user, task) or _instance_provider()
+    if provider is None or not provider.is_configured():
+        raise AIProviderError(
+            "No AI provider is configured. Add one in Account settings → AI providers, "
+            "or ask an administrator to configure an instance provider.",
+            code="not_configured",
+        )
+    return provider
+
+
+def has_any_provider(user) -> bool:
+    """Whether AI features should be offered to this actor at all."""
+    try:
+        return resolve_provider(user).is_configured()
+    except AIProviderError:
+        return False

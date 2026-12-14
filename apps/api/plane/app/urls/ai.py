@@ -1,0 +1,50 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+from django.urls import path
+
+from plane.app.views import (
+    CopilotActionEndpoint,
+    CopilotStreamEndpoint,
+    ProjectAISettingsEndpoint,
+    ProjectSectionGenerateEndpoint,
+    UserAIProviderEndpoint,
+)
+
+urlpatterns = [
+    # Per-user AI providers
+    path(
+        "users/me/ai-providers/",
+        UserAIProviderEndpoint.as_view(),
+        name="user-ai-providers",
+    ),
+    path(
+        "users/me/ai-providers/<uuid:provider_id>/",
+        UserAIProviderEndpoint.as_view(),
+        name="user-ai-provider",
+    ),
+    # Project copilot settings (section templates)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/settings/",
+        ProjectAISettingsEndpoint.as_view(),
+        name="project-ai-settings",
+    ),
+    # Section generation from a source document
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/sections/generate/",
+        ProjectSectionGenerateEndpoint.as_view(),
+        name="project-ai-sections-generate",
+    ),
+    # Copilot conversation
+    path(
+        "workspaces/<str:slug>/ai/copilot/stream/",
+        CopilotStreamEndpoint.as_view(),
+        name="copilot-stream",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/execute/",
+        CopilotActionEndpoint.as_view(),
+        name="copilot-execute",
+    ),
+]

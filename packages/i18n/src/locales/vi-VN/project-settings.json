@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Xác định các phần mà Copilot sẽ viết vào hạng mục công việc và mô-đun. Mỗi phần có hướng dẫn riêng, để mọi tài liệu đều theo cùng một cấu trúc."
     }
   }
 }

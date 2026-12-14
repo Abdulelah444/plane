@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Legen Sie die Abschnitte fest, die Copilot in Werkelemente und Module schreibt. Jeder Abschnitt hat eigene Anweisungen, sodass jedes Dokument derselben Struktur folgt."
     }
   }
 }

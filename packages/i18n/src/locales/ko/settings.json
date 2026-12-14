@@ -103,7 +103,8 @@
       "preferences": "환경 설정",
       "notifications": "알림",
       "api-tokens": "퍼스널 액세스 토큰",
-      "connections": "커넥션"
+      "connections": "커넥션",
+      "ai_providers": "AI 공급자"
     },
     "tabs": {
       "summary": "요약",

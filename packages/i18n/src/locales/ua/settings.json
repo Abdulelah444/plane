@@ -103,7 +103,8 @@
       "preferences": "Налаштування",
       "notifications": "Сповіщення",
       "api-tokens": "Особисті токени доступу",
-      "connections": "Коннекшнс"
+      "connections": "Коннекшнс",
+      "ai_providers": "Постачальники ШІ"
     },
     "tabs": {
       "summary": "Зведення",

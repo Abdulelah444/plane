@@ -103,7 +103,8 @@
       "preferences": "Предпочитания",
       "notifications": "Известия",
       "api-tokens": "Лични токени за достъп",
-      "connections": "Връзки"
+      "connections": "Връзки",
+      "ai_providers": "AI доставчици"
     },
     "tabs": {
       "summary": "Обобщение",

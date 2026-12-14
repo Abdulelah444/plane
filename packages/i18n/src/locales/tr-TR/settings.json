@@ -103,7 +103,8 @@
       "preferences": "Tercihler",
       "notifications": "Bildirimler",
       "api-tokens": "Kişisel Erişim Tokenları",
-      "connections": "Bağlantılar"
+      "connections": "Bağlantılar",
+      "ai_providers": "AI sağlayıcıları"
     },
     "tabs": {
       "summary": "Özet",

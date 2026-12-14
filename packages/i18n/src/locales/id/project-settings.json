@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Tentukan bagian yang ditulis Copilot ke item kerja dan modul. Setiap bagian memiliki instruksinya sendiri, sehingga setiap dokumen mengikuti struktur yang sama."
     }
   }
 }

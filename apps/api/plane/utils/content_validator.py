@@ -75,6 +75,10 @@ CUSTOM_TAGS = {
     "label",
     "input",
     "image-component",
+    # copilot section block: carries the template key so a generated section
+    # can be regenerated in place. Without these entries nh3 strips the tag and
+    # every issue save silently turns sections into plain text.
+    "ai-section",
 }
 ALLOWED_TAGS = nh3.ALLOWED_TAGS | CUSTOM_TAGS
 
@@ -134,6 +138,15 @@ ATTRIBUTES = {
         "title",
     },
     "mention-component": {"id", "entity_identifier", "entity_name"},
+    # Copilot section attributes. nh3 does not support data-* wildcards, so
+    # every attribute the editor serializes must be listed here.
+    "ai-section": {
+        "data-section-key",
+        "data-template-version",
+        "data-status",
+        "data-section-name",
+        "contenteditable",
+    },
     "th": {
         "colspan",
         "rowspan",

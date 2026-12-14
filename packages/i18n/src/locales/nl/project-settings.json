@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Bepaal de secties die Copilot in werkitems en modules schrijft. Elke sectie heeft eigen instructies, zodat elk document dezelfde structuur volgt."
     }
   }
 }

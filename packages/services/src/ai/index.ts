@@ -5,3 +5,4 @@
  */
 
 export * from "./ai.service";
+export * from "./copilot.service";

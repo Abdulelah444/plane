@@ -103,7 +103,8 @@
       "preferences": "Preferensi",
       "notifications": "Notifikasi",
       "api-tokens": "Token Akses Personal",
-      "connections": "Koneksi"
+      "connections": "Koneksi",
+      "ai_providers": "Penyedia AI"
     },
     "tabs": {
       "summary": "Ringkasan",

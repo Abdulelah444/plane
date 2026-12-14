@@ -103,7 +103,8 @@
       "preferences": "Настройки",
       "notifications": "Уведомления",
       "api-tokens": "Личные токены доступа",
-      "connections": "Соединения"
+      "connections": "Соединения",
+      "ai_providers": "Поставщики ИИ"
     },
     "tabs": {
       "summary": "Сводка",

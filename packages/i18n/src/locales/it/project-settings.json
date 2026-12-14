@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Definisci le sezioni che Copilot scrive nei work item e nei moduli. Ogni sezione ha le proprie istruzioni, così ogni documento segue la stessa struttura."
     }
   }
 }

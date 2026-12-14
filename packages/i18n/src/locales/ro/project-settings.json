@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Definiți secțiunile pe care Copilot le scrie în elementele de lucru și module. Fiecare secțiune are propriile instrucțiuni, astfel încât fiecare document urmează aceeași structură."
     }
   }
 }

@@ -103,7 +103,8 @@
       "preferences": "Voorkeuren",
       "notifications": "Meldingen",
       "api-tokens": "Persoonlijke toegangstokens",
-      "connections": "Verbindingen"
+      "connections": "Verbindingen",
+      "ai_providers": "AI-providers"
     },
     "tabs": {
       "summary": "Samenvatting",

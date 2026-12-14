@@ -103,7 +103,8 @@
       "preferences": "Preferințe",
       "notifications": "Notificări",
       "api-tokens": "Tokenuri de acces personale",
-      "connections": "Conexiuni"
+      "connections": "Conexiuni",
+      "ai_providers": "Furnizori AI"
     },
     "tabs": {
       "summary": "Sumar",

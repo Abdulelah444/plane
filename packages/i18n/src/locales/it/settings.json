@@ -103,7 +103,8 @@
       "preferences": "Preferenze",
       "notifications": "Notifiche",
       "api-tokens": "Token di accesso personali",
-      "connections": "Connessioni"
+      "connections": "Connessioni",
+      "ai_providers": "Provider AI"
     },
     "tabs": {
       "summary": "Riepilogo",

@@ -103,7 +103,8 @@
       "preferences": "პრეფერენციები",
       "notifications": "შეტყობინებები",
       "api-tokens": "პერსონალური წვდომის ტოკენები",
-      "connections": "Connections"
+      "connections": "Connections",
+      "ai_providers": "AI პროვაიდერები"
     },
     "tabs": {
       "summary": "შეჯამება",

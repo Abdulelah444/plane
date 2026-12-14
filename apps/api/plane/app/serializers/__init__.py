@@ -135,3 +135,9 @@ from .draft import (
     DraftIssueSerializer,
     DraftIssueDetailSerializer,
 )
+
+from .ai import (
+    UserAIProviderSerializer,
+    ProjectAISettingsSerializer,
+    ProjectAISectionSerializer,
+)

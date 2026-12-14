@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Define the sections the copilot writes into work items and modules. Each section gets its own instructions, so every document follows the same structure."
     }
   }
 }

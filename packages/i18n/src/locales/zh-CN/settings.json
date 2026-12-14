@@ -103,7 +103,8 @@
       "preferences": "偏好设置",
       "notifications": "通知",
       "api-tokens": "个人访问令牌",
-      "connections": "连接"
+      "connections": "连接",
+      "ai_providers": "AI 服务商"
     },
     "tabs": {
       "summary": "摘要",

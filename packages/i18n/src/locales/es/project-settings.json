@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "IA",
+      "heading": "IA",
+      "description": "Define los apartados que Copilot escribe en los elementos de trabajo y módulos. Cada apartado tiene sus propias instrucciones, para que todo documento siga la misma estructura."
     }
   }
 }

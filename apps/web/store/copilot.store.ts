@@ -1,0 +1,186 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { action, makeObservable, observable, runInAction } from "mobx";
+// plane imports
+import { AICopilotService } from "@plane/services";
+import type { TAICopilotAction, TAICopilotMessage } from "@plane/types";
+
+const copilotService = new AICopilotService();
+
+export type TCopilotMessageState = "complete" | "streaming" | "error";
+
+export type TCopilotTurn = TAICopilotMessage & {
+  id: string;
+  state: TCopilotMessageState;
+  /** Write actions the model proposed during this assistant turn. */
+  actions: (TAICopilotAction & { status: "pending" | "approved" | "rejected" | "failed" })[];
+};
+
+export interface ICopilotStore {
+  isOpen: boolean;
+  isStreaming: boolean;
+  turns: TCopilotTurn[];
+  abortController: AbortController | null;
+
+  toggle: (value?: boolean) => void;
+  reset: () => void;
+  send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
+  approve: (workspaceSlug: string, actionId: string) => Promise<void>;
+  reject: (actionId: string) => void;
+}
+
+export class CopilotStore implements ICopilotStore {
+  isOpen = false;
+  isStreaming = false;
+  turns: TCopilotTurn[] = [];
+  abortController: AbortController | null = null;
+
+  constructor() {
+    makeObservable(this, {
+      isOpen: observable,
+      isStreaming: observable,
+      turns: observable,
+      abortController: observable.ref,
+      toggle: action,
+      reset: action,
+      send: action,
+      approve: action,
+      reject: action,
+    });
+  }
+
+  toggle = (value?: boolean) => {
+    this.isOpen = value ?? !this.isOpen;
+  };
+
+  reset = () => {
+    this.abortController?.abort();
+    this.abortController = null;
+    this.turns = [];
+    this.isStreaming = false;
+  };
+
+  private findAction = (actionId: string) => {
+    for (const turn of this.turns) {
+      const found = turn.actions.find((candidate) => candidate.id === actionId);
+      if (found) return found;
+    }
+    return undefined;
+  };
+
+  private history = (): TAICopilotMessage[] =>
+    this.turns
+      // Only completed turns carry context worth replaying; a failed turn is
+      // dropped so it cannot poison later requests.
+      .filter((turn) => turn.state !== "error")
+      .map((turn) => ({ role: turn.role, content: turn.content }))
+      .filter((message) => message.content.trim().length > 0);
+
+  send = async (workspaceSlug: string, content: string, context?: Record<string, unknown>) => {
+    if (this.isStreaming || !content.trim()) return;
+
+    const userTurn: TCopilotTurn = {
+      id: `user-${Date.now()}`,
+      role: "user",
+      content: content.trim(),
+      state: "complete",
+      actions: [],
+    };
+    const history = [...this.history(), { role: "user" as const, content: content.trim() }];
+
+    const assistantTurn: TCopilotTurn = {
+      id: `assistant-${Date.now()}`,
+      role: "assistant",
+      content: "",
+      state: "streaming",
+      actions: [],
+    };
+
+    this.turns = [...this.turns, userTurn, assistantTurn];
+    this.isStreaming = true;
+    const controller = new AbortController();
+    this.abortController = controller;
+
+    try {
+      await copilotService.streamCopilotTurn(
+        workspaceSlug,
+        { messages: history, context },
+        {
+          signal: controller.signal,
+          onEvent: (event) => {
+            // Mutating a turn in place keeps object identity stable so the
+            // message list does not remount on every token.
+            const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
+            if (!turn) return;
+
+            if (event.type === "text_delta") {
+              turn.content += event.text;
+            } else if (event.type === "tool_call_proposed") {
+              turn.actions.push({ ...event.action, status: "pending" });
+            } else if (event.type === "error") {
+              turn.state = "error";
+              turn.content += `\n\n_${event.message}_`;
+            } else if (event.type === "done") {
+              turn.state = "complete";
+            }
+          },
+        }
+      );
+      runInAction(() => {
+        const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
+        if (turn && turn.state === "streaming") turn.state = "complete";
+      });
+    } catch (caught) {
+      const aborted = caught instanceof DOMException && caught.name === "AbortError";
+      runInAction(() => {
+        const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
+        if (turn) {
+          if (aborted) {
+            turn.state = "complete";
+          } else {
+            turn.state = "error";
+            const message =
+              typeof caught === "object" && caught && "error" in caught
+                ? String((caught as { error: unknown }).error)
+                : "The copilot could not respond.";
+            turn.content += `\n\n_${message}_`;
+          }
+        }
+      });
+    } finally {
+      runInAction(() => {
+        this.isStreaming = false;
+        this.abortController = null;
+      });
+    }
+  };
+
+  approve = async (workspaceSlug: string, actionId: string) => {
+    const pendingAction = this.findAction(actionId);
+    if (!pendingAction || pendingAction.status !== "pending") return;
+
+    pendingAction.status = "approved";
+    try {
+      const result = await copilotService.executeAction(workspaceSlug, {
+        tool: pendingAction.tool,
+        arguments: pendingAction.arguments,
+      });
+      runInAction(() => {
+        pendingAction.status = result.error ? "failed" : "approved";
+      });
+    } catch {
+      runInAction(() => {
+        pendingAction.status = "failed";
+      });
+    }
+  };
+
+  reject = (actionId: string) => {
+    const pendingAction = this.findAction(actionId);
+    if (pendingAction && pendingAction.status === "pending") pendingAction.status = "rejected";
+  };
+}

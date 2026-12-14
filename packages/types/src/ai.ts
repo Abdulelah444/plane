@@ -14,3 +14,89 @@ export interface IGptResponse {
   project_detail: IProjectLite;
   workspace_detail: IWorkspaceLite;
 }
+
+// ---------------------------------------------------------------------------
+// Copilot
+// ---------------------------------------------------------------------------
+
+export type TAIProviderKind = "openai-compatible" | "openrouter" | "local";
+
+/** Tasks a provider can be pinned to. Mirrors AI_TASK_KEYS on the API. */
+export type TAIProviderTask = "chat" | "description" | "sections";
+
+export type TAIProvider = {
+  id: string;
+  label: string;
+  kind: TAIProviderKind;
+  base_url: string;
+  model: string;
+  task_overrides: TAIProviderTask[];
+  is_default: boolean;
+  has_key: boolean;
+  /** Only present when a health check was requested on the detail endpoint. */
+  endpoint_reachable?: boolean | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Write payload; `api_key` is omitted on update to keep the stored key. */
+export type TAIProviderInput = {
+  label: string;
+  kind: TAIProviderKind;
+  base_url: string;
+  model: string;
+  task_overrides?: TAIProviderTask[];
+  is_default?: boolean;
+  api_key?: string;
+};
+
+/** A named section of a project's document template. */
+export type TAISectionTemplate = {
+  key: string;
+  name: string;
+  prompt: string;
+  order: number;
+  target: "task" | "module" | "page";
+  enabled: boolean;
+};
+
+export type TProjectAISettings = {
+  sections: TAISectionTemplate[];
+};
+
+/** One generated section, as returned by the generation endpoint. */
+export type TAIGeneratedSection = {
+  key: string;
+  name: string;
+  markdown: string;
+  html?: string;
+  json?: Record<string, unknown> | null;
+  error?: string;
+};
+
+export type TAISectionGenerationResult = {
+  sections: TAIGeneratedSection[];
+  source_truncated: boolean;
+};
+
+export type TAICopilotRole = "user" | "assistant";
+
+export type TAICopilotMessage = {
+  role: TAICopilotRole;
+  content: string;
+};
+
+/** A write the copilot wants to perform, pending user approval. */
+export type TAICopilotAction = {
+  id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  description: string;
+};
+
+export type TAICopilotStreamEvent =
+  | { type: "text_delta"; text: string }
+  | { type: "tool_result"; tool: string; result: Record<string, unknown> }
+  | { type: "tool_call_proposed"; action: TAICopilotAction }
+  | { type: "error"; message: string }
+  | { type: "done"; proposed: TAICopilotAction[] };

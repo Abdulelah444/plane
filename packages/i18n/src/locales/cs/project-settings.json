@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Definujte sekce, které Copilot zapisuje do pracovních položek a modulů. Každá sekce má vlastní pokyny, takže každý dokument dodržuje stejnou strukturu."
     }
   }
 }

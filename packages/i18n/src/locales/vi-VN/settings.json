@@ -103,7 +103,8 @@
       "preferences": "Tùy chọn",
       "notifications": "Thông báo",
       "api-tokens": "Mã truy cập cá nhân",
-      "connections": "Kết nối"
+      "connections": "Kết nối",
+      "ai_providers": "Nhà cung cấp AI"
     },
     "tabs": {
       "summary": "Tóm tắt",

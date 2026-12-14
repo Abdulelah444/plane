@@ -103,7 +103,8 @@
       "preferences": "Preferencje",
       "notifications": "Powiadomienia",
       "api-tokens": "Osobiste tokeny dostępu",
-      "connections": "Połączenia"
+      "connections": "Połączenia",
+      "ai_providers": "Dostawcy AI"
     },
     "tabs": {
       "summary": "Podsumowanie",

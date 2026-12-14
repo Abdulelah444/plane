@@ -103,7 +103,8 @@
       "preferences": "偏好設定",
       "notifications": "通知",
       "api-tokens": "個人存取權杖",
-      "connections": "連接"
+      "connections": "連接",
+      "ai_providers": "AI 供應商"
     },
     "tabs": {
       "summary": "摘要",

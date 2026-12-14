@@ -1,0 +1,140 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+import json
+
+from django.http import StreamingHttpResponse
+from rest_framework import status
+from rest_framework.response import Response
+
+from plane.app.permissions import ROLE, allow_permission
+from plane.app.serializers import ProjectAISettingsSerializer
+from plane.db.models import Project
+from plane.utils.ai_copilot import execute_action, propose_turn
+from plane.utils.ai_provider import AIProviderError, resolve_provider
+from plane.utils.ai_sections import SectionGenerationError, generate_sections
+from plane.utils.exception_logger import log_exception
+
+from .base import BaseAPIView
+
+
+class CopilotStreamEndpoint(BaseAPIView):
+    """Stream one copilot turn as server-sent events.
+
+    Read-only turns answer directly. Any write is emitted as
+    ``tool_call_proposed`` and executed later through ``CopilotActionEndpoint``
+    once the user approves it.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug):
+        messages = request.data.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return Response({"error": "messages is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Only user/assistant turns are accepted from the client; the system
+        # prompt and tool messages are built server-side.
+        sanitized = []
+        for message in messages[-20:]:
+            role = message.get("role")
+            content = message.get("content")
+            if role not in ("user", "assistant") or not isinstance(content, str):
+                return Response({"error": "Invalid message"}, status=status.HTTP_400_BAD_REQUEST)
+            sanitized.append({"role": role, "content": content[:8000]})
+
+        try:
+            provider = resolve_provider(request.user, task="chat")
+        except AIProviderError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
+        user = request.user
+
+        def event_stream():
+            try:
+                for event in propose_turn(provider, user, slug, sanitized, context):
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
+            except Exception as e:
+                log_exception(e)
+                yield f"data: {json.dumps({'type': 'error', 'message': 'The copilot stopped unexpectedly.'})}\n\n"
+
+        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class CopilotActionEndpoint(BaseAPIView):
+    """Execute one approved copilot action."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug):
+        tool = request.data.get("tool")
+        args = request.data.get("arguments")
+        if not tool or not isinstance(args, dict):
+            return Response({"error": "tool and arguments are required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = execute_action(request.user, slug, tool, args)
+        if result.get("error"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ProjectSectionGenerateEndpoint(BaseAPIView):
+    """Generate a project's template sections from a source document."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        if not project:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        source = request.data.get("source")
+        if not isinstance(source, str) or not source.strip():
+            return Response({"error": "A source document is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        configured = (project.ai_settings or {}).get("sections") or []
+        if not configured:
+            return Response(
+                {"error": "This project has no section template configured", "code": "empty_template"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        requested_keys = request.data.get("section_keys")
+        if isinstance(requested_keys, list) and requested_keys:
+            configured = [section for section in configured if section["key"] in requested_keys]
+            if not configured:
+                return Response({"error": "None of the requested sections exist"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validate the stored template before using it: a project edited
+        # through an older client could hold an invalid shape.
+        settings_serializer = ProjectAISettingsSerializer(data={"sections": configured})
+        if not settings_serializer.is_valid():
+            log_exception(ValueError(f"Invalid ai_settings for project {project_id}: {settings_serializer.errors}"))
+            return Response(
+                {"error": "This project's section template is invalid. Fix it in Project settings → AI."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        include_html = bool(request.data.get("include_html", True))
+        include_json = bool(request.data.get("include_json", True))
+
+        try:
+            provider = resolve_provider(request.user, task="sections")
+            result = generate_sections(
+                provider,
+                settings_serializer.validated_data["sections"],
+                source,
+                include_html=include_html,
+                include_json=include_json,
+            )
+        except AIProviderError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+        except SectionGenerationError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            log_exception(e)
+            return Response({"error": "Section generation failed"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response(result, status=status.HTTP_200_OK)

@@ -103,7 +103,8 @@
       "preferences": "Predvoľby",
       "notifications": "Oznámenia",
       "api-tokens": "Osobné prístupové tokeny",
-      "connections": "Pripojenia"
+      "connections": "Pripojenia",
+      "ai_providers": "Poskytovatelia AI"
     },
     "tabs": {
       "summary": "Zhrnutie",

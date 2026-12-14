@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "IA",
+      "heading": "IA",
+      "description": "Defina as seções que o Copilot escreve nos itens de trabalho e módulos. Cada seção tem suas próprias instruções, para que todo documento siga a mesma estrutura."
     }
   }
 }

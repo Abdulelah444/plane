@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "IA",
+      "heading": "IA",
+      "description": "Définissez les sections que Copilot rédige dans les éléments de travail et les modules. Chaque section a ses propres instructions, afin que chaque document suive la même structure."
     }
   }
 }

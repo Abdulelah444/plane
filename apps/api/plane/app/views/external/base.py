@@ -4,7 +4,7 @@
 
 # Python import
 import os
-from typing import List, Dict, Tuple
+from typing import List, Dict, Optional, Tuple
 
 # Third party import
 from openai import OpenAI
@@ -24,11 +24,14 @@ from ..base import BaseAPIView
 
 
 class LLMProvider:
-    """Base class for LLM provider configurations"""
+    """Base class for LLM provider configurations."""
 
     name: str = ""
+    # Kept for the admin panel, which lists them as suggestions. They are no
+    # longer an allowlist: users pick any model their endpoint serves.
     models: List[str] = []
     default_model: str = ""
+    base_url: str = "https://api.openai.com/v1"
 
     @classmethod
     def get_config(cls) -> Dict[str, str | List[str]]:
@@ -36,41 +39,47 @@ class LLMProvider:
             "name": cls.name,
             "models": cls.models,
             "default_model": cls.default_model,
+            "base_url": cls.base_url,
         }
 
 
 class OpenAIProvider(LLMProvider):
     name = "OpenAI"
-    models = ["gpt-3.5-turbo", "gpt-4o-mini", "gpt-4o", "o1-mini", "o1-preview"]
+    models = ["gpt-4o-mini", "gpt-4o", "o3-mini"]
     default_model = "gpt-4o-mini"
+    base_url = "https://api.openai.com/v1"
 
 
 class AnthropicProvider(LLMProvider):
     name = "Anthropic"
-    models = [
-        "claude-3-5-sonnet-20240620",
-        "claude-3-haiku-20240307",
-        "claude-3-opus-20240229",
-        "claude-3-sonnet-20240229",
-        "claude-2.1",
-        "claude-2",
-        "claude-instant-1.2",
-        "claude-instant-1",
-    ]
-    default_model = "claude-3-sonnet-20240229"
+    models = ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"]
+    default_model = "claude-sonnet-4-20250514"
+    base_url = "https://api.anthropic.com/v1"
 
 
 class GeminiProvider(LLMProvider):
     name = "Gemini"
-    models = ["gemini-pro", "gemini-1.5-pro-latest", "gemini-pro-vision"]
-    default_model = "gemini-pro"
+    models = ["gemini-2.5-flash", "gemini-2.5-pro"]
+    default_model = "gemini-2.5-flash"
+    base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+class OpenRouterProvider(LLMProvider):
+    name = "OpenRouter"
+    models = []
+    default_model = "openai/gpt-4o-mini"
+    base_url = "https://openrouter.ai/api/v1"
 
 
 SUPPORTED_PROVIDERS = {
     "openai": OpenAIProvider,
     "anthropic": AnthropicProvider,
     "gemini": GeminiProvider,
+    "openrouter": OpenRouterProvider,
 }
+
+# Every provider above is OpenAI-compatible, so one client serves them all.
+SUPPORTED_BASE_URLS = {key: provider.base_url for key, provider in SUPPORTED_PROVIDERS.items()}
 
 
 def get_llm_config() -> Tuple[str | None, str | None, str | None]:
@@ -95,7 +104,7 @@ def get_llm_config() -> Tuple[str | None, str | None, str | None]:
         ]
     )
 
-    provider = SUPPORTED_PROVIDERS.get(provider_key.lower())
+    provider = SUPPORTED_PROVIDERS.get((provider_key or "openai").lower())
     if not provider:
         log_exception(ValueError(f"Unsupported provider: {provider_key}"))
         return None, None, None
@@ -108,27 +117,26 @@ def get_llm_config() -> Tuple[str | None, str | None, str | None]:
     if not model:
         model = provider.default_model
 
-    # Validate model is supported by provider
-    if model not in provider.models:
-        log_exception(
-            ValueError(
-                f"Model {model} not supported by {provider.name}. Supported models: {', '.join(provider.models)}"
-            )
-        )
-        return None, None, None
-
+    # No model allowlist: OpenRouter exposes hundreds of models and local
+    # servers expose whatever is installed, so the model name is passed through.
     return api_key, model, provider_key
 
 
-def get_llm_response(task, prompt, api_key: str, model: str, provider: str) -> Tuple[str | None, str | None]:
+def get_llm_response(
+    task: str,
+    prompt: str,
+    api_key: str,
+    model: str,
+    provider: str,
+    base_url: Optional[str] = None,
+) -> Tuple[str | None, str | None]:
     """Helper to get LLM completion response"""
-    final_text = task + "\n" + prompt
+    final_text = f"{task}\n{prompt}"
     try:
-        # For Gemini, prepend provider name to model
-        if provider.lower() == "gemini":
-            model = f"gemini/{model}"
-
-        client = OpenAI(api_key=api_key)
+        client = OpenAI(
+            api_key=api_key,
+            base_url=base_url or SUPPORTED_BASE_URLS.get((provider or "openai").lower()),
+        )
         chat_completion = client.chat.completions.create(
             model=model, messages=[{"role": "user", "content": final_text}]
         )
@@ -148,24 +156,29 @@ def get_llm_response(task, prompt, api_key: str, model: str, provider: str) -> T
 class GPTIntegrationEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id):
-        api_key, model, provider = get_llm_config()
-
-        if not api_key or not model or not provider:
-            return Response(
-                {"error": "LLM provider API key and model are required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        # Resolving through the provider layer means a user's own provider is
+        # used when configured, with the instance provider as fallback.
+        from plane.utils.ai_provider import AIProviderError, resolve_provider
 
         task = request.data.get("task", False)
         if not task:
             return Response({"error": "Task is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        text, error = get_llm_response(task, request.data.get("prompt", False), api_key, model, provider)
+        try:
+            resolved = resolve_provider(request.user, task="description")
+        except AIProviderError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        text, error = get_llm_response(
+            task,
+            request.data.get("prompt", ""),
+            resolved.api_key,
+            resolved.model,
+            resolved.source,
+            base_url=resolved.base_url,
+        )
         if not text and error:
-            return Response(
-                {"error": "An internal error has occurred."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return Response({"error": error}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         workspace = Workspace.objects.get(slug=slug)
         project = Project.objects.get(pk=project_id)
@@ -184,24 +197,27 @@ class GPTIntegrationEndpoint(BaseAPIView):
 class WorkspaceGPTIntegrationEndpoint(BaseAPIView):
     @allow_permission(allowed_roles=[ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
-        api_key, model, provider = get_llm_config()
-
-        if not api_key or not model or not provider:
-            return Response(
-                {"error": "LLM provider API key and model are required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        from plane.utils.ai_provider import AIProviderError, resolve_provider
 
         task = request.data.get("task", False)
         if not task:
             return Response({"error": "Task is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        text, error = get_llm_response(task, request.data.get("prompt", False), api_key, model, provider)
+        try:
+            resolved = resolve_provider(request.user, task="description")
+        except AIProviderError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        text, error = get_llm_response(
+            task,
+            request.data.get("prompt", ""),
+            resolved.api_key,
+            resolved.model,
+            resolved.source,
+            base_url=resolved.base_url,
+        )
         if not text and error:
-            return Response(
-                {"error": "An internal error has occurred."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return Response({"error": error}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response(
             {

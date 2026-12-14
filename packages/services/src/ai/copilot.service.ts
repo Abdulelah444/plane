@@ -1,0 +1,175 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+// plane imports
+import { API_BASE_URL } from "@plane/constants";
+import type {
+  TAICopilotMessage,
+  TAICopilotStreamEvent,
+  TAIProvider,
+  TAIProviderInput,
+  TAISectionGenerationResult,
+  TProjectAISettings,
+} from "@plane/types";
+// services
+import { APIService } from "../api.service";
+
+const AI_PROVIDERS_URL = "/api/users/me/ai-providers/";
+
+export class AICopilotService extends APIService {
+  constructor(BASE_URL?: string) {
+    super(BASE_URL || API_BASE_URL);
+  }
+
+  // Per-user providers -----------------------------------------------------
+
+  async listProviders(): Promise<TAIProvider[]> {
+    return this.get(AI_PROVIDERS_URL)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async retrieveProvider(providerId: string): Promise<TAIProvider> {
+    return this.get(`${AI_PROVIDERS_URL}${providerId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async createProvider(data: TAIProviderInput): Promise<TAIProvider> {
+    return this.post(AI_PROVIDERS_URL, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateProvider(providerId: string, data: Partial<TAIProviderInput>): Promise<TAIProvider> {
+    return this.patch(`${AI_PROVIDERS_URL}${providerId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteProvider(providerId: string): Promise<void> {
+    return this.delete(`${AI_PROVIDERS_URL}${providerId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Project section templates ---------------------------------------------
+
+  async getProjectAISettings(workspaceSlug: string, projectId: string): Promise<TProjectAISettings> {
+    return this.get(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/settings/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateProjectAISettings(
+    workspaceSlug: string,
+    projectId: string,
+    data: TProjectAISettings
+  ): Promise<TProjectAISettings> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/settings/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async generateSections(
+    workspaceSlug: string,
+    projectId: string,
+    data: { source: string; section_keys?: string[]; include_html?: boolean; include_json?: boolean }
+  ): Promise<TAISectionGenerationResult> {
+    return this.post(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/sections/generate/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Copilot ----------------------------------------------------------------
+
+  async executeAction(
+    workspaceSlug: string,
+    data: { tool: string; arguments: Record<string, unknown> }
+  ): Promise<Record<string, unknown>> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/execute/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
+   * Stream one copilot turn.
+   *
+   * Uses `fetch` rather than the axios instance: the response is a server-sent
+   * event stream, and axios buffers it until the body closes, which would
+   * defeat the point of streaming.
+   */
+  async streamCopilotTurn(
+    workspaceSlug: string,
+    data: { messages: TAICopilotMessage[]; context?: Record<string, unknown> },
+    handlers: {
+      onEvent: (event: TAICopilotStreamEvent) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<void> {
+    const response = await fetch(`${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal: handlers.signal,
+    });
+
+    if (!response.ok) {
+      // Errors before the stream starts are plain JSON.
+      const payload = await response.json().catch(() => ({}));
+      throw payload?.error ? payload : { error: "The copilot could not start." };
+    }
+
+    if (!response.body) throw { error: "Streaming is not supported by this browser." };
+    const body = response.body;
+
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      // Sequential by nature: each chunk must be decoded before the next read
+      // can be appended to the buffer, so this cannot be parallelised.
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      // Events are separated by a blank line.
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+
+      for (const chunk of chunks) {
+        const line = chunk.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          handlers.onEvent(JSON.parse(line.slice(5).trim()) as TAICopilotStreamEvent);
+        } catch {
+          // A malformed event should not kill the stream.
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,166 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Provider resolution order and the project section-template validator."""
+
+import pytest
+
+from plane.app.serializers.ai import ProjectAISettingsSerializer, validate_base_url
+from plane.utils.ai_provider import AI_TASK_KEYS
+
+
+def _section(**overrides):
+    section = {
+        "key": "what-it-is",
+        "name": "What it is",
+        "prompt": "Explain the purpose in two sentences.",
+        "order": 0,
+        "target": "task",
+        "enabled": True,
+    }
+    section.update(overrides)
+    return section
+
+
+class _FakeProvider:
+    """Stands in for a resolved provider without touching the network."""
+
+    def __init__(self, base_url, model, api_key, label, source, provider_id=None):
+        self.base_url = base_url
+        self.model = model
+        self.api_key = api_key
+        self.label = label
+        self.source = source
+        self.provider_id = provider_id
+
+    def is_configured(self):
+        return bool(self.base_url and self.model)
+
+
+@pytest.mark.unit
+class TestProviderResolutionOrder:
+    def test_user_provider_wins_over_instance(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(
+            ai_provider,
+            "_user_provider",
+            lambda user, task: _FakeProvider("http://local:11434/v1", "m", "k", "u", "user"),
+        )
+        monkeypatch.setattr(
+            ai_provider,
+            "_instance_provider",
+            lambda: _FakeProvider("https://x", "m", "k", "i", "instance"),
+        )
+
+        assert ai_provider.resolve_provider(object(), "chat").source == "user"
+
+    def test_falls_back_to_instance_when_user_has_none(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(ai_provider, "_user_provider", lambda user, task: None)
+        monkeypatch.setattr(
+            ai_provider,
+            "_instance_provider",
+            lambda: _FakeProvider("https://x", "m", "k", "i", "instance"),
+        )
+
+        assert ai_provider.resolve_provider(object(), "chat").source == "instance"
+
+    def test_raises_when_nothing_is_configured(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(ai_provider, "_user_provider", lambda user, task: None)
+        monkeypatch.setattr(ai_provider, "_instance_provider", lambda: None)
+
+        with pytest.raises(ai_provider.AIProviderError) as excinfo:
+            ai_provider.resolve_provider(object(), "chat")
+        assert excinfo.value.code == "not_configured"
+
+    def test_has_any_provider_is_false_without_configuration(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(ai_provider, "_user_provider", lambda user, task: None)
+        monkeypatch.setattr(ai_provider, "_instance_provider", lambda: None)
+
+        assert ai_provider.has_any_provider(object()) is False
+
+    def test_task_keys_match_the_documented_set(self):
+        assert set(AI_TASK_KEYS) == {"chat", "description", "sections"}
+
+
+@pytest.mark.unit
+class TestBaseUrlValidation:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8000/v1",
+            "https://openrouter.ai/api/v1",
+        ],
+    )
+    def test_private_and_public_urls_are_allowed(self, url):
+        """Local model servers are a first-class use case, not an exception."""
+        assert validate_base_url(url) == url.rstrip("/")
+
+    def test_trailing_slash_is_stripped(self):
+        assert validate_base_url("https://openrouter.ai/api/v1/") == "https://openrouter.ai/api/v1"
+
+    @pytest.mark.parametrize("url", ["ftp://example.com", "not-a-url", "", "//example.com"])
+    def test_invalid_urls_are_rejected(self, url):
+        from rest_framework import serializers
+
+        with pytest.raises(serializers.ValidationError):
+            validate_base_url(url)
+
+
+@pytest.mark.unit
+class TestProjectAISettingsSerializer:
+    def test_valid_template_passes(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section()]})
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["sections"][0]["key"] == "what-it-is"
+
+    def test_empty_template_is_allowed(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": []})
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_duplicate_keys_are_rejected(self):
+        """Keys are referenced from saved documents; duplicates would collide."""
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section(), _section(name="Other")]})
+
+        assert not serializer.is_valid()
+        assert "sections" in serializer.errors
+
+    def test_key_with_unsafe_characters_is_rejected(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section(key='x" onload="y')]})
+
+        assert not serializer.is_valid()
+
+    def test_key_with_dash_and_underscore_is_allowed(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section(key="api_design-v2")]})
+
+        assert serializer.is_valid(), serializer.errors
+
+    def test_blank_prompt_is_rejected(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section(prompt="")]})
+
+        assert not serializer.is_valid()
+
+    def test_unknown_target_is_rejected(self):
+        serializer = ProjectAISettingsSerializer(data={"sections": [_section(target="epic")]})
+
+        assert not serializer.is_valid()
+
+    def test_defaults_are_applied(self):
+        serializer = ProjectAISettingsSerializer(
+            data={"sections": [{"key": "a", "name": "A", "prompt": "p", "order": 0}]}
+        )
+
+        assert serializer.is_valid(), serializer.errors
+        section = serializer.validated_data["sections"][0]
+        assert section["target"] == "task"
+        assert section["enabled"] is True

@@ -103,7 +103,8 @@
       "preferences": "環境設定",
       "notifications": "通知",
       "api-tokens": "個人アクセストークン",
-      "connections": "接続"
+      "connections": "接続",
+      "ai_providers": "AI プロバイダー"
     },
     "tabs": {
       "summary": "サマリー",

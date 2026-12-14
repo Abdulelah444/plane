@@ -527,6 +527,11 @@
           }
         }
       }
+    },
+    "ai": {
+      "label": "AI",
+      "heading": "AI",
+      "description": "Zdefiniuj sekcje, które Copilot zapisuje w elementach pracy i modułach. Każda sekcja ma własne instrukcje, więc każdy dokument ma tę samą strukturę."
     }
   }
 }

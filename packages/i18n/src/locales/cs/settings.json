@@ -103,7 +103,8 @@
       "preferences": "Předvolby",
       "notifications": "Oznámení",
       "api-tokens": "Osobní přístupové tokeny",
-      "connections": "Spojení"
+      "connections": "Spojení",
+      "ai_providers": "Poskytovatelé AI"
     },
     "tabs": {
       "summary": "Shrnutí",

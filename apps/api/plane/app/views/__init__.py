@@ -239,3 +239,10 @@ from .notification.base import MarkAllReadNotificationViewSet
 from .user.base import AccountEndpoint, ProfileEndpoint, UserSessionEndpoint
 
 from .timezone.base import TimezoneEndpoint
+
+from .ai import ProjectAISettingsEndpoint, UserAIProviderEndpoint
+from .ai_copilot import (
+    CopilotActionEndpoint,
+    CopilotStreamEndpoint,
+    ProjectSectionGenerateEndpoint,
+)
