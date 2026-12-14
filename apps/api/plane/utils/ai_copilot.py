@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from typing import Generator, Optional
 
+from django.db.models import Q
 from openai import OpenAI
 
 from plane.db.models import (
@@ -44,6 +45,10 @@ MUTATING_TOOLS = {
     "create_page",
     "add_work_items_to_module",
 }
+
+# Single source of truth for which tools exist, shared with the workspace
+# settings model so the UI cannot offer a switch for a tool that is not real.
+ALL_TOOLS = READ_TOOLS | MUTATING_TOOLS
 
 SYSTEM_PROMPT = """You are the copilot inside Plane, a project management app.
 
@@ -111,6 +116,21 @@ def _tool_schemas() -> list[dict]:
                 "parameters": {
                     "type": "object",
                     "properties": {"project_id": {"type": "string"}},
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search_pages",
+                "description": "Search a project's pages by title, or list recent ones.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "query": {"type": "string", "description": "Optional text to match against page names"},
+                    },
                     "required": ["project_id"],
                 },
             },
@@ -274,6 +294,38 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "modules": [{"id": str(module["id"]), "name": module["name"]} for module in modules],
         }
 
+    if name == "search_pages":
+        from plane.db.models import Page, ProjectPage
+
+        project_id = args.get("project_id")
+        if not _accessible_projects(user, slug).filter(pk=project_id).exists():
+            return {"error": "Project not found or access denied"}
+
+        # Only pages shared into this project, and never someone else's
+        # private page.
+        page_ids = ProjectPage.objects.filter(
+            project_id=project_id, deleted_at__isnull=True
+        ).values_list("page_id", flat=True)
+        # Same visibility rule as the pages API: your own pages, plus any page
+        # someone made public. A private page owned by another member is not
+        # visible to the copilot either.
+        queryset = Page.objects.filter(
+            workspace__slug=slug,
+            pk__in=page_ids,
+            archived_at__isnull=True,
+        ).filter(Q(owned_by=user) | Q(access=Page.PUBLIC_ACCESS))
+
+        query = (args.get("query") or "").strip()
+        if query:
+            queryset = queryset.filter(name__icontains=query)
+
+        pages = queryset.order_by("-updated_at")[:MAX_CONTEXT_ITEMS]
+        return {
+            "pages": [
+                {"id": str(page.id), "name": page.name, "updated_at": page.updated_at.isoformat()} for page in pages
+            ]
+        }
+
     return {"error": f"Unknown tool: {name}"}
 
 
@@ -292,12 +344,36 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     return f"Run {name}"
 
 
+def disabled_tools_for(workspace) -> set[str]:
+    """Tools switched off for this workspace.
+
+    A disabled tool is removed from the schema entirely rather than rejected
+    after the model calls it: a tool the model cannot see is one it will not
+    try to use, which avoids the "I am not allowed to do that" dead end.
+    """
+    if workspace is None:
+        return set()
+    settings = getattr(workspace, "ai_settings", None) or {}
+    disabled = settings.get("disabled_tools") or []
+    if not isinstance(disabled, list):
+        return set()
+    # Ignore unknown keys so a stale setting cannot break a turn.
+    return {tool for tool in disabled if tool in ALL_TOOLS}
+
+
+def tool_schemas(disabled: set[str] | None = None) -> list[dict]:
+    """The tool definitions offered to the model, minus anything disabled."""
+    disabled = disabled or set()
+    return [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
+
+
 def propose_turn(
     provider: ResolvedAIProvider,
     user,
     slug: str,
     messages: list[dict],
     context: Optional[dict] = None,
+    disabled_tools: Optional[set[str]] = None,
 ) -> Generator[dict, None, None]:
     """Stream one assistant turn.
 
@@ -306,7 +382,16 @@ def propose_turn(
     """
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
+    disabled_tools = disabled_tools or set()
     system = SYSTEM_PROMPT
+    if disabled_tools:
+        # Tell the model plainly, so it can explain itself instead of
+        # hallucinating an action or silently doing nothing.
+        system += (
+            "\n\nSome actions are switched off in this workspace: "
+            + ", ".join(sorted(disabled_tools))
+            + ". If a request needs one, say plainly that it is disabled in workspace settings."
+        )
     if context:
         system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
 
@@ -318,7 +403,7 @@ def propose_turn(
             stream = client.chat.completions.create(
                 model=provider.model,
                 messages=conversation,
-                tools=_tool_schemas(),
+                tools=tool_schemas(disabled_tools),
                 stream=True,
             )
         except Exception as e:

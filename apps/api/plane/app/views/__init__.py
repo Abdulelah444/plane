@@ -246,6 +246,7 @@ from .ai import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    WorkspaceAISettingsEndpoint,
 )
 from .ai_copilot import (
     CopilotActionEndpoint,

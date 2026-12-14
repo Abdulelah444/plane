@@ -13,6 +13,7 @@ from plane.app.views import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    WorkspaceAISettingsEndpoint,
 )
 
 urlpatterns = [
@@ -44,6 +45,12 @@ urlpatterns = [
         "users/me/ai-providers/test/",
         UserAIProviderTestEndpoint.as_view(),
         name="user-ai-provider-test",
+    ),
+    # Workspace copilot tool permissions
+    path(
+        "workspaces/<str:slug>/ai/settings/",
+        WorkspaceAISettingsEndpoint.as_view(),
+        name="workspace-ai-settings",
     ),
     # Project copilot settings (section templates)
     path(

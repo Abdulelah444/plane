@@ -114,6 +114,29 @@ export class AICopilotService extends APIService {
       });
   }
 
+  // Workspace copilot tool permissions ------------------------------------
+
+  async getWorkspaceAISettings(
+    workspaceSlug: string
+  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write"; enabled: boolean }[] }> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/settings/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateWorkspaceAISettings(
+    workspaceSlug: string,
+    data: { enabled_tools: string[] }
+  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write"; enabled: boolean }[] }> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/settings/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
   // Project section templates ---------------------------------------------
 
   async getProjectAISettings(workspaceSlug: string, projectId: string): Promise<TProjectAISettings> {

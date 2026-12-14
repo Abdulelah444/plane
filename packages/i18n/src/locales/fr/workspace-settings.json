@@ -494,6 +494,9 @@
         "heading": "Scripts",
         "new_script": "Nouveau script",
         "description": "Automatisez vos flux de travail avec des scripts personnalisés et des règles d’automatisation."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

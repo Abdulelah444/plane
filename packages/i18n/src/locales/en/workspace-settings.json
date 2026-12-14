@@ -494,6 +494,9 @@
         "heading": "Scripts",
         "new_script": "New Script",
         "description": "Automate your workflows with custom scripts and automation rules."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

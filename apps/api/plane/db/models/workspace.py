@@ -107,6 +107,33 @@ def get_default_display_properties():
     }
 
 
+# Every copilot tool the workspace can switch on or off. Existing behaviour is
+# "all tools enabled", so an empty settings object means everything is on.
+COPILOT_TOOL_KEYS = (
+    # read
+    "search_work_items",
+    "get_work_item",
+    "list_projects",
+    "get_project_context",
+    "search_pages",
+    # write (always proposed for approval, but can be switched off entirely)
+    "create_work_item",
+    "update_work_item",
+    "create_page",
+    "add_work_items_to_module",
+)
+
+
+def get_default_workspace_ai_settings():
+    """Default copilot rules: every tool enabled.
+
+    Stored as ``{"disabled_tools": []}`` rather than a full enabled list so a
+    tool added in a later release is on by default instead of silently off in
+    workspaces that were configured before it existed.
+    """
+    return {"disabled_tools": []}
+
+
 def get_issue_props():
     return {"subscribed": True, "assigned": True, "created": True, "all_issues": True}
 
@@ -137,6 +164,10 @@ class Workspace(BaseModel):
     organization_size = models.CharField(max_length=20, blank=True, null=True)
     timezone = models.CharField(max_length=255, default="UTC", choices=TIMEZONE_CHOICES)
     background_color = models.CharField(max_length=255, default=get_random_color)
+    # Copilot rules for the whole workspace: which tools the copilot may use.
+    # Admin-controlled, because it changes what the copilot can do to shared
+    # data, not just to the admin's own session.
+    ai_settings = models.JSONField(default=get_default_workspace_ai_settings, blank=True)
 
     def __str__(self):
         """Return name of the Workspace"""

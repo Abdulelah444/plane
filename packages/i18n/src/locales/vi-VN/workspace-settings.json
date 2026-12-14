@@ -494,6 +494,9 @@
         "heading": "Script",
         "new_script": "Script mới",
         "description": "Tự động hóa quy trình làm việc của bạn với các script và quy tắc tự động hóa tùy chỉnh."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

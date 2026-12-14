@@ -494,6 +494,9 @@
         "heading": "Skripty",
         "new_script": "Nový skript",
         "description": "Automatizujte své pracovní postupy pomocí vlastních skriptů a pravidel automatizace."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

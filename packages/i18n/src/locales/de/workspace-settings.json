@@ -494,6 +494,9 @@
         "heading": "Skripte",
         "new_script": "Neues Skript",
         "description": "Automatisieren Sie Ihre Workflows mit benutzerdefinierten Skripten und Automatisierungsregeln."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

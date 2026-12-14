@@ -494,6 +494,9 @@
         "heading": "Scripts",
         "new_script": "Nieuw script",
         "description": "Automatiseer je workflows met aangepaste scripts en automatiseringsregels."
+      },
+      "ai": {
+        "title": "Copilot"
       }
     },
     "empty_state": {

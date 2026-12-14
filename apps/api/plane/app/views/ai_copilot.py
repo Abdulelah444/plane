@@ -10,8 +10,8 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
-from plane.db.models import Project
-from plane.utils.ai_copilot import execute_action, propose_turn
+from plane.db.models import Project, Workspace
+from plane.utils.ai_copilot import disabled_tools_for, execute_action, propose_turn
 from plane.utils.ai_provider import AIProviderError, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections
 from plane.utils.exception_logger import log_exception
@@ -27,7 +27,7 @@ class CopilotStreamEndpoint(BaseAPIView):
     once the user approves it.
     """
 
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
         messages = request.data.get("messages")
         if not isinstance(messages, list) or not messages:
@@ -50,10 +50,13 @@ class CopilotStreamEndpoint(BaseAPIView):
 
         context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
         user = request.user
+        # Tools switched off for this workspace never reach the model.
+        workspace = Workspace.objects.filter(slug=slug).first()
+        disabled_tools = disabled_tools_for(workspace)
 
         def event_stream():
             try:
-                for event in propose_turn(provider, user, slug, sanitized, context):
+                for event in propose_turn(provider, user, slug, sanitized, context, disabled_tools):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
                 log_exception(e)
@@ -68,12 +71,21 @@ class CopilotStreamEndpoint(BaseAPIView):
 class CopilotActionEndpoint(BaseAPIView):
     """Execute one approved copilot action."""
 
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
         tool = request.data.get("tool")
         args = request.data.get("arguments")
         if not tool or not isinstance(args, dict):
             return Response({"error": "tool and arguments are required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # The tool list may have been narrowed after the proposal was rendered;
+        # re-check here so an old panel cannot execute a now-disabled action.
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if tool in disabled_tools_for(workspace):
+            return Response(
+                {"error": "This action is disabled in workspace settings."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         result = execute_action(request.user, slug, tool, args)
         if result.get("error"):
@@ -84,7 +96,7 @@ class CopilotActionEndpoint(BaseAPIView):
 class ProjectSectionGenerateEndpoint(BaseAPIView):
     """Generate a project's template sections from a source document."""
 
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug, project_id):
         project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
         if not project:

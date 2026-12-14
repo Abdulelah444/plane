@@ -9,7 +9,7 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer, UserAIProviderSerializer
-from plane.db.models import Project, UserAIProvider
+from plane.db.models import Project, UserAIProvider, Workspace
 from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_provider_check import discover_models, test_provider
 
@@ -173,3 +173,69 @@ async def _in_thread(func, *args):
     from asgiref.sync import sync_to_async
 
     return await sync_to_async(func, thread_sensitive=False)(*args)
+
+
+# Human-facing labels for the settings screen. Kept next to the API so the UI
+# never has to hardcode tool names, and so a new tool must be described here.
+COPILOT_TOOL_CATALOGUE = {
+    "search_work_items": {"label": "Search work items", "kind": "read"},
+    "get_work_item": {"label": "Read a work item", "kind": "read"},
+    "list_projects": {"label": "List projects", "kind": "read"},
+    "get_project_context": {"label": "Read project context", "kind": "read"},
+    "search_pages": {"label": "Search pages", "kind": "read"},
+    "create_work_item": {"label": "Create work items", "kind": "write"},
+    "update_work_item": {"label": "Update work items", "kind": "write"},
+    "create_page": {"label": "Create pages", "kind": "write"},
+    "add_work_items_to_module": {"label": "Add work items to modules", "kind": "write"},
+}
+
+
+class WorkspaceAISettingsEndpoint(BaseAPIView):
+    """Copilot tool permissions for a workspace.
+
+    Workspace admins control these because they change what the copilot can do
+    to data everyone shares.
+    """
+
+    def _payload(self, workspace):
+        settings = workspace.ai_settings or {}
+        disabled = settings.get("disabled_tools") or []
+        return {
+            "tools": [
+                {**meta, "key": key, "enabled": key not in disabled}
+                for key, meta in COPILOT_TOOL_CATALOGUE.items()
+            ],
+        }
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if not workspace:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self._payload(workspace), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def patch(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if not workspace:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        enabled = request.data.get("enabled_tools")
+        if not isinstance(enabled, list):
+            return Response({"error": "enabled_tools must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+
+        unknown = [tool for tool in enabled if tool not in COPILOT_TOOL_CATALOGUE]
+        if unknown:
+            return Response(
+                {"error": f"Unknown tool(s): {', '.join(unknown)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Store the disabled set, not the enabled one: a tool added later stays
+        # on for this workspace instead of silently defaulting off.
+        workspace.ai_settings = {
+            **(workspace.ai_settings or {}),
+            "disabled_tools": sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled)),
+        }
+        workspace.save(update_fields=["ai_settings", "updated_at"])
+        return Response(self._payload(workspace), status=status.HTTP_200_OK)
