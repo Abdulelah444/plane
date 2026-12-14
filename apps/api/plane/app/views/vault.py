@@ -1,0 +1,254 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Project file vault: shared, nested folders and files for a project.
+
+Storage itself is the existing ``FileAsset`` + presigned-URL plumbing; these
+endpoints add the vault's organisation (folders, names, ordering) and the
+project-scoped permission checks around it.
+"""
+
+import uuid
+
+from django.http import HttpResponseRedirect
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.response import Response
+
+from plane.app.permissions import ROLE, allow_permission
+from plane.app.serializers.vault import (
+    ProjectVaultFileSerializer,
+    ProjectVaultFolderSerializer,
+    ProjectVaultUploadSerializer,
+)
+from plane.db.models import FileAsset, Project, ProjectVaultFile, ProjectVaultFolder
+from plane.utils.exception_logger import log_exception
+from plane.settings.storage import S3Storage
+
+from .base import BaseAPIView
+
+
+class ProjectVaultFolderEndpoint(BaseAPIView):
+    """CRUD for vault folders. Deleting a folder deletes its subtree."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id):
+        folders = ProjectVaultFolder.objects.filter(
+            project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        )
+        serializer = ProjectVaultFolderSerializer(
+            folders, many=True, context={"project_id": project_id}
+        )
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        serializer = ProjectVaultFolderSerializer(data=request.data, context={"project_id": project_id})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save(project_id=project_id)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def patch(self, request, slug, project_id, folder_id):
+        folder = ProjectVaultFolder.objects.filter(
+            id=folder_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).first()
+        if not folder:
+            return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ProjectVaultFolderSerializer(
+            folder, data=request.data, partial=True, context={"project_id": project_id}
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def delete(self, request, slug, project_id, folder_id):
+        folder = ProjectVaultFolder.objects.filter(
+            id=folder_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).first()
+        if not folder:
+            return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Remove the subtree explicitly with one shared timestamp: the model
+        # cascade would reach already-soft-deleted rows, and everything in a
+        # deleted folder must disappear together.
+        deleted_at = timezone.now()
+        folder_ids = [folder.id, *folder.descendant_ids()]
+        ProjectVaultFile.objects.filter(
+            project_id=project_id, folder_id__in=folder_ids, deleted_at__isnull=True
+        ).update(deleted_at=deleted_at)
+        ProjectVaultFolder.objects.filter(id__in=folder_ids, deleted_at__isnull=True).update(deleted_at=deleted_at)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProjectVaultFileEndpoint(BaseAPIView):
+    """List, register, move and delete vault files."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id):
+        files = ProjectVaultFile.objects.filter(
+            project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).select_related("asset")
+        serializer = ProjectVaultFileSerializer(files, many=True, context={"project_id": project_id})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        serializer = ProjectVaultFileSerializer(data=request.data, context={"project_id": project_id})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def patch(self, request, slug, project_id, file_id):
+        file = ProjectVaultFile.objects.filter(
+            id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).first()
+        if not file:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Only renaming and moving: the bytes are immutable once uploaded.
+        folder_id = request.data.get("folder_id", ...)
+        if folder_id is not ...:
+            if folder_id is not None and not ProjectVaultFolder.objects.filter(
+                id=folder_id, project_id=project_id, deleted_at__isnull=True
+            ).exists():
+                return Response({"error": "Folder not found in this project"}, status=status.HTTP_400_BAD_REQUEST)
+            file.folder_id = folder_id
+
+        name = request.data.get("name")
+        if isinstance(name, str) and name.strip():
+            file.name = name.strip()
+
+        file.save()
+        serializer = ProjectVaultFileSerializer(file, context={"project_id": project_id})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def put(self, request, slug, project_id, file_id):
+        """Mark a vault file as uploaded once its bytes are in storage.
+
+        The presigned POST flow has no server-side completion callback, and
+        nothing else sets ``is_uploaded`` for this entity type, so the client
+        confirms here. The download endpoint refuses files that never did.
+        """
+        file = ProjectVaultFile.objects.filter(
+            id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).select_related("asset").first()
+        if not file:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        file.asset.is_uploaded = True
+        file.asset.save(update_fields=["is_uploaded"])
+
+        # Storage metadata (size, content type) is filled in by the existing
+        # background task, best-effort.
+        try:
+            from plane.bgtasks.storage_metadata_task import get_asset_object_metadata
+
+            get_asset_object_metadata.delay(asset_id=str(file.asset_id))
+        except Exception as e:
+            log_exception(e)
+
+        serializer = ProjectVaultFileSerializer(file, context={"project_id": project_id})
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def delete(self, request, slug, project_id, file_id):
+        file = ProjectVaultFile.objects.filter(
+            id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+        ).first()
+        if not file:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        file.deleted_at = timezone.now()
+        file.save(update_fields=["deleted_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProjectVaultUploadEndpoint(BaseAPIView):
+    """Request a presigned upload URL for a new vault file."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        if not project:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ProjectVaultUploadSerializer(data=request.data, context={"project_id": project_id})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        name = serializer.validated_data["name"]
+        file_type = serializer.validated_data["type"]
+        size = serializer.validated_data["size"]
+
+        asset_key = f"{uuid.uuid4().hex}-{name}"
+        asset = FileAsset.objects.create(
+            attributes={"name": name, "type": file_type, "size": size},
+            asset=asset_key,
+            size=size,
+            user=request.user,
+            created_by=request.user,
+            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+            project_id=project_id,
+            workspace_id=project.workspace_id,
+        )
+
+        try:
+            storage = S3Storage(request=request)
+            presigned_url = storage.generate_presigned_post(
+                object_name=asset_key, file_type=file_type, file_size=size
+            )
+        except Exception as e:
+            log_exception(e)
+            # Leave no orphan asset row behind when the upload cannot start.
+            asset.delete()
+            return Response(
+                {"error": "Could not prepare the upload. Check storage configuration."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        return Response(
+            {"upload_data": presigned_url, "asset_id": str(asset.id)},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProjectVaultDownloadEndpoint(BaseAPIView):
+    """Redirect to a short-lived signed URL for a vault file."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id, asset_id):
+        asset = FileAsset.objects.filter(
+            id=asset_id,
+            project_id=project_id,
+            workspace__slug=slug,
+            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+            is_deleted=False,
+        ).first()
+        if not asset:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not asset.is_uploaded:
+            return Response({"error": "The file has not finished uploading."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            storage = S3Storage(request=request)
+            signed_url = storage.generate_presigned_url(
+                object_name=asset.asset.name,
+                disposition="attachment",
+                filename=(asset.attributes or {}).get("name"),
+            )
+        except Exception as e:
+            log_exception(e)
+            return Response(
+                {"error": "Could not create a download link."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return HttpResponseRedirect(signed_url)

@@ -141,3 +141,9 @@ from .ai import (
     ProjectAISettingsSerializer,
     ProjectAISectionSerializer,
 )
+
+from .vault import (
+    ProjectVaultFileSerializer,
+    ProjectVaultFolderSerializer,
+    ProjectVaultUploadSerializer,
+)

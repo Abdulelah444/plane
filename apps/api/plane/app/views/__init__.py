@@ -253,3 +253,10 @@ from .ai_copilot import (
     CopilotStreamEndpoint,
     ProjectSectionGenerateEndpoint,
 )
+
+from .vault import (
+    ProjectVaultDownloadEndpoint,
+    ProjectVaultFileEndpoint,
+    ProjectVaultFolderEndpoint,
+    ProjectVaultUploadEndpoint,
+)
