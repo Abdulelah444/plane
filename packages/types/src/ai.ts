@@ -115,3 +115,35 @@ export type TAICopilotStreamEvent =
   | { type: "tool_call_proposed"; action: TAICopilotAction }
   | { type: "error"; message: string }
   | { type: "done"; proposed: TAICopilotAction[] };
+
+// ---------------------------------------------------------------------------
+// Project file vault
+// ---------------------------------------------------------------------------
+
+export type TVaultFolder = {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TVaultFile = {
+  id: string;
+  name: string;
+  description: string;
+  folder_id: string | null;
+  /** The FileAsset id, used to build the download URL. */
+  asset_uuid: string;
+  size: number;
+  file_type: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** Response from requesting a presigned upload for a vault file. */
+export type TVaultUploadTicket = {
+  upload_data: Record<string, unknown>;
+  asset_id: string;
+};

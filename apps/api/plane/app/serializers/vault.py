@@ -74,7 +74,10 @@ class ProjectVaultFileSerializer(BaseSerializer):
     the file here with the returned ``asset_id``.
     """
 
+    # write-only: the asset to register after upload
     asset_id = serializers.UUIDField(write_only=True)
+    # read-only: the FileAsset id, for building a download URL client-side
+    asset_uuid = serializers.UUIDField(source="asset.id", read_only=True)
     folder_id = serializers.UUIDField(required=False, allow_null=True)
     size = serializers.SerializerMethodField()
     file_type = serializers.SerializerMethodField()
@@ -87,12 +90,13 @@ class ProjectVaultFileSerializer(BaseSerializer):
             "description",
             "folder_id",
             "asset_id",
+            "asset_uuid",
             "size",
             "file_type",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "size", "file_type", "created_at", "updated_at"]
+        read_only_fields = ["id", "asset_uuid", "size", "file_type", "created_at", "updated_at"]
 
     def get_size(self, obj: ProjectVaultFile) -> float:
         return obj.asset.size if obj.asset_id else 0

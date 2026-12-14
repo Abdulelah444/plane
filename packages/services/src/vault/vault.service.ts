@@ -1,0 +1,131 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { API_BASE_URL } from "@plane/constants";
+import type { TVaultFile, TVaultFolder, TVaultUploadTicket } from "@plane/types";
+import { APIService } from "../api.service";
+
+const vaultBase = (workspaceSlug: string, projectId: string) =>
+  `/api/workspaces/${workspaceSlug}/projects/${projectId}/vault`;
+
+export class VaultService extends APIService {
+  constructor(BASE_URL?: string) {
+    super(BASE_URL || API_BASE_URL);
+  }
+
+  // Folders ----------------------------------------------------------------
+
+  async listFolders(workspaceSlug: string, projectId: string): Promise<TVaultFolder[]> {
+    return this.get(`${vaultBase(workspaceSlug, projectId)}/folders/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async createFolder(
+    workspaceSlug: string,
+    projectId: string,
+    data: { name: string; parent_id?: string | null }
+  ): Promise<TVaultFolder> {
+    return this.post(`${vaultBase(workspaceSlug, projectId)}/folders/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async renameFolder(
+    workspaceSlug: string,
+    projectId: string,
+    folderId: string,
+    data: { name?: string; parent_id?: string | null }
+  ): Promise<TVaultFolder> {
+    return this.patch(`${vaultBase(workspaceSlug, projectId)}/folders/${folderId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteFolder(workspaceSlug: string, projectId: string, folderId: string): Promise<void> {
+    return this.delete(`${vaultBase(workspaceSlug, projectId)}/folders/${folderId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Files ------------------------------------------------------------------
+
+  async listFiles(workspaceSlug: string, projectId: string): Promise<TVaultFile[]> {
+    return this.get(`${vaultBase(workspaceSlug, projectId)}/files/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Request a presigned upload, then the client posts bytes to storage. */
+  async requestUpload(
+    workspaceSlug: string,
+    projectId: string,
+    data: { name: string; type: string; size: number; folder_id?: string | null }
+  ): Promise<TVaultUploadTicket> {
+    return this.post(`${vaultBase(workspaceSlug, projectId)}/upload/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Register an uploaded asset as a vault file. */
+  async registerFile(
+    workspaceSlug: string,
+    projectId: string,
+    data: { name: string; asset_id: string; folder_id?: string | null }
+  ): Promise<TVaultFile> {
+    return this.post(`${vaultBase(workspaceSlug, projectId)}/files/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Mark an asset's bytes as fully uploaded so it becomes downloadable. */
+  async confirmUpload(workspaceSlug: string, projectId: string, fileId: string): Promise<TVaultFile> {
+    return this.put(`${vaultBase(workspaceSlug, projectId)}/files/${fileId}/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateFile(
+    workspaceSlug: string,
+    projectId: string,
+    fileId: string,
+    data: { name?: string; folder_id?: string | null }
+  ): Promise<TVaultFile> {
+    return this.patch(`${vaultBase(workspaceSlug, projectId)}/files/${fileId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteFile(workspaceSlug: string, projectId: string, fileId: string): Promise<void> {
+    return this.delete(`${vaultBase(workspaceSlug, projectId)}/files/${fileId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  downloadUrl(workspaceSlug: string, projectId: string, assetId: string): string {
+    return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/download/${assetId}/`;
+  }
+}
