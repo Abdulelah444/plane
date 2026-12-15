@@ -17,7 +17,7 @@ import {
 } from "@makeplane/propel/components/dialog";
 import { DocumentationOutline } from "@makeplane/propel/icons";
 import { TemplateService } from "@plane/services";
-import type { TProjectTemplate } from "@plane/types";
+import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
 import { templateSectionsToHtml } from "./template-section-html";
 
@@ -27,15 +27,17 @@ type Props = {
   isOpen: boolean;
   workspaceSlug: string;
   projectId: string;
+  /** Which templates to offer; work items use "task", pages use "page". */
+  kind: TProjectTemplateKind;
   onClose: () => void;
   /** Called with the chosen template's section HTML. */
   onPick: (html: string) => void;
 };
 
 export const TemplatePickerDialog = observer(function TemplatePickerDialog(props: Props) {
-  const { isOpen, workspaceSlug, projectId, onClose, onPick } = props;
-  const { data } = useSWR(isOpen && projectId ? `PROJECT_TASK_TEMPLATES_${workspaceSlug}_${projectId}` : null, () =>
-    templateService.list(workspaceSlug, projectId, "task")
+  const { isOpen, workspaceSlug, projectId, kind, onClose, onPick } = props;
+  const { data } = useSWR(isOpen && projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null, () =>
+    templateService.list(workspaceSlug, projectId, kind)
   );
   const templates = data ?? [];
 

@@ -61,6 +61,7 @@ function CollaborativeDocumentEditorInner(props: ICollaborativeDocumentEditorPro
 
   // Editor initialization with guaranteed non-null provider
   const { editor, titleEditor } = useCollaborativeEditor({
+    aiHandler,
     provider,
     disabledExtensions,
     editable,

@@ -6,7 +6,7 @@
 
 import type { HocuspocusProvider } from "@hocuspocus/provider";
 import type { Extensions } from "@tiptap/core";
-import Collaboration from "@tiptap/extension-collaboration";
+import { Collaboration } from "@tiptap/extension-collaboration";
 // react
 import type React from "react";
 import { useEffect, useMemo } from "react";
@@ -39,6 +39,7 @@ type UseCollaborativeEditorArgs = Omit<TCollaborativeEditorHookProps, "realtimeC
 
 export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
   const {
+    aiHandler,
     provider,
     onAssetChange,
     onChange,
@@ -83,6 +84,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       }),
       ...extensions,
       ...DocumentEditorAdditionalExtensions({
+        aiHandler,
         disabledExtensions,
         extendedEditorProps,
         fileHandler,
@@ -94,6 +96,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       mainNavigationExtension,
     ],
     [
+      aiHandler,
       provider,
       disabledExtensions,
       dragDropEnabled,
@@ -110,6 +113,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
   // Editor configuration
   const editorConfig = useMemo<TEditorHookProps>(
     () => ({
+      aiHandler,
       disabledExtensions,
       extendedEditorProps,
       id,
@@ -135,6 +139,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       tabIndex,
     }),
     [
+      aiHandler,
       provider,
       disabledExtensions,
       extendedEditorProps,

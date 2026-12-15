@@ -48,6 +48,11 @@ import { ESectionLayout } from "@plane/editor";
 import { useSectionGeneration } from "@/hooks/use-section-generation";
 import { GenerateSectionsModal } from "@/components/copilot/generate-sections-modal";
 import { EditorAIMenu } from "./ai/menu";
+import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
+import { AIService } from "@/services/ai.service";
+import { setToast } from "@plane/blocks/toast";
+
+const aiService = new AIService();
 
 export type TEditorBodyConfig = {
   fileHandler: TFileHandler;
@@ -129,6 +134,8 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   const titleEditorRef = useRef<EditorTitleRefApi>(null);
   // states — sections dialog
   const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const templatePickerResolver = useRef<((html: string | null) => void) | null>(null);
   // store hooks
   const { data: currentUser } = useUser();
   const { getWorkspaceBySlug } = useWorkspace();
@@ -202,6 +209,47 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     // it again rather than guessing what produced the section.
     setIsSectionModalOpen(true);
   }, []);
+
+  // ``/template`` in pages offers the project's page templates.
+  const handlePickTemplate = useCallback(
+    () =>
+      new Promise<string | null>((resolve) => {
+        templatePickerResolver.current = resolve;
+        setTemplatePickerOpen(true);
+      }),
+    []
+  );
+
+  const handleTemplatePicked = (html: string) => templatePickerResolver.current?.(html);
+
+  const handleTemplateClose = () => {
+    templatePickerResolver.current?.(null);
+    templatePickerResolver.current = null;
+    setTemplatePickerOpen(false);
+  };
+
+  // Per-section regenerate: polish a section body against its own hint prompt.
+  const handleRegenerateSection = useCallback(
+    async (params: { heading: string; prompt: string; currentBody: string }) => {
+      if (!projectId) return null;
+      try {
+        const result = await aiService.regenerateSection(workspaceSlug, projectId, {
+          heading: params.heading,
+          prompt: params.prompt,
+          current_body: params.currentBody,
+        });
+        return result.html;
+      } catch (caught) {
+        const message =
+          typeof caught === "object" && caught && "error" in caught
+            ? String((caught as { error: unknown }).error)
+            : "Section regeneration failed.";
+        setToast({ type: "error", title: "Could not regenerate", message });
+        return null;
+      }
+    },
+    [projectId, workspaceSlug]
+  );
 
   const getAIMenu = useCallback(
     ({ isOpen, onClose }: TAIMenuProps) => (
@@ -323,6 +371,8 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
               menu: getAIMenu,
               currentSectionVersion,
               onRefreshSection: handleRefreshSection,
+              onPickTemplate: handlePickTemplate,
+              onRegenerateSection: handleRegenerateSection,
             }}
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}
@@ -336,6 +386,16 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             layout={ESectionLayout.PAGE}
             getEditorRef={() => editorRef}
           />
+          {projectId && (
+            <TemplatePickerDialog
+              isOpen={templatePickerOpen}
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              kind="page"
+              onClose={handleTemplateClose}
+              onPick={handleTemplatePicked}
+            />
+          )}
         </div>
       </div>
     </Row>

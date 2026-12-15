@@ -49,6 +49,7 @@ export type TEditorHookProps = TCoreHookProps &
 export type TCollaborativeEditorHookProps = TCoreHookProps &
   Pick<
     TEditorHookProps,
+    | "aiHandler"
     | "editable"
     | "fileHandler"
     | "forwardedRef"

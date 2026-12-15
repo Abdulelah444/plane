@@ -12,7 +12,7 @@ import type { IEditorProps, TExtensions, TUserDetails } from "@/types";
 
 export type TDocumentEditorAdditionalExtensionsProps = Pick<
   IEditorProps,
-  "disabledExtensions" | "flaggedExtensions" | "fileHandler" | "extendedEditorProps"
+  "disabledExtensions" | "flaggedExtensions" | "fileHandler" | "extendedEditorProps" | "aiHandler"
 > & {
   isEditable: boolean;
   provider?: HocuspocusProvider;
@@ -27,8 +27,8 @@ export type TDocumentEditorAdditionalExtensionsRegistry = {
 const extensionRegistry: TDocumentEditorAdditionalExtensionsRegistry[] = [
   {
     isEnabled: (disabledExtensions) => !disabledExtensions.includes("slash-commands"),
-    getExtension: ({ disabledExtensions, flaggedExtensions }) =>
-      SlashCommands({ disabledExtensions, flaggedExtensions }),
+    getExtension: ({ disabledExtensions, flaggedExtensions, aiHandler }) =>
+      SlashCommands({ disabledExtensions, flaggedExtensions, onPickTemplate: aiHandler?.onPickTemplate }),
   },
 ];
 

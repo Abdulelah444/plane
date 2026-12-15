@@ -394,6 +394,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
           isOpen={templatePickerOpen}
           workspaceSlug={workspaceSlug?.toString() ?? ""}
           projectId={projectId}
+          kind="task"
           onClose={handleTemplateClose}
           onPick={handleTemplatePicked}
         />

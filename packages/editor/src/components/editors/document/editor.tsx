@@ -55,6 +55,7 @@ function DocumentEditor(props: IDocumentEditorProps) {
       }),
       HeadingListExtension,
       ...DocumentEditorAdditionalExtensions({
+        aiHandler,
         disabledExtensions,
         extendedEditorProps,
         flaggedExtensions,
@@ -68,7 +69,7 @@ function DocumentEditor(props: IDocumentEditorProps) {
       })
     );
     return additionalExtensions;
-  }, [disabledExtensions, editable, extendedEditorProps, fileHandler, flaggedExtensions, user]);
+  }, [aiHandler, disabledExtensions, editable, extendedEditorProps, fileHandler, flaggedExtensions, user]);
 
   const editor = useEditor({
     aiHandler,
