@@ -696,7 +696,7 @@ function PreviewPanel(props: {
           onToggleFullscreen={onToggleFullscreen}
         />
         <div className="min-h-0 grow">
-          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} />
+          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen />
         </div>
       </div>
     );
@@ -725,7 +725,7 @@ function PreviewPanel(props: {
           onToggleFullscreen={onToggleFullscreen}
         />
         <div className="min-h-0 grow">
-          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} />
+          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen={false} />
         </div>
       </div>
     </aside>

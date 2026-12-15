@@ -189,6 +189,9 @@ catalogs:
     '@types/node':
       specifier: 22.12.0
       version: 22.12.0
+    '@types/papaparse':
+      specifier: ^5.5.3
+      version: 5.5.3
     '@types/pdf-parse':
       specifier: ^1.1.5
       version: 1.1.5
@@ -333,6 +336,9 @@ catalogs:
     oxlint:
       specifier: 1.51.0
       version: 1.51.0
+    papaparse:
+      specifier: ^5.7.2
+      version: 5.7.2
     pdf-parse:
       specifier: ^2.4.5
       version: 2.4.5
@@ -378,6 +384,9 @@ catalogs:
     reflect-metadata:
       specifier: ^0.2.2
       version: 0.2.2
+    rehype-highlight:
+      specifier: 7.0.2
+      version: 7.0.2
     rehype-parse:
       specifier: ^9.0.1
       version: 9.0.1
@@ -1053,6 +1062,9 @@ importers:
       next-themes:
         specifier: 'catalog:'
         version: 0.4.6(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      papaparse:
+        specifier: 'catalog:'
+        version: 5.7.2
       pdfjs-dist:
         specifier: 'catalog:'
         version: 6.5.438
@@ -1092,6 +1104,9 @@ importers:
       recharts:
         specifier: 'catalog:'
         version: 2.15.4(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      rehype-highlight:
+        specifier: 'catalog:'
+        version: 7.0.2
       remark-gfm:
         specifier: 'catalog:'
         version: 4.0.1
@@ -1132,6 +1147,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.12.0
+      '@types/papaparse':
+        specifier: 'catalog:'
+        version: 5.5.3
       '@types/react':
         specifier: 19.2.17
         version: 19.2.17
@@ -4433,6 +4451,9 @@ packages:
   '@types/node@22.12.0':
     resolution: {integrity: sha512-Fll2FZ1riMjNmlmJOdAyY5pUbkftXslB5DgEzlIuNaiWhXd00FhWxVC/r4yV/4wBb9JfImTu+jiSvXTkJ7F/gA==}
 
+  '@types/papaparse@5.5.3':
+    resolution: {integrity: sha512-sIPjMQNgLRk4ZaZHRDv89N9h3017DEVqSLqwjbkvh5Jdv+hgotdaT2U/wRSDbNCqWKOFm8pPWYPBJe3UaxV2mQ==}
+
   '@types/pdf-parse@1.1.5':
     resolution: {integrity: sha512-kBfrSXsloMnUJOKi25s3+hRmkycHfLK6A09eRGqF/N8BkQoPUmaCr+q8Cli5FnfohEz/rsv82zAiPz/LXtOGhA==}
 
@@ -6777,6 +6798,9 @@ packages:
   pako@0.2.9:
     resolution: {integrity: sha512-NUcwaKxUxWrZLpDG+z/xZaCgQITkA/Dv4V/T6bw7VON6l1Xz/VnrBqrYjZQ12TamKHzITTfOEIYUj48y2KXImA==}
 
+  papaparse@5.7.2:
+    resolution: {integrity: sha512-yRPSoKeuvndaxIyK7YYBQ0ZA9OvF7DkDIH4PYB5Ro7lUi3nB8hQhqELHlJ1DwyrTa25jORyhyiG0OsN1RbBdhA==}
+
   parse-entities@4.0.2:
     resolution: {integrity: sha512-GG2AQYWoLgL877gQIKeRPGO1xF9+eG1ujIb5soS5gPvLQ1y2o8FL90w2QWNdf9I361Mpp7726c+lj3U0qK1uGw==}
 
@@ -7191,6 +7215,9 @@ packages:
   registry-url@3.1.0:
     resolution: {integrity: sha512-ZbgR5aZEdf4UKZVBPYIgaglBmSF2Hi94s2PcIHhRGFjKYu+chjJdYfHn4rt3hB6eCKLJ8giVIIfgMa1ehDfZKA==}
     engines: {node: '>=0.10.0'}
+
+  rehype-highlight@7.0.2:
+    resolution: {integrity: sha512-k158pK7wdC2qL3M5NcZROZ2tR/l7zOzjxXd5VGdcfIyoijjQqpHd3JKtYSBDpDZ38UI2WJWuFAtkMDxmx5kstA==}
 
   rehype-minify-whitespace@6.0.2:
     resolution: {integrity: sha512-Zk0pyQ06A3Lyxhe9vGtOtzz3Z0+qZ5+7icZ/PL/2x1SHPbKao5oB/g/rlc6BCTajqBb33JcOe71Ye1oFsuYbnw==}
@@ -10280,6 +10307,10 @@ snapshots:
     dependencies:
       undici-types: 6.20.0
 
+  '@types/papaparse@5.5.3':
+    dependencies:
+      '@types/node': 22.12.0
+
   '@types/pdf-parse@1.1.5':
     dependencies:
       '@types/node': 22.12.0
@@ -12972,6 +13003,8 @@ snapshots:
 
   pako@0.2.9: {}
 
+  papaparse@5.7.2: {}
+
   parse-entities@4.0.2:
     dependencies:
       '@types/unist': 2.0.11
@@ -13457,6 +13490,14 @@ snapshots:
   registry-url@3.1.0:
     dependencies:
       rc: 1.2.8
+
+  rehype-highlight@7.0.2:
+    dependencies:
+      '@types/hast': 3.0.4
+      hast-util-to-text: 4.0.2
+      lowlight: 3.3.0
+      unist-util-visit: 5.0.0
+      vfile: 6.0.3
 
   rehype-minify-whitespace@6.0.2:
     dependencies:
