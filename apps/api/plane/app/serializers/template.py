@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
+import re
+
 from rest_framework import serializers
 
 from plane.db.models import ProjectTemplate, ProjectTemplateSection
@@ -9,10 +11,14 @@ from plane.db.models import ProjectTemplate, ProjectTemplateSection
 from .base import BaseSerializer
 
 
+def _slugify_heading(heading):
+    return re.sub(r"[^\w]+", "-", str(heading).strip().lower()).strip("-_")[:60] or "section"
+
+
 class ProjectTemplateSectionSerializer(BaseSerializer):
     class Meta:
         model = ProjectTemplateSection
-        fields = ["id", "heading", "prompt", "order"]
+        fields = ["id", "key", "heading", "placeholder", "prompt", "blocks", "source", "order"]
         read_only_fields = ["id", "order"]
 
     def validate_heading(self, value):
@@ -21,13 +27,33 @@ class ProjectTemplateSectionSerializer(BaseSerializer):
             raise serializers.ValidationError("A section heading is required")
         return value
 
+    def validate_blocks(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Blocks must be a list")
+        for block in value:
+            if not isinstance(block, dict) or "type" not in block:
+                raise serializers.ValidationError("Each block needs a type")
+        return value
+
 
 class ProjectTemplateSerializer(BaseSerializer):
     sections = ProjectTemplateSectionSerializer(many=True, required=False)
 
     class Meta:
         model = ProjectTemplate
-        fields = ["id", "name", "icon", "kind", "is_default", "sort_order", "created_at", "updated_at", "sections"]
+        fields = [
+            "id",
+            "name",
+            "icon",
+            "kind",
+            "is_default",
+            "sort_order",
+            "rules",
+            "description",
+            "created_at",
+            "updated_at",
+            "sections",
+        ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate_name(self, value):
@@ -40,6 +66,9 @@ class ProjectTemplateSerializer(BaseSerializer):
         headings = [section.get("heading") for section in value]
         if len(headings) != len(set(headings)):
             raise serializers.ValidationError("Section headings must be unique within a template")
+        keys = [section["key"] for section in value if section.get("key")]
+        if len(keys) != len(set(keys)):
+            raise serializers.ValidationError("Section keys must be unique within a template")
         return value
 
     def create(self, validated_data):
@@ -72,7 +101,11 @@ class ProjectTemplateSerializer(BaseSerializer):
         for order, section in enumerate(sections):
             ProjectTemplateSection.objects.create(
                 template=template,
+                key=section.get("key") or _slugify_heading(section["heading"]),
                 heading=section["heading"],
+                placeholder=section.get("placeholder", ""),
                 prompt=section.get("prompt", ""),
+                blocks=section.get("blocks", []),
+                source=section.get("source", "generated"),
                 order=section.get("order", order),
             )

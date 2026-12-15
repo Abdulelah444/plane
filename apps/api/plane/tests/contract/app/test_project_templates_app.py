@@ -138,3 +138,54 @@ class TestProjectTemplateEndpoint:
         response = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json")
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.contract
+class TestProjectTemplateFields:
+    @pytest.mark.django_db
+    def test_create_backfills_key_and_persists_blocks(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        payload = {
+            "name": "Design",
+            "kind": "task",
+            "rules": "Never invent a decision.",
+            "description": "The ten-part plan.",
+            "sections": [
+                {
+                    "heading": "What it is",
+                    "placeholder": "Three lines.",
+                    "prompt": "Line 1, 2, 3.",
+                    "blocks": [{"type": "prose", "exact_lines": 3}],
+                }
+            ],
+        }
+
+        created = session_client.post(_url(workspace, template_project), payload, format="json")
+
+        assert created.status_code == status.HTTP_201_CREATED
+        template = ProjectTemplate.objects.get(pk=created.data["id"])
+        assert template.rules == "Never invent a decision."
+        assert template.description == "The ten-part plan."
+        section = template.sections.first()
+        assert section.key == "what-it-is"
+        assert section.blocks == [{"type": "prose", "exact_lines": 3}]
+
+    @pytest.mark.django_db
+    def test_duplicate_section_key_is_rejected(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            _url(workspace, template_project),
+            {
+                "name": "Dup",
+                "kind": "task",
+                "sections": [
+                    {"key": "same", "heading": "A"},
+                    {"key": "same", "heading": "B"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
