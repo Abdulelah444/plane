@@ -147,7 +147,13 @@ def _tool_schemas() -> list[dict]:
                         "name": {"type": "string"},
                         "description_html": {"type": "string", "description": "Optional HTML body"},
                         "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
-                        "state_id": {"type": "string", "description": "Optional state UUID"},
+                        "state_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional state UUID — only from get_project_context; omit to "
+                                "use the project's default state"
+                            ),
+                        },
                         "module_id": {"type": "string", "description": "Optional module UUID to file it under"},
                     },
                     "required": ["project_id", "name"],
@@ -442,7 +448,21 @@ def propose_turn(
             + ". If a request needs one, say plainly that it is disabled in workspace settings."
         )
     if context:
-        system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
+        project = context.get("project") if isinstance(context, dict) else None
+        if isinstance(project, dict):
+            name = project.get("name") or "this project"
+            identifier = project.get("identifier") or ""
+            project_id = project.get("id") or ""
+            system += (
+                f'\n\nThe user is currently inside the project "{name}"'
+                + (f" (identifier {identifier}" if identifier else "")
+                + (f", id {project_id}).\n" if project_id else ".\n")
+                + 'When they refer to "this project", "my items", "our work items", "the pages" or similar, '
+                "assume they mean this project unless they say otherwise. Prefer its own "
+                f"{'identifier' if identifier else 'id'} when calling a tool.\n"
+            )
+        else:
+            system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
 
     conversation: list[dict] = [{"role": "system", "content": system}, *messages]
     proposed: list[dict] = []
@@ -597,8 +617,13 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             "assignee_ids": [],
             "label_ids": [],
         }
-        if args.get("state_id"):
-            payload["state_id"] = args["state_id"]
+        # The model often fills optional fields with a plausible-looking but
+        # invented state id. Only accept it when it is a real state of this
+        # project; otherwise leave it out and let Issue.save() pick the
+        # project's default state.
+        state_id = args.get("state_id")
+        if state_id and State.objects.filter(pk=state_id, project_id=project_id).exists():
+            payload["state_id"] = state_id
 
         serializer = IssueCreateSerializer(
             data=payload,

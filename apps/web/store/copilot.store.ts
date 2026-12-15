@@ -17,7 +17,11 @@ export type TCopilotTurn = TAICopilotMessage & {
   id: string;
   state: TCopilotMessageState;
   /** Write actions the model proposed during this assistant turn. */
-  actions: (TAICopilotAction & { status: "pending" | "approved" | "rejected" | "failed" })[];
+  actions: (TAICopilotAction & {
+    status: "pending" | "approved" | "rejected" | "failed";
+    /** The backend's error message when a write failed, shown verbatim. */
+    error?: string;
+  })[];
   /** Read-tool lookups the model made, shown for transparency. */
   toolResults: TAICopilotToolResult[];
 };
@@ -198,10 +202,16 @@ export class CopilotStore implements ICopilotStore {
       });
       runInAction(() => {
         pendingAction.status = result.error ? "failed" : "approved";
+        pendingAction.error = typeof result.error === "string" ? result.error : undefined;
       });
-    } catch {
+    } catch (caught) {
       runInAction(() => {
         pendingAction.status = "failed";
+        const message =
+          typeof caught === "object" && caught && "error" in caught
+            ? String((caught as { error: unknown }).error)
+            : "The request failed.";
+        pendingAction.error = message;
       });
     }
   };

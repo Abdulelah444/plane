@@ -6,7 +6,7 @@
 
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
@@ -15,6 +15,8 @@ import { cn } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
+import { useProject } from "@/hooks/store/use-project";
+import { useRouterParams } from "@/hooks/store/use-router-params";
 
 type Props = {
   workspaceSlug: string;
@@ -62,6 +64,18 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  // Current project context: the panel is at the workspace layout, so read the
+  // project from the route so the copilot knows where the user is looking.
+  const { projectId } = useRouterParams();
+  const { getProjectById } = useProject();
+
+  const projectContext = useMemo(() => {
+    if (!projectId) return undefined;
+    const project = getProjectById(projectId);
+    if (!project) return { project_id: projectId };
+    return { project: { id: project.id, name: project.name, identifier: project.identifier } };
+  }, [projectId, getProjectById]);
+  const effectiveContext = useMemo(() => ({ ...context, ...projectContext }), [context, projectContext]);
 
   // Persisted history is per-workspace; load it when the panel opens for a
   // workspace it has not yet loaded (and reload if the workspace changes).
@@ -94,7 +108,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     const value = input.trim();
     if (!value || isStreaming) return;
     setInput("");
-    await send(workspaceSlug, value, context);
+    await send(workspaceSlug, value, effectiveContext);
   };
 
   const handleNewChat = async () => {
@@ -243,7 +257,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     >
                       {action.status === "approved" && "Approved and applied."}
                       {action.status === "rejected" && "Rejected."}
-                      {action.status === "failed" && "Could not apply. Check permissions or try again."}
+                      {action.status === "failed" &&
+                        (action.error ?? "Could not apply. Check permissions or try again.")}
                     </p>
                   )}
                 </div>
