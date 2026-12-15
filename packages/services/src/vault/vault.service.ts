@@ -128,4 +128,26 @@ export class VaultService extends APIService {
   downloadUrl(workspaceSlug: string, projectId: string, assetId: string): string {
     return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/download/${assetId}/`;
   }
+
+  /** Inline (displayable) URL for PDF/images/video/audio; HTML/SVG/XML are refused server-side. */
+  inlineUrl(workspaceSlug: string, projectId: string, assetId: string): string {
+    return `${this.downloadUrl(workspaceSlug, projectId, assetId)}?inline=1`;
+  }
+
+  /** Same-origin fetch for a text file's content (HTML, Markdown, JSON, CSV, code). */
+  contentUrl(workspaceSlug: string, projectId: string, assetId: string): string {
+    return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/content/${assetId}/`;
+  }
+
+  async fetchContent(
+    workspaceSlug: string,
+    projectId: string,
+    assetId: string
+  ): Promise<{ content: string; type: string }> {
+    return this.get(this.contentUrl(workspaceSlug, projectId, assetId))
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
 }

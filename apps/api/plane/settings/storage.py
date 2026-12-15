@@ -157,6 +157,26 @@ class S3Storage(S3Boto3Storage):
         # The response contains the presigned URL
         return response
 
+    def get_object_content(self, object_name, max_bytes=5 * 1024 * 1024):
+        """Read an object's bytes for text preview.
+
+        Returns ``bytes`` (capped to ``max_bytes``) or ``None`` when the object
+        is missing or the read fails. The caller decides whether the content
+        type is safe to render as text.
+        """
+        try:
+            response = self.s3_client.get_object(Bucket=self.aws_storage_bucket_name, Key=object_name)
+            body = response.get("Body")
+            if body is None:
+                return None
+            return body.read(max_bytes + 1)[:max_bytes]
+        except ClientError as e:
+            log_exception(e)
+            return None
+        except Exception as e:
+            log_exception(e)
+            return None
+
     def get_object_metadata(self, object_name):
         """Get the metadata for an S3 object"""
         try:

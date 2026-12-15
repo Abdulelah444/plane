@@ -8,7 +8,7 @@ import { observer } from "mobx-react";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 // components
-import { ProjectVault } from "@/components/vault/project-vault";
+import { VaultFileManager } from "@/components/vault/vault-file-manager";
 // hooks
 import { useUserPermissions } from "@/hooks/store/user";
 // local imports
@@ -26,7 +26,7 @@ function ProjectVaultPage({ params }: Route.ComponentProps) {
     projectId
   );
 
-  return <ProjectVault workspaceSlug={workspaceSlug} projectId={projectId} canEdit={canEdit} />;
+  return <VaultFileManager workspaceSlug={workspaceSlug} projectId={projectId} canEdit={canEdit} />;
 }
 
 export default observer(ProjectVaultPage);

@@ -290,3 +290,54 @@ class ProjectVaultDownloadEndpoint(BaseAPIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         return HttpResponseRedirect(signed_url)
+
+
+TEXT_PREVIEW_TYPES = (
+    "text/",
+    "application/json",
+    "application/xml",
+    "text/xml",
+)
+
+
+class ProjectVaultContentEndpoint(BaseAPIView):
+    """Return a vault file's textual content for client-side preview.
+
+    Only text-like content (HTML, Markdown, JSON, CSV, code, plain text) is
+    returned; binary types are refused. This same-origin fetch is what lets the
+    frontend render HTML in a sandboxed iframe and Markdown/code/CSV in place
+    without depending on S3's CORS headers.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id, asset_id):
+        asset = FileAsset.objects.filter(
+            id=asset_id,
+            project_id=project_id,
+            workspace__slug=slug,
+            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+            is_deleted=False,
+        ).first()
+        if not asset:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not asset.is_uploaded:
+            return Response({"error": "The file has not finished uploading."}, status=status.HTTP_404_NOT_FOUND)
+
+        content_type = ((asset.attributes or {}).get("type") or "").split(";")[0].strip().lower()
+        if not content_type.startswith(TEXT_PREVIEW_TYPES):
+            return Response(
+                {"error": "This file type cannot be previewed as text."},
+                status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            )
+
+        storage = S3Storage(request=request)
+        content = storage.get_object_content(asset.asset.name)
+        if content is None:
+            return Response({"error": "Could not read the file."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = content.decode("latin-1", errors="replace")
+
+        return Response({"content": text, "type": content_type}, status=status.HTTP_200_OK)

@@ -259,6 +259,7 @@ from .vault import (
     ProjectVaultDownloadEndpoint,
     ProjectVaultFileEndpoint,
     ProjectVaultFolderEndpoint,
+    ProjectVaultContentEndpoint,
     ProjectVaultUploadEndpoint,
 )
 
