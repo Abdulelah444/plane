@@ -305,6 +305,10 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 kind="task"
                 currentHtml={descriptionHtmlData}
                 onApply={(html) => {
+                  // Update the editor's visible content and the form value;
+                  // setEditorValue alone also triggers onChange, but both ensure
+                  // the template is shown and saved.
+                  editorRef.current?.setEditorValue(html);
                   handleDescriptionHTMLDataChange(html);
                   handleFormChange();
                 }}
