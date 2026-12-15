@@ -19,7 +19,9 @@ def migrate_sections_to_templates(apps, schema_editor):
     ProjectTemplate = apps.get_model("db", "ProjectTemplate")
     ProjectTemplateSection = apps.get_model("db", "ProjectTemplateSection")
 
-    for project in Project.all_objects.iterator():
+    # Historical migration models carry only the default `objects` manager —
+    # SoftDeleteModel.all_objects is not serialised into migration state.
+    for project in Project.objects.iterator():
         settings = project.ai_settings or {}
         sections = settings.get("sections") or []
         if not isinstance(sections, list) or not sections:
