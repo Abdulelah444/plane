@@ -221,8 +221,41 @@ class ProjectVaultUploadEndpoint(BaseAPIView):
         )
 
 
+# Content types safe to render inline (the browser's default viewer for
+# PDFs, and native media). HTML, SVG and XML are never served inline: they can
+# execute script or carry a payload, so they always force an attachment.
+INLINE_SAFE_TYPES = (
+    "application/pdf",
+    "image/",
+    "video/",
+    "audio/",
+)
+
+
+def _inline_allowed(content_type: str | None) -> bool:
+    if not content_type:
+        return False
+    lowered = content_type.lower().split(";")[0].strip()
+    # HTML, XML and SVG can execute script or carry a payload: refuse inline
+    # before the safe-prefix check (image/svg+xml would otherwise match image/).
+    if lowered in (
+        "text/html",
+        "application/xhtml+xml",
+        "application/xml",
+        "text/xml",
+        "image/svg+xml",
+    ) or lowered.endswith("+xml"):
+        return False
+    return any(lowered == prefix or lowered.startswith(prefix) for prefix in INLINE_SAFE_TYPES)
+
+
 class ProjectVaultDownloadEndpoint(BaseAPIView):
-    """Redirect to a short-lived signed URL for a vault file."""
+    """Redirect to a short-lived signed URL for a vault file.
+
+    ``?inline=1`` returns an inline (displayable) URL, but only for PDF, images,
+    video and audio — refused by content type for anything else, so an uploaded
+    HTML / SVG / XML file still comes back as an attachment.
+    """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
     def get(self, request, slug, project_id, asset_id):
@@ -238,11 +271,16 @@ class ProjectVaultDownloadEndpoint(BaseAPIView):
         if not asset.is_uploaded:
             return Response({"error": "The file has not finished uploading."}, status=status.HTTP_404_NOT_FOUND)
 
+        content_type = (asset.attributes or {}).get("type")
+        wants_inline = request.query_params.get("inline") == "1"
+        # Inline only when explicitly requested AND the content type is safe.
+        disposition = "inline" if (wants_inline and _inline_allowed(content_type)) else "attachment"
+
         try:
             storage = S3Storage(request=request)
             signed_url = storage.generate_presigned_url(
                 object_name=asset.asset.name,
-                disposition="attachment",
+                disposition=disposition,
                 filename=(asset.attributes or {}).get("name"),
             )
         except Exception as e:

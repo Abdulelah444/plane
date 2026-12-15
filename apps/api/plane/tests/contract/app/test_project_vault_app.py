@@ -337,3 +337,97 @@ class TestVaultFiles:
         )
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.unit
+class TestInlineAllowed:
+    def test_html_svg_xml_are_never_inline(self):
+        from plane.app.views.vault import _inline_allowed
+
+        assert _inline_allowed("text/html") is False
+        assert _inline_allowed("image/svg+xml") is False
+        assert _inline_allowed("application/xhtml+xml") is False
+        assert _inline_allowed("application/xml") is False
+        assert _inline_allowed("text/xml") is False
+
+    def test_pdf_images_video_audio_are_inline(self):
+        from plane.app.views.vault import _inline_allowed
+
+        assert _inline_allowed("application/pdf") is True
+        assert _inline_allowed("image/png") is True
+        assert _inline_allowed("video/mp4") is True
+        assert _inline_allowed("audio/mpeg") is True
+
+    def test_missing_type_is_not_inline(self):
+        from plane.app.views.vault import _inline_allowed
+
+        assert _inline_allowed(None) is False
+
+
+@pytest.mark.contract
+class TestVaultInlineDisposition:
+    @pytest.mark.django_db
+    def test_html_requested_inline_still_returns_attachment(
+        self, session_client, create_user, workspace, vault_project, monkeypatch
+    ):
+        from plane.app.views import vault as vault_views
+
+        asset = _vault_asset(vault_project, workspace, create_user, name="page.html")
+        asset.attributes = {"name": "page.html", "type": "text/html", "size": 10}
+        asset.save(update_fields=["attributes"])
+
+        captured = {}
+
+        class _FakeStorage:
+            def __init__(self, request=None):
+                pass
+
+            def generate_presigned_url(self, object_name, disposition=None, filename=None, **kwargs):
+                captured["disposition"] = disposition
+                return "https://signed.example/x"
+
+        monkeypatch.setattr(vault_views, "S3Storage", _FakeStorage)
+
+        session_client.force_authenticate(user=create_user)
+        session_client.get(
+            reverse(
+                "project-vault-download",
+                kwargs={"slug": workspace.slug, "project_id": str(vault_project.id), "asset_id": str(asset.id)},
+            )
+            + "?inline=1"
+        )
+
+        assert captured["disposition"] == "attachment"
+
+    @pytest.mark.django_db
+    def test_pdf_requested_inline_returns_inline(
+        self, session_client, create_user, workspace, vault_project, monkeypatch
+    ):
+        from plane.app.views import vault as vault_views
+
+        asset = _vault_asset(vault_project, workspace, create_user, name="doc.pdf")
+        asset.attributes = {"name": "doc.pdf", "type": "application/pdf", "size": 10}
+        asset.save(update_fields=["attributes"])
+
+        captured = {}
+
+        class _FakeStorage:
+            def __init__(self, request=None):
+                pass
+
+            def generate_presigned_url(self, object_name, disposition=None, filename=None, **kwargs):
+                captured["disposition"] = disposition
+                return "https://signed.example/x"
+
+        monkeypatch.setattr(vault_views, "S3Storage", _FakeStorage)
+
+        session_client.force_authenticate(user=create_user)
+        session_client.get(
+            reverse(
+                "project-vault-download",
+                kwargs={"slug": workspace.slug, "project_id": str(vault_project.id), "asset_id": str(asset.id)},
+            )
+            + "?inline=1"
+        )
+
+        assert captured["disposition"] == "inline"
