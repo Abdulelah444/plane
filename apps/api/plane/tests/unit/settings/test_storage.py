@@ -253,3 +253,81 @@ class TestS3StorageObjectMetadata:
 
         assert S3Storage().get_object_metadata("ws/missing.png") is None
         assert mock_log.called is logged
+
+
+@pytest.mark.unit
+class TestS3StorageClientEndpoints:
+    """Server-side reads must use the internal endpoint, never request.get_host()."""
+
+    @patch.dict(
+        os.environ,
+        {
+            "AWS_ACCESS_KEY_ID": "k",
+            "AWS_SECRET_ACCESS_KEY": "s",
+            "AWS_S3_BUCKET_NAME": "b",
+            "AWS_REGION": "us-east-1",
+            "AWS_S3_ENDPOINT_URL": "http://plane-minio:9000",
+            "USE_MINIO": "1",
+        },
+        clear=True,
+    )
+    @patch("plane.settings.storage.boto3")
+    def test_presign_client_uses_public_host_and_internal_client_uses_service_url(self, mock_boto3):
+        """The presign client points at the public host; the data-plane client at the minio service."""
+        mock_boto3.client.return_value = Mock()
+
+        class _Request:
+            scheme = "https"
+
+            def get_host(self):
+                return "plane.hlbruv.com"
+
+        S3Storage(request=_Request())
+
+        calls = mock_boto3.client.call_args_list
+        assert len(calls) == 2
+        presign_endpoint = calls[0].kwargs["endpoint_url"]
+        internal_endpoint = calls[1].kwargs["endpoint_url"]
+
+        assert presign_endpoint == "https://plane.hlbruv.com"
+        assert internal_endpoint == "http://plane-minio:9000"
+
+    @patch.dict(
+        os.environ,
+        {
+            "AWS_ACCESS_KEY_ID": "k",
+            "AWS_SECRET_ACCESS_KEY": "s",
+            "AWS_S3_BUCKET_NAME": "b",
+            "AWS_REGION": "us-east-1",
+            "AWS_S3_ENDPOINT_URL": "http://plane-minio:9000",
+            "USE_MINIO": "1",
+        },
+        clear=True,
+    )
+    @patch("plane.settings.storage.boto3")
+    def test_internal_client_has_short_timeouts_and_no_retries(self, mock_boto3):
+        mock_boto3.client.return_value = Mock()
+
+        class _Request:
+            scheme = "https"
+
+            def get_host(self):
+                return "plane.hlbruv.com"
+
+        S3Storage(request=_Request())
+
+        internal_config = mock_boto3.client.call_args_list[1].kwargs["config"]
+        assert internal_config.connect_timeout == 3
+        assert internal_config.read_timeout == 15
+        assert internal_config.retries.get("max_attempts") == 0
+
+    @patch("plane.settings.storage.boto3")
+    def test_read_missing_object_returns_none(self, mock_boto3):
+        from botocore.exceptions import ClientError
+
+        client = Mock()
+        client.get_object.side_effect = ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        mock_boto3.client.return_value = client
+
+        assert S3Storage()._internal_client is client
+        assert S3Storage().get_object_content("ws/missing.txt") is None

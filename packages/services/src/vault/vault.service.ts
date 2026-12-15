@@ -145,15 +145,18 @@ export class VaultService extends APIService {
     fileId: string
   ): Promise<{ content: string; truncated: boolean }> {
     try {
-      const response = await this.get(this.fileContentUrl(workspaceSlug, projectId, fileId));
+      const response = await this.get(this.fileContentUrl(workspaceSlug, projectId, fileId), {}, { timeout: 20000 });
       const content = typeof response.data === "string" ? response.data : "";
       return {
         content,
         truncated: String(response.headers?.["x-content-truncated"] ?? "") === "true",
       };
     } catch (error) {
-      const caught = error as { response?: { status?: number; data?: unknown }; message?: string };
+      const caught = error as { response?: { status?: number; data?: unknown }; code?: string; message?: string };
       const status = caught.response?.status ?? 0;
+      if (caught.code === "ECONNABORTED") {
+        throw { status: 0, message: "The request timed out." };
+      }
       const body = caught.response?.data;
       const message =
         typeof body === "object" && body !== null && "error" in body

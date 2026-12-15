@@ -24,7 +24,7 @@ from plane.app.serializers.vault import (
 )
 from plane.db.models import FileAsset, Project, ProjectVaultFile, ProjectVaultFolder
 from plane.utils.exception_logger import log_exception
-from plane.settings.storage import S3Storage
+from plane.settings.storage import S3Storage, StorageUnavailable
 
 from .base import BaseAPIView
 
@@ -379,7 +379,13 @@ class ProjectVaultContentEndpoint(BaseAPIView):
             )
 
         storage = S3Storage(request=request)
-        content = storage.get_object_content(file.asset.asset.name)
+        try:
+            content = storage.get_object_content(file.asset.asset.name)
+        except StorageUnavailable:
+            return Response(
+                {"error": "Storage is unreachable. Please try again shortly."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
         if content is None:
             return Response({"error": "Could not read the file."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 

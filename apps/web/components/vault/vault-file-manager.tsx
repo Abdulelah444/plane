@@ -50,7 +50,6 @@ import { setToast } from "@plane/blocks/toast";
 import { VaultService } from "@plane/services";
 import type { TVaultFile, TVaultFolder } from "@plane/types";
 import { cn } from "@plane/utils";
-import { usePlatformOS } from "@/hooks/use-platform-os";
 // local imports
 import { classifyFile, FilePreview } from "./file-preview";
 // oxlint-disable-next-line import/no-unassigned-import
@@ -98,7 +97,6 @@ const fileIcon = (file: TVaultFile) => {
 
 export const VaultFileManager = observer(function VaultFileManager(props: Props) {
   const { workspaceSlug, projectId, canEdit } = props;
-  const { isMobile } = usePlatformOS();
   const { data: folders, mutate: mutateFolders } = useSWR(`VAULT_FOLDERS_${workspaceSlug}_${projectId}`, () =>
     vaultService.listFolders(workspaceSlug, projectId)
   );
@@ -124,6 +122,17 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   const [isUploading, setIsUploading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TVaultFile | null>(null);
   const [treeOpen, setTreeOpen] = useState(false);
+  // Narrow viewport (<= ~900px): the preview becomes a full-screen sheet over
+  // the list instead of a cramped side panel. Width-based, not touch-based.
+  const [isNarrow, setIsNarrow] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia("(max-width: 899.98px)");
+    const update = () => setIsNarrow(mediaQuery.matches);
+    update();
+    mediaQuery.addEventListener("change", update);
+    return () => mediaQuery.removeEventListener("change", update);
+  }, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const writeParams = useCallback(
@@ -535,7 +544,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       </div>
 
       {/* Preview — resizable side panel (desktop) or full overlay (mobile / fullscreen). */}
-      {selectedFile && !fullscreenPreview && !isMobile && (
+      {selectedFile && !fullscreenPreview && !isNarrow && (
         <PreviewPanel
           file={selectedFile}
           workspaceSlug={workspaceSlug}
@@ -549,7 +558,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       )}
 
       {/* Fullscreen / mobile overlay */}
-      {selectedFile && (fullscreenPreview || isMobile) && (
+      {selectedFile && (fullscreenPreview || isNarrow) && (
         <PreviewPanel
           file={selectedFile}
           workspaceSlug={workspaceSlug}
@@ -634,7 +643,7 @@ function FileRow(props: {
         onDoubleClick={(e) => e.stopPropagation()}
       >
         {fileIcon(file)}
-        <span className="min-w-0 truncate text-body-sm-regular text-primary">{file.name}</span>
+        <span className="min-w-0 flex-1 truncate text-body-sm-regular text-primary">{file.name}</span>
       </button>
       <span className="hidden w-20 shrink-0 text-right text-caption-sm-regular text-tertiary sm:block">
         {formatSize(file.size)}

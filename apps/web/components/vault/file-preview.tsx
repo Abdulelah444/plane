@@ -43,6 +43,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
   const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [truncated, setTruncated] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
   const isTextKind = ["html", "markdown", "code", "csv", "text"].includes(kind);
 
   useEffect(() => {
@@ -74,7 +75,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     return () => {
       cancelled = true;
     };
-  }, [file.id, isTextKind, projectId, workspaceSlug]);
+  }, [file.id, isTextKind, projectId, workspaceSlug, retryToken]);
 
   const download = (
     <a
@@ -103,7 +104,16 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     </div>
   );
 
-  if (loadError) return <PreviewFailed status={loadError.status} message={loadError.message} download={download} />;
+  if (loadError) {
+    return (
+      <PreviewFailed
+        status={loadError.status}
+        message={loadError.message}
+        download={download}
+        onRetry={() => setRetryToken((token) => token + 1)}
+      />
+    );
+  }
 
   switch (kind) {
     case "pdf":
@@ -204,19 +214,24 @@ function PreviewFailed({
   status: httpStatus,
   message,
   download,
+  onRetry,
 }: {
   status: number;
   message: string;
   download: React.ReactNode;
+  onRetry: () => void;
 }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
       <p className="text-body-sm-regular text-tertiary">This file could not be previewed.</p>
       <p className="text-caption-sm-regular text-tertiary">
         {httpStatus > 0 ? `${httpStatus} — ` : ""}
         {message}
       </p>
-      <span>{download}</span>
+      <div className="flex items-center gap-2">
+        <Button variant="secondary" size="md" stretch="auto" label="Retry" onClick={onRetry} />
+        <span>{download}</span>
+      </div>
     </div>
   );
 }
