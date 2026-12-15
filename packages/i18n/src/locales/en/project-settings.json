@@ -441,8 +441,9 @@
       "description": "Consolidated tracking and progress monitoring for this project"
     },
     "templates": {
+      "label": "Templates",
       "heading": "Templates",
-      "description": "Save 80% time spent on creating projects, work items, and pages when you use templates."
+      "description": "Define the sections the copilot writes into work items and modules. Each section gets its own instructions, so every document follows the same structure."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Define the sections the copilot writes into work items and modules. Each section gets its own instructions, so every document follows the same structure."
     }
   }
 }

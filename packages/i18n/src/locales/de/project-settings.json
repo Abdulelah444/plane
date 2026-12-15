@@ -441,8 +441,9 @@
       "description": "Konsolidierte Nachverfolgung und Fortschrittsüberwachung für dieses Projekt"
     },
     "templates": {
+      "label": "Vorlagen",
       "heading": "Vorlagen",
-      "description": "Sparen Sie 80% der Zeit beim Erstellen von Projekten, Arbeitselementen und Seiten, wenn Sie Vorlagen verwenden."
+      "description": "Legen Sie die Abschnitte fest, die Copilot in Werkelemente und Module schreibt. Jeder Abschnitt hat eigene Anweisungen, sodass jedes Dokument derselben Struktur folgt."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Legen Sie die Abschnitte fest, die Copilot in Werkelemente und Module schreibt. Jeder Abschnitt hat eigene Anweisungen, sodass jedes Dokument derselben Struktur folgt."
     }
   }
 }

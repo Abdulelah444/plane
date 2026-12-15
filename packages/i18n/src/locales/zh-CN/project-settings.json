@@ -441,8 +441,9 @@
       "description": "为此项目提供综合跟踪和进度监控"
     },
     "templates": {
+      "label": "模板",
       "heading": "模板",
-      "description": "使用模板可节省 80% 创建项目、工作项和页面的时间。"
+      "description": "定义 Copilot 写入工作项和模块的章节。每个章节都有自己的指令，因此每份文档都遵循相同的结构。"
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "定义 Copilot 写入工作项和模块的章节。每个章节都有自己的指令，因此每份文档都遵循相同的结构。"
     }
   }
 }

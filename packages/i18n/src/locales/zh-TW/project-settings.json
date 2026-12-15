@@ -441,8 +441,9 @@
       "description": "此專案的整合追蹤和進度監控"
     },
     "templates": {
-      "heading": "模板",
-      "description": "使用範本可節省 80% 建立專案、工作事項和頁面所花費的時間。"
+      "label": "範本",
+      "heading": "範本",
+      "description": "定義 Copilot 寫入工作項目與模組的章節。每個章節都有自己的指令，因此每份文件都遵循相同的結構。"
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "定義 Copilot 寫入工作項目與模組的章節。每個章節都有自己的指令，因此每份文件都遵循相同的結構。"
     }
   }
 }

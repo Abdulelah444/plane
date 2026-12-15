@@ -441,8 +441,9 @@
       "description": "Suivi consolidé et surveillance de la progression pour ce projet"
     },
     "templates": {
+      "label": "Modèles",
       "heading": "Modèles",
-      "description": "Économisez 80% du temps consacré à la création de projets, d’éléments de travail et de pages en utilisant des modèles."
+      "description": "Définissez les sections que Copilot rédige dans les éléments de travail et les modules. Chaque section a ses propres instructions, afin que chaque document suive la même structure."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "IA",
-      "heading": "IA",
-      "description": "Définissez les sections que Copilot rédige dans les éléments de travail et les modules. Chaque section a ses propres instructions, afin que chaque document suive la même structure."
     }
   }
 }

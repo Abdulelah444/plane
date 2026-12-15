@@ -351,13 +351,11 @@ export const coreRoutes: RouteConfigEntry[] = [
                 "./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/automations/page.tsx"
               ),
             ]),
-            // Project AI (section templates)
-            layout("./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/ai/layout.tsx", [
-              route(
-                ":workspaceSlug/settings/projects/:projectId/ai",
-                "./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/ai/page.tsx"
-              ),
-            ]),
+            // Project Templates
+            route(
+              ":workspaceSlug/settings/projects/:projectId/templates",
+              "./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/templates/page.tsx"
+            ),
           ]),
         ]),
       ]),

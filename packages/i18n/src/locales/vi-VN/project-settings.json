@@ -441,8 +441,9 @@
       "description": "Theo dõi và giám sát tiến độ được hợp nhất cho dự án này"
     },
     "templates": {
+      "label": "Mẫu",
       "heading": "Mẫu",
-      "description": "Tiết kiệm 80% thời gian dành cho việc tạo dự án, mục công việc và trang khi bạn sử dụng mẫu."
+      "description": "Xác định các phần mà Copilot sẽ viết vào hạng mục công việc và mô-đun. Mỗi phần có hướng dẫn riêng, để mọi tài liệu đều theo cùng một cấu trúc."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Xác định các phần mà Copilot sẽ viết vào hạng mục công việc và mô-đun. Mỗi phần có hướng dẫn riêng, để mọi tài liệu đều theo cùng một cấu trúc."
     }
   }
 }

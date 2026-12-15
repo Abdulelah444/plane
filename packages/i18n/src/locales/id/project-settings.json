@@ -441,8 +441,9 @@
       "description": "Pelacakan terpadu dan pemantauan kemajuan untuk proyek ini"
     },
     "templates": {
-      "heading": "Templat",
-      "description": "Hemat 80% waktu yang dihabiskan untuk membuat proyek, item kerja, dan halaman saat Anda menggunakan templat."
+      "label": "Template",
+      "heading": "Template",
+      "description": "Tentukan bagian yang ditulis Copilot ke item kerja dan modul. Setiap bagian memiliki instruksinya sendiri, sehingga setiap dokumen mengikuti struktur yang sama."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Tentukan bagian yang ditulis Copilot ke item kerja dan modul. Setiap bagian memiliki instruksinya sendiri, sehingga setiap dokumen mengikuti struktur yang sama."
     }
   }
 }

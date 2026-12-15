@@ -65,6 +65,39 @@ export type TAIProviderTestResult = {
   message: string | null;
 };
 
+// ---------------------------------------------------------------------------
+// Project document templates
+// ---------------------------------------------------------------------------
+
+export type TProjectTemplateKind = "task" | "page";
+
+export type TProjectTemplateSection = {
+  id?: string;
+  heading: string;
+  prompt: string;
+  order?: number;
+};
+
+export type TProjectTemplate = {
+  id: string;
+  name: string;
+  icon: string;
+  kind: TProjectTemplateKind;
+  is_default: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  sections: TProjectTemplateSection[];
+};
+
+export type TProjectTemplateInput = {
+  name: string;
+  icon?: string;
+  kind: TProjectTemplateKind;
+  is_default?: boolean;
+  sections: TProjectTemplateSection[];
+};
+
 /** A named section of a project's document template. */
 export type TAISectionTemplate = {
   key: string;

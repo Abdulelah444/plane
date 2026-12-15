@@ -9,30 +9,30 @@ import { observer } from "mobx-react";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 // components
 import { PageHead } from "@/components/core/page-title";
-import { ProjectAISettingsForm } from "@/components/project/ai-settings-form";
+import { TemplatesSettingsForm } from "@/components/project/templates/templates-settings";
 import { SettingsContentWrapper } from "@/components/settings/content-wrapper";
 // hooks
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 // local imports
 import type { Route } from "./+types/page";
-import { AIProjectSettingsHeader } from "./header";
+import { TemplatesProjectSettingsHeader } from "./header";
 
-function ProjectAISettingsPage({ params }: Route.ComponentProps) {
+function ProjectTemplatesSettingsPage({ params }: Route.ComponentProps) {
   const { workspaceSlug, projectId } = params;
   // store hooks
   const { currentProjectDetails } = useProject();
   const { allowPermissions } = useUserPermissions();
   // derived values
   const isAdmin = allowPermissions([EUserPermissions.ADMIN], EUserPermissionsLevel.PROJECT, workspaceSlug, projectId);
-  const pageTitle = currentProjectDetails?.name ? `${currentProjectDetails.name} - AI` : undefined;
+  const pageTitle = currentProjectDetails?.name ? `${currentProjectDetails.name} - Templates` : undefined;
 
   return (
-    <SettingsContentWrapper header={<AIProjectSettingsHeader />}>
+    <SettingsContentWrapper header={<TemplatesProjectSettingsHeader />}>
       <PageHead title={pageTitle} />
-      <ProjectAISettingsForm workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isAdmin} />
+      <TemplatesSettingsForm workspaceSlug={workspaceSlug} projectId={projectId} isAdmin={isAdmin} />
     </SettingsContentWrapper>
   );
 }
 
-export default observer(ProjectAISettingsPage);
+export default observer(ProjectTemplatesSettingsPage);

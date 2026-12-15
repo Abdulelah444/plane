@@ -441,8 +441,9 @@
       "description": "Consolidated tracking and progress monitoring for this project"
     },
     "templates": {
-      "heading": "Templates",
-      "description": "Save 80% time spent on creating projects, work items, and pages when you use templates."
+      "label": "შაბლონები",
+      "heading": "შაბლონები",
+      "description": "განსაზღვრეთ სექციები, რომლებსაც Copilot სამუშაო ერთეულებსა და მოდულებში წერს. თითოეულ სექციას საკუთარი ინსტრუქცია აქვს, ამიტომ ყველა დოკუმენტი ერთსა და იმავე სტრუქტურას მიჰყვება."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "განსაზღვრეთ სექციები, რომლებსაც Copilot სამუშაო ერთეულებსა და მოდულებში წერს. თითოეულ სექციას საკუთარი ინსტრუქცია აქვს, ამიტომ ყველა დოკუმენტი ერთსა და იმავე სტრუქტურას მიჰყვება."
     }
   }
 }

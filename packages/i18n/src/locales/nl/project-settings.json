@@ -441,8 +441,9 @@
       "description": "Samengevoegde tracking en voortgangsbewaking voor dit project"
     },
     "templates": {
+      "label": "Sjablonen",
       "heading": "Sjablonen",
-      "description": "Bespaar 80% van de tijd die je besteedt aan het aanmaken van projecten, werkitems en pagina's als je sjablonen gebruikt."
+      "description": "Bepaal de secties die Copilot in werkitems en modules schrijft. Elke sectie heeft eigen instructies, zodat elk document dezelfde structuur volgt."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Bepaal de secties die Copilot in werkitems en modules schrijft. Elke sectie heeft eigen instructies, zodat elk document dezelfde structuur volgt."
     }
   }
 }

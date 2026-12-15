@@ -441,8 +441,9 @@
       "description": "Monitoraggio consolidato e tracciamento dell'avanzamento di questo progetto"
     },
     "templates": {
+      "label": "Modelli",
       "heading": "Modelli",
-      "description": "Risparmia l'80% del tempo speso nella creazione di progetti, elementi di lavoro e pagine quando usi i modelli."
+      "description": "Definisci le sezioni che Copilot scrive nei work item e nei moduli. Ogni sezione ha le proprie istruzioni, così ogni documento segue la stessa struttura."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Definisci le sezioni che Copilot scrive nei work item e nei moduli. Ogni sezione ha le proprie istruzioni, così ogni documento segue la stessa struttura."
     }
   }
 }

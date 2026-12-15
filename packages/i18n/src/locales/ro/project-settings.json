@@ -441,8 +441,9 @@
       "description": "Urmărire consolidată și monitorizare a progresului pentru acest proiect"
     },
     "templates": {
+      "label": "Șabloane",
       "heading": "Șabloane",
-      "description": "Economisește 80% din timpul petrecut creând proiecte, activități și pagini atunci când folosești șabloane."
+      "description": "Definiți secțiunile pe care Copilot le scrie în elementele de lucru și module. Fiecare secțiune are propriile instrucțiuni, astfel încât fiecare document urmează aceeași structură."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Definiți secțiunile pe care Copilot le scrie în elementele de lucru și module. Fiecare secțiune are propriile instrucțiuni, astfel încât fiecare document urmează aceeași structură."
     }
   }
 }

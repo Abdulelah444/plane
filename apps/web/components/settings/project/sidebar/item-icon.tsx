@@ -6,8 +6,8 @@
 
 import type { IconGlyph } from "@makeplane/propel/components/icon";
 import {
-  AiStar1Outline,
   CyclesOutline,
+  DocumentationOutline,
   EstimateOutline,
   IntakeOutline,
   LabelsOutline,
@@ -36,5 +36,5 @@ export const PROJECT_SETTINGS_ICONS: Record<TProjectSettingsTabs, IconGlyph | Re
   labels: LabelsOutline,
   estimates: EstimateOutline,
   automations: TriggerOutline,
-  ai: AiStar1Outline,
+  templates: DocumentationOutline,
 };

@@ -441,8 +441,9 @@
       "description": "Bu proje için birleştirilmiş takip ve ilerleme izleme"
     },
     "templates": {
+      "label": "Şablonlar",
       "heading": "Şablonlar",
-      "description": "Şablonları kullandığınızda projeler, iş öğeleri ve sayfalar oluşturmaya harcanan zamanın %80'ini tasarruf edin."
+      "description": "Copilot'ın iş öğelerine ve modüllere yazacağı bölümleri tanımlayın. Her bölümün kendi talimatları vardır, böylece her belge aynı yapıyı izler."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Copilot'ın iş öğelerine ve modüllere yazacağı bölümleri tanımlayın. Her bölümün kendi talimatları vardır, böylece her belge aynı yapıyı izler."
     }
   }
 }

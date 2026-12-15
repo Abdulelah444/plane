@@ -14,12 +14,10 @@ import { BreadcrumbLink } from "@/components/common/breadcrumb-link";
 import { SettingsPageHeader } from "@/components/settings/page-header";
 import { PROJECT_SETTINGS_ICONS } from "@/components/settings/project/sidebar/item-icon";
 
-export const AIProjectSettingsHeader = observer(function AIProjectSettingsHeader() {
-  // translation
+export const TemplatesProjectSettingsHeader = observer(function TemplatesProjectSettingsHeader() {
   const { t } = useTranslation();
-  // derived values
-  const settingsDetails = PROJECT_SETTINGS.ai;
-  const Icon = PROJECT_SETTINGS_ICONS.ai;
+  const settingsDetails = PROJECT_SETTINGS.templates;
+  const Icon = PROJECT_SETTINGS_ICONS.templates;
 
   return (
     <SettingsPageHeader

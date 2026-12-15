@@ -441,8 +441,9 @@
       "description": "Skonsolidowane śledzenie i monitorowanie postępu dla tego projektu"
     },
     "templates": {
+      "label": "Szablony",
       "heading": "Szablony",
-      "description": "Zaoszczędź 80% czasu poświęcanego na tworzenie projektów, elementów pracy i stron, gdy używasz szablonów."
+      "description": "Zdefiniuj sekcje, które Copilot zapisuje w elementach pracy i modułach. Każda sekcja ma własne instrukcje, więc każdy dokument ma tę samą strukturę."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Zdefiniuj sekcje, które Copilot zapisuje w elementach pracy i modułach. Każda sekcja ma własne instrukcje, więc każdy dokument ma tę samą strukturę."
     }
   }
 }

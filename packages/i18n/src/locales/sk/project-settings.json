@@ -441,8 +441,9 @@
       "description": "Konsolidované sledovanie a monitorovanie priebehu pre tento projekt"
     },
     "templates": {
+      "label": "Šablóny",
       "heading": "Šablóny",
-      "description": "Ušetrite 80 % času stráveného vytváraním projektov, pracovných položiek a stránok pomocou šablón."
+      "description": "Definujte sekcie, ktoré Copilot zapisuje do pracovných položiek a modulov. Každá sekcia má vlastné pokyny, takže každý dokument dodržiava rovnakú štruktúru."
     },
     "cycles": {
       "auto_schedule": {
@@ -527,11 +528,6 @@
           }
         }
       }
-    },
-    "ai": {
-      "label": "AI",
-      "heading": "AI",
-      "description": "Definujte sekcie, ktoré Copilot zapisuje do pracovných položiek a modulov. Každá sekcia má vlastné pokyny, takže každý dokument dodržiava rovnakú štruktúru."
     }
   }
 }
