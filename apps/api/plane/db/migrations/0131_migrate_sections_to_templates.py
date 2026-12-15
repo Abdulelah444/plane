@@ -2,7 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Migrate the legacy Project.ai_settings.sections into a Default template."""
+"""Migrate the legacy Project.ai_settings.sections into a Default template.
+
+Reads ai_settings.sections and creates one "Default" task template per project.
+It never modifies or clears ai_settings.sections (left intact deliberately), and
+its reverse is a no-op, so rolling back this migration loses nothing. Rollback
+of 0130, the schema migration, DOES drop the template tables and any templates
+created after it was applied.
+"""
 
 from django.db import migrations
 

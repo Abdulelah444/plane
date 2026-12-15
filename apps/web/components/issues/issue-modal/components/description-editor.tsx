@@ -20,6 +20,7 @@ import { Loader } from "@plane/blocks/skeleton";
 import { getDescriptionPlaceholderI18n, getTabIndex } from "@plane/utils";
 // components
 import { GptAssistantPopover } from "@/components/core/modals/gpt-assistant-popover";
+import { TemplateService } from "@plane/services";
 import { RichTextEditor } from "@/components/editor/rich-text";
 // helpers
 // hooks
@@ -111,6 +112,44 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   useKeypress("Escape", handleKeyDown);
 
   // handlers
+  const handleSaveAsTemplate = async () => {
+    if (!workspaceSlug || !projectId) return;
+
+    const headings = editorRef.current?.getHeadings() ?? [];
+    const sections = headings
+      .filter((heading) => heading.level >= 1 && heading.level <= 3)
+      .map((heading) => heading.text.trim())
+      .filter(Boolean);
+    if (sections.length === 0) {
+      setToast({
+        type: "error",
+        title: "No headings",
+        message: "Add some headings (# or ##) to the description first, then save it as a template.",
+      });
+      return;
+    }
+
+    const name = window.prompt("Template name", issueName?.trim() || "My template");
+    if (!name || !name.trim()) return;
+
+    const templateService = new TemplateService();
+    try {
+      await templateService.create(workspaceSlug.toString(), projectId, {
+        name: name.trim(),
+        kind: "task",
+        is_default: false,
+        sections: sections.map((heading) => ({ heading, prompt: "" })),
+      });
+      setToast({ type: "success", title: "Saved", message: `Template "${name.trim()}" created` });
+    } catch (caught) {
+      const message =
+        typeof caught === "object" && caught && "error" in caught
+          ? String((caught as { error: unknown }).error)
+          : "Could not save the template.";
+      setToast({ type: "error", title: "Error", message });
+    }
+  };
+
   const handleAiAssistance = async (response: string) => {
     if (!workspaceSlug || !projectId) return;
 
@@ -296,6 +335,17 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 workspaceSlug={workspaceSlug}
                 projectId={projectId}
               />
+            )}
+            {projectId && (
+              <button
+                type="button"
+                className="flex items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-1 text-caption-sm-regular hover:bg-layer-1"
+                onClick={handleSaveAsTemplate}
+                tabIndex={-1}
+                title="Save this description's headings as a project template"
+              >
+                Save as template
+              </button>
             )}
           </div>
         </>
