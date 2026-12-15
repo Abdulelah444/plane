@@ -85,10 +85,14 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     </a>
   );
 
-  // Dev-only status line so a blank preview is always explainable while
-  // debugging: loading / loaded N bytes / error status + message.
-  const devStatus = import.meta.env.DEV ? (
-    <div className="shrink-0 border-b border-subtle bg-surface-1 px-2 py-1 text-caption-sm-regular text-tertiary">
+  // Status line so a blank preview is always explainable: loading / loaded N
+  // bytes / error status + message. Rendered in production too so a failed
+  // text preview never hides its reason.
+  const statusLine = (
+    <div
+      className="shrink-0 border-b border-subtle bg-surface-1 px-2 py-1 text-caption-sm-regular text-tertiary"
+      data-testid="vault-preview-statusline"
+    >
       {loading
         ? "Loading…"
         : loadError
@@ -97,7 +101,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
             ? `Loaded ${new TextEncoder().encode(text).length} bytes${truncated ? " (truncated)" : ""}`
             : "Ready"}
     </div>
-  ) : null;
+  );
 
   if (loadError) return <PreviewFailed status={loadError.status} message={loadError.message} download={download} />;
 
@@ -142,7 +146,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "html":
       return (
         <div className="flex h-full min-h-0 flex-col">
-          {devStatus}
+          {statusLine}
           <div className="min-h-0 grow">
             <HtmlPreview html={text ?? ""} fullscreen={fullscreen} />
           </div>
@@ -152,7 +156,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "markdown":
       return (
         <div className="flex h-full min-h-0 flex-col">
-          {devStatus}
+          {statusLine}
           <div className="min-h-0 grow">
             <MarkdownPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />
           </div>
@@ -162,7 +166,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "csv":
       return (
         <div className="flex h-full min-h-0 flex-col">
-          {devStatus}
+          {statusLine}
           <div className="min-h-0 grow">
             <CsvPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />
           </div>
@@ -173,7 +177,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "text":
       return (
         <div className="flex h-full min-h-0 flex-col">
-          {devStatus}
+          {statusLine}
           <div className="min-h-0 grow">
             <CodePreview name={file.name} content={text ?? ""} />
           </div>
