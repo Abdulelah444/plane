@@ -152,6 +152,9 @@ export function PdfPreview(props: Props) {
           ) : (
             <Document
               file={fileUrl}
+              // Suspense would propagate to the app-level boundary and remount
+              // the whole vault on first load; load through an effect instead.
+              suspense={false}
               onLoadSuccess={({ numPages: count }) => {
                 setNumPages(count);
                 setLoadError(false);

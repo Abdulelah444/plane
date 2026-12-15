@@ -11,7 +11,9 @@ import { Button } from "@makeplane/propel/components/button";
 import { VaultService } from "@plane/services";
 import type { TVaultFile } from "@plane/types";
 // local imports
+import { CodePreview } from "./code-preview";
 import { CsvPreview } from "./csv-preview";
+import { classifyFileKind, type TFileKind } from "./file-classify";
 import { HtmlPreview } from "./html-preview";
 import { MarkdownPreview } from "./markdown-preview";
 import { PdfPreview } from "./pdf-preview";
@@ -26,26 +28,10 @@ type Props = {
   fullscreen?: boolean;
 };
 
-export type TFileKind = "pdf" | "image" | "video" | "audio" | "html" | "markdown" | "code" | "csv" | "text" | "other";
-
-const extOf = (name: string): string => (name.split(".").pop() || "").toLowerCase();
+export type { TFileKind } from "./file-classify";
 
 export function classifyFile(file: TVaultFile): TFileKind {
-  const type = (file.file_type || "").toLowerCase();
-  const ext = extOf(file.name);
-
-  if (type === "application/pdf") return "pdf";
-  if (type.startsWith("image/")) return "image";
-  if (type.startsWith("video/")) return "video";
-  if (type.startsWith("audio/")) return "audio";
-  if (type === "text/html" || type === "application/xhtml+xml") return "html";
-  if (ext === "md" || ext === "markdown") return "markdown";
-  if (type === "text/csv" || ext === "csv" || ext === "tsv") return "csv";
-  if (ext === "json") return "code";
-  if (type.startsWith("text/")) return "text";
-  if (["js", "ts", "tsx", "jsx", "py", "go", "rs", "java", "css", "xml", "yaml", "yml", "sh"].includes(ext))
-    return "code";
-  return "other";
+  return classifyFileKind(file.name, file.file_type);
 }
 
 export const FilePreview = observer(function FilePreview(props: Props) {
@@ -54,7 +40,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
   // Text-based previews fetch the content same-origin (no S3 CORS dependency).
   const [text, setText] = useState<string | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
   const isTextKind = ["html", "markdown", "code", "csv", "text"].includes(kind);
 
   useEffect(() => {
@@ -63,21 +49,21 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       return;
     }
     let cancelled = false;
-    setLoadError(false);
+    setLoadError(null);
     setText(null);
     vaultService
-      .fetchContent(workspaceSlug, projectId, file.asset_uuid)
+      .fetchContent(workspaceSlug, projectId, file.id)
       .then((result) => {
         if (!cancelled) setText(result.content);
         return undefined;
       })
-      .catch(() => {
-        if (!cancelled) setLoadError(true);
+      .catch((error: { status: number; message: string }) => {
+        if (!cancelled) setLoadError({ status: error.status, message: error.message });
       });
     return () => {
       cancelled = true;
     };
-  }, [file.asset_uuid, isTextKind, projectId, workspaceSlug]);
+  }, [file.id, isTextKind, projectId, workspaceSlug]);
 
   const download = (
     <a
@@ -87,6 +73,8 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       Download
     </a>
   );
+
+  if (loadError) return <PreviewFailed status={loadError.status} message={loadError.message} download={download} />;
 
   switch (kind) {
     case "pdf":
@@ -127,25 +115,17 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       );
 
     case "html":
-      if (loadError) return <PreviewFailed download={download} />;
       return <HtmlPreview html={text ?? ""} fullscreen={fullscreen} />;
 
     case "markdown":
-      if (loadError) return <PreviewFailed download={download} />;
       return <MarkdownPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />;
 
     case "csv":
-      if (loadError) return <PreviewFailed download={download} />;
       return <CsvPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />;
 
     case "code":
     case "text":
-      if (loadError) return <PreviewFailed download={download} />;
-      return (
-        <pre className="h-full overflow-auto bg-layer-2 p-3 text-caption-sm-regular text-secondary">
-          <code>{text ?? ""}</code>
-        </pre>
-      );
+      return <CodePreview name={file.name} content={text ?? ""} />;
 
     default:
       return (
@@ -163,10 +143,22 @@ export const FilePreview = observer(function FilePreview(props: Props) {
   }
 });
 
-function PreviewFailed({ download }: { download: React.ReactNode }) {
+function PreviewFailed({
+  status: httpStatus,
+  message,
+  download,
+}: {
+  status: number;
+  message: string;
+  download: React.ReactNode;
+}) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
       <p className="text-body-sm-regular text-tertiary">This file could not be previewed.</p>
+      <p className="text-caption-sm-regular text-tertiary">
+        {httpStatus > 0 ? `${httpStatus} — ` : ""}
+        {message}
+      </p>
       <span>{download}</span>
     </div>
   );

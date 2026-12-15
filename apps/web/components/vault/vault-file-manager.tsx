@@ -4,9 +4,10 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
+import { useSearchParams } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import {
@@ -108,14 +109,31 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   const folderList = useMemo(() => folders ?? [], [folders]);
   const fileList = useMemo(() => files ?? [], [files]);
 
-  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
-  const [selectedFile, setSelectedFile] = useState<TVaultFile | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The current folder and selected file live in the URL (?folder=..&file=..) so a
+  // remount (or a refresh / back navigation) never loses the user's place.
+  const currentFolderId = searchParams.get("folder") ?? null;
+  const selectedFileId = searchParams.get("file") ?? null;
+  const selectedFile = useMemo(
+    () => (selectedFileId ? (fileList.find((file) => file.id === selectedFileId) ?? null) : null),
+    [fileList, selectedFileId]
+  );
+
   const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [query, setQuery] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TVaultFile | null>(null);
   const [treeOpen, setTreeOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const writeParams = useCallback(
+    (patch: (params: URLSearchParams) => void) => {
+      const next = new URLSearchParams(searchParams);
+      patch(next);
+      setSearchParams(next, { preventScrollReset: true });
+    },
+    [searchParams, setSearchParams]
+  );
 
   // Resizable preview width; 0 means the responsive default (45% of the vault).
   const [previewWidth, setPreviewWidth] = useState<number>(() => {
@@ -172,12 +190,28 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return map;
   }, [folderList]);
 
-  const openFolder = (id: string | null) => {
-    setCurrentFolderId(id);
-    setSelectedFile(null);
-    setFullscreenPreview(false);
-    setTreeOpen(false);
-  };
+  const openFolder = useCallback(
+    (id: string | null) => {
+      setFullscreenPreview(false);
+      setTreeOpen(false);
+      writeParams((params) => {
+        if (id) params.set("folder", id);
+        else params.delete("folder");
+        params.delete("file");
+      });
+    },
+    [writeParams]
+  );
+
+  const openFile = useCallback(
+    (id: string | null) => {
+      writeParams((params) => {
+        if (id) params.set("file", id);
+        else params.delete("file");
+      });
+    },
+    [writeParams]
+  );
 
   const createFolder = async () => {
     const name = window.prompt("Folder name");
@@ -232,7 +266,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     const count = itemCounts.get(folder.id) ?? 0;
     if (!window.confirm(`Delete “${folder.name}” and its ${count} item${count === 1 ? "" : "s"}?`)) return;
     await vaultService.deleteFolder(workspaceSlug, projectId, folder.id);
-    if (currentFolderId === folder.id) setCurrentFolderId(folder.parent_id);
+    if (currentFolderId === folder.id) openFolder(folder.parent_id);
     void mutateFolders();
     void mutateFiles();
   };
@@ -247,7 +281,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   const deleteFile = async (file: TVaultFile) => {
     if (!window.confirm(`Delete “${file.name}”?`)) return;
     await vaultService.deleteFile(workspaceSlug, projectId, file.id);
-    if (selectedFile?.id === file.id) setSelectedFile(null);
+    if (selectedFile?.id === file.id) openFile(null);
     void mutateFiles();
   };
 
@@ -255,7 +289,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     if (!moveTarget) return;
     await vaultService.updateFile(workspaceSlug, projectId, moveTarget.id, { folder_id: targetFolderId });
     setMoveTarget(null);
-    if (selectedFile?.id === moveTarget.id) setSelectedFile(null);
+    if (selectedFile?.id === moveTarget.id) openFile(null);
     void mutateFiles();
   };
 
@@ -276,9 +310,9 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       const index = visibleFiles.findIndex((file) => file.id === selectedFile.id);
       if (index === -1) return;
       const next = visibleFiles[index + direction];
-      if (next) setSelectedFile(next);
+      if (next) openFile(next.id);
     },
-    [selectedFile, visibleFiles]
+    [selectedFile, visibleFiles, openFile]
   );
 
   // Fullscreen: Esc closes, arrows move to the previous/next file.
@@ -486,9 +520,9 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                     file={file}
                     selected={selectedFile?.id === file.id}
                     canEdit={canEdit}
-                    onOpen={() => setSelectedFile(selectedFile?.id === file.id ? null : file)}
+                    onOpen={() => openFile(selectedFile?.id === file.id ? null : file.id)}
                     onFullscreen={() => {
-                      setSelectedFile(file);
+                      openFile(file.id);
                       setFullscreenPreview(true);
                     }}
                     items={buildFileItems(file)}
@@ -509,7 +543,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
           fullscreen={false}
           width={previewWidth}
           onWidthChange={handleWidthChange}
-          onClose={() => setSelectedFile(null)}
+          onClose={() => openFile(null)}
           onToggleFullscreen={() => setFullscreenPreview(true)}
         />
       )}
@@ -524,7 +558,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
           width={previewWidth}
           onWidthChange={handleWidthChange}
           onClose={() => {
-            setSelectedFile(null);
+            openFile(null);
             setFullscreenPreview(false);
           }}
           onToggleFullscreen={() => setFullscreenPreview(false)}
@@ -696,7 +730,9 @@ function PreviewPanel(props: {
           onToggleFullscreen={onToggleFullscreen}
         />
         <div className="min-h-0 grow">
-          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen />
+          <Suspense fallback={<PreviewSkeleton />}>
+            <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen />
+          </Suspense>
         </div>
       </div>
     );
@@ -725,10 +761,21 @@ function PreviewPanel(props: {
           onToggleFullscreen={onToggleFullscreen}
         />
         <div className="min-h-0 grow">
-          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen={false} />
+          <Suspense fallback={<PreviewSkeleton />}>
+            <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen={false} />
+          </Suspense>
         </div>
       </div>
     </aside>
+  );
+}
+
+function PreviewSkeleton() {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-6">
+      <div className="h-4 w-32 animate-pulse rounded-sm bg-layer-1" />
+      <div className="h-2/3 w-4/5 animate-pulse rounded-sm bg-layer-1" />
+    </div>
   );
 }
 

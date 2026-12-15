@@ -37,9 +37,9 @@ urlpatterns = [
     ),
     # Text content for client-side preview (HTML/Markdown/JSON/CSV/code)
     path(
-        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/content/<uuid:asset_id>/",
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/content/",
         ProjectVaultContentEndpoint.as_view(),
-        name="project-vault-content",
+        name="project-vault-file-content",
     ),
     # Upload handshake: request a presigned POST, then confirm completion
     path(

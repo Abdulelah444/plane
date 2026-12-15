@@ -135,19 +135,33 @@ export class VaultService extends APIService {
   }
 
   /** Same-origin fetch for a text file's content (HTML, Markdown, JSON, CSV, code). */
-  contentUrl(workspaceSlug: string, projectId: string, assetId: string): string {
-    return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/content/${assetId}/`;
+  fileContentUrl(workspaceSlug: string, projectId: string, fileId: string): string {
+    return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/files/${fileId}/content/`;
   }
 
   async fetchContent(
     workspaceSlug: string,
     projectId: string,
-    assetId: string
-  ): Promise<{ content: string; type: string }> {
-    return this.get(this.contentUrl(workspaceSlug, projectId, assetId))
-      .then((response) => response?.data)
-      .catch((error) => {
-        throw error?.response?.data;
-      });
+    fileId: string
+  ): Promise<{ content: string; truncated: boolean }> {
+    try {
+      const response = await this.get(this.fileContentUrl(workspaceSlug, projectId, fileId));
+      const content = typeof response.data === "string" ? response.data : "";
+      return {
+        content,
+        truncated: String(response.headers?.["x-content-truncated"] ?? "") === "true",
+      };
+    } catch (error) {
+      const caught = error as { response?: { status?: number; data?: unknown }; message?: string };
+      const status = caught.response?.status ?? 0;
+      const body = caught.response?.data;
+      const message =
+        typeof body === "object" && body !== null && "error" in body
+          ? String((body as { error: unknown }).error)
+          : typeof body === "string"
+            ? body
+            : "The file could not be loaded.";
+      throw { status, message };
+    }
   }
 }

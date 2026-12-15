@@ -11,7 +11,7 @@ project-scoped permission checks around it.
 
 import uuid
 
-from django.http import HttpResponseRedirect
+from django.http import HttpResponse, HttpResponseRedirect
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -292,46 +292,94 @@ class ProjectVaultDownloadEndpoint(BaseAPIView):
         return HttpResponseRedirect(signed_url)
 
 
-TEXT_PREVIEW_TYPES = (
-    "text/",
-    "application/json",
-    "application/xml",
-    "text/xml",
+# Text-like extensions this endpoint streams for client-side preview. The
+# renderer on the frontend is chosen by extension too, so these two stay in
+# agreement. Content type is only a fallback (uploads often land with the
+# browser's generic ``application/octet-stream``).
+TEXT_PREVIEW_EXTENSIONS = frozenset(
+    {
+        "html",
+        "htm",
+        "md",
+        "markdown",
+        "csv",
+        "tsv",
+        "json",
+        "yaml",
+        "yml",
+        "toml",
+        "xml",
+        "js",
+        "mjs",
+        "cjs",
+        "ts",
+        "tsx",
+        "jsx",
+        "py",
+        "go",
+        "rs",
+        "java",
+        "sh",
+        "bash",
+        "zsh",
+        "sql",
+        "css",
+        "scss",
+        "less",
+        "env",
+        "log",
+        "txt",
+        "ini",
+        "conf",
+    }
 )
+
+CONTENT_PREVIEW_CAP = 5 * 1024 * 1024
+
+
+def _text_like(file_name: str, content_type: str | None) -> bool:
+    ext = (file_name.rsplit(".", 1)[-1] if "." in file_name else "").lower()
+    if ext in TEXT_PREVIEW_EXTENSIONS:
+        return True
+    lowered = (content_type or "").split(";")[0].strip().lower()
+    return lowered.startswith("text/") or lowered in ("application/json", "application/xml")
 
 
 class ProjectVaultContentEndpoint(BaseAPIView):
-    """Return a vault file's textual content for client-side preview.
+    """Stream a vault file's text for client-side preview, same origin.
 
-    Only text-like content (HTML, Markdown, JSON, CSV, code, plain text) is
-    returned; binary types are refused. This same-origin fetch is what lets the
-    frontend render HTML in a sandboxed iframe and Markdown/code/CSV in place
-    without depending on S3's CORS headers.
+    Resolved by the vault file id (so the file's *name* decides text-likeness,
+    not the stored MIME, which is often ``application/octet-stream``). The body
+    is served as plain text with ``nosniff`` and a forced disposition so it can
+    never execute, even on a direct navigation; ``fetch()`` reads it fine.
     """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
-    def get(self, request, slug, project_id, asset_id):
-        asset = FileAsset.objects.filter(
-            id=asset_id,
-            project_id=project_id,
-            workspace__slug=slug,
-            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
-            is_deleted=False,
-        ).first()
-        if not asset:
+    def get(self, request, slug, project_id, file_id):
+        file = (
+            ProjectVaultFile.objects.filter(
+                id=file_id,
+                project_id=project_id,
+                workspace__slug=slug,
+                deleted_at__isnull=True,
+            )
+            .select_related("asset")
+            .first()
+        )
+        if file is None:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
-        if not asset.is_uploaded:
+        if not file.asset.is_uploaded:
             return Response({"error": "The file has not finished uploading."}, status=status.HTTP_404_NOT_FOUND)
 
-        content_type = ((asset.attributes or {}).get("type") or "").split(";")[0].strip().lower()
-        if not content_type.startswith(TEXT_PREVIEW_TYPES):
+        content_type = ((file.asset.attributes or {}).get("type") or "").split(";")[0].strip().lower()
+        if not _text_like(file.name, content_type):
             return Response(
                 {"error": "This file type cannot be previewed as text."},
                 status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             )
 
         storage = S3Storage(request=request)
-        content = storage.get_object_content(asset.asset.name)
+        content = storage.get_object_content(file.asset.asset.name)
         if content is None:
             return Response({"error": "Could not read the file."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -340,4 +388,13 @@ class ProjectVaultContentEndpoint(BaseAPIView):
         except UnicodeDecodeError:
             text = content.decode("latin-1", errors="replace")
 
-        return Response({"content": text, "type": content_type}, status=status.HTTP_200_OK)
+        truncated = (file.asset.size or 0) > CONTENT_PREVIEW_CAP
+        return HttpResponse(
+            text,
+            content_type="text/plain; charset=utf-8",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": "attachment",
+                **({"X-Content-Truncated": "true"} if truncated else {}),
+            },
+        )
