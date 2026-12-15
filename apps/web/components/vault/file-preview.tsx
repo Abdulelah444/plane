@@ -41,6 +41,8 @@ export const FilePreview = observer(function FilePreview(props: Props) {
   // Text-based previews fetch the content same-origin (no S3 CORS dependency).
   const [text, setText] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [truncated, setTruncated] = useState(false);
   const isTextKind = ["html", "markdown", "code", "csv", "text"].includes(kind);
 
   useEffect(() => {
@@ -49,16 +51,25 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       return;
     }
     let cancelled = false;
+    setLoading(true);
     setLoadError(null);
+    setTruncated(false);
     setText(null);
     vaultService
       .fetchContent(workspaceSlug, projectId, file.id)
       .then((result) => {
-        if (!cancelled) setText(result.content);
+        if (!cancelled) {
+          setText(result.content);
+          setTruncated(result.truncated);
+          setLoading(false);
+        }
         return undefined;
       })
       .catch((error: { status: number; message: string }) => {
-        if (!cancelled) setLoadError({ status: error.status, message: error.message });
+        if (!cancelled) {
+          setLoadError({ status: error.status, message: error.message });
+          setLoading(false);
+        }
       });
     return () => {
       cancelled = true;
@@ -73,6 +84,20 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       Download
     </a>
   );
+
+  // Dev-only status line so a blank preview is always explainable while
+  // debugging: loading / loaded N bytes / error status + message.
+  const devStatus = import.meta.env.DEV ? (
+    <div className="shrink-0 border-b border-subtle bg-surface-1 px-2 py-1 text-caption-sm-regular text-tertiary">
+      {loading
+        ? "Loading…"
+        : loadError
+          ? `Error ${loadError.status > 0 ? `${loadError.status} ` : ""}- ${loadError.message}`
+          : text !== null
+            ? `Loaded ${new TextEncoder().encode(text).length} bytes${truncated ? " (truncated)" : ""}`
+            : "Ready"}
+    </div>
+  ) : null;
 
   if (loadError) return <PreviewFailed status={loadError.status} message={loadError.message} download={download} />;
 
@@ -115,17 +140,45 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       );
 
     case "html":
-      return <HtmlPreview html={text ?? ""} fullscreen={fullscreen} />;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          {devStatus}
+          <div className="min-h-0 grow">
+            <HtmlPreview html={text ?? ""} fullscreen={fullscreen} />
+          </div>
+        </div>
+      );
 
     case "markdown":
-      return <MarkdownPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          {devStatus}
+          <div className="min-h-0 grow">
+            <MarkdownPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />
+          </div>
+        </div>
+      );
 
     case "csv":
-      return <CsvPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          {devStatus}
+          <div className="min-h-0 grow">
+            <CsvPreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} content={text ?? ""} />
+          </div>
+        </div>
+      );
 
     case "code":
     case "text":
-      return <CodePreview name={file.name} content={text ?? ""} />;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          {devStatus}
+          <div className="min-h-0 grow">
+            <CodePreview name={file.name} content={text ?? ""} />
+          </div>
+        </div>
+      );
 
     default:
       return (
