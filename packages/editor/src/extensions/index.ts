@@ -23,6 +23,7 @@ export * from "./headings-list";
 export * from "./horizontal-rule";
 export * from "./keymap";
 export * from "./quote";
+export * from "./section-regenerate";
 export * from "./side-menu";
 export * from "./text-align";
 export * from "./utility";

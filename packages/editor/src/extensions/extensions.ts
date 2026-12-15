@@ -41,6 +41,7 @@ import type { IEditorProps } from "@/types";
 import { CustomImageExtension } from "./custom-image/extension";
 import { EmojiExtension } from "./emoji/extension";
 import { CustomPlaceholderExtension } from "./placeholder";
+import SectionRegenerateExtension from "./section-regenerate";
 import { SectionHintParagraph } from "./section-paragraph";
 import { CustomStarterKitExtension } from "./starter-kit";
 import { CustomTextStyle as TextStyle } from "./text-style";
@@ -131,6 +132,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     CustomTextAlignExtension,
     CustomCalloutExtension,
     AISectionExtension(aiHandler),
+    SectionRegenerateExtension(aiHandler),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,

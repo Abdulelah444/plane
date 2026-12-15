@@ -21,6 +21,7 @@ import { CustomHorizontalRule } from "./horizontal-rule";
 import { ImageExtensionConfig } from "./image";
 import { CustomMentionExtensionConfig } from "./mentions/extension-config";
 import { CustomQuoteExtension } from "./quote";
+import SectionRegenerateExtension from "./section-regenerate";
 import { SectionHintParagraph } from "./section-paragraph";
 import { CustomStarterKitExtension } from "./starter-kit";
 import { TableHeader, TableCell, TableRow, Table } from "./table";
@@ -37,6 +38,7 @@ export const CoreEditorExtensionsWithoutProps = [
       class: "editor-paragraph-block",
     },
   }),
+  SectionRegenerateExtension(),
   EmojiExtension,
   CustomQuoteExtension,
   CustomHorizontalRule,

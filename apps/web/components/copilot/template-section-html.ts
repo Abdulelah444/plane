@@ -12,6 +12,18 @@ export const escapeHtml = (text: string): string =>
 const escapeAttr = (text: string): string => escapeHtml(text).replace(/"/g, "&quot;");
 
 /**
+ * Injects the section prompt back onto the first paragraph of generated body
+ * HTML so a filled section can still be regenerated per-section later (the hint
+ * is what the regenerate control reads as the prompt).
+ */
+export function injectSectionHint(html: string, hint: string): string {
+  const trimmed = hint.trim();
+  if (!trimmed) return html;
+  const attr = ` data-hint="${escapeAttr(trimmed)}"`;
+  return html.replace(/<p\b/, (match) => `${match}${attr}`);
+}
+
+/**
  * Render template sections as plain headings with an empty body, plus a
  * `data-hint` on the body paragraph. The hint is a greyed placeholder shown
  * only while the body is empty — it is not saved as content, so an untouched

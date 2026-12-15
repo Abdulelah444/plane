@@ -21,7 +21,7 @@ import { setToast } from "@plane/blocks/toast";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
-import { escapeHtml, templateSectionsToHtml } from "./template-section-html";
+import { escapeHtml, injectSectionHint, templateSectionsToHtml } from "./template-section-html";
 
 const templateService = new TemplateService();
 
@@ -96,9 +96,16 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     setIsGenerating(true);
     try {
       const result = await templateService.generate(workspaceSlug, projectId ?? "", selectedId, { source });
+      // Map each generated heading back to its template prompt so the hint
+      // survives generation, keeping the section re-generatable per-section.
+      const template = templates.find((candidate) => candidate.id === selectedId);
+      const promptByHeading = new Map(template?.sections.map((section) => [section.heading, section.prompt]) ?? []);
       const generatedHtml = result.sections
         .filter((section) => !section.error)
-        .map((section) => `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}`)
+        .map(
+          (section) =>
+            `<h2>${escapeHtml(section.heading)}</h2>${injectSectionHint(section.html || "<p></p>", promptByHeading.get(section.heading) ?? "")}`
+        )
         .join("");
       const failed = result.sections.filter((section) => section.error);
       if (failed.length > 0) {

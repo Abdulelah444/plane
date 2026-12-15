@@ -46,4 +46,16 @@ export class AIService extends APIService {
         throw error?.response?.data;
       });
   }
+
+  async regenerateSection(
+    workspaceSlug: string,
+    projectId: string,
+    data: { heading: string; prompt: string; current_body: string }
+  ): Promise<{ heading: string; markdown: string; html: string }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/sections/regenerate/`, data)
+      .then((res) => res?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
 }
