@@ -1,0 +1,335 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Typed template-section blocks: our renderer, not the model's.
+
+The model never authors HTML or Markdown structure. It returns structured JSON
+matching a section's ``blocks`` schema; this module validates it leniently, then
+renders it to editor HTML we control (real tables, task lists, callouts, cards).
+Cross-section ``ref`` resolution and the ``open_items`` collector also live here
+(both are deterministic, done by code, never by the model).
+
+DATA CONTRACT (one entry per declared block, in order):
+    prose     -> {"paragraphs": ["...", ...]}
+    list      -> {"items": ["...", ...]}
+    checklist -> {"items": ["...", ...]}          (fixed_items prepended by us)
+    table     -> {"rows": [{"<colkey>": text, ...}, ...]}
+    cards     -> {"cards": [{"title": text, "<fieldkey>": value, ...}]}
+                 text field -> string; list field -> list; table field -> rows
+Any leaf text value may instead be {"open": "question"} (rendered as an OPEN
+callout, never as loose prose).
+"""
+
+from __future__ import annotations
+
+import html as _html
+import json
+import re
+
+ALLOWED_BLOCK_TYPES = ("prose", "list", "checklist", "table", "cards")
+
+_FENCE = re.compile(r"^\s*(?:```|~~~)(?:json)?\s*", re.I)
+
+
+def parse_model_json(text: str) -> dict | list | None:
+    """Parse model output leniently: strip a fenced block, then tolerate the
+    common faults (trailing commas)."""
+    if text is None:
+        return None
+    stripped = str(text).strip()
+    if not stripped:
+        return None
+
+    candidates = [stripped]
+    fence = _FENCE.match(stripped)
+    if fence:
+        inner = stripped[fence.end() :]
+        inner = re.sub(r"\s*(?:```|~~~)\s*$", "", inner).strip()
+        candidates.insert(0, inner)
+
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            pass
+        fixed = re.sub(r",\s*([}\]])", r"\1", candidate)  # trailing commas
+        if fixed != candidate:
+            try:
+                return json.loads(fixed)
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def is_open(value) -> bool:
+    return isinstance(value, dict) and "open" in value
+
+
+def open_question(value) -> str:
+    if is_open(value):
+        return str(value.get("open", ""))
+    return ""
+
+
+def inline(text: str) -> str:
+    """Inline emphasis only: bold, code, links. Everything else is escaped."""
+    text = _html.escape(str(text or ""))
+
+    def _link(match):
+        label = _html.escape(match.group(1))
+        href = _html.escape(match.group(2), quote=True)
+        return f'<a href="{href}">{label}</a>'
+
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", _link, text)
+    return text
+
+
+def leaf(value, default: str = "") -> str:
+    if value is None:
+        return default
+    if is_open(value):
+        return f'<span data-open="true"><strong>OPEN</strong> — {_html.escape(open_question(value))}</span>'
+    if isinstance(value, (dict, list)):
+        return _html.escape(json.dumps(value, default=str))
+    return inline(value)
+
+
+def _render_table(table: dict) -> str:
+    columns = [c for c in (table.get("columns") or []) if isinstance(c, dict)]
+    rows = table.get("rows") or []
+    row_id_prefix = table.get("row_id_prefix")
+
+    head_cells = [f"<th>{_html.escape(str(c.get('label') or c.get('key') or ''))}</th>" for c in columns]
+    if row_id_prefix:
+        head_cells.insert(0, '<th class="row-id"></th>')
+
+    body_rows = []
+    for index, row in enumerate(rows):
+        cells = []
+        if row_id_prefix:
+            cells.append(f"<td>{_html.escape(row_id_prefix)}{index + 1}</td>")
+        for column in columns:
+            value = row.get(column.get("key"), "") if isinstance(row, dict) else ""
+            cells.append(f"<td>{leaf(value)}</td>")
+        body_rows.append("<tr>" + "".join(cells) + "</tr>")
+
+    return "<table><thead><tr>" + "".join(head_cells) + "</tr></thead><tbody>" + "".join(body_rows) + "</tbody></table>"
+
+
+def _render_cards(card_block: dict, payload: dict) -> str:
+    cards = payload.get("cards") or []
+    id_prefix = card_block.get("id_prefix", "R")
+    title_label = card_block.get("title_label", "Name")
+    fields = [f for f in (card_block.get("fields") or []) if isinstance(f, dict)]
+
+    out = []
+    for index, card in enumerate(cards):
+        if not isinstance(card, dict):
+            card = {}
+        card_id = f"{id_prefix}{index + 1}"
+        title = card.get("title") or card.get(title_label) or f"{id_prefix}{index + 1}"
+        out.append(f"<h3>{_html.escape(card_id)}. {_html.escape(str(title))}</h3>")
+
+        rows = []
+        for field in fields:
+            key = field.get("key")
+            label = field.get("label") or key or ""
+            value = card.get(key, "")
+            kind = field.get("kind", "text")
+            if kind == "list":
+                items = value if isinstance(value, list) else ([] if is_open(value) else [value])
+                cell = "<ul>" + "".join(f"<li>{leaf(item)}</li>" for item in items) + "</ul>"
+            elif kind == "table":
+                cell = _render_table(
+                    {"columns": field.get("columns") or [], "rows": value if isinstance(value, list) else []}
+                )
+            else:
+                cell = leaf(value)
+            rows.append(f"<tr><th>{_html.escape(str(label))}</th><td>{cell}</td></tr>")
+        out.append("<table><tbody>" + "".join(rows) + "</tbody></table>")
+    return "".join(out)
+
+
+def _task_item(text: str) -> str:
+    return (
+        '<li data-type="taskItem" data-checked="false">'
+        '<label><input type="checkbox"><span></span></label>'
+        f'<div><p>{leaf(text)}</p></div></li>'
+    )
+
+
+def render_blocks(schema_blocks: list, data: dict) -> str:
+    """Render a section's validated ``data`` against its ``blocks`` schema to HTML.
+
+    ``data`` may be keyed by block index (``{"0": {...}, "1": {...}}``) or may
+    already be a list of per-block payloads.
+    """
+    entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
+    out: list[str] = []
+
+    def payload_for(index: int):
+        return (
+            data.get(str(index))
+            if isinstance(data, dict)
+            else (data[index] if isinstance(data, list) and index < len(data) else {})
+        )
+
+    for index, block in enumerate(entries):
+        payload = payload_for(index) or {}
+        if not isinstance(payload, dict):
+            payload = {}
+        btype = block.get("type")
+
+        if btype == "prose":
+            paragraphs = payload.get("paragraphs") or payload.get("text") or []
+            for paragraph in paragraphs if isinstance(paragraphs, list) else []:
+                out.append(f"<p>{leaf(paragraph)}</p>")
+        elif btype == "list":
+            items = payload.get("items") if isinstance(payload.get("items"), list) else []
+            out.append("<ul>" + "".join(f"<li>{leaf(item)}</li>" for item in items) + "</ul>")
+        elif btype == "checklist":
+            items = payload.get("items") if isinstance(payload.get("items"), list) else []
+            fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str)]
+            all_items = fixed + items
+            out.append(
+                "<ul data-type=\"taskList\">" + "".join(_task_item(item) for item in all_items) + "</ul>"
+            )
+        elif btype == "table":
+            rows = (
+                payload.get("rows")
+                if isinstance(payload.get("rows"), list)
+                else (payload if isinstance(payload, list) else [])
+            )
+            out.append(_render_table({**block, "rows": rows}))
+        elif btype == "cards":
+            out.append(_render_cards(block, payload))
+        else:
+            continue
+
+    return "".join(out)
+
+
+def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
+    """Return human-oriented validation errors against the schema (no ref rules)."""
+    errors: list[str] = []
+    entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
+
+    def payload_for(index: int):
+        return (
+            data.get(str(index))
+            if isinstance(data, dict)
+            else (data[index] if isinstance(data, list) and index < len(data) else None)
+        )
+
+    for index, block in enumerate(entries):
+        payload = payload_for(index)
+        if payload is None:
+            errors.append(f"Block {index + 1} ({block.get('type')}) is missing output.")
+            continue
+        if not isinstance(payload, dict):
+            errors.append(f"Block {index + 1} ({block.get('type')}) must be an object.")
+            continue
+        btype = block.get("type")
+        if btype in ("prose", "list"):
+            items_key = "paragraphs" if btype == "prose" else "items"
+            if not isinstance(payload.get(items_key), list):
+                errors.append(f"Block {index + 1} ({btype}) needs {items_key} as a list.")
+        elif btype == "checklist":
+            extras = payload.get("items", [])
+            if not isinstance(extras, list):
+                errors.append(f"Block {index + 1} (checklist) needs items as a list.")
+        elif btype == "table":
+            if not isinstance(payload.get("rows"), list):
+                errors.append(f"Block {index + 1} (table) needs rows as a list.")
+            min_rows = block.get("min_rows")
+            if isinstance(min_rows, int) and len(payload.get("rows") or []) < min_rows:
+                errors.append(f"Block {index + 1} (table) has fewer rows than min_rows {min_rows}.")
+        elif btype == "cards":
+            if not isinstance(payload.get("cards"), list):
+                errors.append(f"Block {index + 1} (cards) needs cards as a list.")
+
+    return errors
+
+
+def collect_open_items(data: dict) -> list[str]:
+    """Collect every OPEN question anywhere in a section's data, uniquely."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def walk(value):
+        if is_open(value):
+            question = open_question(value).strip()
+            if question and question not in seen:
+                seen.add(question)
+                found.append(question)
+        elif isinstance(value, dict):
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+        elif isinstance(value, str):
+            for match in re.finditer(r"\bOPEN:\s*(.+)", value):
+                token = match.group(1).strip()
+                if token and token not in seen:
+                    seen.add(token)
+                    found.append(token)
+
+    walk(data)
+    return found
+
+
+def collect_open_items_across(sections: list[dict], data_by_key: dict) -> list[dict]:
+    """Open items across ALL sections, tagged with the section that raised them."""
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for section in sections:
+        key = str(section.get("key", ""))
+        heading = section.get("heading") or key
+        for question in collect_open_items(data_by_key.get(key, {})):
+            if question in seen:
+                continue
+            seen.add(question)
+            rows.append({"question": question, "section": heading})
+    return rows
+
+
+def resolve_ref(ref: str, data_by_key: dict, key_map: dict) -> dict:
+    """Resolve a ``ref`` like "tests.name". Returns {section, field, values, missing}."""
+    if not ref or "." not in ref:
+        return {"section": None, "field": None, "values": [], "missing": [ref] if ref else []}
+    section_key, field_key = ref.split(".", 1)
+    section_key = section_key.strip()
+    field_key = field_key.strip()
+    section_data = data_by_key.get(section_key)
+    if not isinstance(section_data, dict):
+        return {"section": section_key, "field": field_key, "values": [], "missing": [ref]}
+
+    values: list[str] = []
+    missing: list[str] = []
+    # field_key references a cards "id" or table column named field_key; we scan
+    # cards/rows heuristically for that field.
+    def collect(value):
+        if isinstance(value, dict):
+            # a table row or card: gather the field at field_key or "id"
+            if field_key in value:
+                v = value[field_key]
+                if isinstance(v, str):
+                    values.append(v)
+                elif isinstance(v, list):
+                    values.extend(str(x) for x in v)
+            if "id" in value and field_key == "id":
+                values.append(str(value["id"]))
+            for child in value.values():
+                collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+
+    collect(section_data)
+    if not values:
+        missing = [ref]
+    return {"section": section_key, "field": field_key, "values": list(dict.fromkeys(values)), "missing": missing}
