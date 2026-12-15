@@ -32,12 +32,25 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 - Prompts/rules/blocks live in the DB only. The document carries `templateId` +
   `sectionId` + `status` + `collapsed`; **no `data-hint`, no prompt text, no rules text**
-  in saved HTML.
+  in saved HTML (sanitizer allowlist for the new `<section data-template-*>` node; migration
+  0135 strips legacy `data-hint` without rewriting the content).
 - `collapsed` is per-user UI state, local only, never persisted into the document.
 - Model never authors HTML/Markdown structure: it emits typed JSON matching `blocks`,
   our renderer turns it into editor nodes.
 - `ref` resolution and id assignment (`R1`, `T1`, …) are done by our code, never the model.
 - `source: collected` sections (e.g. `open_items`) run last, by code, not the model.
+- Structured data contract (see `plane/utils/template_blocks.py`): section model output is
+  keyed by block index (`{"0": {...}, ...}`); prose→paragraphs, list→items,
+  checklist→items (fixed_items prepended by us), table→rows, cards→cards. Any leaf text may
+  be `{"open": "question"}` → renders as an inline "OPEN" callout, never loose prose.
+- `render_blocks` emits editor HTML directly (real `<table>`, `data-type="taskList"`,
+  `data-open` spans); the model is never asked to produce these.
+- Ref resolution is keyed on section `key` + field name, with a cards `id`/title/field
+  heuristic (see `resolve_ref`). Natural-language `coverage` DSL is **not yet implemented**;
+  deterministic `ref` + structural (min_rows/count) checks are. Decided here, not done:
+  the free-text "each X appears in exactly one Y" rules are parsed as a small engine later.
+- Generation size cap: source capped at 60 000 chars; a `source_truncated` flag is returned
+  and shown to the user. Retry up to 2 times with the exact validation errors.
 
 ## Product decisions (Part 2, Copilot)
 
@@ -45,4 +58,7 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 ## Migration / rollback notes
 
-- (filled in as migrations land)
+- 0133 template_fields_extension + 0134 backfill section keys: additive; reversing 0133 drops
+  the new columns (rules/description/blocks/key/placeholder/source) and the section-key
+  constraint. 0134 (key backfill) is a no-op on reverse.
+- 0135 strip_data_hint: reverse is a no-op (the prompt attribute must not come back).

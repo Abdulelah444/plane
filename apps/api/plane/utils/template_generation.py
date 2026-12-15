@@ -1,0 +1,206 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Structured template generation.
+
+One section at a time, in template order. Each model call receives the template
+``rules``, the section ``prompt``, the section's block schema, the source, and
+the *structured data* of the sections already generated (not their HTML), so
+later sections can agree with earlier ones. The model returns typed JSON that is
+validated against the block schema and retried with the exact errors on failure.
+
+``source: collected`` sections are built by code at the end (see
+``collected_open_items``); the model never fills them.
+"""
+
+from __future__ import annotations
+
+import json
+
+from openai import OpenAI
+
+from plane.utils.ai_provider import ResolvedAIProvider
+from plane.utils.template_blocks import (
+    collect_open_items_across,
+    parse_model_json,
+    render_blocks,
+    validate_blocks,
+)
+
+MAX_SOURCE_CHARS = 60_000
+MAX_RETRIES = 2
+
+
+def _client(provider: ResolvedAIProvider) -> OpenAI:
+    return OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
+
+
+def _schema_for_model(section: dict) -> str:
+    """A short, concrete description of the section's blocks, sent to the model."""
+    return json.dumps(section.get("blocks") or [], indent=2, ensure_ascii=False)
+
+
+def build_messages(rules: str, section: dict, source: str, earlier: dict | None) -> list[dict]:
+    """The exact messages for one section generation."""
+    heading = section.get("heading") or section.get("key") or "Section"
+    schema_json = _schema_for_model(section)
+
+    system = (
+        "You write ONE section of a design document. Return ONLY JSON that matches the "
+        "section's schema. Do not write Markdown headings, prose, or explanations outside "
+        "the JSON. Any fact you are unsure about must be an open marker: "
+        '{"open": "your question"} instead of inventing.\n'
+        f"Section: {heading}\nSchema (a list of blocks):\n{schema_json}\n"
+    )
+    if rules:
+        system += f"\nTemplate rules (apply to this section too):\n{rules}\n"
+
+    user = f"Source document:\n{source}\n"
+    if earlier:
+        user += (
+            "\nSections already written (as structured JSON — you MUST reference these "
+            "exactly, never rename or renumber them):\n" + json.dumps(earlier, ensure_ascii=False, default=str) + "\n"
+        )
+    user += 'Return a JSON object keyed by block index ("0", "1", ...), one entry per schema block, in order.'
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+
+def _raw_completion(client: OpenAI, model: str, messages: list[dict]) -> str:
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=messages,
+            response_format={"type": "json_object"},
+        )
+    except Exception:
+        # Weak/local providers may not accept response_format; retry without it.
+        completion = client.chat.completions.create(
+            model=model,
+            messages=messages,
+        )
+    return completion.choices[0].message.content or ""
+
+
+def generate_section(
+    provider: ResolvedAIProvider,
+    section: dict,
+    source: str,
+    earlier: dict | None = None,
+) -> dict:
+    """Generate and validate ONE section. Returns {"data", "error", "attempts"}."""
+    client = _client(provider)
+    base_messages = build_messages(section.get("rules") or "", section or {}, source or "", earlier)
+
+    last_errors: list[str] = []
+    for attempt in range(1, MAX_RETRIES + 2):
+        messages = list(base_messages)
+        if last_errors:
+            # Send the exact rejection back so the weak model can correct itself.
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Validation failed:\n" + "\n".join(last_errors) + "\nReturn only corrected JSON.",
+                }
+            )
+
+        raw = _raw_completion(client, provider.model, messages)
+        data = parse_model_json(raw)
+        blocks = (section or {}).get("blocks") or []
+        if isinstance(data, dict):
+            # The model may return {"blocks": [...]} when asked for keyed-by-index.
+            inner = data.get("blocks")
+            if isinstance(inner, list):
+                data = {str(i): item for i, item in enumerate(inner)}
+            errors = validate_blocks(blocks, data)
+            if not errors:
+                return {"data": data, "error": None, "attempts": attempt}
+            last_errors = errors
+        else:
+            last_errors = [f"Expected a JSON object, got {type(data).__name__}"]
+
+    return {"data": None, "error": last_errors or ["No valid output"], "attempts": MAX_RETRIES + 1}
+
+
+def hydrate_sections(template) -> list[dict]:
+    """Template sections as plain dicts, ordered, generated before collected."""
+    sections = [
+        {
+            "key": s.key,
+            "heading": s.heading,
+            "placeholder": s.placeholder,
+            "prompt": s.prompt,
+            "blocks": s.blocks or [],
+            "source": s.source,
+            "order": s.order,
+        }
+        for s in template.sections.all()
+    ]
+    generated = [s for s in sections if s["source"] != "collected"]
+    collected = [s for s in sections if s["source"] == "collected"]
+    return generated + collected
+
+
+def generate_document(provider: ResolvedAIProvider, template, source: str) -> dict:
+    """Run the full pipeline for a template + source.
+
+    Returns {"sections": {key: {"data", "html", "error"}}, "checks": [...],
+    "open_items": [...], "source_truncated": bool}.
+    """
+    source_truncated = len(source or "") > MAX_SOURCE_CHARS
+    source = (source or "")[:MAX_SOURCE_CHARS]
+
+    sections = hydrate_sections(template)
+    data_by_key: dict = {}
+    results: dict = {}
+
+    for section in sections:
+        key = section["key"]
+        earlier = {k: data_by_key[k] for k in data_by_key}
+        if section["source"] == "collected":
+            rows = collect_open_items_across(sections, data_by_key)
+            # collected open_items: a table of number/question/section/owner.
+            data = {
+                "0": {
+                    "rows": [
+                        {"q": str(i + 1), "question": r["question"], "section": r["section"], "owner": ""}
+                        for i, r in enumerate(rows)
+                    ]
+                }
+            }
+            blocks = [
+                {
+                    "type": "table",
+                    "columns": [
+                        {"key": "q", "label": "#"},
+                        {"key": "question", "label": "Question"},
+                        {"key": "section", "label": "Section"},
+                        {"key": "owner", "label": "Who decides"},
+                    ],
+                }
+            ]
+        else:
+            outcome = generate_section(provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier)
+            data = outcome["data"]
+            blocks = section.get("blocks") or []
+
+        if data is None:
+            results[key] = {"data": None, "html": "", "error": "Generation failed"}
+            continue
+        data_by_key[key] = data
+        results[key] = {
+            "data": data,
+            "html": render_blocks(blocks, data),
+            "error": None,
+        }
+
+    open_rows = collect_open_items_across(sections, data_by_key)
+    return {
+        "sections": results,
+        "open_items": open_rows,
+        "checks": [],  # ref/coverage checks are layered on by the caller
+        "source_truncated": source_truncated,
+    }
