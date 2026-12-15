@@ -63,6 +63,7 @@ from .project import (
 from .session import Session
 from .social_connection import SocialLoginConnection
 from .state import State, StateGroup, DEFAULT_STATES
+from .template import ProjectTemplate, ProjectTemplateSection
 from .user import Account, Profile, User, BotTypeEnum
 from .vault import ProjectVaultFile, ProjectVaultFolder
 from .view import IssueView

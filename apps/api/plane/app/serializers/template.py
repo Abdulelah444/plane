@@ -1,0 +1,78 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+from rest_framework import serializers
+
+from plane.db.models import ProjectTemplate, ProjectTemplateSection
+
+from .base import BaseSerializer
+
+
+class ProjectTemplateSectionSerializer(BaseSerializer):
+    class Meta:
+        model = ProjectTemplateSection
+        fields = ["id", "heading", "prompt", "order"]
+        read_only_fields = ["id", "order"]
+
+    def validate_heading(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("A section heading is required")
+        return value
+
+
+class ProjectTemplateSerializer(BaseSerializer):
+    sections = ProjectTemplateSectionSerializer(many=True, required=False)
+
+    class Meta:
+        model = ProjectTemplate
+        fields = ["id", "name", "icon", "kind", "is_default", "sort_order", "created_at", "updated_at", "sections"]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_name(self, value):
+        value = (value or "").strip()
+        if not value:
+            raise serializers.ValidationError("A template name is required")
+        return value
+
+    def validate_sections(self, value):
+        headings = [section.get("heading") for section in value]
+        if len(headings) != len(set(headings)):
+            raise serializers.ValidationError("Section headings must be unique within a template")
+        return value
+
+    def create(self, validated_data):
+        sections = validated_data.pop("sections", [])
+        project = self.context.get("project")
+        template = ProjectTemplate(project=project, workspace=project.workspace, **validated_data)
+        if template.is_default:
+            ProjectTemplate.objects.filter(
+                project=project, kind=template.kind, is_default=True
+            ).update(is_default=False)
+        template.save()
+        self._recreate_sections(template, sections)
+        return template
+
+    def update(self, instance, validated_data):
+        sections = validated_data.pop("sections", None)
+        if validated_data.get("is_default"):
+            ProjectTemplate.objects.filter(
+                project=instance.project, kind=instance.kind, is_default=True
+            ).exclude(pk=instance.pk).update(is_default=False)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        instance.save()
+        if sections is not None:
+            self._recreate_sections(instance, sections)
+        return instance
+
+    def _recreate_sections(self, template, sections):
+        template.sections.all().delete()
+        for order, section in enumerate(sections):
+            ProjectTemplateSection.objects.create(
+                template=template,
+                heading=section["heading"],
+                prompt=section.get("prompt", ""),
+                order=section.get("order", order),
+            )

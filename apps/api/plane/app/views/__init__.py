@@ -261,3 +261,5 @@ from .vault import (
     ProjectVaultFolderEndpoint,
     ProjectVaultUploadEndpoint,
 )
+
+from .template import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint

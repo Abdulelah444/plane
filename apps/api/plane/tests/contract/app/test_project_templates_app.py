@@ -1,0 +1,138 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Project document templates."""
+
+import pytest
+from django.urls import reverse
+from rest_framework import status
+
+from plane.db.models import ProjectTemplate, ProjectTemplateSection
+
+
+@pytest.fixture
+def template_project(workspace, create_user):
+    from plane.db.models import Project, ProjectMember
+
+    project = Project.objects.create(name="Ownit", identifier="TPL", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+def _url(workspace, project):
+    return reverse("project-templates", kwargs={"slug": workspace.slug, "project_id": str(project.id)})
+
+
+TEMPLATE_PAYLOAD = {
+    "name": "Bug report",
+    "kind": "task",
+    "is_default": True,
+    "sections": [
+        {"heading": "What happened", "prompt": "Describe the reproduction."},
+        {"heading": "Expected", "prompt": "What should have happened."},
+    ],
+}
+
+
+@pytest.mark.contract
+class TestProjectTemplateEndpoint:
+    @pytest.mark.django_db
+    def test_create_and_list(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json")
+
+        assert created.status_code == status.HTTP_201_CREATED
+        assert created.data["name"] == "Bug report"
+        assert [s["heading"] for s in created.data["sections"]] == ["What happened", "Expected"]
+
+        listing = session_client.get(_url(workspace, template_project))
+        assert listing.status_code == status.HTTP_200_OK
+        assert len(listing.data) == 1
+
+    @pytest.mark.django_db
+    def test_one_default_per_kind(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json")
+
+        second = session_client.post(
+            _url(workspace, template_project),
+            {**TEMPLATE_PAYLOAD, "name": "Feature request", "sections": [{"heading": "Why"}]},
+            format="json",
+        )
+
+        assert second.status_code == status.HTTP_201_CREATED
+        defaults = ProjectTemplate.objects.filter(project=template_project, kind="task", is_default=True)
+        assert defaults.count() == 1
+        assert defaults.first().name == "Feature request"
+
+    @pytest.mark.django_db
+    def test_duplicate_heading_rejected(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            _url(workspace, template_project),
+            {**TEMPLATE_PAYLOAD, "sections": [{"heading": "Same"}, {"heading": "Same"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_update_replaces_sections(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json").data
+
+        url = reverse(
+            "project-template",
+            kwargs={"slug": workspace.slug, "project_id": str(template_project.id), "template_id": created["id"]},
+        )
+        response = session_client.patch(url, {"sections": [{"heading": "Only one"}]}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(response.data["sections"]) == 1
+        assert ProjectTemplateSection.objects.filter(template_id=created["id"]).count() == 1
+
+    @pytest.mark.django_db
+    def test_duplicate_makes_copy(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json").data
+
+        url = reverse(
+            "project-template-duplicate",
+            kwargs={"slug": workspace.slug, "project_id": str(template_project.id), "template_id": created["id"]},
+        )
+        response = session_client.post(url, {}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["name"] == "Bug report (copy)"
+        assert response.data["is_default"] is False
+        assert len(response.data["sections"]) == 2
+
+    @pytest.mark.django_db
+    def test_delete_soft(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json").data
+
+        url = reverse(
+            "project-template",
+            kwargs={"slug": workspace.slug, "project_id": str(template_project.id), "template_id": created["id"]},
+        )
+        response = session_client.delete(url)
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert ProjectTemplate.objects.filter(pk=created["id"]).exists() is False
+        assert ProjectTemplate.all_objects.filter(pk=created["id"]).exists()
+
+    @pytest.mark.django_db
+    def test_guest_cannot_create(self, session_client, create_user, workspace, template_project):
+        from plane.db.models import ProjectMember, User
+
+        guest = User.objects.create(email="tpl-guest@example.com", username="tplguest")
+        ProjectMember.objects.create(workspace=workspace, project=template_project, member=guest, role=5, is_active=True)
+
+        session_client.force_authenticate(user=guest)
+        response = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN

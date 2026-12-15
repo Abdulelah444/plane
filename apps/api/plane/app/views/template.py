@@ -1,0 +1,117 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.response import Response
+
+from plane.app.permissions import ROLE, allow_permission
+from plane.app.serializers import ProjectTemplateSerializer
+from plane.db.models import Project, ProjectTemplate, ProjectTemplateSection
+
+from .base import BaseAPIView
+
+
+class ProjectTemplateEndpoint(BaseAPIView):
+    """CRUD for a project's document templates."""
+
+    def _project(self, slug, project_id):
+        return Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+
+    def _template(self, project, template_id):
+        return ProjectTemplate.objects.filter(
+            pk=template_id, project=project, deleted_at__isnull=True
+        ).first()
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id, template_id=None):
+        project = self._project(slug, project_id)
+        if not project:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        queryset = ProjectTemplate.objects.filter(project=project, deleted_at__isnull=True).prefetch_related("sections")
+        kind = request.query_params.get("kind")
+        if kind in ("task", "page"):
+            queryset = queryset.filter(kind=kind)
+
+        if template_id:
+            template = queryset.filter(pk=template_id).first()
+            if not template:
+                return Response({"error": "Template not found"}, status=status.HTTP_404_NOT_FOUND)
+            return Response(ProjectTemplateSerializer(template).data, status=status.HTTP_200_OK)
+
+        return Response(ProjectTemplateSerializer(queryset, many=True).data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        project = self._project(slug, project_id)
+        if not project:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ProjectTemplateSerializer(
+            data=request.data, context={"request": request, "project": project}
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def patch(self, request, slug, project_id, template_id):
+        project = self._project(slug, project_id)
+        template = self._template(project, template_id) if project else None
+        if not template:
+            return Response({"error": "Template not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = ProjectTemplateSerializer(
+            template, data=request.data, partial=True, context={"request": request, "project": project}
+        )
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def delete(self, request, slug, project_id, template_id):
+        project = self._project(slug, project_id)
+        template = self._template(project, template_id) if project else None
+        if not template:
+            return Response({"error": "Template not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        template.deleted_at = timezone.now()
+        template.is_default = False
+        template.save(update_fields=["deleted_at", "is_default", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProjectTemplateDuplicateEndpoint(BaseAPIView):
+    """Duplicate a template (with a fresh name, never the default)."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, template_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        template = (
+            ProjectTemplate.objects.filter(pk=template_id, project=project, deleted_at__isnull=True)
+            .prefetch_related("sections")
+            .first()
+            if project
+            else None
+        )
+        if not template:
+            return Response({"error": "Template not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        copy = ProjectTemplate.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name=f"{template.name} (copy)",
+            icon=template.icon,
+            kind=template.kind,
+            is_default=False,
+            sort_order=65535,
+        )
+        for section in template.sections.all():
+            ProjectTemplateSection.objects.create(
+                template=copy, heading=section.heading, prompt=section.prompt, order=section.order
+            )
+        return Response(ProjectTemplateSerializer(copy).data, status=status.HTTP_201_CREATED)

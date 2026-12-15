@@ -147,3 +147,5 @@ from .vault import (
     ProjectVaultFolderSerializer,
     ProjectVaultUploadSerializer,
 )
+
+from .template import ProjectTemplateSectionSerializer, ProjectTemplateSerializer
