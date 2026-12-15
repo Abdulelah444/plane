@@ -1,0 +1,196 @@
+{
+  "name": "Module design document",
+  "kind": "task",
+  "description": "The ten-part plan for one module.",
+  "rules": "Use only the source document. Never invent a decision, tool, name or number. If the source does not settle something, return an open marker with the question. Plain words. No tool or library names except in Services. Use the same name for the same thing everywhere.",
+  "sections": [
+    {
+      "key": "what",
+      "heading": "What it is",
+      "placeholder": "Three lines, plain words.",
+      "prompt": "Line 1: what this module is. Line 2: who or what uses it. Line 3: the one thing only this module knows.",
+      "blocks": [{ "type": "prose", "exact_lines": 3 }]
+    },
+    {
+      "key": "not",
+      "heading": "What it does not do",
+      "placeholder": "Where this module stops and another starts.",
+      "prompt": "One row for every job a reader might wrongly expect from this module.",
+      "blocks": [
+        {
+          "type": "table",
+          "min_rows": 5,
+          "columns": [
+            { "key": "job", "label": "It does not" },
+            { "key": "owner", "label": "Which module does" }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "needs_gives",
+      "heading": "Needs and gives",
+      "placeholder": "What it needs from other modules, and what it gives them.",
+      "prompt": "One row per module. Include every module the source mentions.",
+      "blocks": [
+        {
+          "type": "table",
+          "title": "Needs",
+          "columns": [
+            { "key": "from", "label": "From module" },
+            { "key": "what", "label": "What it needs" },
+            { "key": "why", "label": "Why" }
+          ]
+        },
+        {
+          "type": "table",
+          "title": "Gives",
+          "columns": [
+            { "key": "to", "label": "To module" },
+            { "key": "what", "label": "What it gives" }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "requests",
+      "heading": "Requests",
+      "placeholder": "Every API request: who may call it, what goes in, what comes back, when it is refused.",
+      "prompt": "One card per API request. Order: create, read, list, change, remove, then other actions. Cover every record and every action in the source. Name starts with a verb.",
+      "blocks": [
+        {
+          "type": "cards",
+          "id_prefix": "R",
+          "title_label": "Name",
+          "fields": [
+            { "key": "who", "label": "Who may call", "kind": "text" },
+            { "key": "in", "label": "Goes in", "kind": "text" },
+            { "key": "out", "label": "Comes back", "kind": "text" },
+            { "key": "changes", "label": "Changes", "kind": "text" },
+            { "key": "refused_when", "label": "Refused when", "kind": "list", "min_items": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "records",
+      "heading": "Records",
+      "placeholder": "What it stores, and what must never be stored.",
+      "prompt": "One card per record, with its fields and its states. Then what must never be stored.",
+      "blocks": [
+        {
+          "type": "cards",
+          "id_prefix": "D",
+          "title_label": "Record",
+          "fields": [
+            {
+              "key": "fields",
+              "label": "Fields",
+              "kind": "table",
+              "columns": [
+                { "key": "field", "label": "Field" },
+                { "key": "meaning", "label": "Meaning" },
+                { "key": "required", "label": "Required" },
+                { "key": "mutable", "label": "Can change later" }
+              ]
+            },
+            { "key": "states", "label": "States", "kind": "list" }
+          ]
+        },
+        { "type": "list", "title": "Never stored", "min_items": 1 }
+      ]
+    },
+    {
+      "key": "services",
+      "heading": "Services",
+      "placeholder": "The outside tools it uses. All already chosen.",
+      "prompt": "Only tools the source names for this module. Runs how is either 'called and exits' or 'keeps running'.",
+      "blocks": [
+        {
+          "type": "table",
+          "columns": [
+            { "key": "tool", "label": "Tool" },
+            { "key": "for", "label": "Used for" },
+            { "key": "runs", "label": "Runs how" },
+            { "key": "licence", "label": "Licence" }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "tests",
+      "heading": "Tests",
+      "placeholder": "Every integration test and end to end test.",
+      "prompt": "For each request: at least one test that succeeds, and one refused test for every refusal case of that request. Test names are snake_case sentences. Then one end to end journey per job a person does. No unit tests.",
+      "blocks": [
+        {
+          "type": "table",
+          "title": "Integration tests",
+          "columns": [
+            { "key": "request", "label": "Request", "ref": "requests.id" },
+            { "key": "kind", "label": "Succeeds or refused" },
+            { "key": "name", "label": "Test name" },
+            { "key": "proves", "label": "What it proves" }
+          ]
+        },
+        {
+          "type": "table",
+          "title": "End to end journeys",
+          "columns": [
+            { "key": "name", "label": "Journey" },
+            { "key": "steps", "label": "Steps" }
+          ]
+        }
+      ],
+      "coverage": [
+        "each requests.refused_when item is covered by a tests row of kind refused for that request",
+        "each request has a tests row of kind succeeds"
+      ]
+    },
+    {
+      "key": "tasks",
+      "heading": "Tasks",
+      "placeholder": "Each two days or less, in build order. Each names its test.",
+      "prompt": "Build order: records, then requests, then journeys. Each task is two days or less. Done when names tests from Tests.",
+      "blocks": [
+        {
+          "type": "table",
+          "row_id_prefix": "T",
+          "fixed_first_rows": [
+            { "task": "Create the module folder to the standard", "depends_on": "", "done_when": "" }
+          ],
+          "columns": [
+            { "key": "task", "label": "Task" },
+            { "key": "depends_on", "label": "Depends on" },
+            { "key": "done_when", "label": "Done when", "ref": "tests.name" }
+          ]
+        }
+      ],
+      "coverage": ["each tests.name appears in exactly one tasks.done_when"]
+    },
+    {
+      "key": "done",
+      "heading": "Done means",
+      "placeholder": "The checklist that says the whole module is finished.",
+      "prompt": "After the fixed items, add checks specific to this module.",
+      "blocks": [
+        {
+          "type": "checklist",
+          "fixed_items": [
+            "Every task is joined to the main line.",
+            "Every listed test exists and is green.",
+            "The module works on staging.",
+            "Its README holds the approved plan."
+          ]
+        }
+      ]
+    },
+    {
+      "key": "open",
+      "heading": "Open questions",
+      "placeholder": "Must be empty before approval.",
+      "source": "collected",
+      "collector": "open_items"
+    }
+  ]
+}

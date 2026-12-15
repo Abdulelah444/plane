@@ -189,3 +189,49 @@ class TestProjectTemplateFields:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.contract
+class TestSeedTemplateImport:
+    @pytest.mark.django_db
+    def test_seed_template_imports_with_all_sections(self, create_user, workspace, template_project):
+        import json
+        from pathlib import Path
+
+        from plane.app.serializers import ProjectTemplateSerializer
+
+        seed_path = Path(__file__).resolve().parents[6] / "templates" / "module-design-document.json"
+        payload = json.loads(seed_path.read_text())
+
+        serializer = ProjectTemplateSerializer(data=payload, context={"project": template_project})
+        assert serializer.is_valid(), serializer.errors
+        template = serializer.save()
+
+        sections = list(template.sections.order_by("order"))
+        assert len(sections) == 10
+        keys = [s.key for s in sections]
+        expected = ["what", "not", "needs_gives", "requests", "records", "services", "tests", "tasks", "done", "open"]
+        assert keys == expected
+
+        tests_section = template.sections.get(key="tests")
+        assert tests_section.coverage and "each request has a tests row" in tests_section.coverage[1]
+
+        tasks_section = template.sections.get(key="tasks")
+        assert tasks_section.blocks[0]["row_id_prefix"] == "T"
+
+        open_section = template.sections.get(key="open")
+        assert open_section.source == "collected"
+        assert open_section.collector == "open_items"
+
+    @pytest.mark.django_db
+    def test_import_rejects_missing_type(self, create_user, workspace, template_project):
+        from plane.app.serializers import ProjectTemplateSerializer
+
+        payload = {
+            "name": "Bad",
+            "kind": "task",
+            "sections": [{"key": "a", "heading": "A", "blocks": [{"no_type": True}]}],
+        }
+        serializer = ProjectTemplateSerializer(data=payload, context={"project": template_project})
+        assert not serializer.is_valid()
+        assert "sections" in serializer.errors

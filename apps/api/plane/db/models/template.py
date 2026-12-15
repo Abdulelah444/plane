@@ -85,6 +85,11 @@ class ProjectTemplateSection(BaseModel):
     blocks = models.JSONField(default=list, blank=True)
     # "generated" (model fills it) or "collected" (code builds it, e.g. open items).
     source = models.CharField(max_length=16, choices=SOURCE_CHOICES, default=SOURCE_GENERATED)
+    # Only meaningful when source == "collected": which code collector to run.
+    collector = models.CharField(max_length=32, blank=True, default="")
+    # Cross-section consistency rules, expressed as short natural-language sentences
+    # (parsed by the checks engine). See the seed template for examples.
+    coverage = models.JSONField(default=list, blank=True)
     order = models.PositiveIntegerField(default=0)
 
     class Meta:
