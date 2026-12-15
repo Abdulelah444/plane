@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QA harness</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0f1115; color: #e7ebf3; }
+  header { padding: 16px 20px; border-bottom: 1px solid #2a3344; font-weight: 600; }
+  main { padding: 20px; max-width: 760px; }
+  .card { border: 1px solid #2a3344; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #3e78ff; }
+  .muted { color: #98a4b8; font-size: 13px; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+</style>
+</head>
+<body>
+  <header>QA harness</header>
+  <main>
+    <div class="card">
+      <div class="row"><span class="dot"></span><h2>Harness works</h2></div>
+      <p class="muted">This page proves the Playwright screenshot pipeline (1440px / 390px) renders and captures.
+      App screenshots (Vault, Templates, Copilot) will be captured against the running app once the
+      full services stack is up; see DECISIONS.md for exactly what is missing.</p>
+    </div>
+    <div class="card">
+      <div class="row"><span class="dot"></span><h2>Section node (mock)</h2></div>
+      <p class="muted">A thin left rule + spacing, no heavy boxes.</p>
+    </div>
+  </main>
+</body>
+</html>

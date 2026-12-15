@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""A deterministic, OpenAI-compatible stub AI provider for local testing.
+
+Serves the endpoints the copilot/templates generation call through the OpenAI
+SDK (`base_url`), returning fixed, scripted responses so generation tests can
+assert exact outcomes. Self-contained (stdlib only); no API keys.
+
+Run:
+    python3 docs/qa/stub_provider.py [--port 9099] [--script docs/qa/stub_script.json]
+
+Endpoints:
+    POST /v1/chat/completions   -> a scripted chat completion or tool call
+    GET  /v1/models             -> one model named "stub-model"
+"""
+
+import argparse
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+DEFAULT_SCRIPT = {
+    # Each key is a marker string matched against the last user message; the
+    # value is the completion to return. First match wins; fallback is "ok".
+    "section": {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": '```json\n{"blocks":[{"type":"prose","text":["One line of prose."]}]}\n```',
+                }
+            }
+        ]
+    },
+    "default": {"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    script = DEFAULT_SCRIPT
+
+    def _send(self, payload, code=200):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/v1/models"):
+            return self._send({"object": "list", "data": [{"id": "stub-model", "object": "model"}]})
+        self._send({"error": {"message": "not found"}}, 404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b"{}"
+        try:
+            req = json.loads(raw or b"{}")
+        except json.JSONDecodeError:
+            req = {}
+
+        if self.path.endswith("/chat/completions"):
+            messages = req.get("messages") or []
+            last_user = ""
+            for m in reversed(messages):
+                if m.get("role") == "user":
+                    last_user = m.get("content") or ""
+                    break
+            # Pick the first scripted response whose key appears in the message.
+            chosen = None
+            for key in self.script:
+                if key != "default" and key in str(last_user).lower():
+                    chosen = key
+                    break
+            body = self.script.get(chosen) or self.script.get("default") or self.script
+            # Support messages as str (older test idiom) or dict.
+            resp = body.get("choices") or [{"message": {"content": body}} if isinstance(body, str) else body]
+            return self._send(
+                {
+                    "id": "chatcmpl-stub",
+                    "object": "chat.completion",
+                    "model": req.get("model", "stub-model"),
+                    "choices": resp,
+                }
+            )
+
+        self._send({"error": {"message": "not found"}}, 404)
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=9099)
+    parser.add_argument("--script", default=None, help="path to a JSON script file")
+    args = parser.parse_args()
+
+    if args.script:
+        with open(args.script, encoding="utf-8") as fh:
+            Handler.script = json.load(fh)
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"stub provider on http://127.0.0.1:{args.port}/v1")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
