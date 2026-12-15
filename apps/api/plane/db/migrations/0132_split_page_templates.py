@@ -46,7 +46,9 @@ def split_page_templates(apps, schema_editor):
     ProjectTemplate = apps.get_model("db", "ProjectTemplate")
     ProjectTemplateSection = apps.get_model("db", "ProjectTemplateSection")
 
-    for project in Project.all_objects.iterator():
+    # Historical migration models carry only the default `objects` manager —
+    # SoftDeleteModel.all_objects is not serialised into migration state.
+    for project in Project.objects.iterator():
         task_sections, page_sections = _sections_by_target(project.ai_settings)
 
         # Rebuild the task template from task-scoped sections only (0131 had
