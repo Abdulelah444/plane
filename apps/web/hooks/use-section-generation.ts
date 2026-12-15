@@ -10,10 +10,10 @@ import useSWR from "swr";
 import type { EditorRefApi } from "@plane/editor";
 import { ESectionLayout } from "@plane/editor";
 import { setToast } from "@plane/blocks/toast";
-import { AICopilotService } from "@plane/services";
+import { TemplateService } from "@plane/services";
 import type { TAISectionTemplate } from "@plane/types";
 
-const copilotService = new AICopilotService();
+const templateService = new TemplateService();
 
 /**
  * A stable version for a section template, derived from the fields that change
@@ -37,18 +37,40 @@ type TUseSectionGenerationProps = {
   layout: ESectionLayout;
 };
 
+/**
+ * The page editor's section flow, now backed by the project's page template
+ * (the default page template, or the first one) rather than the removed
+ * ai_settings.sections config. The UI is unchanged; only the data source moved.
+ */
 export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
   const { workspaceSlug, projectId, layout } = props;
   const [isGenerating, setIsGenerating] = useState(false);
 
-  const settingsKey = projectId ? `PROJECT_AI_SETTINGS_${workspaceSlug}_${projectId}` : null;
-  const { data } = useSWR(settingsKey, () =>
-    projectId ? copilotService.getProjectAISettings(workspaceSlug, projectId) : null
+  const key = projectId ? `PROJECT_PAGE_TEMPLATE_${workspaceSlug}_${projectId}` : null;
+  const { data: templates } = useSWR(key, () =>
+    projectId ? templateService.list(workspaceSlug, projectId, "page") : Promise.resolve([])
   );
 
-  // Both are derived from SWR data; memoise so the callbacks below stay stable
-  // and the editor does not rebuild on every render.
-  const sections = useMemo(() => data?.sections ?? [], [data]);
+  const pageTemplate = useMemo(
+    () => templates?.find((template) => template.is_default) ?? templates?.[0] ?? null,
+    [templates]
+  );
+
+  // Map the page template's sections onto the shape the editor's aiSection node
+  // blocks expect (key/name/prompt/order/target/enabled).
+  const sections = useMemo<TAISectionTemplate[]>(
+    () =>
+      pageTemplate?.sections.map((section, index) => ({
+        key: section.id ?? `s-${section.order ?? index}`,
+        name: section.heading,
+        prompt: section.prompt,
+        order: section.order ?? index,
+        target: "page",
+        enabled: true,
+      })) ?? [],
+    [pageTemplate]
+  );
+
   const sectionsForLayout = useMemo(
     () => sections.filter((section) => section.enabled && section.target === layout),
     [sections, layout]
@@ -63,10 +85,6 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
     [sections]
   );
 
-  /**
-   * Insert the section template as empty, named, editable blocks — the
-   * "dividers" the user fills in by hand. No document or model call needed.
-   */
   const insertEmptySections = useCallback(
     (getEditorRef: () => EditorRefApi | null) => {
       const editor = getEditorRef();
@@ -83,13 +101,9 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
     [layout, sectionsForLayout]
   );
 
-  /**
-   * Generate sections from a source document and insert them at the cursor.
-   * Editing an existing block's content is still possible; this only adds.
-   */
   const generateAndInsert = useCallback(
     async (getEditorRef: () => EditorRefApi | null, source: string) => {
-      if (!projectId || !getEditorRef()) return;
+      if (!projectId || !pageTemplate || !getEditorRef()) return;
       if (!source.trim()) {
         setToast({ type: "error", title: "Nothing to read", message: "Paste or upload a document first." });
         return;
@@ -98,35 +112,25 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
         setToast({
           type: "error",
           title: "No sections configured",
-          message: "Add sections in Project settings → AI, then try again.",
+          message: "Add sections to this project's page template, then try again.",
         });
         return;
       }
 
       setIsGenerating(true);
       try {
-        const result = await copilotService.generateSections(workspaceSlug, projectId, {
-          source,
-          section_keys: sectionsForLayout.map((section) => section.key),
-          // Work items store HTML; modules and pages store ProseMirror JSON.
-          // The node parses HTML either way, so only HTML is requested.
-          include_html: true,
-          include_json: false,
-        });
+        const result = await templateService.generate(workspaceSlug, projectId, pageTemplate.id, { source });
 
-        const byKey = new Map(result.sections.map((section) => [section.key, section]));
-        // Build all blocks first, then insert them in one batch: template order
-        // preserved, and inserting one at a time would nest them into each other.
+        // Results are keyed by the section heading; map back to template order.
+        const byHeading = new Map(result.sections.map((section) => [section.heading, section]));
         const blocks = sectionsForLayout
           .map((template) => {
-            const generated = byKey.get(template.key);
+            const generated = byHeading.get(template.name);
             if (!generated) return null;
             return {
               sectionKey: template.key,
               name: template.name,
               version: getSectionVersion(template),
-              // A failed section is still inserted, empty, so the gap is visible
-              // in the document instead of silently missing.
               contentHTML: generated.error ? undefined : generated.html,
               layout,
             };
@@ -140,7 +144,7 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
           setToast({
             type: "error",
             title: `${failed.length} section(s) failed`,
-            message: failed.map((section) => section.name).join(", "),
+            message: failed.map((section) => section.heading).join(", "),
           });
         }
         if (result.source_truncated) {
@@ -160,7 +164,7 @@ export const useSectionGeneration = (props: TUseSectionGenerationProps) => {
         setIsGenerating(false);
       }
     },
-    [layout, projectId, sectionsForLayout, workspaceSlug]
+    [layout, pageTemplate, projectId, sectionsForLayout, workspaceSlug]
   );
 
   return {
