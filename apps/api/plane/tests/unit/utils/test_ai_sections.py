@@ -244,3 +244,64 @@ class TestGenerateSectionsValidation:
             generate_sections(provider=None, sections=[], source="some document")
 
         assert excinfo.value.code == "empty_template"
+
+
+class _FakeCompletions:
+    def __init__(self, content):
+        self._content = content
+
+    def create(self, **kwargs):
+        # completion.choices[0].message.content
+        message = type("M", (), {"content": self._content})()
+        choice = type("Ch", (), {"message": message})()
+        return type("C", (), {"choices": [choice]})()
+
+
+class _FakeClient:
+    def __init__(self, content):
+        self.chat = type("Chat", (), {"completions": _FakeCompletions(content)})()
+
+
+class _FakeProvider:
+    model = "test-model"
+
+
+@pytest.mark.unit
+class TestRegenerateSectionBody:
+    def test_returns_markdown_for_a_successful_polish(self, monkeypatch):
+        from plane.utils import ai_sections
+
+        monkeypatch.setattr(ai_sections, "_client", lambda provider: _FakeClient("**improved** body"))
+
+        markdown, error = ai_sections.regenerate_section_body(_FakeProvider(), "What happened", "explain", "old body")
+
+        assert error is None
+        assert markdown == "**improved** body"
+
+    def test_empty_result_is_an_error(self, monkeypatch):
+        from plane.utils import ai_sections
+
+        monkeypatch.setattr(ai_sections, "_client", lambda provider: _FakeClient("   "))
+
+        markdown, error = ai_sections.regenerate_section_body(_FakeProvider(), "Heading", "", "body")
+
+        assert markdown is None
+        assert "empty" in error
+
+    def test_client_failure_is_an_error(self, monkeypatch):
+        from plane.utils import ai_sections
+
+        class _Boom:
+            def __init__(self):
+                self.chat = type("Chat", (), {"completions": _Raise()})()
+
+        class _Raise:
+            def create(self, **kwargs):
+                raise RuntimeError("boom")
+
+        monkeypatch.setattr(ai_sections, "_client", lambda provider: _Boom())
+
+        markdown, error = ai_sections.regenerate_section_body(_FakeProvider(), "Heading", "", "body")
+
+        assert markdown is None
+        assert "RuntimeError" in error

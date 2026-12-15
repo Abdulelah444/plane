@@ -348,6 +348,43 @@ def markdown_to_prosemirror(markdown: str) -> dict:
     }
 
 
+def regenerate_section_body(
+    provider: ResolvedAIProvider,
+    heading: str,
+    prompt: str,
+    current_body: str,
+) -> tuple[str | None, str | None]:
+    """Rewrite one section's body to better satisfy its prompt.
+
+    Unlike ``generate_sections`` this has no source document: it polishes the
+    section's own current content. Returns ``(markdown, error)``.
+    """
+    client = _client(provider)
+    system = (
+        f"You are refining one section of a technical document: {heading}.\n"
+        f"Instructions for this section: {prompt}\n"
+        "Rewrite the existing content below so it better satisfies those instructions: "
+        "fix structure, expand thin points, and keep any identifiers, endpoints, facts and "
+        "dates that are already present. Return only the improved body as Markdown — do not "
+        "repeat the heading."
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=provider.model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": current_body or "(empty section)"},
+            ],
+        )
+        body = (completion.choices[0].message.content or "").strip()
+        if not body:
+            return None, "The model returned an empty section."
+        return body, None
+    except Exception as e:
+        log_exception(e)
+        return None, f"Regeneration failed: {e.__class__.__name__}"
+
+
 def generate_sections(
     provider: ResolvedAIProvider,
     sections: list[dict],

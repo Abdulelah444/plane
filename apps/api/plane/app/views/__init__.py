@@ -253,6 +253,7 @@ from .ai_copilot import (
     CopilotActionEndpoint,
     CopilotStreamEndpoint,
     ProjectSectionGenerateEndpoint,
+    ProjectSectionRegenerateEndpoint,
 )
 
 from .vault import (

@@ -13,7 +13,7 @@ from plane.app.serializers import ProjectAISettingsSerializer
 from plane.db.models import Project, Workspace
 from plane.utils.ai_copilot import disabled_tools_for, execute_action, propose_turn
 from plane.utils.ai_provider import AIProviderError, resolve_provider
-from plane.utils.ai_sections import SectionGenerationError, generate_sections
+from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.exception_logger import log_exception
 
 from .base import BaseAPIView
@@ -162,3 +162,45 @@ class ProjectSectionGenerateEndpoint(BaseAPIView):
             return Response({"error": "Section generation failed"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response(result, status=status.HTTP_200_OK)
+
+
+class ProjectSectionRegenerateEndpoint(BaseAPIView):
+    """Rewrite one section's body to better satisfy its own prompt.
+
+    Per-section regenerate has no source document: it polishes the section's
+    current body. The heading, prompt and current body come from the editor (the
+    prompt is the section's placeholder hint), and the result is returned as both
+    Markdown and HTML so the editor can swap the body in place.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, project_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        if not project:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        heading = request.data.get("heading")
+        if not isinstance(heading, str) or not heading.strip():
+            return Response({"error": "A section heading is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        prompt = request.data.get("prompt")
+        prompt = prompt if isinstance(prompt, str) else ""
+        current_body = request.data.get("current_body")
+        current_body = current_body if isinstance(current_body, str) else ""
+
+        try:
+            provider = resolve_provider(request.user, task="sections")
+            markdown, error = regenerate_section_body(provider, heading.strip(), prompt, current_body)
+        except AIProviderError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            log_exception(e)
+            return Response({"error": "Section regeneration failed"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        if error:
+            return Response({"error": error, "code": "regenerate_failed"}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {"heading": heading.strip(), "markdown": markdown, "html": markdown_to_html(markdown or "")},
+            status=status.HTTP_200_OK,
+        )
