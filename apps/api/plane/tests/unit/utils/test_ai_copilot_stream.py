@@ -341,3 +341,72 @@ class TestToolArgsWithIdentifier:
         result = run_read_tool(create_user, workspace.slug, "get_project_context", {"project_id": "not-an-id"})
 
         assert "error" in result
+
+
+@pytest.mark.contract
+class TestIssueIdentifierNotAField:
+    @pytest.mark.django_db
+    def test_search_work_items_returns_identifier(self, workspace, create_user):
+        """The crash: Issue has no `identifier` field, only project + sequence."""
+        from plane.db.models import Issue, Project, ProjectMember, State, StateGroup
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        state = State.objects.create(project=project, name="Backlog", group=StateGroup.BACKLOG.value, color="#000000")
+        issue = Issue.objects.create(project=project, workspace=workspace, name="Test item", state=state)
+        issue.sequence_id = 1
+        issue.save(update_fields=["sequence_id"])
+
+        result = run_read_tool(create_user, workspace.slug, "search_work_items", {"project_id": str(project.id)})
+
+        assert result["work_items"] == [
+            {
+                "id": str(issue.id),
+                "identifier": "OWNIT-1",
+                "name": "Test item",
+                "priority": "none",
+                "state": "Backlog",
+            }
+        ]
+
+    @pytest.mark.django_db
+    def test_get_work_item_resolves_by_identifier_and_uuid(self, workspace, create_user):
+        from plane.db.models import Issue, Project, ProjectMember, State, StateGroup
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        state = State.objects.create(project=project, name="Backlog", group=StateGroup.BACKLOG.value, color="#000000")
+        issue = Issue.objects.create(project=project, workspace=workspace, name="Test", state=state)
+        # save() recomputes the sequence on create, so set it after.
+        issue.sequence_id = 12
+        issue.save(update_fields=["sequence_id"])
+
+        by_identifier = run_read_tool(
+            create_user, workspace.slug, "get_work_item", {"project_id": str(project.id), "identifier": "OWNIT-12"}
+        )
+        by_uuid = run_read_tool(
+            create_user, workspace.slug, "get_work_item", {"project_id": str(project.id), "identifier": str(issue.id)}
+        )
+
+        assert by_identifier["identifier"] == "OWNIT-12"
+        assert by_uuid["id"] == str(issue.id)
+
+    @pytest.mark.django_db
+    def test_get_project_context_with_states_and_modules(self, workspace, create_user):
+        from plane.db.models import Module, Project, ProjectMember, State, StateGroup
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        State.objects.create(project=project, name="Backlog", group=StateGroup.BACKLOG.value, color="#000000")
+        Module.objects.create(project=project, workspace=workspace, name="API")
+
+        result = run_read_tool(
+            create_user, workspace.slug, "get_project_context", {"project_id": "OWNIT"}
+        )
+
+        assert result["project"]["identifier"] == "OWNIT"
+        assert result["states"][0]["name"] == "Backlog"
+        assert result["modules"][0]["name"] == "API"

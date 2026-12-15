@@ -238,18 +238,46 @@ def _resolve_project(user, slug: str, project_ref: str) -> Optional[Project]:
     return project
 
 
+def _issue_identifier(issue: Issue) -> str:
+    """The human work-item identifier, e.g. ``OWNIT-12``.
+
+    There is no ``identifier`` column on Issue in this fork: the identifier is
+    ``project.identifier`` + ``-`` + ``sequence_id``.
+    """
+    return f"{issue.project.identifier}-{issue.sequence_id}"
+
+
 def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Optional[Issue]:
+    """Resolve an issue by UUID ("7dad219a-…"), by identifier ("OWNIT-12"), or by
+    bare sequence ("12", scoped to the project)."""
     project = _resolve_project(user, slug, project_ref)
     if project is None:
         return None
     queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
-    issue = queryset.filter(identifier__iexact=identifier).first()
-    if issue is None:
-        try:
-            issue = queryset.filter(pk=identifier).first()
-        except Exception:
-            return None
-    return issue
+
+    ref = str(identifier or "").strip()
+    if not ref:
+        return None
+
+    # 1. UUID.
+    try:
+        issue = queryset.filter(pk=ref).first()
+        if issue is not None:
+            return issue
+    except Exception:
+        pass
+
+    # 2. "PROJ-123" -> strip the project-identifier prefix, keep the sequence.
+    prefix = project.identifier
+    if prefix and ref.upper().startswith(f"{prefix.upper()}-"):
+        ref = ref[len(prefix) + 1 :]
+
+    # 3. Bare sequence.
+    try:
+        sequence = int(ref)
+    except (ValueError, TypeError):
+        return None
+    return queryset.filter(sequence_id=sequence).first()
 
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
@@ -267,7 +295,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         project = _resolve_project(user, slug, args.get("project_id"))
         if project is None:
             return {"error": "Project not found or access denied"}
-        queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
+        queryset = Issue.issue_objects.select_related("project", "state").filter(
+            project_id=project.id, workspace__slug=slug
+        )
         query = (args.get("query") or "").strip()
         if query:
             queryset = queryset.filter(name__icontains=query)
@@ -276,7 +306,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "work_items": [
                 {
                     "id": str(issue.id),
-                    "identifier": issue.identifier,
+                    "identifier": _issue_identifier(issue),
                     "name": issue.name,
                     "priority": issue.priority,
                     "state": issue.state.name if issue.state else None,
@@ -291,7 +321,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return {"error": "Work item not found or access denied"}
         return {
             "id": str(issue.id),
-            "identifier": issue.identifier,
+            "identifier": _issue_identifier(issue),
             "name": issue.name,
             "description_text": issue.description_stripped or "",
             "priority": issue.priority,
@@ -595,7 +625,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 # rolling back behind the user's back.
                 return {
                     "id": str(issue.id),
-                    "identifier": issue.identifier,
+                    "identifier": _issue_identifier(issue),
                     "warning": "Work item created, but the module was not found",
                 }
             ModuleIssue.objects.get_or_create(
@@ -605,7 +635,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 workspace_id=project.workspace_id,
             )
 
-        return {"id": str(issue.id), "identifier": issue.identifier}
+        return {"id": str(issue.id), "identifier": _issue_identifier(issue)}
 
     if tool == "update_work_item":
         issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
@@ -641,7 +671,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             issue.save()
         finally:
             set_current_user(None)
-        return {"id": str(issue.id), "identifier": issue.identifier, "updated": list(updates)}
+        return {"id": str(issue.id), "identifier": _issue_identifier(issue), "updated": list(updates)}
 
     if tool == "create_page":
         from plane.utils.content_validator import validate_html_content
