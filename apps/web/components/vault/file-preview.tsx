@@ -4,21 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import { Component, type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Document, Page, pdfjs } from "react-pdf";
-// Vite resolves the worker file to a real asset URL; ``new URL(bare, import.meta.url)``
-// does NOT, which is why PDFs crashed the route's error boundary.
-// oxlint-disable-next-line import/default -- Vite's ``?url`` import yields a string, not a module
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { VaultService } from "@plane/services";
 import type { TVaultFile } from "@plane/types";
-
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+// local imports
+import { PdfPreview } from "./pdf-preview";
 
 const vaultService = new VaultService();
 
@@ -28,11 +23,11 @@ type Props = {
   projectId: string;
 };
 
-type TKind = "pdf" | "image" | "video" | "audio" | "html" | "markdown" | "code" | "csv" | "text" | "other";
+export type TFileKind = "pdf" | "image" | "video" | "audio" | "html" | "markdown" | "code" | "csv" | "text" | "other";
 
 const extOf = (name: string): string => (name.split(".").pop() || "").toLowerCase();
 
-function classify(file: TVaultFile): TKind {
+export function classifyFile(file: TVaultFile): TFileKind {
   const type = (file.file_type || "").toLowerCase();
   const ext = extOf(file.name);
 
@@ -52,7 +47,7 @@ function classify(file: TVaultFile): TKind {
 
 export const FilePreview = observer(function FilePreview(props: Props) {
   const { file, workspaceSlug, projectId } = props;
-  const kind = useMemo(() => classify(file), [file]);
+  const kind = useMemo(() => classifyFile(file), [file]);
 
   // Text-based previews fetch the content same-origin (no S3 CORS dependency).
   const [text, setText] = useState<string | null>(null);
@@ -92,30 +87,15 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
   switch (kind) {
     case "pdf":
-      return (
-        <div className="flex flex-col gap-2">
-          <PdfViewer
-            file={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)}
-            fallback={
-              <div className="flex flex-col items-center gap-2 rounded-md border border-subtle bg-layer-1 p-4 text-center">
-                <p className="text-body-sm-regular text-tertiary">This PDF could not be rendered.</p>
-                {download}
-              </div>
-            }
-          />
-          <div className="flex items-center gap-2">
-            <span className="text-caption-sm-regular text-tertiary">PDF · {download}</span>
-          </div>
-        </div>
-      );
+      return <PdfPreview fileUrl={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)} />;
 
     case "image":
       return (
-        <div className="flex flex-col gap-2">
+        <div className="flex h-full flex-col gap-2 bg-[var(--background-color-layer-2)] p-4">
           <img
             src={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)}
             alt={file.name}
-            className="max-h-80 max-w-full rounded-md object-contain"
+            className="max-h-full max-w-full rounded-md object-contain"
           />
           <span className="text-caption-sm-regular text-tertiary">Image · {download}</span>
         </div>
@@ -123,12 +103,12 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
     case "video":
       return (
-        <div className="flex flex-col gap-2">
+        <div className="flex h-full flex-col gap-2 bg-[var(--background-color-layer-2)] p-4">
           {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- user-uploaded media has no captions */}
           <video
             src={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)}
             controls
-            className="max-h-80 max-w-full rounded-md"
+            className="max-h-full w-full rounded-md"
           />
           <span className="text-caption-sm-regular text-tertiary">Video · {download}</span>
         </div>
@@ -136,7 +116,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
     case "audio":
       return (
-        <div className="flex flex-col gap-2">
+        <div className="flex h-full flex-col gap-2 p-4">
           {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- user-uploaded media has no captions */}
           <audio src={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)} controls className="w-full" />
           <span className="text-caption-sm-regular text-tertiary">Audio · {download}</span>
@@ -148,12 +128,12 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       // No allow-same-origin: the iframe gets an opaque origin and cannot touch
       // the app's cookies or DOM. Scripts/forms/popups are permitted.
       return (
-        <div className="flex flex-col gap-2">
+        <div className="flex h-full flex-col gap-2 p-3">
           <iframe
             title={file.name}
             sandbox="allow-scripts allow-forms allow-popups"
             srcDoc={text ?? ""}
-            className="h-96 w-full rounded-md border border-subtle bg-layer-1"
+            className="h-full w-full rounded-md border border-subtle bg-layer-1"
           />
           <span className="text-caption-sm-regular text-tertiary">HTML preview · {download}</span>
         </div>
@@ -162,8 +142,10 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "markdown":
       if (loadError) return <PreviewFailed download={download} />;
       return (
-        <div className="prose-sm max-w-full">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{text ?? ""}</ReactMarkdown>
+        <div className="h-full overflow-y-auto p-3">
+          <div className="prose-sm max-w-full">
+            <ReactMarkdown remarkPlugins={[remarkGfm]}>{text ?? ""}</ReactMarkdown>
+          </div>
         </div>
       );
 
@@ -171,7 +153,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "text":
       if (loadError) return <PreviewFailed download={download} />;
       return (
-        <pre className="max-h-80 overflow-auto rounded-md bg-layer-2 p-3 text-caption-sm-regular text-secondary">
+        <pre className="h-full overflow-auto bg-layer-2 p-3 text-caption-sm-regular text-secondary">
           <code>{text ?? ""}</code>
         </pre>
       );
@@ -182,7 +164,7 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
     default:
       return (
-        <div className="flex flex-col items-center gap-3 py-8 text-center">
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="text-body-sm-regular text-tertiary">No preview for this file type.</p>
           <Button
             variant="secondary"
@@ -198,47 +180,10 @@ export const FilePreview = observer(function FilePreview(props: Props) {
 
 function PreviewFailed({ download }: { download: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-2 py-8 text-center">
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
       <p className="text-body-sm-regular text-tertiary">This file could not be previewed.</p>
       <span>{download}</span>
     </div>
-  );
-}
-
-/**
- * PDF.js renders through a web worker; a worker or parse failure throws out of
- * the react-pdf tree and would otherwise crash the whole vault route. This
- * boundary keeps a bad PDF contained to a fallback with a download link.
- */
-class PdfErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (this.state.failed) return this.props.fallback;
-    return this.props.children;
-  }
-}
-
-function PdfViewer({ file, fallback }: { file: string; fallback: ReactNode }) {
-  const [numPages, setNumPages] = useState(1);
-
-  return (
-    <PdfErrorBoundary fallback={fallback}>
-      <Document
-        file={file}
-        className="max-w-full"
-        loading={<p className="text-caption-sm-regular text-tertiary">Loading PDF…</p>}
-        onLoadSuccess={({ numPages: pages }) => setNumPages(pages)}
-      >
-        {Array.from({ length: numPages }, (_, index) => (
-          <Page key={`page_${index + 1}`} pageNumber={index + 1} width={420} />
-        ))}
-      </Document>
-    </PdfErrorBoundary>
   );
 }
 
@@ -255,7 +200,7 @@ function CsvTable({ content }: { content: string }) {
   if (rows.length === 0) return <p className="text-caption-sm-regular text-tertiary">Empty CSV.</p>;
   const header = rows[0];
   return (
-    <div className="max-h-80 overflow-auto rounded-md border border-subtle">
+    <div className="max-h-full overflow-auto rounded-md border border-subtle">
       <table className="w-full text-caption-sm-regular">
         <thead>
           <tr>

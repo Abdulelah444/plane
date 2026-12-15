@@ -135,7 +135,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         onClick={() => toggle(true)}
         aria-label="Open copilot"
         className={cn(
-          "shadow-lg fixed right-6 bottom-6 z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
+          "copilot-fab shadow-lg fixed right-6 bottom-6 z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
           isOpen ? "pointer-events-none opacity-0" : "opacity-100"
         )}
       >

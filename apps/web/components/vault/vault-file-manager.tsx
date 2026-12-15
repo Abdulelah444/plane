@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
 // plane imports
@@ -17,27 +17,49 @@ import {
   DialogMain,
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
+import { Icon } from "@makeplane/propel/components/icon";
+import { IconButton } from "@makeplane/propel/components/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
 import {
+  BracesOutline,
   ChevronDownOutline,
   ChevronRightOutline,
   CloseOutline,
+  DeleteOutline,
   DownloadOutline,
+  EditOutline,
   FileOutline,
+  FileSpreadsheetOutline,
   FileZipOutline,
   FolderFilled,
   FolderOpenFilled,
   FolderOutline,
+  FullScreenOutline,
+  ImageOutline,
   MenuOutline,
+  MinimizeOutline,
+  MoreHorizontalOutline,
+  MusicOutline,
   SearchOutline,
+  VideoOutline,
 } from "@makeplane/propel/icons";
+import type { TContextMenuItem } from "@plane/blocks/context-menu";
+import { ContextMenu, getRenderableItems, resolveItemVariant } from "@plane/blocks/context-menu";
 import { setToast } from "@plane/blocks/toast";
 import { VaultService } from "@plane/services";
 import type { TVaultFile, TVaultFolder } from "@plane/types";
 import { cn } from "@plane/utils";
+import { usePlatformOS } from "@/hooks/use-platform-os";
 // local imports
-import { FilePreview } from "./file-preview";
+import { classifyFile, FilePreview } from "./file-preview";
+// oxlint-disable-next-line import/no-unassigned-import
+import "./vault.css";
 
 const vaultService = new VaultService();
+
+const PREVIEW_WIDTH_KEY = "plane-vault-preview-width";
+const MIN_PREVIEW_WIDTH = 360;
+const DEFAULT_PREVIEW_WIDTH = "45%";
 
 type Props = {
   workspaceSlug: string;
@@ -54,8 +76,28 @@ const formatSize = (bytes: number): string => {
 const formatDate = (iso: string): string =>
   new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+const fileIcon = (file: TVaultFile) => {
+  if (file.name.toLowerCase().endsWith(".zip")) return <FileZipOutline className="size-4 shrink-0 text-tertiary" />;
+  const kind = classifyFile(file);
+  switch (kind) {
+    case "image":
+      return <ImageOutline className="size-4 shrink-0 text-tertiary" />;
+    case "video":
+      return <VideoOutline className="size-4 shrink-0 text-tertiary" />;
+    case "audio":
+      return <MusicOutline className="size-4 shrink-0 text-tertiary" />;
+    case "csv":
+      return <FileSpreadsheetOutline className="size-4 shrink-0 text-tertiary" />;
+    case "code":
+      return <BracesOutline className="size-4 shrink-0 text-tertiary" />;
+    default:
+      return <FileOutline className="size-4 shrink-0 text-tertiary" />;
+  }
+};
+
 export const VaultFileManager = observer(function VaultFileManager(props: Props) {
   const { workspaceSlug, projectId, canEdit } = props;
+  const { isMobile } = usePlatformOS();
   const { data: folders, mutate: mutateFolders } = useSWR(`VAULT_FOLDERS_${workspaceSlug}_${projectId}`, () =>
     vaultService.listFolders(workspaceSlug, projectId)
   );
@@ -68,11 +110,19 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
 
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<TVaultFile | null>(null);
+  const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [query, setQuery] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TVaultFile | null>(null);
   const [treeOpen, setTreeOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Resizable preview width; 0 means the responsive default (45% of the vault).
+  const [previewWidth, setPreviewWidth] = useState<number>(() => {
+    if (typeof window === "undefined") return 0;
+    const stored = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY));
+    return Number.isFinite(stored) && stored >= MIN_PREVIEW_WIDTH ? stored : 0;
+  });
 
   // Derived: children of the current folder.
   const children = useMemo(() => {
@@ -88,7 +138,6 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return { childFolders, childFiles };
   }, [folderList, fileList, currentFolderId, query]);
 
-  // Breadcrumb chain from the current folder up to the root.
   const crumbs = useMemo(() => {
     const chain: TVaultFolder[] = [];
     let id = currentFolderId;
@@ -103,7 +152,6 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return chain;
   }, [currentFolderId, folderList]);
 
-  // Direct item count per folder (for card badges).
   const itemCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const folder of folderList) {
@@ -127,6 +175,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   const openFolder = (id: string | null) => {
     setCurrentFolderId(id);
     setSelectedFile(null);
+    setFullscreenPreview(false);
     setTreeOpen(false);
   };
 
@@ -210,14 +259,76 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     void mutateFiles();
   };
 
-  // Shared tree (desktop column and mobile drawer) as a component.
+  const handleWidthChange = useCallback((w: number) => {
+    setPreviewWidth(w);
+    try {
+      window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(w));
+    } catch {
+      // Storage may be unavailable; the width still applies for this session.
+    }
+  }, []);
+
+  // Prev/next file navigation (fullscreen arrow keys + toolbar).
+  const visibleFiles = children.childFiles;
+  const navigateFile = useCallback(
+    (direction: -1 | 1) => {
+      if (!selectedFile) return;
+      const index = visibleFiles.findIndex((file) => file.id === selectedFile.id);
+      if (index === -1) return;
+      const next = visibleFiles[index + direction];
+      if (next) setSelectedFile(next);
+    },
+    [selectedFile, visibleFiles]
+  );
+
+  // Fullscreen: Esc closes, arrows move to the previous/next file.
+  useEffect(() => {
+    if (!fullscreenPreview) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreenPreview(false);
+      else if (event.key === "ArrowLeft") navigateFile(-1);
+      else if (event.key === "ArrowRight") navigateFile(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreenPreview, navigateFile]);
+
+  // Offset the global Copilot floating button while the side preview is open.
+  useEffect(() => {
+    const open = !!selectedFile && !fullscreenPreview;
+    if (open) {
+      document.body.dataset.vaultPreviewOpen = "true";
+      document.body.style.setProperty(
+        "--vault-preview-width",
+        previewWidth > 0 ? `${previewWidth}px` : DEFAULT_PREVIEW_WIDTH
+      );
+    } else {
+      delete document.body.dataset.vaultPreviewOpen;
+      document.body.style.removeProperty("--vault-preview-width");
+    }
+  }, [selectedFile, fullscreenPreview, previewWidth]);
+
+  const downloadUrl = (file: TVaultFile) => vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid);
+
+  const buildFileItems = (file: TVaultFile): TContextMenuItem[] => [
+    {
+      key: "download",
+      title: "Download",
+      icon: DownloadOutline,
+      action: () => window.open(downloadUrl(file), "_blank"),
+    },
+    { key: "rename", title: "Rename", icon: EditOutline, action: () => void renameFile(file) },
+    { key: "move", title: "Move", icon: FolderOutline, action: () => setMoveTarget(file) },
+    { key: "delete", title: "Delete", icon: DeleteOutline, variant: "danger", action: () => void deleteFile(file) },
+  ];
+
+  // Shared tree (desktop column and mobile drawer).
   const tree = (
     <VaultTree folders={folderList} childrenOf={childrenOf} currentFolderId={currentFolderId} onOpen={openFolder} />
   );
 
   return (
-    <div className="relative flex h-full min-h-0">
-      {/* Backdrop for the mobile drawer / preview, removed on md+ */}
+    <div className="relative flex h-full min-h-0 overflow-hidden">
       {treeOpen && (
         <button
           type="button"
@@ -240,7 +351,6 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       {/* Main */}
       <div className="flex min-w-0 grow flex-col">
         <div className="flex items-center gap-2 border-b border-subtle px-4 py-2">
-          {/* Mobile folder-tree toggle */}
           <button
             type="button"
             className="rounded-md p-1.5 text-tertiary hover:bg-layer-1 md:hidden"
@@ -371,64 +481,18 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
             ) : (
               <div className="flex flex-col rounded-lg border border-subtle">
                 {children.childFiles.map((file) => (
-                  <div
+                  <FileRow
                     key={file.id}
-                    className={cn(
-                      "group flex items-center gap-2 border-b border-subtle px-3 py-2 last:border-b-0",
-                      selectedFile?.id === file.id ? "bg-accent-subtle" : "hover:bg-layer-1"
-                    )}
-                  >
-                    <button
-                      type="button"
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                      onClick={() => setSelectedFile(selectedFile?.id === file.id ? null : file)}
-                    >
-                      {file.name.toLowerCase().endsWith(".zip") ? (
-                        <FileZipOutline className="size-4 shrink-0 text-tertiary" />
-                      ) : (
-                        <FileOutline className="size-4 shrink-0 text-tertiary" />
-                      )}
-                      <span className="min-w-0 truncate text-body-sm-regular text-primary">{file.name}</span>
-                    </button>
-                    <span className="hidden w-20 shrink-0 text-right text-caption-sm-regular text-tertiary sm:block">
-                      {formatSize(file.size)}
-                    </span>
-                    <span className="hidden w-16 shrink-0 text-right text-caption-sm-regular text-tertiary md:block">
-                      {formatDate(file.created_at)}
-                    </span>
-                    {canEdit && (
-                      <span className="flex shrink-0 items-center gap-0.5">
-                        <a
-                          href={vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid)}
-                          title="Download"
-                          className="rounded-sm p-1 text-tertiary hover:text-primary"
-                        >
-                          <DownloadOutline className="size-3.5" />
-                        </a>
-                        <button
-                          type="button"
-                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                          onClick={() => void renameFile(file)}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                          onClick={() => setMoveTarget(file)}
-                        >
-                          Move
-                        </button>
-                        <button
-                          type="button"
-                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-danger-primary"
-                          onClick={() => void deleteFile(file)}
-                        >
-                          Delete
-                        </button>
-                      </span>
-                    )}
-                  </div>
+                    file={file}
+                    selected={selectedFile?.id === file.id}
+                    canEdit={canEdit}
+                    onOpen={() => setSelectedFile(selectedFile?.id === file.id ? null : file)}
+                    onFullscreen={() => {
+                      setSelectedFile(file);
+                      setFullscreenPreview(true);
+                    }}
+                    items={buildFileItems(file)}
+                  />
                 ))}
               </div>
             )}
@@ -436,31 +500,35 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         </div>
       </div>
 
-      {/* Preview — right column on md+, full-screen overlay on mobile */}
-      {selectedFile && (
-        <aside className="fixed inset-0 z-50 flex flex-col bg-surface-1 md:static md:inset-auto md:z-auto md:w-96 md:shrink-0 md:border-l md:border-subtle">
-          <div className="flex items-center justify-between gap-2 border-b border-subtle px-3 py-2">
-            <span className="min-w-0 truncate text-body-sm-medium text-primary">{selectedFile.name}</span>
-            <a
-              href={vaultService.downloadUrl(workspaceSlug, projectId, selectedFile.asset_uuid)}
-              className="rounded-sm p-1.5 text-tertiary hover:text-primary"
-              title="Download"
-            >
-              <DownloadOutline className="size-4" />
-            </a>
-            <button
-              type="button"
-              className="rounded-sm p-1.5 text-tertiary hover:text-primary"
-              onClick={() => setSelectedFile(null)}
-              aria-label="Close preview"
-            >
-              <CloseOutline className="size-4" />
-            </button>
-          </div>
-          <div className="min-h-0 grow overflow-y-auto p-3">
-            <FilePreview file={selectedFile} workspaceSlug={workspaceSlug} projectId={projectId} />
-          </div>
-        </aside>
+      {/* Preview — resizable side panel (desktop) or full overlay (mobile / fullscreen). */}
+      {selectedFile && !fullscreenPreview && !isMobile && (
+        <PreviewPanel
+          file={selectedFile}
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          fullscreen={false}
+          width={previewWidth}
+          onWidthChange={handleWidthChange}
+          onClose={() => setSelectedFile(null)}
+          onToggleFullscreen={() => setFullscreenPreview(true)}
+        />
+      )}
+
+      {/* Fullscreen / mobile overlay */}
+      {selectedFile && (fullscreenPreview || isMobile) && (
+        <PreviewPanel
+          file={selectedFile}
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          fullscreen
+          width={previewWidth}
+          onWidthChange={handleWidthChange}
+          onClose={() => {
+            setSelectedFile(null);
+            setFullscreenPreview(false);
+          }}
+          onToggleFullscreen={() => setFullscreenPreview(false)}
+        />
       )}
 
       {/* Move-to dialog */}
@@ -504,6 +572,206 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     </div>
   );
 });
+
+function FileRow(props: {
+  file: TVaultFile;
+  selected: boolean;
+  canEdit: boolean;
+  onOpen: () => void;
+  onFullscreen: () => void;
+  items: TContextMenuItem[];
+}) {
+  const { file, selected, canEdit, onOpen, onFullscreen, items } = props;
+  const rowRef = useRef<HTMLDivElement | null>(null);
+
+  return (
+    <div
+      ref={rowRef}
+      onDoubleClick={onFullscreen}
+      className={cn(
+        "group flex cursor-default items-center gap-2 border-b border-subtle px-3 py-2 last:border-b-0",
+        selected ? "bg-accent-subtle" : "hover:bg-layer-1"
+      )}
+    >
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        onClick={onOpen}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
+        {fileIcon(file)}
+        <span className="min-w-0 truncate text-body-sm-regular text-primary">{file.name}</span>
+      </button>
+      <span className="hidden w-20 shrink-0 text-right text-caption-sm-regular text-tertiary sm:block">
+        {formatSize(file.size)}
+      </span>
+      <span className="hidden w-16 shrink-0 text-right text-caption-sm-regular text-tertiary md:block">
+        {formatDate(file.created_at)}
+      </span>
+
+      {canEdit && (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label="More actions"
+                icon={<Icon icon={MoreHorizontalOutline} />}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+                }}
+              />
+            }
+          />
+          <MenuContent side="bottom" align="end">
+            {getRenderableItems(items).map((item) => (
+              <MenuItem
+                key={item.key}
+                variant={resolveItemVariant(item)}
+                label={item.title ?? ""}
+                description={item.description}
+                icon={item.icon && <Icon icon={item.icon} />}
+                disabled={item.disabled}
+                closeOnClick={item.closeOnClick}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  item.action?.();
+                }}
+              />
+            ))}
+          </MenuContent>
+        </Menu>
+      )}
+
+      <ContextMenu parentRef={rowRef} items={items} />
+    </div>
+  );
+}
+
+function PreviewPanel(props: {
+  file: TVaultFile;
+  workspaceSlug: string;
+  projectId: string;
+  fullscreen: boolean;
+  width: number;
+  onWidthChange: (w: number) => void;
+  onClose: () => void;
+  onToggleFullscreen: () => void;
+}) {
+  const { file, workspaceSlug, projectId, fullscreen, width, onWidthChange, onClose, onToggleFullscreen } = props;
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  const startDrag = (event: React.PointerEvent) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = panelRef.current?.getBoundingClientRect().width ?? MIN_PREVIEW_WIDTH;
+
+    const move = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      const next = Math.max(MIN_PREVIEW_WIDTH, Math.min(startWidth + delta, window.innerWidth - 420));
+      onWidthChange(Math.round(next));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  if (fullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col bg-surface-1">
+        <PreviewToolbar
+          file={file}
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          fullscreen
+          onClose={onClose}
+          onToggleFullscreen={onToggleFullscreen}
+        />
+        <div className="min-h-0 grow">
+          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <aside
+      ref={panelRef}
+      className="flex shrink-0 border-l border-subtle bg-surface-1"
+      style={width > 0 ? { width } : { width: DEFAULT_PREVIEW_WIDTH, minWidth: MIN_PREVIEW_WIDTH, maxWidth: "70%" }}
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        className="hover:bg-accent-strong active:bg-accent-strong w-1.5 shrink-0 cursor-col-resize"
+        style={{ touchAction: "none" }}
+        onPointerDown={startDrag}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <PreviewToolbar
+          file={file}
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          fullscreen={false}
+          onClose={onClose}
+          onToggleFullscreen={onToggleFullscreen}
+        />
+        <div className="min-h-0 grow">
+          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} />
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function PreviewToolbar(props: {
+  file: TVaultFile;
+  workspaceSlug: string;
+  projectId: string;
+  fullscreen: boolean;
+  onClose: () => void;
+  onToggleFullscreen: () => void;
+}) {
+  const { file, workspaceSlug, projectId, fullscreen, onClose, onToggleFullscreen } = props;
+
+  return (
+    <div className="flex shrink-0 items-center gap-1 border-b border-subtle px-2 py-1.5">
+      <span className="min-w-0 flex-1 truncate px-1 text-body-sm-medium text-primary">{file.name}</span>
+      <button
+        type="button"
+        className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+        onClick={onToggleFullscreen}
+        aria-label={fullscreen ? "Exit full screen" : "Open full screen"}
+        title={fullscreen ? "Exit full screen" : "Open full screen"}
+      >
+        {fullscreen ? <MinimizeOutline className="size-4" /> : <FullScreenOutline className="size-4" />}
+      </button>
+      <a
+        href={vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid)}
+        className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+        title="Download"
+      >
+        <DownloadOutline className="size-4" />
+      </a>
+      <button
+        type="button"
+        className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+        onClick={onClose}
+        aria-label="Close preview"
+      >
+        <CloseOutline className="size-4" />
+      </button>
+    </div>
+  );
+}
 
 function VaultTree(props: {
   folders: TVaultFolder[];

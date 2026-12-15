@@ -1,0 +1,7 @@
+/*
+ * Vault preview offset for the global Copilot floating button. When a preview
+ * panel is open the button is pushed left of the panel so it never overlaps it.
+ */
+body[data-vault-preview-open="true"] .copilot-fab {
+  right: calc(var(--vault-preview-width, 45%) + 1.5rem);
+}
