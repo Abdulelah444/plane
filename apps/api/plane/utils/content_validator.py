@@ -79,6 +79,10 @@ CUSTOM_TAGS = {
     # can be regenerated in place. Without these entries nh3 strips the tag and
     # every issue save silently turns sections into plain text.
     "ai-section",
+    # template section node: wraps one templated section (heading + body). Carries
+    # only ids/status — never prompt text — so an unknown reader still sees a
+    # heading plus content.
+    "section",
 }
 ALLOWED_TAGS = nh3.ALLOWED_TAGS | CUSTOM_TAGS
 
@@ -149,6 +153,14 @@ ATTRIBUTES = {
         "data-status",
         "data-section-name",
         "data-layout",
+        "contenteditable",
+    },
+    "section": {
+        "data-template-section",
+        "data-template-id",
+        "data-section-id",
+        "data-status",
+        "data-collapsed",
         "contenteditable",
     },
     "th": {
