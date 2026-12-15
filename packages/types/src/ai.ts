@@ -116,6 +116,13 @@ export type TAICopilotStreamEvent =
   | { type: "error"; message: string }
   | { type: "done"; proposed: TAICopilotAction[] };
 
+/** A read-tool lookup the copilot performed, surfaced for transparency. */
+export type TAICopilotToolResult = {
+  id: string;
+  tool: string;
+  result: Record<string, unknown>;
+};
+
 // ---------------------------------------------------------------------------
 // Project file vault
 // ---------------------------------------------------------------------------

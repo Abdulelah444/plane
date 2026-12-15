@@ -7,7 +7,7 @@
 import { action, makeObservable, observable, runInAction } from "mobx";
 // plane imports
 import { AICopilotService } from "@plane/services";
-import type { TAICopilotAction, TAICopilotMessage } from "@plane/types";
+import type { TAICopilotAction, TAICopilotMessage, TAICopilotToolResult } from "@plane/types";
 
 const copilotService = new AICopilotService();
 
@@ -18,6 +18,8 @@ export type TCopilotTurn = TAICopilotMessage & {
   state: TCopilotMessageState;
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & { status: "pending" | "approved" | "rejected" | "failed" })[];
+  /** Read-tool lookups the model made, shown for transparency. */
+  toolResults: TAICopilotToolResult[];
 };
 
 export interface ICopilotStore {
@@ -31,6 +33,8 @@ export interface ICopilotStore {
 
   toggle: (value?: boolean) => void;
   reset: () => void;
+  /** Abort the in-flight model turn, keeping whatever text arrived. */
+  cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string) => Promise<void>;
   reject: (actionId: string) => void;
@@ -56,6 +60,7 @@ export class CopilotStore implements ICopilotStore {
       isLoadingSession: observable,
       toggle: action,
       reset: action,
+      cancel: action,
       send: action,
       approve: action,
       reject: action,
@@ -73,6 +78,10 @@ export class CopilotStore implements ICopilotStore {
     this.abortController = null;
     this.turns = [];
     this.isStreaming = false;
+  };
+
+  cancel = () => {
+    this.abortController?.abort();
   };
 
   private findAction = (actionId: string) => {
@@ -100,6 +109,7 @@ export class CopilotStore implements ICopilotStore {
       content: content.trim(),
       state: "complete",
       actions: [],
+      toolResults: [],
     };
     const history = [...this.history(), { role: "user" as const, content: content.trim() }];
 
@@ -109,6 +119,7 @@ export class CopilotStore implements ICopilotStore {
       content: "",
       state: "streaming",
       actions: [],
+      toolResults: [],
     };
 
     this.turns = [...this.turns, userTurn, assistantTurn];
@@ -132,6 +143,8 @@ export class CopilotStore implements ICopilotStore {
               turn.content += event.text;
             } else if (event.type === "tool_call_proposed") {
               turn.actions.push({ ...event.action, status: "pending" });
+            } else if (event.type === "tool_result") {
+              turn.toolResults.push({ id: `${event.tool}-${Date.now()}`, tool: event.tool, result: event.result });
             } else if (event.type === "error") {
               turn.state = "error";
               turn.content += `\n\n_${event.message}_`;
@@ -220,6 +233,7 @@ export class CopilotStore implements ICopilotStore {
           content: message.content,
           state: "complete" as const,
           actions: [],
+          toolResults: [] as TAICopilotToolResult[],
         }));
       });
     } catch {

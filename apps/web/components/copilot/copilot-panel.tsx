@@ -12,6 +12,7 @@ import { useLocation } from "react-router";
 import { Button } from "@makeplane/propel/components/button";
 import { AiStar1Outline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
 import { cn } from "@plane/utils";
+import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 
@@ -20,6 +21,28 @@ type Props = {
   /** Optional entity the copilot is looking at, e.g. the open work item. */
   context?: Record<string, unknown>;
 };
+
+const TOOL_LABELS: Record<string, string> = {
+  search_work_items: "searched work items",
+  get_work_item: "read a work item",
+  list_projects: "listed the projects",
+  get_project_context: "read the project's context",
+  search_pages: "searched pages",
+};
+
+/** A short human summary of a read-tool result, e.g. "3 work items". */
+function summarizeResult(result: Record<string, unknown>): string {
+  if (result.error) return String(result.error);
+  for (const key of ["projects", "work_items", "pages", "modules", "states"]) {
+    const value = result[key];
+    if (Array.isArray(value)) return `${value.length} ${key.replace("_", " ")}`;
+  }
+  const project = result.project;
+  if (typeof project === "object" && project !== null && "name" in project) {
+    return `context for ${String((project as Record<string, unknown>).name)}`;
+  }
+  return "looked it up";
+}
 
 export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { workspaceSlug, context } = props;
@@ -31,6 +54,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     send,
     approve,
     reject,
+    cancel,
     loadSession,
     newChat,
     workspaceSlug: loadedFor,
@@ -166,6 +190,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 )}
               </div>
 
+              {turn.toolResults.length > 0 && (
+                <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
+                  <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
+                    Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
+                  </summary>
+                  <ul className="mt-1 flex flex-col gap-1 pl-1">
+                    {turn.toolResults.map((result: TAICopilotToolResult) => (
+                      <li key={result.id} className="text-caption-sm-regular text-secondary">
+                        {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
+                        <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
+                          {summarizeResult(result.result)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+
               {turn.actions.map((action) => (
                 <div key={action.id} className="w-full rounded-md border border-subtle p-3">
                   <p className="text-body-sm-medium text-primary">{action.description}</p>
@@ -225,14 +267,18 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
           />
           <div className="mt-2 flex items-center justify-between">
             <span className="text-caption-sm-regular text-tertiary">Enter to send · Shift+Enter for a new line</span>
-            <Button
-              variant="primary"
-              size="md"
-              stretch="auto"
-              label={isStreaming ? "Working…" : "Send"}
-              onClick={() => void handleSend()}
-              disabled={isStreaming || !input.trim()}
-            />
+            {isStreaming ? (
+              <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
+            ) : (
+              <Button
+                variant="primary"
+                size="md"
+                stretch="auto"
+                label="Send"
+                onClick={() => void handleSend()}
+                disabled={!input.trim()}
+              />
+            )}
           </div>
         </div>
       </aside>
