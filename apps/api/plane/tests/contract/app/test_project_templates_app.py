@@ -130,7 +130,9 @@ class TestProjectTemplateEndpoint:
         from plane.db.models import ProjectMember, User
 
         guest = User.objects.create(email="tpl-guest@example.com", username="tplguest")
-        ProjectMember.objects.create(workspace=workspace, project=template_project, member=guest, role=5, is_active=True)
+        ProjectMember.objects.create(
+            workspace=workspace, project=template_project, member=guest, role=5, is_active=True
+        )
 
         session_client.force_authenticate(user=guest)
         response = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json")

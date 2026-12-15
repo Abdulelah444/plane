@@ -41,6 +41,7 @@ import type { IEditorProps } from "@/types";
 import { CustomImageExtension } from "./custom-image/extension";
 import { EmojiExtension } from "./emoji/extension";
 import { CustomPlaceholderExtension } from "./placeholder";
+import { SectionHintParagraph } from "./section-paragraph";
 import { CustomStarterKitExtension } from "./starter-kit";
 import { CustomTextStyle as TextStyle } from "./text-style";
 import { UniqueID } from "./unique-id/extension";
@@ -85,6 +86,11 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
   const extensions = [
     CustomStarterKitExtension({
       enableHistory,
+    }),
+    SectionHintParagraph.configure({
+      HTMLAttributes: {
+        class: "editor-paragraph-block",
+      },
     }),
     EmojiExtension,
     CustomQuoteExtension,

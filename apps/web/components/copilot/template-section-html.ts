@@ -9,19 +9,21 @@ import type { TProjectTemplateSection } from "@plane/types";
 export const escapeHtml = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+const escapeAttr = (text: string): string => escapeHtml(text).replace(/"/g, "&quot;");
+
 /**
- * Render template sections as plain headings with a hint paragraph under each —
- * the structure the user fills in, with no custom bordered blocks.
+ * Render template sections as plain headings with an empty body, plus a
+ * `data-hint` on the body paragraph. The hint is a greyed placeholder shown
+ * only while the body is empty — it is not saved as content, so an untouched
+ * section saves as a heading plus an empty paragraph.
  */
 export function templateSectionsToHtml(sections: TProjectTemplateSection[]): string {
   return sections
     .map((section) => {
       const heading = section.heading.trim();
       const hint = section.prompt.trim();
-      // The hint doubles as the placeholder: the user replaces it with the
-      // real content, or it is overwritten by "fill from document".
-      const body = hint ? `<p>${escapeHtml(hint)}</p>` : "<p></p>";
-      return `<h2>${escapeHtml(heading)}</h2>${body}`;
+      const hintAttr = hint ? ` data-hint="${escapeAttr(hint)}"` : "";
+      return `<h2>${escapeHtml(heading)}</h2><p${hintAttr}></p>`;
     })
     .join("");
 }

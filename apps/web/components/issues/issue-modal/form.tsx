@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * See the LICENSE file for details.
  */
+import { TemplateCreateToolbar } from "@/components/copilot/template-create-toolbar";
 
 import React, { useState, useRef, useEffect } from "react";
 import { observer } from "mobx-react";
@@ -391,6 +392,18 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
               issueTitleRef={issueTitleRef}
               formState={formState}
               handleFormChange={handleFormChange}
+            />
+            <TemplateCreateToolbar
+              workspaceSlug={workspaceSlug?.toString() ?? ""}
+              projectId={projectId ?? null}
+              kind="task"
+              currentHtml={data?.description_html}
+              autoApply={!data?.id}
+              onApply={(html) => {
+                editorRef.current?.setEditorValue(html);
+                setValue<"description_html">("description_html", html);
+                handleFormChange();
+              }}
             />
             {/* `-mr-1.5` lets the body reach the title's end edge: the scrollport's x-clip otherwise leaves it a few px short. */}
             <DialogBody tabIndex={0} render={<div className="vertical-scrollbar -mr-1.5 scrollbar-sm" />}>

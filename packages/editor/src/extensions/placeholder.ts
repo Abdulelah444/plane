@@ -71,6 +71,12 @@ export const CustomPlaceholderExtension = (args: TArgs) => {
 
       if (node.type.name === CORE_EXTENSIONS.HEADING) return `Heading ${node.attrs.level}`;
 
+      // A template section body carries its hint; show it greyed only while the
+      // paragraph is empty (the hint is not part of the saved content).
+      if (node.type.name === CORE_EXTENSIONS.PARAGRAPH && node.attrs.hint) {
+        return node.attrs.hint;
+      }
+
       const isUploadInProgress = editor.storage.utility?.uploadInProgress;
 
       if (isUploadInProgress) return "";

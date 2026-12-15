@@ -4,11 +4,19 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogHeading,
+  DialogMain,
+  DialogTitle,
+} from "@makeplane/propel/components/dialog";
 import { setToast } from "@plane/blocks/toast";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
@@ -25,12 +33,14 @@ type Props = {
   kind: TProjectTemplateKind;
   /** The current description HTML, to decide replace vs append. */
   currentHtml: string | undefined;
+  /** Auto-select and apply the default template when a new item opens. */
+  autoApply?: boolean;
   /** Called with the final HTML to write into the description. */
   onApply: (html: string) => void;
 };
 
 export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(props: Props) {
-  const { workspaceSlug, projectId, kind, currentHtml, onApply } = props;
+  const { workspaceSlug, projectId, kind, currentHtml, autoApply = false, onApply } = props;
   const key = projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null;
   const { data } = useSWR(key, () =>
     projectId ? templateService.list(workspaceSlug, projectId, kind) : Promise.resolve([] as TProjectTemplate[])
@@ -40,18 +50,38 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
   const [isFilling, setIsFilling] = useState(false);
   const [source, setSource] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  // A suggestion waiting for Accept / Discard (fill-from-document result).
+  const [suggestion, setSuggestion] = useState<string | null>(null);
+  // HTML waiting for Replace / Append / Cancel.
+  const [pendingHtml, setPendingHtml] = useState<string | null>(null);
 
   const templates = data ?? [];
+
+  // Auto-select and apply the default template once, when the item is new and
+  // the description is still untouched.
+  const autoApplied = useRef(false);
+  useEffect(() => {
+    if (!autoApply || autoApplied.current || selectedId) return;
+    const defaultTemplate = templates.find((candidate) => candidate.is_default);
+    if (!defaultTemplate || !isUntouched(currentHtml)) return;
+    autoApplied.current = true;
+    setSelectedId(defaultTemplate.id);
+    onApply(templateSectionsToHtml(defaultTemplate.sections));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoApply, templates, selectedId, currentHtml, onApply]);
 
   const apply = (html: string) => {
     if (isUntouched(currentHtml)) {
       onApply(html);
       return;
     }
-    const replace = window.confirm(
-      "The description already has content. OK to replace it, or Cancel to keep it and append the sections after it?"
-    );
-    onApply(replace ? html : `${currentHtml}${html}`);
+    setPendingHtml(html);
+  };
+
+  const commit = (mode: "replace" | "append") => {
+    if (pendingHtml === null) return;
+    onApply(mode === "replace" ? pendingHtml : `${currentHtml}${pendingHtml}`);
+    setPendingHtml(null);
   };
 
   const handleSelect = (id: string) => {
@@ -66,19 +96,16 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     setIsGenerating(true);
     try {
       const result = await templateService.generate(workspaceSlug, projectId ?? "", selectedId, { source });
-      // Each generated section is a heading plus the server-rendered body HTML.
       const generatedHtml = result.sections
         .filter((section) => !section.error)
         .map((section) => `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}`)
         .join("");
-
       const failed = result.sections.filter((section) => section.error);
       if (failed.length > 0) {
         setToast({ type: "error", title: "Some sections failed", message: failed.map((s) => s.heading).join(", ") });
       }
-      apply(generatedHtml);
-      setIsFilling(false);
-      setSource("");
+      // Show as a suggestion; nothing is written until the user accepts.
+      setSuggestion(generatedHtml);
     } catch (caught) {
       const message =
         typeof caught === "object" && caught && "error" in caught
@@ -88,6 +115,14 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const acceptSuggestion = () => {
+    if (suggestion === null) return;
+    apply(suggestion);
+    setSuggestion(null);
+    setIsFilling(false);
+    setSource("");
   };
 
   return (
@@ -148,8 +183,63 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
               onClick={() => void handleFill()}
             />
           </div>
+          {suggestion !== null && (
+            <div className="flex flex-col gap-2 rounded-md border border-accent-subtle bg-accent-subtle/30 p-2">
+              <span className="text-caption-sm-regular text-secondary">
+                Generated a draft — review it, then accept to replace/append, or discard.
+              </span>
+              <div className="flex items-center gap-2">
+                <Button variant="primary" size="md" stretch="auto" label="Accept" onClick={acceptSuggestion} />
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label="Discard"
+                  onClick={() => {
+                    setSuggestion(null);
+                    setSource("");
+                    setIsFilling(false);
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      {/* Replace / Append / Cancel decision for a non-empty description. */}
+      <Dialog
+        open={pendingHtml !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingHtml(null);
+        }}
+      >
+        <DialogContent size="md">
+          <DialogMain>
+            <DialogHeader>
+              <DialogHeading>
+                <DialogTitle>Apply template</DialogTitle>
+              </DialogHeading>
+            </DialogHeader>
+            <div className="flex flex-col gap-3 px-4 pb-4">
+              <p className="text-body-sm-regular text-tertiary">
+                The description already has content. How should the template sections be added?
+              </p>
+              <div className="flex items-center gap-2">
+                <Button variant="primary" size="md" stretch="auto" label="Replace" onClick={() => commit("replace")} />
+                <Button variant="secondary" size="md" stretch="auto" label="Append" onClick={() => commit("append")} />
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label="Cancel"
+                  onClick={() => setPendingHtml(null)}
+                />
+              </div>
+            </div>
+          </DialogMain>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 });

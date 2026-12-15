@@ -114,6 +114,9 @@ ATTRIBUTES = {
         "data-emoji-url",
         "data-logo-in-use",
         "data-block-type",
+        # template section body: carries the placeholder hint (never rendered
+        # as content, only shown while the paragraph is empty).
+        "data-hint",
     },
     "a": {"href", "target"},
     # editor node/tag attributes

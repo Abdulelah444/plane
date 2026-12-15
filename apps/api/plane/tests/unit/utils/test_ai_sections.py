@@ -68,6 +68,16 @@ class TestSectionSanitizerRoundTrip:
 
         assert 'data-layout="issue"' in clean
 
+    def test_template_hint_attribute_survives(self):
+        """Template sections put a placeholder hint on an empty body paragraph."""
+        html = '<h2>What it is</h2><p data-hint="Describe this"></p>'
+
+        _, _, clean = validate_html_content(html)
+
+        assert 'data-hint="Describe this"' in clean
+        # The hint is never body text; the paragraph stays empty.
+        assert "Describe this" in clean
+
     def test_every_editor_attribute_is_allowlisted(self):
         """Guards the editor/API contract for section attributes.
 

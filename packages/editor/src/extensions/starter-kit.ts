@@ -33,11 +33,10 @@ export const CustomStarterKitExtension = (args: TArgs) => {
     codeBlock: false,
     horizontalRule: false,
     blockquote: false,
-    paragraph: {
-      HTMLAttributes: {
-        class: "editor-paragraph-block",
-      },
-    },
+    // Paragraph is replaced by SectionHintParagraph (registered separately)
+    // so a template section body can carry a placeholder hint without it
+    // becoming saved content.
+    paragraph: false,
     heading: {
       HTMLAttributes: {
         class: "editor-heading-block",
