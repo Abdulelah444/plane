@@ -4,7 +4,7 @@
 
 from django.urls import path
 
-from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint
+from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
 
 urlpatterns = [
     path(
@@ -16,6 +16,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/",
         ProjectTemplateEndpoint.as_view(),
         name="project-template",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generate/",
+        ProjectTemplateGenerateEndpoint.as_view(),
+        name="project-template-generate",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/duplicate/",

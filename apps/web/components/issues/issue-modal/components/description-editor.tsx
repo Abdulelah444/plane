@@ -11,7 +11,6 @@ import { Controller } from "react-hook-form";
 import { AiStar1Outline } from "@makeplane/propel/icons";
 // plane imports
 import { ETabIndices } from "@plane/constants";
-import { ESectionLayout } from "@plane/editor";
 import type { EditorRefApi } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
@@ -20,7 +19,7 @@ import { EFileAssetType } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
 import { getDescriptionPlaceholderI18n, getTabIndex } from "@plane/utils";
 // components
-import { GenerateSectionsModal } from "@/components/copilot/generate-sections-modal";
+import { TemplateCreateToolbar } from "@/components/copilot/template-create-toolbar";
 import { GptAssistantPopover } from "@/components/core/modals/gpt-assistant-popover";
 import { RichTextEditor } from "@/components/editor/rich-text";
 // helpers
@@ -80,7 +79,6 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   const { t } = useTranslation();
   // states
   const [iAmFeelingLucky, setIAmFeelingLucky] = useState(false);
-  const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
   // store hooks
   const { getWorkspaceBySlug } = useWorkspace();
   const workspaceId = getWorkspaceBySlug(workspaceSlug?.toString())?.id ?? "";
@@ -301,25 +299,16 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
               />
             )}
             {projectId && (
-              <>
-                <button
-                  type="button"
-                  className="flex items-center gap-1 rounded-sm bg-surface-2 px-1.5 py-1 text-caption-sm-regular hover:bg-layer-1"
-                  onClick={() => setIsSectionModalOpen(true)}
-                  tabIndex={-1}
-                  title="Generate the project's document sections from a source document"
-                >
-                  Sections
-                </button>
-                <GenerateSectionsModal
-                  isOpen={isSectionModalOpen}
-                  onClose={() => setIsSectionModalOpen(false)}
-                  workspaceSlug={workspaceSlug.toString()}
-                  projectId={projectId}
-                  layout={ESectionLayout.TASK}
-                  getEditorRef={() => editorRef.current}
-                />
-              </>
+              <TemplateCreateToolbar
+                workspaceSlug={workspaceSlug.toString()}
+                projectId={projectId}
+                kind="task"
+                currentHtml={descriptionHtmlData}
+                onApply={(html) => {
+                  handleDescriptionHTMLDataChange(html);
+                  handleFormChange();
+                }}
+              />
             )}
           </div>
         </>

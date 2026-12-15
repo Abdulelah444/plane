@@ -55,6 +55,22 @@ export class TemplateService extends APIService {
       });
   }
 
+  async generate(
+    workspaceSlug: string,
+    projectId: string,
+    templateId: string,
+    data: { source: string }
+  ): Promise<{
+    sections: { heading: string; markdown: string; html: string; error?: string }[];
+    source_truncated: boolean;
+  }> {
+    return this.post(`${this.base(workspaceSlug, projectId)}/${templateId}/generate/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
   async duplicate(workspaceSlug: string, projectId: string, templateId: string): Promise<TProjectTemplate> {
     return this.post(`${this.base(workspaceSlug, projectId)}/${templateId}/duplicate/`, {})
       .then((response) => response?.data)
