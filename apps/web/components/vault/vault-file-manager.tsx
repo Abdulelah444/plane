@@ -18,12 +18,17 @@ import {
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
 import {
+  ChevronDownOutline,
   ChevronRightOutline,
+  CloseOutline,
   DownloadOutline,
   FileOutline,
   FileZipOutline,
+  FolderFilled,
   FolderOpenFilled,
   FolderOutline,
+  MenuOutline,
+  SearchOutline,
 } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { VaultService } from "@plane/services";
@@ -46,10 +51,8 @@ const formatSize = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-const formatDate = (iso: string): string => {
-  const date = new Date(iso);
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-};
+const formatDate = (iso: string): string =>
+  new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export const VaultFileManager = observer(function VaultFileManager(props: Props) {
   const { workspaceSlug, projectId, canEdit } = props;
@@ -65,19 +68,25 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
 
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<TVaultFile | null>(null);
+  const [query, setQuery] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TVaultFile | null>(null);
+  const [treeOpen, setTreeOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Children of the current folder.
-  const childFolders = useMemo(
-    () => folderList.filter((folder) => folder.parent_id === currentFolderId),
-    [folderList, currentFolderId]
-  );
-  const childFiles = useMemo(
-    () => fileList.filter((file) => file.folder_id === currentFolderId),
-    [fileList, currentFolderId]
-  );
+  // Derived: children of the current folder.
+  const children = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const childFolders = folderList.filter((folder) => {
+      if (folder.parent_id !== currentFolderId) return false;
+      return !q || folder.name.toLowerCase().includes(q);
+    });
+    const childFiles = fileList.filter((file) => {
+      if (file.folder_id !== currentFolderId) return false;
+      return !q || file.name.toLowerCase().includes(q);
+    });
+    return { childFolders, childFiles };
+  }, [folderList, fileList, currentFolderId, query]);
 
   // Breadcrumb chain from the current folder up to the root.
   const crumbs = useMemo(() => {
@@ -94,7 +103,18 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return chain;
   }, [currentFolderId, folderList]);
 
-  // Nested children map for the left tree.
+  // Direct item count per folder (for card badges).
+  const itemCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const folder of folderList) {
+      if (folder.parent_id) counts.set(folder.parent_id, (counts.get(folder.parent_id) ?? 0) + 1);
+    }
+    for (const file of fileList) {
+      if (file.folder_id) counts.set(file.folder_id, (counts.get(file.folder_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [folderList, fileList]);
+
   const childrenOf = useMemo(() => {
     const map = new Map<string | null, TVaultFolder[]>();
     for (const folder of folderList) {
@@ -103,6 +123,12 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     }
     return map;
   }, [folderList]);
+
+  const openFolder = (id: string | null) => {
+    setCurrentFolderId(id);
+    setSelectedFile(null);
+    setTreeOpen(false);
+  };
 
   const createFolder = async () => {
     const name = window.prompt("Folder name");
@@ -154,20 +180,8 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   };
 
   const deleteFolder = async (folder: TVaultFolder) => {
-    // Count live descendants for a clear confirm.
-    const descendants = folderList.filter((candidate) => {
-      let id: string | null = candidate.parent_id;
-      const seen = new Set<string>();
-      while (id && !seen.has(id)) {
-        seen.add(id);
-        if (id === folder.id) return true;
-        id = folderList.find((f) => f.id === id)?.parent_id ?? null;
-      }
-      return false;
-    }).length;
-    const fileCount = fileList.filter((file) => file.folder_id === folder.id).length;
-    if (!window.confirm(`Delete “${folder.name}” and its ${descendants} subfolder(s) and ${fileCount} file(s)?`))
-      return;
+    const count = itemCounts.get(folder.id) ?? 0;
+    if (!window.confirm(`Delete “${folder.name}” and its ${count} item${count === 1 ? "" : "s"}?`)) return;
     await vaultService.deleteFolder(workspaceSlug, projectId, folder.id);
     if (currentFolderId === folder.id) setCurrentFolderId(folder.parent_id);
     void mutateFolders();
@@ -196,64 +210,51 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     void mutateFiles();
   };
 
-  const renderTreeFolder = (folder: TVaultFolder, depth: number) => (
-    <div key={folder.id}>
-      <button
-        type="button"
-        className={cn(
-          "flex w-full items-center gap-1 truncate rounded-sm px-2 py-1 text-left text-caption-sm-regular text-secondary hover:bg-layer-1",
-          currentFolderId === folder.id && "bg-layer-1 text-primary"
-        )}
-        style={{ paddingLeft: `${depth * 14 + 8}px` }}
-        onClick={() => {
-          setCurrentFolderId(folder.id);
-          setSelectedFile(null);
-        }}
-      >
-        {currentFolderId === folder.id ? (
-          <FolderOpenFilled className="size-4 shrink-0 text-accent-primary" />
-        ) : (
-          <FolderOutline className="size-4 shrink-0" />
-        )}
-        <span className="min-w-0 truncate">{folder.name}</span>
-      </button>
-      {(childrenOf.get(folder.id) ?? []).map((child) => renderTreeFolder(child, depth + 1))}
-    </div>
+  // Shared tree (desktop column and mobile drawer) as a component.
+  const tree = (
+    <VaultTree folders={folderList} childrenOf={childrenOf} currentFolderId={currentFolderId} onOpen={openFolder} />
   );
 
   return (
-    <div className="flex h-full min-h-0">
-      {/* Left folder tree */}
-      <aside className="flex w-56 shrink-0 flex-col gap-1 overflow-y-auto border-r border-subtle p-2">
+    <div className="relative flex h-full min-h-0">
+      {/* Backdrop for the mobile drawer / preview, removed on md+ */}
+      {treeOpen && (
         <button
           type="button"
-          className={cn(
-            "flex w-full items-center gap-1 rounded-sm px-2 py-1 text-left text-caption-sm-regular hover:bg-layer-1",
-            currentFolderId === null && "bg-layer-1 text-primary"
-          )}
-          onClick={() => {
-            setCurrentFolderId(null);
-            setSelectedFile(null);
-          }}
-        >
-          <FolderOpenFilled className={cn("size-4 shrink-0", currentFolderId === null ? "text-accent-primary" : "")} />
-          <span>Vault root</span>
-        </button>
-        {(childrenOf.get(null) ?? []).map((folder) => renderTreeFolder(folder, 0))}
-      </aside>
+          aria-label="Close folders"
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+          onClick={() => setTreeOpen(false)}
+        />
+      )}
 
-      {/* Main pane */}
+      {/* Desktop tree */}
+      <aside className="hidden w-56 shrink-0 flex-col overflow-y-auto border-r border-subtle p-2 md:flex">{tree}</aside>
+
+      {/* Mobile tree drawer */}
+      {treeOpen && (
+        <aside className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-y-auto border-r border-subtle bg-surface-1 p-2 md:hidden">
+          {tree}
+        </aside>
+      )}
+
+      {/* Main */}
       <div className="flex min-w-0 grow flex-col">
-        {/* Breadcrumbs + toolbar */}
-        <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-2">
-          <div className="flex min-w-0 items-center gap-0.5 text-body-sm-regular">
+        <div className="flex items-center gap-2 border-b border-subtle px-4 py-2">
+          {/* Mobile folder-tree toggle */}
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-tertiary hover:bg-layer-1 md:hidden"
+            onClick={() => setTreeOpen((v) => !v)}
+            aria-label="Folders"
+          >
+            <MenuOutline className="size-4" />
+          </button>
+
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 text-body-sm-regular">
             <button
               type="button"
               className="shrink-0 rounded-sm px-1 py-0.5 text-secondary hover:bg-layer-1"
-              onClick={() => {
-                setCurrentFolderId(null);
-                setSelectedFile(null);
-              }}
+              onClick={() => openFolder(null)}
             >
               Vault
             </button>
@@ -263,10 +264,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                 <button
                   type="button"
                   className="min-w-0 truncate rounded-sm px-1 py-0.5 text-secondary hover:bg-layer-1"
-                  onClick={() => {
-                    setCurrentFolderId(folder.id);
-                    setSelectedFile(null);
-                  }}
+                  onClick={() => openFolder(folder.id)}
                 >
                   {folder.name}
                 </button>
@@ -274,163 +272,194 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
             ))}
           </div>
 
-          {canEdit && (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                variant="secondary"
-                size="md"
-                stretch="auto"
-                label="New folder"
-                onClick={() => void createFolder()}
-              />
-              <Button
-                variant="primary"
-                size="md"
-                stretch="auto"
-                label={isUploading ? "Uploading…" : "Upload"}
-                loading={isUploading}
-                onClick={() => fileInputRef.current?.click()}
-              />
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-md border border-subtle bg-layer-1 px-2 py-1.5 sm:w-52">
+              <SearchOutline className="size-3.5 shrink-0 text-tertiary" />
               <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  const picked = Array.from(e.target.files ?? []);
-                  void Promise.all(picked.map((file) => uploadFile(file))).then(() => {
-                    e.target.value = "";
-                    return undefined;
-                  });
-                }}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search"
+                className="w-full bg-transparent text-body-sm-regular text-primary outline-none placeholder:text-tertiary"
               />
             </div>
-          )}
+            {canEdit && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label="Upload"
+                  onClick={() => fileInputRef.current?.click()}
+                  loading={isUploading}
+                />
+                <Button
+                  variant="primary"
+                  size="md"
+                  stretch="auto"
+                  label="New folder"
+                  onClick={() => void createFolder()}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files ?? []);
+                    void Promise.all(picked.map((file) => uploadFile(file))).then(() => {
+                      e.target.value = "";
+                      return undefined;
+                    });
+                  }}
+                />
+              </>
+            )}
+          </div>
         </div>
 
-        {/* List */}
-        <div className="min-h-0 grow overflow-y-auto px-4 py-3">
-          <section className="flex flex-col gap-1">
-            <h3 className="px-2 text-caption-sm-regular text-tertiary">Folders</h3>
-            {childFolders.length === 0 ? (
-              <p className="px-2 text-caption-sm-regular text-tertiary">No folders here.</p>
+        <div className="min-h-0 grow overflow-y-auto px-4 py-4">
+          <section className="flex flex-col gap-2">
+            <h3 className="text-caption-sm-regular text-tertiary">Folders</h3>
+            {children.childFolders.length === 0 ? (
+              <p className="text-caption-sm-regular text-tertiary">No folders here.</p>
             ) : (
-              childFolders.map((folder) => (
-                <div key={folder.id} className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-layer-1">
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    onClick={() => {
-                      setCurrentFolderId(folder.id);
-                      setSelectedFile(null);
-                    }}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                {children.childFolders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="group relative rounded-lg border border-subtle bg-surface-2 p-3 hover:border-accent-strong hover:bg-layer-1"
                   >
-                    <FolderOutline className="size-4 shrink-0 text-accent-primary" />
-                    <span className="min-w-0 truncate text-body-sm-regular text-primary">{folder.name}</span>
-                  </button>
-                  {canEdit && (
-                    <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                      <button
-                        type="button"
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                        onClick={() => void renameFolder(folder)}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-danger-primary"
-                        onClick={() => void deleteFolder(folder)}
-                      >
-                        Delete
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))
+                    <button
+                      type="button"
+                      className="flex w-full flex-col gap-2 text-left"
+                      onClick={() => openFolder(folder.id)}
+                    >
+                      <FolderFilled className="size-5 text-accent-primary" />
+                      <span className="truncate text-body-sm-medium text-primary">{folder.name}</span>
+                      <span className="text-caption-sm-regular text-tertiary">
+                        {itemCounts.get(folder.id) ?? 0} items
+                      </span>
+                    </button>
+                    {canEdit && (
+                      <span className="absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-surface-2/90 opacity-0 transition-opacity group-hover:opacity-100">
+                        <button
+                          type="button"
+                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
+                          onClick={() => void renameFolder(folder)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-danger-primary"
+                          onClick={() => void deleteFolder(folder)}
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </section>
 
-          <section className="mt-4 flex flex-col gap-1">
-            <h3 className="px-2 text-caption-sm-regular text-tertiary">Files</h3>
-            {childFiles.length === 0 ? (
-              <p className="px-2 text-caption-sm-regular text-tertiary">
-                No files here. Use Upload to add one to this folder.
-              </p>
+          <section className="mt-6 flex flex-col gap-2">
+            <h3 className="text-caption-sm-regular text-tertiary">Files</h3>
+            {children.childFiles.length === 0 ? (
+              <p className="text-caption-sm-regular text-tertiary">No files here. Upload to add one to this folder.</p>
             ) : (
-              childFiles.map((file) => (
-                <div key={file.id} className="group flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-layer-1">
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    onClick={() => setSelectedFile(selectedFile?.id === file.id ? null : file)}
-                  >
-                    {file.name.toLowerCase().endsWith(".zip") ? (
-                      <FileZipOutline className="size-4 shrink-0 text-tertiary" />
-                    ) : (
-                      <FileOutline className="size-4 shrink-0 text-tertiary" />
+              <div className="flex flex-col rounded-lg border border-subtle">
+                {children.childFiles.map((file) => (
+                  <div
+                    key={file.id}
+                    className={cn(
+                      "group flex items-center gap-2 border-b border-subtle px-3 py-2 last:border-b-0",
+                      selectedFile?.id === file.id ? "bg-accent-subtle" : "hover:bg-layer-1"
                     )}
-                    <span className="min-w-0 truncate text-body-sm-regular text-primary">{file.name}</span>
-                    <span className="ml-auto shrink-0 text-caption-sm-regular text-tertiary">
+                  >
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      onClick={() => setSelectedFile(selectedFile?.id === file.id ? null : file)}
+                    >
+                      {file.name.toLowerCase().endsWith(".zip") ? (
+                        <FileZipOutline className="size-4 shrink-0 text-tertiary" />
+                      ) : (
+                        <FileOutline className="size-4 shrink-0 text-tertiary" />
+                      )}
+                      <span className="min-w-0 truncate text-body-sm-regular text-primary">{file.name}</span>
+                    </button>
+                    <span className="hidden w-20 shrink-0 text-right text-caption-sm-regular text-tertiary sm:block">
                       {formatSize(file.size)}
                     </span>
-                    <span className="hidden shrink-0 text-caption-sm-regular text-tertiary sm:inline">
+                    <span className="hidden w-16 shrink-0 text-right text-caption-sm-regular text-tertiary md:block">
                       {formatDate(file.created_at)}
                     </span>
-                  </button>
-                  {canEdit && (
-                    <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
-                      <a
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                        href={vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid)}
-                        title="Download"
-                      >
-                        <DownloadOutline className="size-4" />
-                      </a>
-                      <button
-                        type="button"
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                        onClick={() => void renameFile(file)}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-                        onClick={() => setMoveTarget(file)}
-                      >
-                        Move
-                      </button>
-                      <button
-                        type="button"
-                        className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-danger-primary"
-                        onClick={() => void deleteFile(file)}
-                      >
-                        Delete
-                      </button>
-                    </span>
-                  )}
-                </div>
-              ))
+                    {canEdit && (
+                      <span className="flex shrink-0 items-center gap-0.5">
+                        <a
+                          href={vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid)}
+                          title="Download"
+                          className="rounded-sm p-1 text-tertiary hover:text-primary"
+                        >
+                          <DownloadOutline className="size-3.5" />
+                        </a>
+                        <button
+                          type="button"
+                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
+                          onClick={() => void renameFile(file)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
+                          onClick={() => setMoveTarget(file)}
+                        >
+                          Move
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-sm px-1 py-0.5 text-caption-sm-regular text-tertiary hover:text-danger-primary"
+                          onClick={() => void deleteFile(file)}
+                        >
+                          Delete
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </section>
         </div>
       </div>
 
-      {/* Preview panel */}
+      {/* Preview — right column on md+, full-screen overlay on mobile */}
       {selectedFile && (
-        <aside className="flex w-96 shrink-0 flex-col overflow-y-auto border-l border-subtle bg-surface-1 p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="truncate text-body-sm-medium text-primary">{selectedFile.name}</span>
+        <aside className="fixed inset-0 z-50 flex flex-col bg-surface-1 md:static md:inset-auto md:z-auto md:w-96 md:shrink-0 md:border-l md:border-subtle">
+          <div className="flex items-center justify-between gap-2 border-b border-subtle px-3 py-2">
+            <span className="min-w-0 truncate text-body-sm-medium text-primary">{selectedFile.name}</span>
+            <a
+              href={vaultService.downloadUrl(workspaceSlug, projectId, selectedFile.asset_uuid)}
+              className="rounded-sm p-1.5 text-tertiary hover:text-primary"
+              title="Download"
+            >
+              <DownloadOutline className="size-4" />
+            </a>
             <button
               type="button"
-              className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
+              className="rounded-sm p-1.5 text-tertiary hover:text-primary"
               onClick={() => setSelectedFile(null)}
+              aria-label="Close preview"
             >
-              Close
+              <CloseOutline className="size-4" />
             </button>
           </div>
-          <FilePreview file={selectedFile} workspaceSlug={workspaceSlug} projectId={projectId} />
+          <div className="min-h-0 grow overflow-y-auto p-3">
+            <FilePreview file={selectedFile} workspaceSlug={workspaceSlug} projectId={projectId} />
+          </div>
         </aside>
       )}
 
@@ -475,3 +504,77 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     </div>
   );
 });
+
+function VaultTree(props: {
+  folders: TVaultFolder[];
+  childrenOf: Map<string | null, TVaultFolder[]>;
+  currentFolderId: string | null;
+  onOpen: (id: string | null) => void;
+}) {
+  const { folders, childrenOf, currentFolderId, onOpen } = props;
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  const toggle = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const renderFolder = (folder: TVaultFolder, depth: number) => {
+    const kids = childrenOf.get(folder.id) ?? [];
+    const isCollapsed = collapsed.has(folder.id);
+    return (
+      <div key={folder.id}>
+        <div className="flex items-center" style={{ paddingLeft: `${depth * 14 + 8}px` }}>
+          {kids.length > 0 ? (
+            <button
+              type="button"
+              className="shrink-0 rounded-sm p-0.5 text-tertiary hover:text-primary"
+              onClick={() => toggle(folder.id)}
+              aria-label={isCollapsed ? "Expand" : "Collapse"}
+            >
+              {isCollapsed ? <ChevronRightOutline className="size-3.5" /> : <ChevronDownOutline className="size-3.5" />}
+            </button>
+          ) : (
+            <span className="w-4 shrink-0" />
+          )}
+          <button
+            type="button"
+            className={cn(
+              "flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 py-1.5 text-left text-caption-sm-regular text-secondary hover:bg-layer-1",
+              currentFolderId === folder.id && "bg-layer-1 text-primary"
+            )}
+            onClick={() => onOpen(folder.id)}
+          >
+            {currentFolderId === folder.id ? (
+              <FolderOpenFilled className="size-4 shrink-0 text-accent-primary" />
+            ) : (
+              <FolderOutline className="size-4 shrink-0" />
+            )}
+            <span className="min-w-0 truncate">{folder.name}</span>
+          </button>
+        </div>
+        {!isCollapsed && kids.map((kid) => renderFolder(kid, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(
+          "flex w-full items-center gap-1 rounded-sm px-2 py-1.5 text-left text-caption-sm-regular text-secondary hover:bg-layer-1",
+          currentFolderId === null && "bg-layer-1 text-primary"
+        )}
+        onClick={() => onOpen(null)}
+      >
+        <FolderOpenFilled className={cn("size-4 shrink-0", currentFolderId === null ? "text-accent-primary" : "")} />
+        <span>Vault root</span>
+      </button>
+      {folders.filter((folder) => folder.parent_id === null).map((folder) => renderFolder(folder, 0))}
+    </>
+  );
+}
