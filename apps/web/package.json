@@ -51,6 +51,7 @@
     "mobx-react": "catalog:",
     "mobx-utils": "catalog:",
     "next-themes": "catalog:",
+    "pdfjs-dist": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-dropzone": "catalog:",

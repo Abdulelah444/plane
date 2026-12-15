@@ -4,17 +4,21 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { Component, type ReactNode, useEffect, useMemo, useState } from "react";
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Document, Page, pdfjs } from "react-pdf";
+// Vite resolves the worker file to a real asset URL; ``new URL(bare, import.meta.url)``
+// does NOT, which is why PDFs crashed the route's error boundary.
+// oxlint-disable-next-line import/default -- Vite's ``?url`` import yields a string, not a module
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { VaultService } from "@plane/services";
 import type { TVaultFile } from "@plane/types";
 
-pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const vaultService = new VaultService();
 
@@ -90,9 +94,15 @@ export const FilePreview = observer(function FilePreview(props: Props) {
     case "pdf":
       return (
         <div className="flex flex-col gap-2">
-          <Document file={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)} className="max-w-full">
-            <Page pageNumber={1} width={420} />
-          </Document>
+          <PdfViewer
+            file={vaultService.inlineUrl(workspaceSlug, projectId, file.asset_uuid)}
+            fallback={
+              <div className="flex flex-col items-center gap-2 rounded-md border border-subtle bg-layer-1 p-4 text-center">
+                <p className="text-body-sm-regular text-tertiary">This PDF could not be rendered.</p>
+                {download}
+              </div>
+            }
+          />
           <div className="flex items-center gap-2">
             <span className="text-caption-sm-regular text-tertiary">PDF · {download}</span>
           </div>
@@ -192,6 +202,43 @@ function PreviewFailed({ download }: { download: React.ReactNode }) {
       <p className="text-body-sm-regular text-tertiary">This file could not be previewed.</p>
       <span>{download}</span>
     </div>
+  );
+}
+
+/**
+ * PDF.js renders through a web worker; a worker or parse failure throws out of
+ * the react-pdf tree and would otherwise crash the whole vault route. This
+ * boundary keeps a bad PDF contained to a fallback with a download link.
+ */
+class PdfErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (this.state.failed) return this.props.fallback;
+    return this.props.children;
+  }
+}
+
+function PdfViewer({ file, fallback }: { file: string; fallback: ReactNode }) {
+  const [numPages, setNumPages] = useState(1);
+
+  return (
+    <PdfErrorBoundary fallback={fallback}>
+      <Document
+        file={file}
+        className="max-w-full"
+        loading={<p className="text-caption-sm-regular text-tertiary">Loading PDF…</p>}
+        onLoadSuccess={({ numPages: pages }) => setNumPages(pages)}
+      >
+        {Array.from({ length: numPages }, (_, index) => (
+          <Page key={`page_${index + 1}`} pageNumber={index + 1} width={420} />
+        ))}
+      </Document>
+    </PdfErrorBoundary>
   );
 }
 

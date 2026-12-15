@@ -336,6 +336,9 @@ catalogs:
     pdf-parse:
       specifier: ^2.4.5
       version: 2.4.5
+    pdfjs-dist:
+      specifier: 6.5.438
+      version: 6.5.438
     prosemirror-codemark:
       specifier: ^0.4.2
       version: 0.4.2
@@ -1047,6 +1050,9 @@ importers:
       next-themes:
         specifier: 'catalog:'
         version: 0.4.6(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      pdfjs-dist:
+        specifier: 'catalog:'
+        version: 6.5.438
       react:
         specifier: 19.2.8
         version: 19.2.8
