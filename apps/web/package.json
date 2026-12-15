@@ -37,7 +37,6 @@
     "@plane/utils": "workspace:*",
     "@react-pdf/renderer": "catalog:",
     "@react-router/node": "catalog:",
-    "@svar-ui/react-filemanager": "catalog:",
     "@tanstack/react-table": "catalog:",
     "axios": "catalog:",
     "clsx": "catalog:",

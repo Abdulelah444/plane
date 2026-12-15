@@ -143,7 +143,6 @@ catalog:
   "prosemirror-codemark": "^0.4.2"
   "prosemirror-markdown": "1.13.4"
   "react": "19.2.8"
-  "@svar-ui/react-filemanager": "2.6.0"
   "react-dom": "19.2.8"
   "react-dropzone": "^14.2.3"
   "react-fast-compare": "^3.2.2"
