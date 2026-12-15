@@ -7,6 +7,7 @@
 import {
   ChatOutline,
   CodeOutline,
+  DocumentationOutline,
   H1Outline,
   H2Outline,
   H3Outline,
@@ -56,11 +57,34 @@ export type TSlashCommandSection = {
 export const getSlashCommandFilteredSections =
   (args: TExtensionProps) =>
   ({ query }: { query: string }): TSlashCommandSection[] => {
-    const { additionalOptions: externalAdditionalOptions, disabledExtensions, flaggedExtensions } = args;
+    const {
+      additionalOptions: externalAdditionalOptions,
+      disabledExtensions,
+      flaggedExtensions,
+      onPickTemplate,
+    } = args;
     const SLASH_COMMAND_SECTIONS: TSlashCommandSection[] = [
       {
         key: "general",
         items: [
+          ...(onPickTemplate
+            ? ([
+                {
+                  commandKey: "template" as const,
+                  key: "template",
+                  title: "Template",
+                  description: "Insert a document template's sections.",
+                  searchTerms: ["sections", "document", "outline"],
+                  icon: <DocumentationOutline className="size-3.5" />,
+                  command: async ({ editor, range }: CommandProps) => {
+                    const html = await onPickTemplate();
+                    if (html && range) {
+                      editor.chain().focus().deleteRange(range).insertContentAt(range.from, html).run();
+                    }
+                  },
+                },
+              ] as ISlashCommandItem[])
+            : []),
           {
             commandKey: "text",
             key: "text",
@@ -319,7 +343,8 @@ export const getSlashCommandFilteredSections =
     });
 
     const filteredSlashSections = SLASH_COMMAND_SECTIONS.map((section) => ({
-      ...section,
+      key: section.key,
+      title: section.title,
       items: section.items.filter((item) => {
         if (typeof query !== "string") return;
 

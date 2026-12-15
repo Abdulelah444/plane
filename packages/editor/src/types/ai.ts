@@ -29,6 +29,12 @@ export type TAIHandler = {
    * in place and preserves the hint so it can be regenerated again.
    */
   onRegenerateSection?: (params: TSectionRegenerateParams) => Promise<string | null>;
+  /**
+   * The ``/template`` slash command. The host app opens its template picker and
+   * resolves to the chosen template's section HTML (or null to cancel); the
+   * editor deletes the query and inserts that HTML at the slash position.
+   */
+  onPickTemplate?: () => Promise<string | null>;
 };
 
 export type TSectionRegenerateParams = {

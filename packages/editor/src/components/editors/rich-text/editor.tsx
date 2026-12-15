@@ -17,6 +17,7 @@ import type { EditorRefApi, IRichTextEditorProps } from "@/types";
 
 function RichTextEditor(props: IRichTextEditorProps) {
   const {
+    aiHandler,
     bubbleMenuEnabled = true,
     disabledExtensions,
     dragDropEnabled,
@@ -35,6 +36,7 @@ function RichTextEditor(props: IRichTextEditorProps) {
         dragDropEnabled: !!dragDropEnabled,
       }),
       ...RichTextEditorAdditionalExtensions({
+        aiHandler,
         disabledExtensions,
         fileHandler,
         flaggedExtensions,
@@ -43,7 +45,15 @@ function RichTextEditor(props: IRichTextEditorProps) {
     ];
 
     return extensions;
-  }, [dragDropEnabled, disabledExtensions, externalExtensions, fileHandler, flaggedExtensions, extendedEditorProps]);
+  }, [
+    aiHandler,
+    dragDropEnabled,
+    disabledExtensions,
+    externalExtensions,
+    fileHandler,
+    flaggedExtensions,
+    extendedEditorProps,
+  ]);
 
   return (
     <EditorWrapper {...props} extensions={getExtensions()}>

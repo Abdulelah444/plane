@@ -7,8 +7,7 @@
 import { Extension } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import { ReactRenderer } from "@tiptap/react";
-import Suggestion from "@tiptap/suggestion";
-import type { SuggestionOptions } from "@tiptap/suggestion";
+import { Suggestion, type SuggestionOptions } from "@tiptap/suggestion";
 // constants
 import { CORE_EXTENSIONS } from "@/constants/extension";
 // helpers
@@ -16,7 +15,7 @@ import { updateFloatingUIFloaterPosition } from "@/helpers/floating-ui";
 import type { CommandListInstance } from "@/helpers/tippy";
 import { DROPDOWN_NAVIGATION_KEYS } from "@/helpers/tippy";
 // types
-import type { IEditorProps, ISlashCommandItem, TEditorCommands, TSlashCommandSectionKeys } from "@/types";
+import type { IEditorProps, ISlashCommandItem, TAIHandler, TEditorCommands, TSlashCommandSectionKeys } from "@/types";
 // components
 import { getSlashCommandFilteredSections } from "./command-items-list";
 import type { SlashCommandsMenuProps } from "./command-menu";
@@ -60,6 +59,7 @@ const Command = Extension.create<SlashCommandOptions>({
         editor: this.editor,
         render: () => {
           let component: ReactRenderer<CommandListInstance, SlashCommandsMenuProps> | null = null;
+          // oxlint-disable-next-line unicorn/consistent-function-scoping -- reassigned in onStart/onUpdate
           let cleanup: () => void = () => {};
           let editorRef: Editor | null = null;
 
@@ -125,6 +125,8 @@ const Command = Extension.create<SlashCommandOptions>({
 
 export type TExtensionProps = Pick<IEditorProps, "disabledExtensions" | "flaggedExtensions"> & {
   additionalOptions?: TSlashCommandAdditionalOption[];
+  /** ``/template`` handler — the host app's template picker resolving to section HTML. */
+  onPickTemplate?: TAIHandler["onPickTemplate"];
 };
 
 export function SlashCommands(props: TExtensionProps) {
