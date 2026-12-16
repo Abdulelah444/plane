@@ -155,6 +155,14 @@ export type CoreEditorRefApi = {
       layout: "task" | "module" | "page";
     }>
   ) => void;
+  /**
+   * Insert template sections as `templateSection` nodes: a heading plus an empty
+   * body carrying only the template id and section id. Used by Pages, so a page
+   * and a work item share one document shape.
+   */
+  insertTemplateSections: (sections: Array<{ templateId: string; sectionId: string; heading: string }>) => void;
+  /** Replace the whole document content with the given HTML. */
+  insertContent: (html: string) => void;
   isAnyDropbarOpen: () => boolean;
   isEditorReadyToDiscard: () => boolean;
   isMenuItemActive: <T extends TEditorCommands>(props: TCommandWithPropsWithItemKey<T>) => boolean;

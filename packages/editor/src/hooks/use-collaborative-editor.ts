@@ -11,7 +11,7 @@ import { Collaboration } from "@tiptap/extension-collaboration";
 import type React from "react";
 import { useEffect, useMemo } from "react";
 // extensions
-import { HeadingListExtension, SideMenuExtension } from "@/extensions";
+import { DataBlockExtension, HeadingListExtension, SideMenuExtension, TemplateSectionExtension } from "@/extensions";
 // hooks
 import { useEditor } from "@/hooks/use-editor";
 // plane editor extensions
@@ -78,6 +78,11 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
         dragDropEnabled,
       }),
       HeadingListExtension,
+      // The page editor must understand the same document nodes as the work item
+      // editor: template sections and typed data blocks. Without these a page
+      // containing one would open them as plain HTML.
+      TemplateSectionExtension(aiHandler?.templateSectionHandlers),
+      DataBlockExtension(),
       Collaboration.configure({
         document: provider.document,
         field: "default",

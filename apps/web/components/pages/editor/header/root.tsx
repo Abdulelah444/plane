@@ -48,11 +48,13 @@ export const PageEditorHeaderRoot = observer(function PageEditorHeaderRoot(props
               handleToggle={(val) => setIsLogoPickerOpen(val)}
               className="flex items-center justify-center"
               buttonClassName="flex items-center justify-center"
+              // A div, not a button: EmojiPicker renders its trigger as a
+              // <button>, and nesting one inside another breaks hydration and
+              // stops the whole page editor from mounting.
               label={
-                <button
-                  type="button"
+                <div
                   className={cn(
-                    "flex items-center gap-1 rounded-sm p-1 text-body-xs-medium text-tertiary transition-colors outline-none hover:bg-layer-1",
+                    "flex cursor-pointer items-center gap-1 rounded-sm p-1 text-body-xs-medium text-tertiary transition-colors outline-none hover:bg-layer-1",
                     {
                       "bg-layer-1": isLogoPickerOpen,
                     }
@@ -60,7 +62,7 @@ export const PageEditorHeaderRoot = observer(function PageEditorHeaderRoot(props
                 >
                   <ReactionOutline className="size-4 flex-shrink-0" />
                   Icon
-                </button>
+                </div>
               }
               onChange={updatePageLogo}
               defaultIconColor={

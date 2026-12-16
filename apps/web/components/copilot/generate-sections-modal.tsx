@@ -4,7 +4,6 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
@@ -20,6 +19,8 @@ import { ESectionLayout } from "@plane/editor";
 import type { EditorRefApi } from "@plane/editor";
 // components
 import { useSectionGeneration } from "@/hooks/use-section-generation";
+import { TemplateGenerationPanel } from "@/components/copilot/template-generation-panel";
+import { escapeAttr, escapeHtml } from "@/components/copilot/template-section-html";
 
 type Props = {
   isOpen: boolean;
@@ -44,9 +45,8 @@ type Props = {
  * stays; sections are added.
  */
 export const GenerateSectionsModal = observer(function GenerateSectionsModal(props: Props) {
-  const { isOpen, onClose, workspaceSlug, projectId, layout, getEditorRef, initialSource = "" } = props;
-  const [source, setSource] = useState(initialSource);
-  const { isGenerating, hasTemplate, generateAndInsert, insertEmptySections } = useSectionGeneration({
+  const { isOpen, onClose, workspaceSlug, projectId, layout, getEditorRef } = props;
+  const { hasTemplate, template, insertEmptySections } = useSectionGeneration({
     workspaceSlug,
     projectId,
     layout,
@@ -54,11 +54,6 @@ export const GenerateSectionsModal = observer(function GenerateSectionsModal(pro
 
   const handleInsertTemplate = () => {
     insertEmptySections(getEditorRef);
-    onClose();
-  };
-
-  const handleSubmit = async () => {
-    await generateAndInsert(getEditorRef, source);
     onClose();
   };
 
@@ -105,43 +100,27 @@ export const GenerateSectionsModal = observer(function GenerateSectionsModal(pro
                   <div className="bg-subtle h-px grow" />
                 </div>
 
-                <p className="text-body-sm-regular text-tertiary">
-                  Give the copilot a document. It writes each section from it, using that section&apos;s own prompt.
-                </p>
-
-                <textarea
-                  className="font-mono min-h-40 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                  placeholder="Paste a spec, design note or any source document…"
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
+                {/* Generation is a job, exactly as in a work item: it streams its
+                    progress and only accepted sections reach the page. */}
+                <TemplateGenerationPanel
+                  workspaceSlug={workspaceSlug}
+                  projectId={projectId ?? ""}
+                  templateId={template?.id ?? ""}
+                  targetKind="page"
+                  onClose={onClose}
+                  onAccept={(sections) =>
+                    getEditorRef()?.insertContent(
+                      sections
+                        .map(
+                          (section) =>
+                            `<section data-template-section="true" data-template-id="${escapeAttr(template?.id ?? "")}" ` +
+                            `data-section-id="${escapeAttr(section.key)}" data-status="filled">` +
+                            `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}</section>`
+                        )
+                        .join("")
+                    )
+                  }
                 />
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="cursor-pointer rounded-sm border border-subtle px-3 py-1.5 text-body-sm-regular text-secondary hover:bg-layer-1">
-                    Upload file
-                    <input
-                      type="file"
-                      accept=".txt,.md,.markdown,.html,.htm"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        // Text, Markdown and HTML only: there is no PDF/docx parser.
-                        if (file) setSource(await file.text());
-                      }}
-                    />
-                  </label>
-                  <div className="grow" />
-                  <Button variant="secondary" size="md" stretch="auto" label="Cancel" onClick={onClose} />
-                  <Button
-                    variant="primary"
-                    size="md"
-                    stretch="auto"
-                    label={isGenerating ? "Generating…" : "Generate"}
-                    onClick={() => void handleSubmit()}
-                    loading={isGenerating}
-                    disabled={!source.trim()}
-                  />
-                </div>
               </>
             )}
           </div>
