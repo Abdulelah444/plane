@@ -208,9 +208,10 @@ class TestSeedTemplateImport:
         template = serializer.save()
 
         sections = list(template.sections.order_by("order"))
-        assert len(sections) == 10
+        # 11 sections: the checks strip at the top, then the ten parts.
+        assert len(sections) == 11
         keys = [s.key for s in sections]
-        expected = ["what", "not", "needs_gives", "requests", "records", "services", "tests", "tasks", "done", "open"]
+        expected = ["checks", "what", "not", "needs_gives", "requests", "records", "services", "tests", "tasks", "done", "open"]
         assert keys == expected
 
         tests_section = template.sections.get(key="tests")
@@ -235,3 +236,34 @@ class TestSeedTemplateImport:
         serializer = ProjectTemplateSerializer(data=payload, context={"project": template_project})
         assert not serializer.is_valid()
         assert "sections" in serializer.errors
+
+
+@pytest.mark.contract
+class TestDuplicateTemplateName:
+    @pytest.mark.django_db
+    def test_a_duplicate_live_name_is_a_readable_400(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        payload = {"name": "Design", "kind": "task", "sections": [{"heading": "A"}]}
+
+        first = session_client.post(_url(workspace, template_project), payload, format="json")
+        assert first.status_code == status.HTTP_201_CREATED
+
+        second = session_client.post(_url(workspace, template_project), payload, format="json")
+
+        # Not the opaque "The payload is not valid" from an IntegrityError.
+        assert second.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already exists" in str(second.data)
+
+    @pytest.mark.django_db
+    def test_the_same_name_may_reuse_a_deleted_template(
+        self, session_client, create_user, workspace, template_project
+    ):
+        session_client.force_authenticate(user=create_user)
+        payload = {"name": "Reuse", "kind": "task", "sections": [{"heading": "A"}]}
+
+        first = session_client.post(_url(workspace, template_project), payload, format="json")
+        created_id = first.data["id"]
+        session_client.delete(f"{_url(workspace, template_project)}{created_id}/")
+
+        again = session_client.post(_url(workspace, template_project), payload, format="json")
+        assert again.status_code == status.HTTP_201_CREATED

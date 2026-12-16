@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 // local imports
 import {
+  BLOCK_TYPES,
   assignSectionKeys,
   defaultBlock,
   describeBlock,
@@ -216,5 +217,86 @@ describe("templateToFile", () => {
 
   it("names the download after the template", () => {
     expect(templateFileName("Module design document")).toBe("module-design-document.json");
+  });
+});
+
+describe("new block types", () => {
+  it("offers every typed block in the builder", () => {
+    const types = BLOCK_TYPES.map((block) => block.type);
+    for (const kind of [
+      "prose",
+      "list",
+      "checklist",
+      "table",
+      "cards",
+      "coverage",
+      "relations",
+      "open_items",
+      "checks",
+      "html",
+    ]) {
+      expect(types).toContain(kind);
+    }
+  });
+
+  it("makes an html block off by default", () => {
+    expect(defaultBlock("html", 0).enabled).toBe(false);
+    expect(describeBlock(defaultBlock("html", 0))).toBe("HTML · off");
+  });
+
+  it("gives coverage a row/column point of view", () => {
+    const block = defaultBlock("coverage", 0);
+    expect(block.from_column).toBeDefined();
+    expect(block.to_column).toBeDefined();
+    expect(describeBlock(block)).toContain("Coverage");
+  });
+
+  it("describes collected blocks as built by code", () => {
+    expect(describeBlock(defaultBlock("open_items", 0))).toContain("collected by code");
+    expect(describeBlock(defaultBlock("checks", 0))).toContain("collected by code");
+  });
+});
+
+describe("shipped starter template", () => {
+  // The starter is the same file the importer accepts, so it must parse clean.
+  it("parses through the importer", async () => {
+    const starter = (await import("../starters/module-design-document.json")).default as {
+      sections: { key: string; blocks?: { type: string; role?: string }[]; source?: string }[];
+    };
+    const result = parseTemplateFile(JSON.stringify(starter));
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const byKey: Record<string, (typeof result.template.sections)[number]> = Object.fromEntries(
+      result.template.sections.map((section) => [section.key, section])
+    );
+    // The checks strip sits at the top.
+    expect(result.template.sections[0].key).toBe("checks");
+    // Needs and gives also has a relations diagram.
+    expect(byKey["needs_gives"].blocks?.some((block) => block.type === "relations")).toBe(true);
+    // Tests also has a coverage grid.
+    expect(byKey["tests"].blocks?.some((block) => block.type === "coverage")).toBe(true);
+    // Tasks is a tasks table.
+    expect(byKey["tasks"].blocks?.[0].role).toBe("tasks");
+    // Open questions uses the panel.
+    expect(byKey["open"].blocks?.[0].type).toBe("open_items");
+    expect(byKey["open"].source).toBe("collected");
+  });
+
+  it("keeps a prompt and placeholder on every generated section", async () => {
+    const starter = (await import("../starters/module-design-document.json")).default;
+    for (const section of starter.sections as {
+      key: string;
+      prompt?: string;
+      placeholder?: string;
+      source?: string;
+    }[]) {
+      // A collected section (checks, open questions) is built by code and has
+      // no prompt on purpose; only generated sections need one.
+      if (section.source === "collected") continue;
+      expect(section.prompt, `${section.key} prompt`).toBeTruthy();
+      expect(section.placeholder, `${section.key} placeholder`).toBeTruthy();
+    }
   });
 });

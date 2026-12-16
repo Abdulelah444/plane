@@ -14,7 +14,17 @@
  * templates need no setup at all.
  */
 
-export type TBlockType = "prose" | "list" | "checklist" | "table" | "cards";
+export type TBlockType =
+  | "prose"
+  | "list"
+  | "checklist"
+  | "table"
+  | "cards"
+  | "coverage"
+  | "relations"
+  | "open_items"
+  | "checks"
+  | "html";
 
 export const BLOCK_TYPES: { type: TBlockType; label: string; description: string }[] = [
   { type: "prose", label: "Prose", description: "Paragraphs." },
@@ -22,6 +32,11 @@ export const BLOCK_TYPES: { type: TBlockType; label: string; description: string
   { type: "checklist", label: "Checklist", description: "A task list with fixed items." },
   { type: "table", label: "Table", description: "A real table with a header row." },
   { type: "cards", label: "Cards", description: "One sub-block per item, with fields." },
+  { type: "coverage", label: "Coverage grid", description: "Rows from one table against columns from another." },
+  { type: "relations", label: "Relations diagram", description: "A node diagram drawn from a table naming modules." },
+  { type: "open_items", label: "Open questions", description: "Built by code from every open marker." },
+  { type: "checks", label: "Checks", description: "The template's checks, with links to problems." },
+  { type: "html", label: "HTML", description: "Sandboxed HTML. Off unless you enable it." },
 ];
 
 export type TBlockColumn = {
@@ -56,6 +71,21 @@ export type TFormatBlock = {
   id_prefix?: string;
   title_label?: string;
   fields?: TBlockField[];
+  /** coverage: which sibling block supplies rows and columns */
+  source_block?: number;
+  from_column?: string;
+  to_column?: string;
+  rows_label?: string;
+  columns_label?: string;
+  /** relations: which sibling table names other modules */
+  needs_column?: string;
+  gives_column?: string;
+  what_column?: string;
+  self?: string;
+  /** html */
+  enabled?: boolean;
+  /** a table that becomes a task list ("create work items from rows") */
+  role?: "tasks";
 };
 
 /** A stable, file-safe slug: lowercase, words joined by "-". */
@@ -108,6 +138,16 @@ export const defaultBlock = (type: TBlockType, index: number): TFormatBlock => {
         title_label: "Name",
         fields: [{ key: "text", label: "", kind: "text" }],
       };
+    case "coverage":
+      return { type, from_column: "request", to_column: "name", rows_label: "Request", columns_label: "Test" };
+    case "relations":
+      return { type, needs_column: "from", gives_column: "to", what_column: "what" };
+    case "open_items":
+    case "checks":
+      return { type };
+    case "html":
+      // Off unless the template turns it on.
+      return { type, enabled: false };
     default:
       return { type: "prose" };
   }
@@ -135,6 +175,16 @@ export const describeBlock = (block: TFormatBlock): string => {
       const fields = (block.fields || []).length;
       return `Cards · ${fields} field${fields === 1 ? "" : "s"}`;
     }
+    case "coverage":
+      return `Coverage · ${block.rows_label || "Rows"} × ${block.columns_label || "Columns"}`;
+    case "relations":
+      return `Relations · from column "${block.needs_column || "from"}"`;
+    case "open_items":
+      return "Open questions · collected by code";
+    case "checks":
+      return "Checks · collected by code";
+    case "html":
+      return block.enabled ? "HTML · enabled" : "HTML · off";
     default:
       return String(block.type);
   }

@@ -21,6 +21,7 @@ import type {
 // local imports
 import { TemplateBlockBuilder } from "./template-block-builder";
 import { assignSectionKeys, slugify, type TFormatBlock } from "./template-format";
+import { StarterTemplates } from "./starter-templates";
 import { TemplateImportExport, exportTemplate } from "./template-import-export";
 
 const templateService = new TemplateService();
@@ -198,6 +199,12 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
         </div>
         {isAdmin && !editing && (
           <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            <StarterTemplates
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              onAdded={() => void mutate()}
+              existingNames={templates.map((template) => template.name)}
+            />
             <TemplateImportExport
               workspaceSlug={workspaceSlug}
               projectId={projectId}

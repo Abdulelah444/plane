@@ -457,6 +457,103 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                   </div>
                 )}
 
+                {block.type === "coverage" && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Row label</span>
+                      <input
+                        className={smallInput}
+                        value={block.rows_label ?? ""}
+                        placeholder="Request"
+                        onChange={(e) => patch(index, { ...block, rows_label: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Column label</span>
+                      <input
+                        className={smallInput}
+                        value={block.columns_label ?? ""}
+                        placeholder="Test"
+                        onChange={(e) => patch(index, { ...block, columns_label: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Rows come from column</span>
+                      <input
+                        className={smallInput}
+                        value={block.from_column ?? ""}
+                        placeholder="request"
+                        onChange={(e) => patch(index, { ...block, from_column: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Columns come from column</span>
+                      <input
+                        className={smallInput}
+                        value={block.to_column ?? ""}
+                        placeholder="name"
+                        onChange={(e) => patch(index, { ...block, to_column: e.target.value })}
+                      />
+                    </label>
+                    <p className="text-caption-sm-regular text-tertiary sm:col-span-2">
+                      Filled by code from the table above this block; a cell is ticked where one of its rows names both
+                      values.
+                    </p>
+                  </div>
+                )}
+
+                {block.type === "relations" && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Needs column</span>
+                      <input
+                        className={smallInput}
+                        value={block.needs_column ?? ""}
+                        placeholder="from"
+                        onChange={(e) => patch(index, { ...block, needs_column: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Gives column</span>
+                      <input
+                        className={smallInput}
+                        value={block.gives_column ?? ""}
+                        placeholder="to"
+                        onChange={(e) => patch(index, { ...block, gives_column: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Reason column</span>
+                      <input
+                        className={smallInput}
+                        value={block.what_column ?? ""}
+                        placeholder="what"
+                        onChange={(e) => patch(index, { ...block, what_column: e.target.value })}
+                      />
+                    </label>
+                    <p className="text-caption-sm-regular text-tertiary sm:col-span-3">
+                      The diagram is drawn by code from the table above; the model never draws it.
+                    </p>
+                  </div>
+                )}
+
+                {(block.type === "open_items" || block.type === "checks") && (
+                  <p className="text-caption-sm-regular text-tertiary">
+                    Built by code from the rest of the document. Nothing is asked of the model.
+                  </p>
+                )}
+
+                {block.type === "html" && (
+                  <label className="flex items-center gap-2 text-body-sm-regular text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(block.enabled)}
+                      onChange={(e) => patch(index, { ...block, enabled: e.target.checked })}
+                    />
+                    Let the model write HTML for this block (off by default; shown sandboxed)
+                  </label>
+                )}
+
                 {block.type === "cards" && (
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-col gap-2 sm:flex-row">

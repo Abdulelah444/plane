@@ -5,11 +5,28 @@
   "rules": "Use only the source document. Never invent a decision, tool, name or number. If the source does not settle something, return an open marker with the question. Plain words. No tool or library names except in Services. Use the same name for the same thing everywhere.",
   "sections": [
     {
+      "key": "checks",
+      "heading": "Checks",
+      "placeholder": "What the template checks found.",
+      "source": "collected",
+      "collector": "checks",
+      "blocks": [
+        {
+          "type": "checks"
+        }
+      ]
+    },
+    {
       "key": "what",
       "heading": "What it is",
       "placeholder": "Three lines, plain words.",
       "prompt": "Line 1: what this module is. Line 2: who or what uses it. Line 3: the one thing only this module knows.",
-      "blocks": [{ "type": "prose", "exact_lines": 3 }]
+      "blocks": [
+        {
+          "type": "prose",
+          "exact_lines": 3
+        }
+      ]
     },
     {
       "key": "not",
@@ -21,8 +38,14 @@
           "type": "table",
           "min_rows": 5,
           "columns": [
-            { "key": "job", "label": "It does not" },
-            { "key": "owner", "label": "Which module does" }
+            {
+              "key": "job",
+              "label": "It does not"
+            },
+            {
+              "key": "owner",
+              "label": "Which module does"
+            }
           ]
         }
       ]
@@ -37,18 +60,40 @@
           "type": "table",
           "title": "Needs",
           "columns": [
-            { "key": "from", "label": "From module" },
-            { "key": "what", "label": "What it needs" },
-            { "key": "why", "label": "Why" }
+            {
+              "key": "from",
+              "label": "From module"
+            },
+            {
+              "key": "what",
+              "label": "What it needs"
+            },
+            {
+              "key": "why",
+              "label": "Why"
+            }
           ]
         },
         {
           "type": "table",
           "title": "Gives",
           "columns": [
-            { "key": "to", "label": "To module" },
-            { "key": "what", "label": "What it gives" }
+            {
+              "key": "to",
+              "label": "To module"
+            },
+            {
+              "key": "what",
+              "label": "What it gives"
+            }
           ]
+        },
+        {
+          "type": "relations",
+          "needs_column": "from",
+          "gives_column": "to",
+          "what_column": "what",
+          "self": "This module"
         }
       ]
     },
@@ -63,11 +108,32 @@
           "id_prefix": "R",
           "title_label": "Name",
           "fields": [
-            { "key": "who", "label": "Who may call", "kind": "text" },
-            { "key": "in", "label": "Goes in", "kind": "text" },
-            { "key": "out", "label": "Comes back", "kind": "text" },
-            { "key": "changes", "label": "Changes", "kind": "text" },
-            { "key": "refused_when", "label": "Refused when", "kind": "list", "min_items": 1 }
+            {
+              "key": "who",
+              "label": "Who may call",
+              "kind": "text"
+            },
+            {
+              "key": "in",
+              "label": "Goes in",
+              "kind": "text"
+            },
+            {
+              "key": "out",
+              "label": "Comes back",
+              "kind": "text"
+            },
+            {
+              "key": "changes",
+              "label": "Changes",
+              "kind": "text"
+            },
+            {
+              "key": "refused_when",
+              "label": "Refused when",
+              "kind": "list",
+              "min_items": 1
+            }
           ]
         }
       ]
@@ -88,16 +154,36 @@
               "label": "Fields",
               "kind": "table",
               "columns": [
-                { "key": "field", "label": "Field" },
-                { "key": "meaning", "label": "Meaning" },
-                { "key": "required", "label": "Required" },
-                { "key": "mutable", "label": "Can change later" }
+                {
+                  "key": "field",
+                  "label": "Field"
+                },
+                {
+                  "key": "meaning",
+                  "label": "Meaning"
+                },
+                {
+                  "key": "required",
+                  "label": "Required"
+                },
+                {
+                  "key": "mutable",
+                  "label": "Can change later"
+                }
               ]
             },
-            { "key": "states", "label": "States", "kind": "list" }
+            {
+              "key": "states",
+              "label": "States",
+              "kind": "list"
+            }
           ]
         },
-        { "type": "list", "title": "Never stored", "min_items": 1 }
+        {
+          "type": "list",
+          "title": "Never stored",
+          "min_items": 1
+        }
       ]
     },
     {
@@ -109,10 +195,22 @@
         {
           "type": "table",
           "columns": [
-            { "key": "tool", "label": "Tool" },
-            { "key": "for", "label": "Used for" },
-            { "key": "runs", "label": "Runs how" },
-            { "key": "licence", "label": "Licence" }
+            {
+              "key": "tool",
+              "label": "Tool"
+            },
+            {
+              "key": "for",
+              "label": "Used for"
+            },
+            {
+              "key": "runs",
+              "label": "Runs how"
+            },
+            {
+              "key": "licence",
+              "label": "Licence"
+            }
           ]
         }
       ]
@@ -127,19 +225,46 @@
           "type": "table",
           "title": "Integration tests",
           "columns": [
-            { "key": "request", "label": "Request", "ref": "requests.id" },
-            { "key": "kind", "label": "Succeeds or refused" },
-            { "key": "name", "label": "Test name" },
-            { "key": "proves", "label": "What it proves" }
+            {
+              "key": "request",
+              "label": "Request",
+              "ref": "requests.id"
+            },
+            {
+              "key": "kind",
+              "label": "Succeeds or refused"
+            },
+            {
+              "key": "name",
+              "label": "Test name"
+            },
+            {
+              "key": "proves",
+              "label": "What it proves"
+            }
           ]
         },
         {
           "type": "table",
           "title": "End to end journeys",
           "columns": [
-            { "key": "name", "label": "Journey" },
-            { "key": "steps", "label": "Steps" }
+            {
+              "key": "name",
+              "label": "Journey"
+            },
+            {
+              "key": "steps",
+              "label": "Steps"
+            }
           ]
+        },
+        {
+          "type": "coverage",
+          "source_block": 0,
+          "from_column": "request",
+          "to_column": "name",
+          "rows_label": "Request",
+          "columns_label": "Test"
         }
       ],
       "coverage": [
@@ -157,13 +282,28 @@
           "type": "table",
           "row_id_prefix": "T",
           "fixed_first_rows": [
-            { "task": "Create the module folder to the standard", "depends_on": "", "done_when": "" }
+            {
+              "task": "Create the module folder to the standard",
+              "depends_on": "",
+              "done_when": ""
+            }
           ],
           "columns": [
-            { "key": "task", "label": "Task" },
-            { "key": "depends_on", "label": "Depends on" },
-            { "key": "done_when", "label": "Done when", "ref": "tests.name" }
-          ]
+            {
+              "key": "task",
+              "label": "Task"
+            },
+            {
+              "key": "depends_on",
+              "label": "Depends on"
+            },
+            {
+              "key": "done_when",
+              "label": "Done when",
+              "ref": "tests.name"
+            }
+          ],
+          "role": "tasks"
         }
       ],
       "coverage": ["each tests.name appears in exactly one tasks.done_when"]
@@ -190,7 +330,12 @@
       "heading": "Open questions",
       "placeholder": "Must be empty before approval.",
       "source": "collected",
-      "collector": "open_items"
+      "collector": "open_items",
+      "blocks": [
+        {
+          "type": "open_items"
+        }
+      ]
     }
   ]
 }

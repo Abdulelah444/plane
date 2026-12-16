@@ -76,9 +76,11 @@ class TestImportTemplateCommand:
         call_command("import_template", project=str(project.id), file=str(SEED_TEMPLATE))
 
         template = ProjectTemplate.objects.get(project=project, deleted_at__isnull=True)
-        assert template.sections.count() == 10
+        # 11 sections: the checks strip, nine generated parts, and open questions.
+        assert template.sections.count() == 11
         typed = [section for section in template.sections.all() if section.blocks]
-        assert len(typed) == 9, "the seeded template must keep its typed blocks"
+        assert len(typed) == 11, "every seeded section must keep its typed blocks"
+        assert template.sections.first().key == "checks", "a checks strip sits at the top"
         assert template.sections.get(key="requests").blocks[0]["type"] == "cards"
         assert template.sections.get(key="open").source == "collected"
 

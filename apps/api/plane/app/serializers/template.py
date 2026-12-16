@@ -69,6 +69,28 @@ class ProjectTemplateSerializer(BaseSerializer):
             raise serializers.ValidationError("A template name is required")
         return value
 
+    def validate(self, attrs):
+        """Reject a duplicate live name per kind with a readable message.
+
+        The database has a unique constraint for this; checking here turns an
+        IntegrityError (which surfaces as the opaque "payload is not valid")
+        into an error the screen can show.
+        """
+        project = self.context.get("project")
+        name = attrs.get("name", getattr(self.instance, "name", "") if self.instance else "")
+        kind = attrs.get("kind", getattr(self.instance, "kind", "task") if self.instance else "task")
+        if project and name:
+            clash = ProjectTemplate.objects.filter(
+                project=project, kind=kind, name=name, deleted_at__isnull=True
+            )
+            if self.instance is not None:
+                clash = clash.exclude(pk=self.instance.pk)
+            if clash.exists():
+                raise serializers.ValidationError(
+                    {"name": f'A {kind} template named "{name}" already exists in this project.'}
+                )
+        return attrs
+
     def validate_sections(self, value):
         headings = [section.get("heading") for section in value]
         if len(headings) != len(set(headings)):
