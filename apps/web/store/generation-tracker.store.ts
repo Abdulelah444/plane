@@ -20,7 +20,18 @@ export type TTrackedRun = {
   run: TGenerationRun | null;
   /** Where it came from, so a click on the indicator can return there. */
   origin: "create-modal" | "page";
+  /** When following began, so an abandoned run cannot be followed forever. */
+  startedAt?: number;
 };
+
+/**
+ * Stop following a run when it has not moved in this long.
+ *
+ * A worker can die mid-run (a restart, an OOM), leaving the row "running" on the
+ * server. Without a limit the indicator would pulse and poll forever, so a run
+ * that reports no change for this long is dropped and the user told once.
+ */
+const STALE_AFTER_MS = 3 * 60 * 1000;
 
 /**
  * Generation runs that outlive their panel.
@@ -36,6 +47,8 @@ export class GenerationTrackerStore {
   constructor() {
     makeObservable(this, {
       tracked: observable,
+      staleNotice: observable,
+      dismissNotice: action,
       // These must be computed: an observer re-renders on a dependency change,
       // and a plain getter that builds a fresh object every call does not tell
       // MobX when its inputs moved.
@@ -49,6 +62,10 @@ export class GenerationTrackerStore {
   }
 
   private timers = new Map<string, ReturnType<typeof setInterval>>();
+  /** Last time each run's payload actually changed. */
+  private lastChange = new Map<string, number>();
+  /** Set when a run was dropped as stale, so the UI can say why. */
+  staleNotice: string | null = null;
 
   get isGenerating(): boolean {
     return this.tracked.some((item) => item.run?.status === "running" || item.run?.status === "pending");
@@ -78,19 +95,43 @@ export class GenerationTrackerStore {
   start = (run: TTrackedRun) => {
     if (this.tracked.some((item) => item.runId === run.runId)) return;
     this.tracked = [...this.tracked, run];
+    this.lastChange.set(run.runId, Date.now());
     const timer = setInterval(() => void this.poll(run), 1500);
     this.timers.set(run.runId, timer);
   };
 
   update = (runId: string, next: TGenerationRun) => {
+    const previous = this.tracked.find((item) => item.runId === runId)?.run;
+    // Only a real change resets the staleness clock: polling the same queued
+    // payload must not keep a dead run alive forever.
+    if (!previous || JSON.stringify(previous) !== JSON.stringify(next)) {
+      this.lastChange.set(runId, Date.now());
+    }
     this.tracked = this.tracked.map((item) => (item.runId === runId ? { ...item, run: next } : item));
     if (next.status !== "running" && next.status !== "pending") this.clearTimer(runId);
+    if (next.status === "running" || next.status === "pending") {
+      const last = this.lastChange.get(runId) ?? Date.now();
+      if (Date.now() - last > STALE_AFTER_MS) this.dropStale(runId);
+    }
   };
+
+  /** Stop following a run that has stopped making progress. */
+  private dropStale(runId: string) {
+    this.clearTimer(runId);
+    this.lastChange.delete(runId);
+    this.staleNotice = "That generation stopped responding and is no longer being followed.";
+    this.tracked = this.tracked.filter((item) => item.runId !== runId);
+  }
 
   /** Stop following a run and forget it. */
   stop = (runId: string) => {
     this.clearTimer(runId);
+    this.lastChange.delete(runId);
     this.tracked = this.tracked.filter((item) => item.runId !== runId);
+  };
+
+  dismissNotice = () => {
+    this.staleNotice = null;
   };
 
   private clearTimer(runId: string) {
@@ -102,11 +143,17 @@ export class GenerationTrackerStore {
   }
 
   private poll = async (run: TTrackedRun) => {
+    // A run whose poll has been failing for too long is abandoned as well.
+    const last = this.lastChange.get(run.runId) ?? Date.now();
+    if (Date.now() - last > STALE_AFTER_MS) {
+      runInAction(() => this.dropStale(run.runId));
+      return;
+    }
     try {
       const latest = await generationService.fetchRun(run.workspaceSlug, run.projectId, run.templateId, run.runId);
       runInAction(() => this.update(run.runId, latest));
     } catch {
-      // A blip must not lose the run: keep trying until it finishes.
+      // A blip must not lose the run: keep trying until it finishes or goes stale.
     }
   };
 }

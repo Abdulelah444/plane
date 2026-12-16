@@ -145,3 +145,64 @@ class TestGenerationJob:
         assert statuses["what"] == STATUS_DONE
         assert statuses["not"] == STATUS_STOPPED
         assert generation.status == JOB_STOPPED
+
+
+@pytest.mark.contract
+class TestStaleRunReaper:
+    @pytest.mark.django_db
+    def test_a_long_untouched_run_is_marked_failed(self, template):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from plane.app.views.template_generation import _reap_if_stale
+
+        project, tpl = template
+        generation = TemplateGeneration.objects.create(
+            project=project,
+            workspace=project.workspace,
+            template=tpl,
+            source_text="s",
+            status="running",
+        )
+        rows = job.prepare_sections(generation)
+        # Pretend the worker died ten minutes ago.
+        TemplateGeneration.objects.filter(pk=generation.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=12)
+        )
+        generation.refresh_from_db()
+
+        reaped = _reap_if_stale(generation)
+
+        assert reaped.status == "failed"
+        assert "abandoned" in reaped.error
+        # Nothing is left looking like it is still queued.
+        statuses = set(reaped.section_runs.values_list("status", flat=True))
+        assert "queued" not in statuses
+        assert len(rows) == 3
+
+    @pytest.mark.django_db
+    def test_a_recent_run_is_left_alone(self, template):
+        from plane.app.views.template_generation import _reap_if_stale
+
+        project, tpl = template
+        generation = TemplateGeneration.objects.create(
+            project=project, workspace=project.workspace, template=tpl, source_text="s", status="running"
+        )
+        assert _reap_if_stale(generation).status == "running"
+
+    @pytest.mark.django_db
+    def test_a_finished_run_is_never_reaped(self, template):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from plane.app.views.template_generation import _reap_if_stale
+
+        project, tpl = template
+        generation = TemplateGeneration.objects.create(
+            project=project, workspace=project.workspace, template=tpl, source_text="s", status="done"
+        )
+        TemplateGeneration.objects.filter(pk=generation.pk).update(updated_at=timezone.now() - timedelta(hours=1))
+        generation.refresh_from_db()
+        assert _reap_if_stale(generation).status == "done"

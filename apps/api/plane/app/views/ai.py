@@ -191,6 +191,12 @@ COPILOT_TOOL_CATALOGUE = {
         "label": "Create work items from a tasks table",
         "kind": "write",
     },
+    "read_work_item": {"label": "Read a whole work item (description, comments, sub-items)", "kind": "read"},
+    "list_work_item_comments": {"label": "Read a work item's comments", "kind": "read"},
+    "add_work_item_comment": {"label": "Comment on work items", "kind": "write"},
+    "insert_html_block": {"label": "Write HTML visuals into a work item", "kind": "write"},
+    "archive_work_item": {"label": "Archive work items (reversible)", "kind": "destructive"},
+    "delete_work_item": {"label": "Delete work items", "kind": "destructive"},
 }
 
 
@@ -202,11 +208,21 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
     """
 
     def _payload(self, workspace):
+        from plane.utils.ai_copilot import disabled_tools_for
+
         settings = workspace.ai_settings or {}
-        disabled = settings.get("disabled_tools") or []
+        # One source of truth for "may this run": the same function the agent
+        # uses, so the screen can never claim a tool is on while it is off.
+        off = disabled_tools_for(workspace)
         return {
             "tools": [
-                {**meta, "key": key, "enabled": key not in disabled}
+                {
+                    **meta,
+                    "key": key,
+                    "enabled": key not in off,
+                    "requires_opt_in": meta.get("kind") == "destructive"
+                    and key not in (settings.get("enabled_destructive_tools") or []),
+                }
                 for key, meta in COPILOT_TOOL_CATALOGUE.items()
             ],
         }
@@ -236,10 +252,16 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             )
 
         # Store the disabled set, not the enabled one: a tool added later stays
-        # on for this workspace instead of silently defaulting off.
+        # on for this workspace instead of silently defaulting off. Destructive
+        # tools are the exception, so their opt-in is recorded explicitly.
         workspace.ai_settings = {
             **(workspace.ai_settings or {}),
             "disabled_tools": sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled)),
+            "enabled_destructive_tools": sorted(
+                tool
+                for tool in enabled
+                if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
+            ),
         }
         workspace.save(update_fields=["ai_settings", "updated_at"])
         return Response(self._payload(workspace), status=status.HTTP_200_OK)

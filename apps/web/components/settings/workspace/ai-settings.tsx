@@ -18,7 +18,7 @@ const copilotService = new AICopilotService();
 type TTool = {
   key: string;
   label: string;
-  kind: "read" | "write";
+  kind: "read" | "write" | "destructive";
   enabled: boolean;
 };
 
@@ -52,6 +52,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
     () => ({
       read: tools.filter((tool) => tool.kind === "read"),
       write: tools.filter((tool) => tool.kind === "write"),
+      destructive: tools.filter((tool) => tool.kind === "destructive"),
     }),
     [tools]
   );
@@ -131,6 +132,11 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
 
       {renderGroup("Read", "Let the copilot look things up before answering.", grouped.read)}
       {renderGroup("Write", "Actions the copilot can propose. Each one still needs your approval.", grouped.write)}
+      {renderGroup(
+        "Destructive",
+        "Off until you turn them on. Archive is reversible; delete is not. Both get a separate red approval card.",
+        grouped.destructive
+      )}
 
       {isAdmin ? (
         isDirty && (

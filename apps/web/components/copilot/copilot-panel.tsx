@@ -24,6 +24,12 @@ type Props = {
   context?: Record<string, unknown>;
 };
 
+/**
+ * Actions that cannot be undone. They are rendered as a separate red card with
+ * its own wording, so a destructive change is never mistaken for a normal edit.
+ */
+const DESTRUCTIVE_ACTIONS = new Set(["delete_work_item", "archive_work_item"]);
+
 const TOOL_LABELS: Record<string, string> = {
   search_work_items: "searched work items",
   get_work_item: "read a work item",
@@ -222,47 +228,64 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 </details>
               )}
 
-              {turn.actions.map((action) => (
-                <div key={action.id} className="w-full rounded-md border border-subtle p-3">
-                  <p className="text-body-sm-medium text-primary">{action.description}</p>
-                  <details className="mt-1">
-                    <summary className="cursor-pointer text-caption-sm-regular text-tertiary">Details</summary>
-                    <pre className="mt-1 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
-                      {JSON.stringify(action.arguments, null, 2)}
-                    </pre>
-                  </details>
-                  {action.status === "pending" ? (
-                    <div className="mt-2 flex items-center gap-2">
-                      <Button
-                        variant="primary"
-                        size="md"
-                        stretch="auto"
-                        label="Approve"
-                        onClick={() => void approve(workspaceSlug, action.id)}
-                      />
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        stretch="auto"
-                        label="Reject"
-                        onClick={() => reject(action.id)}
-                      />
-                    </div>
-                  ) : (
-                    <p
-                      className={cn(
-                        "mt-2 text-caption-sm-regular",
-                        action.status === "failed" ? "text-danger-primary" : "text-tertiary"
-                      )}
-                    >
-                      {action.status === "approved" && "Approved and applied."}
-                      {action.status === "rejected" && "Rejected."}
-                      {action.status === "failed" &&
-                        (action.error ?? "Could not apply. Check permissions or try again.")}
-                    </p>
-                  )}
-                </div>
-              ))}
+              {turn.actions.map((action) => {
+                // A destructive action gets its own card: red, explicit, and
+                // never bundled with a normal approval.
+                const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
+                return (
+                  <div
+                    key={action.id}
+                    className={
+                      destructive
+                        ? "w-full rounded-md border border-danger-strong bg-danger-subtle/50 p-3"
+                        : "w-full rounded-md border border-subtle p-3"
+                    }
+                  >
+                    {destructive && (
+                      <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
+                        <span aria-hidden>⚠</span> This cannot be undone
+                      </p>
+                    )}
+                    <p className="text-body-sm-medium text-primary">{action.description}</p>
+                    <details className="mt-1">
+                      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">Details</summary>
+                      <pre className="mt-1 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
+                        {JSON.stringify(action.arguments, null, 2)}
+                      </pre>
+                    </details>
+                    {action.status === "pending" ? (
+                      <div className="mt-2 flex items-center gap-2">
+                        <Button
+                          variant={destructive ? "danger" : "primary"}
+                          size="md"
+                          stretch="auto"
+                          label={destructive ? "Approve anyway" : "Approve"}
+                          onClick={() => void approve(workspaceSlug, action.id)}
+                        />
+                        <Button
+                          variant="secondary"
+                          size="md"
+                          stretch="auto"
+                          label="Reject"
+                          onClick={() => reject(action.id)}
+                        />
+                      </div>
+                    ) : (
+                      <p
+                        className={cn(
+                          "mt-2 text-caption-sm-regular",
+                          action.status === "failed" ? "text-danger-primary" : "text-tertiary"
+                        )}
+                      >
+                        {action.status === "approved" && "Approved and applied."}
+                        {action.status === "rejected" && "Rejected."}
+                        {action.status === "failed" &&
+                          (action.error ?? "Could not apply. Check permissions or try again.")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ))}
         </div>

@@ -89,3 +89,49 @@ describe("reactivity", () => {
     expect(seen[seen.length - 1]).toBe("1/2");
   });
 });
+
+describe("staleness", () => {
+  it("stops following a run that stops making progress", () => {
+    vi.useFakeTimers();
+    const store = new GenerationTrackerStore();
+    store.start({
+      workspaceSlug: "w",
+      projectId: "p",
+      templateId: "t",
+      runId: "r1",
+      run: run() as never,
+      origin: "create-modal",
+    });
+    expect(store.isGenerating).toBe(true);
+
+    // Nothing changes for longer than the deadline: the run is abandoned.
+    vi.advanceTimersByTime(4 * 60 * 1000);
+    store.update("r1", run() as never);
+
+    expect(store.tracked.length).toBe(0);
+    expect(store.staleNotice).toContain("stopped responding");
+    vi.useRealTimers();
+  });
+
+  it("keeps following a run that keeps changing", () => {
+    vi.useFakeTimers();
+    const store = new GenerationTrackerStore();
+    store.start({
+      workspaceSlug: "w",
+      projectId: "p",
+      templateId: "t",
+      runId: "r2",
+      run: run() as never,
+      origin: "create-modal",
+    });
+    // Real progress every two minutes for ten minutes: the payload changes
+    // each time, so the run must never be treated as stale.
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      store.update("r2", run({ sections: [{ key: "a", heading: `A${i}`, status: "done" }] }) as never);
+    }
+    expect(store.tracked.length).toBe(1);
+    store.stop("r2");
+    vi.useRealTimers();
+  });
+});

@@ -1,0 +1,252 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The copilot's work-item capabilities: ingest, edit, comment, visualise, destroy."""
+
+import pytest
+
+from plane.db.models import Issue, IssueComment, Project, ProjectMember
+from plane.utils.ai_copilot import ALL_TOOLS, DESTRUCTIVE_TOOLS, READ_TOOLS, execute_action, is_destructive
+from plane.utils.copilot_work_item_reader import read_work_item, text_of
+
+
+@pytest.fixture
+def project(workspace, create_user):
+    project = Project.objects.create(name="Cap", identifier="CAP", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+@pytest.fixture
+def item(project, create_user):
+    return Issue.objects.create(
+        project=project,
+        workspace=project.workspace,
+        name="Tenancy plan",
+        description_html=(
+            "<h2>What it is</h2><p>Membership module.</p>"
+            "<table><tr><th>Task</th></tr><tr><td>Create the folder</td></tr></table>"
+        ),
+        created_by=create_user,
+    )
+
+
+@pytest.mark.unit
+class TestToolRegistry:
+    def test_the_work_item_tools_are_registered(self):
+        for tool in (
+            "read_work_item",
+            "list_work_item_comments",
+            "add_work_item_comment",
+            "insert_html_block",
+            "archive_work_item",
+            "delete_work_item",
+        ):
+            assert tool in ALL_TOOLS
+
+    def test_reading_is_a_read_tool(self):
+        assert "read_work_item" in READ_TOOLS
+
+    def test_destruction_is_its_own_tier(self):
+        assert is_destructive("delete_work_item")
+        assert is_destructive("archive_work_item")
+        assert not is_destructive("update_work_item")
+        assert DESTRUCTIVE_TOOLS.isdisjoint(READ_TOOLS)
+
+
+@pytest.mark.unit
+class TestTextExtraction:
+    def test_html_becomes_readable_with_structure(self):
+        text = text_of("<h2>Title</h2><p>Body</p><table><tr><td>A</td><td>B</td></tr></table>")
+        assert "Title" in text and "Body" in text
+        assert "A | B" in text
+
+    def test_entities_are_decoded(self):
+        assert "&" in text_of("<p>Tom &amp; Jerry</p>")
+
+    def test_an_empty_document_is_empty(self):
+        assert text_of("") == ""
+
+
+@pytest.mark.contract
+class TestReadWorkItem:
+    @pytest.mark.django_db
+    def test_it_returns_the_whole_work_item(self, project, item, create_user):
+        IssueComment.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            comment_html="<p>Use Postgres.</p>",
+            actor=create_user,
+        )
+        Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Sub task",
+            parent=item,
+            created_by=create_user,
+        )
+
+        payload = read_work_item(create_user, item)
+
+        assert payload["identifier"] == "CAP-1" or payload["identifier"].startswith("CAP-")
+        assert "Membership module." in payload["description_text"]
+        # The raw HTML travels too: data blocks live there.
+        assert "data-" in payload["description_html"] or "<table>" in payload["description_html"]
+        assert payload["comments"][0]["text"] == "Use Postgres."
+        assert [child["name"] for child in payload["sub_items"]] == ["Sub task"]
+
+    @pytest.mark.django_db
+    def test_it_can_be_narrowed(self, project, item, create_user):
+        payload = read_work_item(
+            create_user, item, include_comments=False, include_activity=False, include_related=False
+        )
+        assert "comments" not in payload
+        assert "description_text" in payload
+
+    @pytest.mark.django_db
+    def test_a_missing_item_is_an_error_not_a_crash(self, create_user):
+        assert "error" in read_work_item(create_user, None)
+
+
+@pytest.mark.contract
+class TestExecuteCapabilities:
+    @pytest.mark.django_db
+    def test_update_assigns_dates_and_parent(self, project, item, create_user):
+        parent = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Parent", created_by=create_user
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "target_date": "2026-01-15",
+                "parent_id": str(parent.id),
+            },
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert str(item.target_date) == "2026-01-15"
+        assert item.parent_id == parent.id
+
+    @pytest.mark.django_db
+    def test_a_comment_is_added_and_sanitised(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_comment",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "comment_html": "<p>Noted</p><script>alert(1)</script>",
+            },
+        )
+        assert "error" not in result, result
+        comment = IssueComment.objects.get(issue=item)
+        assert "Noted" in comment.comment_html
+        assert "<script" not in comment.comment_html
+
+    @pytest.mark.django_db
+    def test_an_empty_comment_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_comment",
+            {"project_id": str(project.id), "identifier": str(item.id), "comment_html": "<p></p>"},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_html_block_is_inserted_as_a_sandboxed_block(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "insert_html_block",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "html": "<div><strong>Flow</strong></div>",
+            },
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        # Stored in the same shape the editor writes, so it opens as a block.
+        assert 'data-block-kind="htmlBlock"' in item.description_html
+        assert "data-block-data=" in item.description_html
+        # The original content survives.
+        assert "Membership module." in item.description_html
+
+    @pytest.mark.django_db
+    def test_a_script_in_the_html_block_is_not_stored_as_live_html(self, project, item, create_user):
+        execute_action(
+            create_user,
+            project.workspace.slug,
+            "insert_html_block",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "html": '<script src="https://evil.test/x.js"></script>',
+            },
+        )
+        item.refresh_from_db()
+        # The source is HTML-escaped inside the JSON attribute, so the browser
+        # parses no <script> element: nothing executes on load.
+        from html.parser import HTMLParser
+
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.tags = []
+
+            def handle_starttag(self, tag, attrs):
+                self.tags.append(tag)
+
+        parser = Tags()
+        parser.feed(item.description_html)
+        assert "script" not in parser.tags
+        # And the block is still the html block, holding the source as text.
+        assert "data-block-kind=\"htmlBlock\"" in item.description_html
+
+    @pytest.mark.django_db
+    def test_archive_is_reversible_and_does_not_delete(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "archive_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert item.archived_at is not None
+        assert item.deleted_at is None
+
+    @pytest.mark.django_db
+    def test_delete_soft_deletes(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        assert Issue.issue_objects.filter(pk=item.pk).exists() is False
+        # It is recoverable in the database, which is why it is a soft delete.
+        assert Issue.all_objects.filter(pk=item.pk).exists() is True
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_touch_the_item(self, project, item):
+        from plane.db.models import User
+
+        outsider = User.objects.create(email="stranger@example.com", username="stranger")
+        result = execute_action(
+            outsider,
+            project.workspace.slug,
+            "delete_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" in result
+        assert Issue.issue_objects.filter(pk=item.pk).exists() is True

@@ -118,7 +118,7 @@ export class AICopilotService extends APIService {
 
   async getWorkspaceAISettings(
     workspaceSlug: string
-  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write"; enabled: boolean }[] }> {
+  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write" | "destructive"; enabled: boolean }[] }> {
     return this.get(`/api/workspaces/${workspaceSlug}/ai/settings/`)
       .then((response) => response?.data)
       .catch((error) => {
@@ -129,7 +129,7 @@ export class AICopilotService extends APIService {
   async updateWorkspaceAISettings(
     workspaceSlug: string,
     data: { enabled_tools: string[] }
-  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write"; enabled: boolean }[] }> {
+  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write" | "destructive"; enabled: boolean }[] }> {
     return this.patch(`/api/workspaces/${workspaceSlug}/ai/settings/`, data)
       .then((response) => response?.data)
       .catch((error) => {

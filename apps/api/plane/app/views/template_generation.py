@@ -18,9 +18,12 @@ from plane.db.models import Issue, Page, Project, ProjectTemplate, TemplateGener
 from plane.db.models.template_generation import (
     JOB_DONE,
     JOB_FAILED,
+    JOB_PENDING,
     JOB_RUNNING,
     JOB_STOPPED,
     STATUS_DONE,
+    STATUS_FAILED,
+    STATUS_GENERATING,
     STATUS_QUEUED,
     STATUS_STOPPED,
 )
@@ -35,6 +38,28 @@ from plane.utils.source_extraction import (
 from plane.utils.template_generation_job import prepare_sections, request_stop, start_generation
 
 from .base import BaseAPIView
+
+
+# A run untouched for this long is abandoned: its worker died (a restart, an OOM)
+# and nothing will ever finish it, so it must not look "still running" forever.
+STALE_RUN_MINUTES = 10
+
+
+def _reap_if_stale(generation: TemplateGeneration) -> TemplateGeneration:
+    """Mark a long-untouched running run as failed, so the UI can stop waiting."""
+    if generation.status not in (JOB_RUNNING, JOB_PENDING):
+        return generation
+    age_minutes = (timezone.now() - generation.updated_at).total_seconds() / 60
+    if age_minutes < STALE_RUN_MINUTES:
+        return generation
+
+    TemplateGeneration.objects.filter(pk=generation.pk).update(
+        status=JOB_FAILED,
+        error=f"This generation stopped responding after {int(age_minutes)} minutes and was abandoned.",
+    )
+    generation.section_runs.filter(status__in=(STATUS_QUEUED, STATUS_GENERATING)).update(status=STATUS_FAILED)
+    generation.refresh_from_db()
+    return generation
 
 
 def _section_payload(row: TemplateGenerationSection) -> dict:
@@ -193,6 +218,7 @@ class TemplateGenerationEndpoint(BaseAPIView):
         )
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
+        generation = _reap_if_stale(generation)
         return Response(_run_payload(generation), status=status.HTTP_200_OK)
 
 
@@ -244,6 +270,8 @@ class TemplateGenerationStreamEndpoint(BaseAPIView):
             deadline = time.monotonic() + 6 * 60
             while time.monotonic() < deadline:
                 generation = TemplateGeneration.objects.filter(pk=generation_id).first()
+                if generation is not None:
+                    generation = _reap_if_stale(generation)
                 if generation is None:
                     yield "event: error\ndata: {}\n\n"
                     return

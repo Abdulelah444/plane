@@ -35,37 +35,57 @@ class TestToolFiltering:
         # Everything else still works.
         assert len(names) == len(ALL_TOOLS) - 2
 
-    def test_default_settings_enable_everything(self):
-        """A workspace created before this feature keeps full capability."""
-        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": []})) == set()
-        assert disabled_tools_for(_FakeWorkspace({})) == set()
+    def test_default_settings_enable_everything_except_destruction(self):
+        """A workspace that never touched these settings keeps every ordinary
+        tool, but cannot archive or delete: that needs a deliberate opt-in."""
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
+
+        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": []})) == DESTRUCTIVE_TOOLS
+        assert disabled_tools_for(_FakeWorkspace({})) == DESTRUCTIVE_TOOLS
         assert disabled_tools_for(None) == set()
 
     def test_unknown_keys_are_ignored(self):
         """A stale key from a removed tool must not break a turn."""
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
+
         disabled = disabled_tools_for(_FakeWorkspace({"disabled_tools": ["not_a_tool", "create_page"]}))
 
-        assert disabled == {"create_page"}
+        assert disabled == {"create_page"} | DESTRUCTIVE_TOOLS
 
-    def test_malformed_settings_fall_back_to_enabled(self):
-        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": "oops"})) == set()
-        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": None})) == set()
+    def test_malformed_settings_fall_back_to_the_safe_default(self):
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
 
-    def test_read_and_write_sets_are_disjoint(self):
+        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": "oops"})) == DESTRUCTIVE_TOOLS
+        assert disabled_tools_for(_FakeWorkspace({"disabled_tools": None})) == DESTRUCTIVE_TOOLS
+
+    def test_the_three_tiers_are_disjoint_and_complete(self):
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
+
+        # A tool belongs to exactly one tier, and the three cover every tool.
         assert READ_TOOLS & MUTATING_TOOLS == set()
-        assert READ_TOOLS | MUTATING_TOOLS == ALL_TOOLS
+        assert READ_TOOLS & DESTRUCTIVE_TOOLS == set()
+        assert MUTATING_TOOLS & DESTRUCTIVE_TOOLS == set()
+        assert READ_TOOLS | MUTATING_TOOLS | DESTRUCTIVE_TOOLS == ALL_TOOLS
 
 
 @pytest.mark.contract
 class TestWorkspaceAISettingsEndpoint:
     @pytest.mark.django_db
-    def test_defaults_enable_every_tool(self, session_client, create_user, workspace):
+    def test_defaults_enable_every_ordinary_tool_but_not_destruction(
+        self, session_client, create_user, workspace
+    ):
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
+
         session_client.force_authenticate(user=create_user)
 
         response = session_client.get(reverse("workspace-ai-settings", kwargs={"slug": workspace.slug}))
 
         assert response.status_code == status.HTTP_200_OK
-        assert all(tool["enabled"] for tool in response.data["tools"])
+        by_key = {tool["key"]: tool for tool in response.data["tools"]}
+        for key, tool in by_key.items():
+            # Destructive tools start off and say why, everything else is on.
+            assert tool["enabled"] is (key not in DESTRUCTIVE_TOOLS), key
+        assert by_key["delete_work_item"]["requires_opt_in"] is True
 
     @pytest.mark.django_db
     def test_admin_can_disable_a_tool(self, session_client, create_user, workspace):
@@ -199,3 +219,31 @@ class TestDisabledActionCannotExecute:
         by_key = {tool["key"]: tool["enabled"] for tool in response.data["tools"]}
         assert by_key["list_projects"] is True
         assert by_key["create_page"] is False
+
+
+@pytest.mark.contract
+class TestDestructiveToolsOptIn:
+    @pytest.mark.django_db
+    def test_destructive_tools_are_off_until_enabled(self, workspace):
+        from plane.utils.ai_copilot import disabled_tools_for
+
+        off = disabled_tools_for(workspace)
+        assert "delete_work_item" in off
+        assert "archive_work_item" in off
+        # Ordinary tools are not swept up with them.
+        assert "create_work_item" not in off
+        assert "read_work_item" not in off
+
+    @pytest.mark.django_db
+    def test_an_admin_can_enable_one(self, session_client, create_user, workspace):
+        from plane.utils.ai_copilot import ALL_TOOLS, disabled_tools_for
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.patch(
+            reverse("workspace-ai-settings", kwargs={"slug": workspace.slug}),
+            {"enabled_tools": list(ALL_TOOLS)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        workspace.refresh_from_db()
+        assert "delete_work_item" not in disabled_tools_for(workspace)
