@@ -19,6 +19,12 @@ import re
 from typing import Optional
 
 from plane.db.models import Issue, IssueComment
+from plane.utils.comment_marks import strip_comment_marks
+from plane.utils.copilot_text import (
+    current_result_cap,
+    markdown_of_html,
+    page_into,
+)
 
 MAX_COMMENTS = 50
 MAX_SUB_ITEMS = 100
@@ -35,6 +41,7 @@ def text_of(html: str) -> str:
     """
     if not html:
         return ""
+    html = strip_comment_marks(html)
     # Keep rows and items on their own lines so structure survives.
     value = re.sub(r"</(tr|li|p|h[1-6]|div)>", "\n", html, flags=re.IGNORECASE)
     value = re.sub(r"</t[dh]>", " | ", value, flags=re.IGNORECASE)
@@ -64,8 +71,14 @@ def read_work_item(
     include_sub_items: bool = True,
     include_activity: bool = True,
     include_related: bool = True,
+    section: Optional[str] = None,
+    cursor: Optional[str] = None,
 ) -> dict:
-    """Everything about one work item, as plain JSON the model can read."""
+    """Everything about one work item, as clean Markdown/JSON the model can read.
+
+    The description is Markdown (never raw HTML), with an outline of its
+    headings and paragraph paging via ``section`` and ``cursor``.
+    """
     if issue is None:
         return {"error": "Work item not found or access denied"}
 
@@ -79,12 +92,7 @@ def read_work_item(
         "labels": [label.name for label in issue.labels.all()],
         "start_date": issue.start_date.isoformat() if issue.start_date else None,
         "target_date": issue.target_date.isoformat() if issue.target_date else None,
-        "description_text": text_of(issue.description_html),
     }
-
-    # The raw HTML is offered separately: it is where data blocks (tables, cards)
-    # live, and a structure suggestion needs their real content, not flattened text.
-    payload["description_html"] = issue.description_html or ""
 
     if include_comments:
         comments = []
@@ -98,7 +106,7 @@ def read_work_item(
                 {
                     "author": comment.actor.email if comment.actor else None,
                     "created_at": comment.created_at.isoformat(),
-                    "text": text_of(comment.comment_html),
+                    "text": markdown_of_html(comment.comment_html),
                 }
             )
         # Oldest first reads as a conversation.
@@ -164,4 +172,12 @@ def read_work_item(
             )
         payload["related"] = related
 
-    return payload
+    description = markdown_of_html(issue.description_html)
+    return page_into(
+        payload,
+        description,
+        "description_text",
+        section=section,
+        cursor=cursor,
+        cap=current_result_cap(),
+    )

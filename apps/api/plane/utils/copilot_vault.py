@@ -20,10 +20,17 @@ from __future__ import annotations
 from typing import Optional
 
 from plane.db.models import Project, ProjectVaultFile, ProjectVaultFolder
+from plane.utils.copilot_text import (
+    DEFAULT_RESULT_CHARS,
+    current_result_cap,
+    page_into,
+)
 from plane.utils.source_extraction import ExtractionError, extract_text
 
-# A readable slice at a time; the model gets told how much more there is.
-READ_CHARS = 12_000
+# Kept for callers that still reference the old module constant, including
+# tests that monkeypatch it to force paging. The effective slice size otherwise
+# follows the provider's configurable result cap.
+READ_CHARS = DEFAULT_RESULT_CHARS
 
 
 def _folders(project: Project):
@@ -139,8 +146,15 @@ def vault_search(project: Project, query: str) -> dict:
     }
 
 
-def vault_read_file(project: Project, path: str, offset: int = 0, request=None) -> dict:
-    """A file's extracted text, one readable slice at a time.
+def vault_read_file(
+    project: Project,
+    path: str,
+    offset: int = 0,
+    request=None,
+    section: Optional[str] = None,
+    cursor: Optional[str] = None,
+) -> dict:
+    """A file's extracted Markdown/text, paged with an outline, section and cursor.
 
     Never uses the public URL: the bytes come from the internal storage client, so
     a server-side read works the same in every deployment.
@@ -175,18 +189,25 @@ def vault_read_file(project: Project, path: str, offset: int = 0, request=None) 
         return {"error": exc.message, "type": content_type, "name": file.name}
 
     start = max(0, int(offset or 0))
-    window = text[start : start + READ_CHARS]
-    return {
+    cap = current_result_cap()
+    if READ_CHARS != DEFAULT_RESULT_CHARS:
+        cap = min(cap, READ_CHARS)
+    payload = {
         "name": file.name,
         "path": f"{_folder_path(folder).rstrip('/')}/{file.name}",
         "type": content_type,
         "characters": len(text),
-        "offset": start,
-        "text": window,
-        "has_more": start + len(window) < len(text),
-        "next_offset": start + len(window) if start + len(window) < len(text) else None,
         "truncated_on_extract": truncated,
     }
+    return page_into(
+        payload,
+        text,
+        "text",
+        section=section,
+        cursor=cursor,
+        offset=None if cursor else start,
+        cap=cap,
+    )
 
 
 # --------------------------------------------------------------------------

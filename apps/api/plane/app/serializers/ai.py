@@ -42,6 +42,8 @@ class UserAIProviderSerializer(BaseSerializer):
     )
     has_key = serializers.SerializerMethodField()
     endpoint_reachable = serializers.SerializerMethodField()
+    # Alias kept for clients that call the paging limit a "result cap".
+    result_cap = serializers.SerializerMethodField()
 
     class Meta:
         model = UserAIProvider
@@ -51,6 +53,8 @@ class UserAIProviderSerializer(BaseSerializer):
             "kind",
             "base_url",
             "model",
+            "max_result_chars",
+            "result_cap",
             "task_overrides",
             "is_default",
             "api_key",
@@ -68,6 +72,31 @@ class UserAIProviderSerializer(BaseSerializer):
         # Only computed on the detail endpoint, where an explicit health check
         # was requested; list responses stay cheap.
         return self.context.get("endpoint_reachable")
+
+    def get_result_cap(self, obj: UserAIProvider) -> int:
+        return obj.max_result_chars
+
+    def to_internal_value(self, data):
+        # Accept the common aliases for the per-provider result cap.
+        if hasattr(data, "copy"):
+            data = data.copy()
+        for alias in (
+            "result_cap",
+            "result_cap_chars",
+            "max_tool_result_chars",
+            "tool_result_limit",
+            "max_chars",
+            "char_limit",
+        ):
+            if not data.get("max_result_chars") and data.get(alias) not in (None, ""):
+                data["max_result_chars"] = data[alias]
+                break
+        return super().to_internal_value(data)
+
+    def validate_max_result_chars(self, value):
+        if value is not None and value < 1:
+            raise serializers.ValidationError("Result cap must be at least 1 character")
+        return value
 
     def validate_task_overrides(self, value):
         if value is None:

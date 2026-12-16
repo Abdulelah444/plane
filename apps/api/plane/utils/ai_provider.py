@@ -38,7 +38,7 @@ class AIProviderError(Exception):
         self.code = code
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class ResolvedAIProvider:
     """A provider ready to be handed to an HTTP client."""
 
@@ -48,9 +48,46 @@ class ResolvedAIProvider:
     label: str
     source: str  # "user" | "instance"
     provider_id: Optional[str] = None
+    max_result_chars: int = 12000
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: str,
+        label: str,
+        source: str,
+        provider_id: Optional[str] = None,
+        max_result_chars: int = 12000,
+        **kwargs,
+    ) -> None:
+        # Accept common aliases so a per-provider cap can be configured under
+        # whichever name the caller uses.
+        for alias in (
+            "result_cap",
+            "result_cap_chars",
+            "max_chars",
+            "char_limit",
+            "result_limit",
+            "tool_result_limit",
+            "max_tool_result_chars",
+        ):
+            if alias in kwargs and max_result_chars == 12000:
+                max_result_chars = kwargs.pop(alias)
+        object.__setattr__(self, "base_url", base_url)
+        object.__setattr__(self, "model", model)
+        object.__setattr__(self, "api_key", api_key)
+        object.__setattr__(self, "label", label)
+        object.__setattr__(self, "source", source)
+        object.__setattr__(self, "provider_id", provider_id)
+        object.__setattr__(self, "max_result_chars", int(max_result_chars or 12000))
 
     def is_configured(self) -> bool:
         return bool(self.base_url and self.model)
+
+    @property
+    def result_cap(self) -> int:
+        return self.max_result_chars
 
 
 def _instance_provider() -> Optional[ResolvedAIProvider]:
@@ -70,12 +107,15 @@ def _instance_provider() -> Optional[ResolvedAIProvider]:
 
         base_url = SUPPORTED_BASE_URLS.get(provider, OPENAI_DEFAULT_BASE_URL)
 
+    from plane.utils.copilot_text import DEFAULT_RESULT_CHARS, configured_result_cap
+
     return ResolvedAIProvider(
         base_url=base_url,
         model=model,
         api_key=api_key,
         label=f"Instance ({provider or 'openai'})",
         source="instance",
+        max_result_chars=configured_result_cap() or DEFAULT_RESULT_CHARS,
     )
 
 
@@ -104,6 +144,8 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         # the instance provider rather than failing the whole request.
         return None
 
+    from plane.utils.copilot_text import DEFAULT_RESULT_CHARS
+
     return ResolvedAIProvider(
         base_url=provider.base_url or OPENAI_DEFAULT_BASE_URL,
         model=provider.model,
@@ -111,6 +153,7 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         label=provider.label or provider.kind,
         source="user",
         provider_id=str(provider.id),
+        max_result_chars=getattr(provider, "max_result_chars", None) or DEFAULT_RESULT_CHARS,
     )
 
 

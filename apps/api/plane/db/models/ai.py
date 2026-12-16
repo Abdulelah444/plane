@@ -47,6 +47,9 @@ class UserAIProvider(BaseModel):
     # it is the default".
     task_overrides = models.JSONField(default=list, blank=True)
     is_default = models.BooleanField(default=False)
+    # Long tool results (descriptions, vault files) page to fit this cap.
+    # Configured per provider instead of a global hard-coded truncation.
+    max_result_chars = models.PositiveIntegerField(default=12000)
 
     class Meta:
         verbose_name = "User AI Provider"

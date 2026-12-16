@@ -1,0 +1,675 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Readable Markdown and bounded paging for long tool results.
+
+Long documents (work item descriptions, vault files) are not useful to a model
+once somebody slices their JSON at an arbitrary character. Instead every long
+result is rendered as clean Markdown, accompanied by an outline of its headings
+with their sizes, and paged with an explicit ``truncated`` flag and ``cursor``.
+A model that only needs one part of a document can ask for that ``section``
+directly.
+
+The result cap is not a global constant: it can be configured per AI provider
+(``max_result_chars``), per request through a contextvar, or by deployment
+settings/environment.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import os
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, Optional
+
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+
+from plane.utils.comment_marks import strip_comment_marks
+
+# Historical cap, now only the fallback when nothing configures one.
+DEFAULT_RESULT_CHARS = 12_000
+MIN_RESULT_CHARS = 1
+
+_CAP_ENV_NAMES = (
+    "COPILOT_MAX_RESULT_CHARS",
+    "AI_COPILOT_MAX_RESULT_CHARS",
+    "COPILOT_RESULT_CHARS",
+    "AI_MAX_RESULT_CHARS",
+    "LLM_MAX_RESULT_CHARS",
+    "COPILOT_RESULT_CAP",
+)
+
+_CAP_PROVIDER_ATTRS = (
+    "max_result_chars",
+    "result_cap",
+    "result_cap_chars",
+    "max_chars",
+    "char_limit",
+    "result_limit",
+    "tool_result_limit",
+    "max_tool_result_chars",
+    "copilot_max_result_chars",
+)
+
+_cap_var: ContextVar[Optional[int]] = ContextVar("copilot_result_cap", default=None)
+
+_SKIP_TAGS = {"script", "style", "noscript", "template", "head"}
+_HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+_BLOCK_TAGS = {
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "div",
+    "dl",
+    "dt",
+    "dd",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "header",
+    "hgroup",
+    "hr",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "ul",
+    *_HEADING_TAGS,
+}
+
+_HEADING_LINE_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
+
+
+def _as_positive_int(value: Any) -> Optional[int]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    if number < 1:
+        return None
+    return number
+
+
+def configured_result_cap() -> Optional[int]:
+    """A deployment-level cap from Django settings or environment variables."""
+    try:
+        from django.conf import settings
+
+        for name in _CAP_ENV_NAMES:
+            value = _as_positive_int(getattr(settings, name, None))
+            if value is not None:
+                return value
+    except Exception:
+        # Settings can be unconfigured when this module is used standalone.
+        pass
+    for name in _CAP_ENV_NAMES:
+        value = _as_positive_int(os.environ.get(name))
+        if value is not None:
+            return value
+    return None
+
+
+def provider_result_cap(provider: Any = None) -> Optional[int]:
+    """The cap configured on a resolved provider, if any."""
+    if provider is None:
+        return None
+    if isinstance(provider, dict):
+        for name in _CAP_PROVIDER_ATTRS:
+            if name in provider:
+                value = _as_positive_int(provider.get(name))
+                if value is not None:
+                    return value
+        return None
+    for name in _CAP_PROVIDER_ATTRS:
+        value = _as_positive_int(getattr(provider, name, None))
+        if value is not None:
+            return value
+    return None
+
+
+def current_result_cap(provider: Any = None) -> int:
+    """Effective result cap for the active call."""
+    provider_cap = provider_result_cap(provider)
+    if provider_cap is not None:
+        return provider_cap
+    contextual = _cap_var.get()
+    if contextual is not None:
+        return contextual
+    configured = configured_result_cap()
+    if configured is not None:
+        return configured
+    return DEFAULT_RESULT_CHARS
+
+
+@contextmanager
+def result_cap(limit: Optional[int]) -> Iterator[None]:
+    """Set the active result cap for the duration of a tool turn."""
+    token = _cap_var.set(_as_positive_int(limit))
+    try:
+        yield
+    finally:
+        _cap_var.reset(token)
+
+
+# ---------------------------------------------------------------------------
+# HTML -> Markdown
+# ---------------------------------------------------------------------------
+
+
+def _collapse_space(value: str) -> str:
+    return re.sub(r"[ \t\r\n\f\v]+", " ", value.replace("\xa0", " ")).strip()
+
+
+def _plain_text(node: Any) -> str:
+    if isinstance(node, NavigableString):
+        if isinstance(node, Comment):
+            return ""
+        return _collapse_space(str(node))
+    if not isinstance(node, Tag):
+        return ""
+    if node.name and node.name.lower() in _SKIP_TAGS:
+        return ""
+    return _collapse_space(node.get_text(" "))
+
+
+def _inline(node: Any) -> str:
+    """Inline Markdown for a node, never its HTML markup."""
+    if isinstance(node, NavigableString):
+        if isinstance(node, Comment):
+            return ""
+        return re.sub(r"[ \t\r\n\f\v]+", " ", str(node).replace("\xa0", " "))
+    if not isinstance(node, Tag):
+        return ""
+    name = (node.name or "").lower()
+    if name in _SKIP_TAGS:
+        return ""
+    if name == "br":
+        return "\n"
+    if name == "img":
+        alt = _collapse_space(node.get("alt") or "")
+        return f"![{alt}]" if alt else ""
+    if name == "hr":
+        return "\n\n---\n\n"
+
+    inner = "".join(_inline(child) for child in node.children)
+    stripped = inner.strip()
+
+    if name in ("strong", "b"):
+        return f"**{stripped}**" if stripped else ""
+    if name in ("em", "i"):
+        return f"*{stripped}*" if stripped else ""
+    if name in ("del", "s", "strike"):
+        return f"~~{stripped}~~" if stripped else ""
+    if name == "code":
+        if not stripped:
+            return ""
+        ticks = "``" if "`" in stripped else "`"
+        return f"{ticks}{inner.strip()}{ticks}"
+    if name == "a":
+        href = (node.get("href") or "").strip()
+        if stripped and href and not href.lower().startswith(("javascript:", "data:")):
+            return f"[{stripped}]({href})"
+        return stripped
+    return inner
+
+
+def _inline_children(node: Tag) -> str:
+    return "".join(_inline(child) for child in node.children)
+
+
+def _render_list(node: Tag, ordered: bool, depth: int = 0) -> str:
+    lines: list[str] = []
+    index = 0
+    for item in node.find_all("li", recursive=False):
+        index += 1
+        pieces: list[str] = []
+        nested: list[Tag] = []
+        for child in item.children:
+            if isinstance(child, Tag) and (child.name or "").lower() in ("ul", "ol"):
+                nested.append(child)
+            elif isinstance(child, Tag) and (child.name or "").lower() in _BLOCK_TAGS:
+                rendered = _block(child).strip()
+                if rendered:
+                    pieces.append(rendered)
+            else:
+                pieces.append(_inline(child))
+        text = _collapse_space(" ".join(pieces))
+        prefix = f"{index}. " if ordered else "- "
+        indent = "  " * depth
+        lines.append(f"{indent}{prefix}{text}".rstrip())
+        for sub in nested:
+            sub_text = _render_list(sub, (sub.name or "").lower() == "ol", depth + 1)
+            if sub_text:
+                lines.append(sub_text)
+    return "\n".join(lines)
+
+
+def _render_table(node: Tag) -> str:
+    rows: list[list[str]] = []
+    for row in node.find_all("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if not cells:
+            cells = row.find_all(["th", "td"])
+        if not cells:
+            continue
+        rendered = []
+        for cell in cells:
+            value = _collapse_space(_inline_children(cell)).replace("|", "\\|")
+            rendered.append(value)
+        rows.append(rendered)
+    if not rows:
+        return ""
+    width = max(len(row) for row in rows)
+    matrix = [row + [""] * (width - len(row)) for row in rows]
+    body = matrix[1:]
+    header = matrix[0]
+    lines = [
+        "| " + " | ".join(header) + " |",
+        "| " + " | ".join(["---"] * width) + " |",
+    ]
+    for row in body:
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)
+
+
+def _render_children(node: Tag) -> str:
+    parts: list[str] = []
+    inline_parts: list[str] = []
+
+    def flush_inline() -> None:
+        if inline_parts:
+            value = _collapse_space("".join(inline_parts))
+            # Preserve intentional line breaks introduced by <br>.
+            raw = "".join(inline_parts)
+            if "\n" in raw:
+                lines = [_collapse_space(line) for line in raw.split("\n")]
+                value = "  \n".join(line for line in lines if line)
+            if value:
+                parts.append(value)
+            inline_parts.clear()
+
+    for child in node.children:
+        child_name = (child.name or "").lower() if isinstance(child, Tag) else ""
+        if isinstance(child, Tag) and child_name in _BLOCK_TAGS:
+            flush_inline()
+            rendered = _block(child).strip()
+            if rendered:
+                parts.append(rendered)
+        else:
+            inline_parts.append(_inline(child))
+    flush_inline()
+    return "\n\n".join(parts)
+
+
+def _block(node: Any) -> str:
+    if isinstance(node, NavigableString):
+        if isinstance(node, Comment):
+            return ""
+        text = _collapse_space(str(node))
+        return text
+    if not isinstance(node, Tag):
+        return ""
+    name = (node.name or "").lower()
+    if name in _SKIP_TAGS:
+        return ""
+    if name in _HEADING_TAGS:
+        title = _plain_text(node)
+        if not title:
+            return ""
+        return "\n\n" + "#" * _HEADING_TAGS[name] + " " + title + "\n\n"
+    if name == "p":
+        content = _render_children(node)
+        return "\n\n" + content + "\n\n" if content else ""
+    if name in ("ul", "ol"):
+        rendered = _render_list(node, ordered=name == "ol")
+        return "\n\n" + rendered + "\n\n" if rendered else ""
+    if name == "table":
+        rendered = _render_table(node)
+        return "\n\n" + rendered + "\n\n" if rendered else ""
+    if name == "pre":
+        text = node.get_text().strip("\n")
+        if not text.strip():
+            return ""
+        return "\n\n```\n" + text + "\n```\n\n"
+    if name == "blockquote":
+        inner = _render_children(node)
+        quoted = "\n".join(f"> {line}" if line else ">" for line in inner.splitlines())
+        return "\n\n" + quoted + "\n\n" if quoted else ""
+    if name == "hr":
+        return "\n\n---\n\n"
+    inner = _render_children(node)
+    return "\n\n" + inner + "\n\n" if inner else ""
+
+
+def _normalize_markdown(value: str) -> str:
+    value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\xa0", " ")
+    lines = [line.rstrip() for line in value.split("\n")]
+    value = "\n".join(lines)
+    value = re.sub(r"\n{3,}", "\n\n", value)
+    return value.strip()
+
+
+def markdown_of_html(html: Optional[str]) -> str:
+    """Render stored HTML as clean Markdown (never raw markup).
+
+    Headings, lists and tables survive as Markdown structure so the outline and
+    section lookup work on real documents; scripts/styles are dropped.
+    """
+    if not html:
+        return ""
+    soup = BeautifulSoup(strip_comment_marks(html), "html.parser")
+    rendered = _render_children(soup)
+    return _normalize_markdown(rendered)
+
+
+# ---------------------------------------------------------------------------
+# Outline, sections, cursors
+# ---------------------------------------------------------------------------
+
+
+def _heading_name(raw: str) -> str:
+    value = raw.strip()
+    value = re.sub(r"[*_`~]+", "", value)
+    return _collapse_space(value)
+
+
+def _sections_of(text: str) -> list[dict]:
+    """Internal section records with absolute character offsets."""
+    lines = text.splitlines(keepends=True)
+    headings: list[dict] = []
+    offset = 0
+    in_fence = False
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if _FENCE_RE.match(stripped):
+            in_fence = not in_fence
+            offset += len(line)
+            continue
+        if not in_fence:
+            match = _HEADING_LINE_RE.match(stripped)
+            if match:
+                level = len(match.group(1))
+                name = _heading_name(match.group(2))
+                if name:
+                    headings.append(
+                        {
+                            "name": name,
+                            "level": level,
+                            "start": offset,
+                            "line_end": offset + len(line),
+                        }
+                    )
+        offset += len(line)
+
+    for index, heading in enumerate(headings):
+        end = len(text)
+        for following in headings[index + 1 :]:
+            if following["level"] <= heading["level"]:
+                end = following["start"]
+                break
+        heading["end"] = end
+        heading["size"] = max(0, end - heading["start"])
+    return headings
+
+
+def outline_of(text: str) -> list[dict]:
+    """Every Markdown heading with its heading level and section size."""
+    return [
+        {
+            "name": section["name"],
+            "heading": section["name"],
+            "level": section["level"],
+            "size": section["size"],
+            "chars": section["size"],
+        }
+        for section in _sections_of(text or "")
+    ]
+
+
+def _normalize_section_name(name: str) -> str:
+    value = (name or "").strip()
+    value = re.sub(r"^#+\s*", "", value)
+    value = _heading_name(value)
+    return value.casefold()
+
+
+def _find_section(sections: list[dict], section: str) -> Optional[dict]:
+    wanted = _normalize_section_name(section)
+    if not wanted:
+        return None
+    for item in sections:
+        if _normalize_section_name(item["name"]) == wanted:
+            return item
+    # A unique partial match is friendlier to hand-typed section names.
+    partial = [
+        item for item in sections if wanted in _normalize_section_name(item["name"])
+    ]
+    if len(partial) == 1:
+        return partial[0]
+    return None
+
+
+def _encode_cursor(section: Optional[str], offset: int) -> str:
+    data = json.dumps({"s": section, "o": offset}, separators=(",", ":"), ensure_ascii=False)
+    return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> Optional[dict]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        offset = data.get("o", 0)
+        if not isinstance(offset, int) or offset < 0:
+            return None
+        section = data.get("s")
+        if section is not None and not isinstance(section, str):
+            return None
+        return {"section": section, "offset": offset}
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Paging and result serialization
+# ---------------------------------------------------------------------------
+
+
+def page_into(
+    payload: dict,
+    text: str,
+    content_key: str,
+    *,
+    section: Optional[str] = None,
+    cursor: Optional[str] = None,
+    offset: Optional[int] = None,
+    cap: Optional[int] = None,
+) -> dict:
+    """Add Markdown/text paging fields to ``payload`` for a long document.
+
+    Returns the payload with ``outline``, ``total_size``, ``truncated``,
+    ``cursor`` and the requested content slice under ``content_key``. The
+    serialized result is kept within the effective result cap.
+    """
+    text = text or ""
+    limit = _as_positive_int(cap) or current_result_cap()
+    sections = _sections_of(text)
+    public_outline = outline_of(text)
+
+    decoded = _decode_cursor(cursor) if cursor else None
+    if cursor and decoded is None:
+        return {
+            "outline": public_outline,
+            **payload,
+            "total_size": len(text),
+            "truncated": False,
+            "cursor": None,
+            "error": "Invalid cursor. Start again without a cursor.",
+        }
+
+    section_name = decoded["section"] if decoded else section
+    start = decoded["offset"] if decoded else max(0, int(offset or 0))
+
+    if section_name:
+        match = _find_section(sections, str(section_name))
+        if match is None:
+            names = ", ".join(item["name"] for item in sections) or "none"
+            return {
+                "outline": public_outline,
+                **payload,
+                "total_size": len(text),
+                "truncated": False,
+                "cursor": None,
+                "error": (
+                    f"Section “{section_name}” was not found. "
+                    f"Available headings: {names}."
+                ),
+            }
+        canonical_name = match["name"]
+        selected = text[match["start"] : match["end"]]
+        selected_total = len(selected)
+    else:
+        canonical_name = None
+        selected = text
+        selected_total = len(text)
+
+    start = min(max(0, start), selected_total)
+    remaining = selected_total - start
+
+    def build(take: int) -> dict:
+        truncated = start + take < selected_total
+        next_cursor = (
+            _encode_cursor(canonical_name, start + take) if truncated else None
+        )
+        candidate = {"outline": public_outline, **payload}
+        candidate["total_size"] = len(text)
+        candidate["total_chars"] = len(text)
+        if canonical_name is not None:
+            candidate["section"] = canonical_name
+            candidate["section_size"] = selected_total
+        candidate["truncated"] = truncated
+        candidate["cursor"] = next_cursor
+        # Kept alongside cursor for callers that still page by offset.
+        candidate["offset"] = start
+        candidate["has_more"] = truncated
+        candidate["next_offset"] = start + take if truncated else None
+        candidate[content_key] = selected[start : start + take]
+        return candidate
+
+    full = build(remaining)
+    if len(json.dumps(full, default=str)) <= limit:
+        return full
+
+    low, high = 0, remaining
+    best = build(0)
+    while low <= high:
+        mid = (low + high) // 2
+        candidate = build(mid)
+        if len(json.dumps(candidate, default=str)) <= limit:
+            best = candidate
+            low = mid + 1
+        else:
+            high = mid - 1
+    if len(json.dumps(best, default=str)) > limit:
+        best = _shrink_payload(best, limit)
+    return best
+
+
+def _shrink_payload(value: Any, limit: int) -> Any:
+    """Keep a JSON-serializable payload within ``limit`` without breaking JSON."""
+    payload = copy.deepcopy(value)
+    if not isinstance(payload, dict):
+        return {"truncated": True, "value": str(value)[: max(0, limit - 100)]}
+
+    payload["truncated"] = True
+
+    def encoded_len() -> int:
+        return len(json.dumps(payload, default=str))
+
+    # First trim the longest string leaves (usually a long description).
+    for _ in range(200):
+        if encoded_len() <= limit:
+            return payload
+        longest_path: Optional[tuple] = None
+        longest_len = 0
+
+        def walk(node: Any, path: tuple) -> None:
+            nonlocal longest_path, longest_len
+            if isinstance(node, str):
+                if len(node) > longest_len:
+                    longest_len = len(node)
+                    longest_path = path
+            elif isinstance(node, dict):
+                for key, child in node.items():
+                    if key in ("outline", "cursor", "truncated", "total_size"):
+                        continue
+                    walk(child, path + (key,))
+            elif isinstance(node, list):
+                for index, child in enumerate(node):
+                    walk(child, path + (index,))
+            return
+
+        walk(payload, ())
+        if longest_path is None or longest_len <= 20:
+            break
+        overshoot = encoded_len() - limit
+        target = max(20, longest_len - overshoot - 64)
+        if target >= longest_len:
+            target = max(20, longest_len // 2)
+        parent = payload
+        for key in longest_path[:-1]:
+            parent = parent[key]
+        final = longest_path[-1]
+        current = parent[final]
+        parent[final] = current[:target] + "…"
+
+    if encoded_len() <= limit:
+        return payload
+
+    # Last resort: a small valid envelope preserving the useful metadata.
+    minimal: dict[str, Any] = {
+        "truncated": True,
+        "cursor": payload.get("cursor"),
+        "outline": payload.get("outline", []),
+        "error": "This result was larger than the configured tool result cap.",
+    }
+    for key in ("identifier", "id", "name", "path", "total_size", "section"):
+        if key in payload and payload[key] is not None:
+            minimal[key] = payload[key]
+    while len(json.dumps(minimal, default=str)) > limit:
+        outline = minimal.get("outline") or []
+        if outline:
+            minimal["outline"] = outline[:-1]
+            continue
+        error = str(minimal.get("error") or "")
+        if len(error) > 20:
+            minimal["error"] = error[: len(error) // 2] + "…"
+            continue
+        # Avoid leaving a payload larger than a tiny configured cap.
+        return {"truncated": True}
+    return minimal
+
+
+def serialize_tool_result(result: Any, cap: Optional[int] = None) -> str:
+    """Serialize a tool result as valid JSON no larger than the cap."""
+    limit = _as_positive_int(cap) or current_result_cap()
+    raw = json.dumps(result, default=str)
+    if len(raw) <= limit:
+        return raw
+    return json.dumps(_shrink_payload(result, limit), default=str)

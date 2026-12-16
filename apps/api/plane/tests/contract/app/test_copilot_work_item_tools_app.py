@@ -92,8 +92,11 @@ class TestReadWorkItem:
 
         assert payload["identifier"] == "CAP-1" or payload["identifier"].startswith("CAP-")
         assert "Membership module." in payload["description_text"]
-        # The raw HTML travels too: data blocks live there.
-        assert "data-" in payload["description_html"] or "<table>" in payload["description_html"]
+        # The result is clean Markdown with an outline; raw HTML never travels.
+        assert "description_html" not in payload
+        assert "<table>" not in payload["description_text"]
+        assert [entry["name"] for entry in payload["outline"]] == ["What it is"]
+        assert "Create the folder" in payload["description_text"]
         assert payload["comments"][0]["text"] == "Use Postgres."
         assert [child["name"] for child in payload["sub_items"]] == ["Sub task"]
 

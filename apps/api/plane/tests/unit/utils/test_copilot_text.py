@@ -1,0 +1,115 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Long-text Markdown rendering, outline/section lookup and cursor paging."""
+
+import pytest
+
+from plane.utils.copilot_text import (
+    markdown_of_html,
+    outline_of,
+    page_into,
+    result_cap,
+    serialize_tool_result,
+)
+from plane.utils.source_extraction import extract_text
+
+
+@pytest.mark.unit
+class TestCopilotMarkdown:
+    def test_headings_tables_and_lists_become_markdown(self):
+        html = (
+            "<h2><strong>Tasks</strong></h2>"
+            "<table><tr><th>Name</th></tr><tr><td>Ship it</td></tr></table>"
+            "<ul><li>One</li><li>Two</li></ul>"
+            "<script>alert(1)</script>"
+        )
+        markdown = markdown_of_html(html)
+        assert "## Tasks" in markdown
+        assert "| Name |" in markdown and "| Ship it |" in markdown
+        assert "- One" in markdown
+        assert "<h2" not in markdown and "<table" not in markdown
+        assert "alert(1)" not in markdown
+
+    def test_outline_lists_every_heading_with_its_size(self):
+        markdown = markdown_of_html(
+            "<h2>Overview</h2><p>Context.</p><h2>Tasks</h2><p>Do it.</p>"
+        )
+        outline = outline_of(markdown)
+        assert [entry["name"] for entry in outline] == ["Overview", "Tasks"]
+        assert all(entry["size"] > 0 for entry in outline)
+
+    def test_html_file_extraction_emits_markdown_headings(self):
+        text, _ = extract_text(
+            name="plan.html", data=b"<html><body><h2>Tasks</h2><p>Do it.</p></body></html>"
+        )
+        assert text.startswith("## Tasks")
+        assert [entry["name"] for entry in outline_of(text)] == ["Tasks"]
+
+
+@pytest.mark.unit
+class TestCopilotPaging:
+    def _long_description(self):
+        return (
+            "<h2>Background</h2><p>"
+            + ("word " * 6000)
+            + "</p><h2>Tasks</h2><ul><li>Create the folder</li></ul>"
+        )
+
+    def test_a_long_document_pages_with_cursor_and_outline(self):
+        markdown = markdown_of_html(self._long_description())
+        first = page_into({"identifier": "DEMO-1"}, markdown, "description_text", cap=2000)
+        assert first["outline"][0]["name"] == "Background"
+        assert "Tasks" in [entry["name"] for entry in first["outline"]]
+        assert first["truncated"] is True
+        assert first["cursor"]
+        assert first["total_size"] == len(markdown)
+        assert len(serialize_tool_result(first, 2000)) <= 2000
+
+        rest = []
+        cursor = first["cursor"]
+        while cursor:
+            page = page_into(
+                {"identifier": "DEMO-1"},
+                markdown,
+                "description_text",
+                cursor=cursor,
+                cap=2000,
+            )
+            rest.append(page["description_text"])
+            cursor = page["cursor"]
+        assert first["description_text"] + "".join(rest) == markdown
+
+    def test_a_section_can_be_fetched_by_heading_name(self):
+        markdown = markdown_of_html(self._long_description())
+        result = page_into(
+            {"identifier": "DEMO-1"},
+            markdown,
+            "description_text",
+            section="Tasks",
+            cap=2000,
+        )
+        assert "Create the folder" in result["description_text"]
+        assert "word word" not in result["description_text"]
+        assert result["truncated"] is False
+        assert result["cursor"] is None
+
+    def test_an_unknown_section_explains_and_lists_headings(self):
+        markdown = markdown_of_html("<h2>Overview</h2><p>Only this.</p>")
+        result = page_into({}, markdown, "text", section="Nope", cap=2000)
+        assert "Nope" in result["error"]
+        assert "Overview" in result["error"]
+
+    def test_result_cap_is_configurable(self):
+        markdown = "x" * 5000
+        with result_cap(300):
+            result = page_into({}, markdown, "text")
+        assert len(result["text"]) < 5000
+        assert result["truncated"] is True
+        assert len(serialize_tool_result(result, 300)) <= 300
+
+    def test_serialization_never_cuts_json_mid_string(self):
+        raw = serialize_tool_result({"outline": [{"name": "A", "size": 5}], "text": "y" * 5000}, 400)
+        assert len(raw) <= 400
+        assert isinstance(__import__("json").loads(raw), dict)
