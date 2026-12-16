@@ -9,6 +9,7 @@ import { mergeAttributes, Node } from "@tiptap/core";
 import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 // types
+import { CardsBlockView } from "./cards";
 import type { TDataBlockData, TDataBlockType } from "./types";
 import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
 
@@ -62,14 +63,12 @@ export const dataFromFallbackElement = (element: HTMLElement): TDataBlockData | 
   return null;
 };
 
-const renderers: Partial<Record<TDataBlockType, (props: NodeViewProps) => React.ReactElement>> = {};
-
-/** Register the component that draws one block kind. */
-export const registerDataBlockRenderer = (
-  kind: TDataBlockType,
-  renderer: (props: NodeViewProps) => React.ReactElement
-) => {
-  renderers[kind] = renderer;
+/**
+ * The component that draws each block kind. A kind with no entry falls back to
+ * its plain HTML, so a new block type degrades instead of vanishing.
+ */
+const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => React.ReactElement>> = {
+  cards: CardsBlockView,
 };
 
 export const DataBlockExtension = () =>
@@ -132,7 +131,7 @@ export const DataBlockExtension = () =>
       return ReactNodeViewRenderer((props: NodeViewProps) => {
         const kind = props.node.attrs.kind as TDataBlockType;
         const data = props.node.attrs.data as TDataBlockData | null;
-        const renderer = renderers[kind];
+        const renderer = BLOCK_RENDERERS[kind];
         if (renderer) return renderer(props);
         // A kind with no renderer still shows its data rather than vanishing.
         return <FallbackBlockView data={data} />;
@@ -143,7 +142,7 @@ export const DataBlockExtension = () =>
       return {
         insertDataBlock:
           (props: { kind: TDataBlockType; data?: TDataBlockData; blockId?: string }) =>
-          ({ chain }) => {
+          ({ chain, state }) => {
             const node = {
               type: DATA_BLOCK_NODE_NAME,
               attrs: {
@@ -152,11 +151,14 @@ export const DataBlockExtension = () =>
                 data: props.data ?? emptyBlockData(props.kind),
               },
             };
-            // A block is atomic, so replace the current selection and leave an
-            // empty paragraph after it: the cursor always has somewhere to go,
-            // and two blocks inserted in a row cannot overwrite each other.
+            // A block belongs at document level: inserting it inside a table
+            // cell or a list item squeezes it into a sliver of width. Insert
+            // after the enclosing top-level block, keep an empty paragraph after
+            // it so the cursor has somewhere to go, and never nest.
+            const { $from } = state.selection;
+            const insertAt = $from.depth > 1 ? $from.after(1) : $from.pos;
             return chain()
-              .insertContent([node, { type: "paragraph" }])
+              .insertContentAt(insertAt, [node, { type: "paragraph" }])
               .run();
           },
         updateDataBlock:
