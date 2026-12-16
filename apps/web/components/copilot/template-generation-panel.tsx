@@ -12,6 +12,8 @@ import { API_BASE_URL } from "@plane/constants";
 import { TemplateGenerationService } from "@plane/services";
 import type { TGenerationRun, TGenerationSection } from "@plane/services";
 import { cn } from "@plane/utils";
+// store
+import { generationTracker } from "@/store/generation-tracker.store";
 
 const generationService = new TemplateGenerationService();
 
@@ -61,6 +63,8 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [staleFrom, setStaleFrom] = useState<string | null>(null);
   const [cascading, setCascading] = useState(false);
   const [streamDegraded, setStreamDegraded] = useState(false);
+  // Which sections' drafts the user has opened to watch them being written.
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const streamRef = useRef<EventSource | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -119,7 +123,9 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
       const onProgress = (event: MessageEvent) => {
         try {
-          setRun(JSON.parse(event.data) as TGenerationRun);
+          const next = JSON.parse(event.data) as TGenerationRun;
+          setRun(next);
+          generationTracker.update(next.id, next);
         } catch {
           // a malformed frame is skipped; the next one carries the full run
         }
@@ -157,6 +163,16 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         target_id: targetId,
       });
       setRun(started);
+      // Follow it outside this panel too: closing or minimising the modal must
+      // not lose the run, and the indicator needs to keep counting.
+      generationTracker.start({
+        workspaceSlug,
+        projectId,
+        templateId,
+        runId: started.id,
+        run: started,
+        origin: targetKind === "page" ? "page" : "create-modal",
+      });
       listen(started.id);
     } catch (caught) {
       setError(
@@ -417,7 +433,31 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                     <div className="flex flex-col gap-1 py-1" aria-hidden>
                       <div className="h-2 w-2/3 animate-pulse rounded bg-layer-2" />
                       <div className="h-2 w-1/2 animate-pulse rounded bg-layer-2" />
+                      <div className="h-2 w-5/6 animate-pulse rounded bg-layer-2" />
+                      <div className="h-2 w-1/3 animate-pulse rounded bg-layer-2" />
                     </div>
+                  )}
+                  {isDone && !isDiscarded && section.html && (
+                    // Show what was written as soon as it lands, so the document
+                    // can be watched being built rather than waiting for accept.
+                    <details className="group" open={revealed[section.key] ?? false}>
+                      <summary
+                        className="cursor-pointer list-none text-caption-sm-regular text-tertiary hover:text-primary"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setRevealed((prev) => ({ ...prev, [section.key]: !(prev[section.key] ?? false) }));
+                        }}
+                      >
+                        {revealed[section.key] ? "Hide the draft" : "Show the draft"}
+                      </summary>
+                      {revealed[section.key] && (
+                        <div
+                          className="preview mt-1 max-h-64 overflow-auto rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary"
+                          // Our renderer's own HTML: tables, task lists, escaped values.
+                          dangerouslySetInnerHTML={{ __html: section.html }}
+                        />
+                      )}
+                    </details>
                   )}
                   {section.status === "failed" && section.error && (
                     <p className="text-caption-sm-regular text-danger-primary">{section.error}</p>

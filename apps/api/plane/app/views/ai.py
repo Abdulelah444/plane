@@ -187,6 +187,10 @@ COPILOT_TOOL_CATALOGUE = {
     "update_work_item": {"label": "Update work items", "kind": "write"},
     "create_page": {"label": "Create pages", "kind": "write"},
     "add_work_items_to_module": {"label": "Add work items to modules", "kind": "write"},
+    "create_work_items_from_table": {
+        "label": "Create work items from a tasks table",
+        "kind": "write",
+    },
 }
 
 

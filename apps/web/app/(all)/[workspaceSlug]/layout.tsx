@@ -10,6 +10,7 @@ import { WorkspaceContentWrapper } from "@/components/workspace/content-wrapper"
 import { AppRailVisibilityProvider } from "@/lib/app-rail";
 import { GlobalModals } from "@/components/common/modal/global";
 import { CopilotPanel } from "@/components/copilot/copilot-panel";
+import { GenerationIndicator } from "@/components/copilot/generation-indicator";
 import { WorkspaceAuthWrapper } from "@/layouts/auth-layout/workspace-wrapper";
 import type { Route } from "./+types/layout";
 
@@ -25,6 +26,8 @@ export default function WorkspaceLayout(props: Route.ComponentProps) {
             <Outlet />
             {/* Available on every workspace route, not just editors. */}
             <CopilotPanel workspaceSlug={workspaceSlug} />
+            {/* A generation outlives its modal, so its progress stays visible. */}
+            <GenerationIndicator />
           </WorkspaceContentWrapper>
         </AppRailVisibilityProvider>
       </WorkspaceAuthWrapper>

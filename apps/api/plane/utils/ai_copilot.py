@@ -44,6 +44,7 @@ MUTATING_TOOLS = {
     "update_work_item",
     "create_page",
     "add_work_items_to_module",
+    "create_work_items_from_table",
 }
 
 # Single source of truth for which tools exist, shared with the workspace
@@ -209,6 +210,33 @@ def _tool_schemas() -> list[dict]:
                         "identifiers": {"type": "array", "items": {"type": "string"}},
                     },
                     "required": ["project_id", "module_id", "identifiers"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_work_items_from_table",
+                "description": (
+                    "Create one sub-item per row of a tasks table in a work item's description, "
+                    "linked back to its row, with dependencies as relations. Safe to run again: "
+                    "rows that already have an item are skipped. Use it when the user asks to "
+                    "create the work items from the plan or its tasks table."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {
+                            "type": "string",
+                            "description": "The work item that holds the tasks table, e.g. TENANCY-4",
+                        },
+                        "block_id": {
+                            "type": "string",
+                            "description": "Optional: a specific tasks table's block id",
+                        },
+                    },
+                    "required": ["project_id", "identifier"],
                 },
             },
         },
@@ -396,6 +424,8 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "add_work_items_to_module":
         count = len(args.get("identifiers") or [])
         return f"Add {count} work item(s) to module"
+    if name == "create_work_items_from_table":
+        return f"Create work items from the tasks table in {args.get('identifier', 'this work item')}"
     return f"Run {name}"
 
 
@@ -744,5 +774,19 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             )
             added += 1
         return {"added": added, "missing": missing}
+
+    if tool == "create_work_items_from_table":
+        from plane.utils.copilot_tasks_table import create_from_tasks_table
+
+        parent = _resolve_issue(user, slug, project_id, args.get("identifier"))
+        if parent is None:
+            return {"error": "Work item not found or access denied"}
+        from crum import set_current_user
+
+        set_current_user(user)
+        try:
+            return create_from_tasks_table(user, slug, project, parent, args.get("block_id") or "")
+        finally:
+            set_current_user(None)
 
     return {"error": f"Unsupported action: {tool}"}

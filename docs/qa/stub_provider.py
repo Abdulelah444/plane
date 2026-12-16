@@ -15,6 +15,7 @@ Endpoints:
 
 import argparse
 import json
+import time
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -59,6 +60,9 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(raw or b"{}")
         except json.JSONDecodeError:
             req = {}
+
+        if getattr(self, "delay", 0):
+            time.sleep(self.delay)
 
         if self.path.endswith("/chat/completions"):
             messages = req.get("messages") or []
@@ -116,12 +120,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9099)
     parser.add_argument("--script", default=None, help="path to a JSON script file")
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="seconds to wait before answering, to imitate a slow local model",
+    )
     args = parser.parse_args()
 
     if args.script:
         with open(args.script, encoding="utf-8") as fh:
             Handler.script = json.load(fh)
 
+    Handler.delay = args.delay
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"stub provider on http://127.0.0.1:{args.port}/v1")
     try:

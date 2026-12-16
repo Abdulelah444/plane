@@ -8,7 +8,7 @@ import { useState } from "react";
 import { omit } from "lodash-es";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
-import { MoreHorizontalOutline } from "@makeplane/propel/icons";
+import { DocumentationOutline, FileOutline, MoreHorizontalOutline } from "@makeplane/propel/icons";
 // plane imports
 import { ARCHIVABLE_STATE_GROUPS, EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import type { TIssue } from "@plane/types";
@@ -33,6 +33,12 @@ import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
 import { useUserPermissions } from "@/hooks/store/user";
 // helper
+import {
+  documentToMarkdown,
+  documentToStandaloneHtml,
+  downloadText,
+  exportFileName,
+} from "@/components/issues/description/export-document";
 import { ArchiveIssueModal } from "../../archive-issue-modal";
 import { DeleteIssueModal } from "../../delete-issue-modal";
 import { CreateUpdateIssueModal } from "../../issue-modal/modal";
@@ -189,7 +195,54 @@ export const WorkItemDetailQuickActions = observer(function WorkItemDetailQuickA
       return item.shouldRender !== false;
     });
 
-  const CONTEXT_MENU_ITEMS = MENU_ITEMS.map(function CONTEXT_MENU_ITEMS(item) {
+  // Export the whole document, built from its stored HTML (every block already
+  // serialises to plain headings, tables and lists).
+  const handleExport = (format: "md" | "html") => {
+    const html = issue.description_html || "<p></p>";
+    if (format === "md") {
+      const markdown = documentToMarkdown(html);
+      downloadText({
+        filename: exportFileName(issue.name, "md"),
+        text: markdown,
+        mime: "text/markdown;charset=utf-8",
+      });
+    } else {
+      downloadText({
+        filename: exportFileName(issue.name, "html"),
+        text: documentToStandaloneHtml({ title: issue.name, html }),
+        mime: "text/html;charset=utf-8",
+      });
+    }
+  };
+
+  // Export sits at the end of the menu, as a submenu of two formats.
+  const MENU_ITEMS_WITH_EXPORT = [
+    ...MENU_ITEMS,
+    {
+      key: "export",
+      title: "Export",
+      icon: DocumentationOutline,
+      shouldRender: true,
+      nestedMenuItems: [
+        {
+          key: "export-markdown",
+          title: "Markdown (.md)",
+          icon: FileOutline,
+          shouldRender: true,
+          action: () => handleExport("md"),
+        },
+        {
+          key: "export-html",
+          title: "HTML (.html)",
+          icon: FileOutline,
+          shouldRender: true,
+          action: () => handleExport("html"),
+        },
+      ],
+    } as (typeof MENU_ITEMS)[number],
+  ];
+
+  const CONTEXT_MENU_ITEMS = MENU_ITEMS_WITH_EXPORT.map(function CONTEXT_MENU_ITEMS(item) {
     return {
       ...item,
 
@@ -249,7 +302,7 @@ export const WorkItemDetailQuickActions = observer(function WorkItemDetailQuickA
           }
         />
         <MenuContent {...toSideAndAlign(placements)} onClick={stopQuickActionPropagation}>
-          {getRenderableItems(MENU_ITEMS).map((item) => {
+          {getRenderableItems(MENU_ITEMS_WITH_EXPORT).map((item) => {
             const nestedItems = getRenderableItems(item.nestedMenuItems);
             if (nestedItems.length > 0) {
               return (

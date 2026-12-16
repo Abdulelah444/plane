@@ -1,0 +1,129 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { action, computed, makeObservable, observable, runInAction } from "mobx";
+// plane imports
+import { TemplateGenerationService } from "@plane/services";
+import type { TGenerationRun } from "@plane/services";
+
+const generationService = new TemplateGenerationService();
+
+/** One run the app is following, wherever its panel was opened from. */
+export type TTrackedRun = {
+  workspaceSlug: string;
+  projectId: string;
+  templateId: string;
+  runId: string;
+  run: TGenerationRun | null;
+  /** Where it came from, so a click on the indicator can return there. */
+  origin: "create-modal" | "page";
+};
+
+/**
+ * Generation runs that outlive their panel.
+ *
+ * A generation is a background job, so closing the modal (or minimising it) must
+ * not lose sight of it. The store keeps polling every tracked run until it
+ * finishes, which is what lets the app show a small "generating" indicator and a
+ * running count anywhere while the modal is shut.
+ */
+export class GenerationTrackerStore {
+  tracked: TTrackedRun[] = [];
+
+  constructor() {
+    makeObservable(this, {
+      tracked: observable,
+      // These must be computed: an observer re-renders on a dependency change,
+      // and a plain getter that builds a fresh object every call does not tell
+      // MobX when its inputs moved.
+      isGenerating: computed,
+      activeCount: computed,
+      summary: computed,
+      start: action,
+      update: action,
+      stop: action,
+    });
+  }
+
+  private timers = new Map<string, ReturnType<typeof setInterval>>();
+
+  get isGenerating(): boolean {
+    return this.tracked.some((item) => item.run?.status === "running" || item.run?.status === "pending");
+  }
+
+  get activeCount(): number {
+    return this.tracked.filter((item) => item.run?.status === "running" || item.run?.status === "pending").length;
+  }
+
+  /** The run that is furthest along, for a one-line summary. */
+  get summary(): { done: number; total: number; heading: string } | null {
+    const running = this.tracked.find((item) => item.run?.status === "running" || item.run?.status === "pending");
+    if (!running?.run) return null;
+    const sections = running.run.sections ?? [];
+    return {
+      done: sections.filter((section) => section.status === "done").length,
+      total: sections.length,
+      heading: sections.find((section) => section.status === "generating")?.heading ?? "",
+    };
+  }
+
+  find(runId: string): TTrackedRun | undefined {
+    return this.tracked.find((item) => item.runId === runId);
+  }
+
+  /** Begin following a run. Polling continues while the panel is closed. */
+  start = (run: TTrackedRun) => {
+    if (this.tracked.some((item) => item.runId === run.runId)) return;
+    this.tracked = [...this.tracked, run];
+    const timer = setInterval(() => void this.poll(run), 1500);
+    this.timers.set(run.runId, timer);
+  };
+
+  update = (runId: string, next: TGenerationRun) => {
+    this.tracked = this.tracked.map((item) => (item.runId === runId ? { ...item, run: next } : item));
+    if (next.status !== "running" && next.status !== "pending") this.clearTimer(runId);
+  };
+
+  /** Stop following a run and forget it. */
+  stop = (runId: string) => {
+    this.clearTimer(runId);
+    this.tracked = this.tracked.filter((item) => item.runId !== runId);
+  };
+
+  private clearTimer(runId: string) {
+    const timer = this.timers.get(runId);
+    if (timer) {
+      clearInterval(timer);
+      this.timers.delete(runId);
+    }
+  }
+
+  private poll = async (run: TTrackedRun) => {
+    try {
+      const latest = await generationService.fetchRun(run.workspaceSlug, run.projectId, run.templateId, run.runId);
+      runInAction(() => this.update(run.runId, latest));
+    } catch {
+      // A blip must not lose the run: keep trying until it finishes.
+    }
+  };
+}
+
+/**
+ * The one tracker every module graph shares.
+ *
+ * Resolved through `window` *before* constructing, so a second copy of this
+ * module (a lazy chunk, a second bundle) adopts the existing store instead of
+ * making its own — two stores would mean the indicator silently never sees the
+ * panel's run.
+ */
+const shared = (): GenerationTrackerStore => {
+  if (typeof window === "undefined") return new GenerationTrackerStore();
+  const holder = window as unknown as { __planeGenerationTracker?: GenerationTrackerStore };
+  if (!holder.__planeGenerationTracker) holder.__planeGenerationTracker = new GenerationTrackerStore();
+  return holder.__planeGenerationTracker;
+};
+
+export const generationTracker: GenerationTrackerStore = shared();
