@@ -27,7 +27,18 @@ import html as _html
 import json
 import re
 
-ALLOWED_BLOCK_TYPES = ("prose", "list", "checklist", "table", "cards")
+ALLOWED_BLOCK_TYPES = (
+    "prose",
+    "list",
+    "checklist",
+    "table",
+    "cards",
+    "coverage",
+    "relations",
+    "open_items",
+    "checks",
+    "html",
+)
 
 _FENCE = re.compile(r"^\s*(?:```|~~~)(?:json)?\s*", re.I)
 
@@ -153,6 +164,22 @@ def _render_cards(card_block: dict, payload: dict) -> str:
     return "".join(out)
 
 
+def _render_open_items(rows) -> str:
+    """The open-questions panel's plain form: a numbered list, or "None."."""
+    if not isinstance(rows, list) or not rows:
+        return "<p>None.</p>"
+    items = []
+    for index, row in enumerate(rows):
+        if isinstance(row, dict):
+            question = row.get("question") or ""
+            section = row.get("section") or ""
+        else:
+            question, section = str(row), ""
+        suffix = f" ({_html.escape(str(section))})" if section else ""
+        items.append(f"<li>{index + 1}. {_html.escape(str(question))}{suffix}</li>")
+    return "<ul>" + "".join(items) + "</ul>"
+
+
 def _task_item(text: str) -> str:
     return (
         '<li data-type="taskItem" data-checked="false">'
@@ -206,6 +233,15 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             out.append(_render_table({**block, "rows": rows}))
         elif btype == "cards":
             out.append(_render_cards(block, payload))
+        elif btype == "coverage":
+            from plane.utils.template_coverage import render_coverage
+
+            out.append(render_coverage(block, payload if isinstance(payload, dict) else {}))
+        elif btype == "open_items":
+            from plane.utils.template_coverage import render_coverage  # noqa: F401
+
+            items = payload.get("rows") if isinstance(payload, dict) else []
+            out.append(_render_open_items(items))
         else:
             continue
 

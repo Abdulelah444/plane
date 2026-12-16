@@ -11,6 +11,7 @@ import type { NodeViewProps } from "@tiptap/react";
 // types
 import { CardsBlockView } from "./cards";
 import { DataTableBlockView } from "./data-table";
+import { CoverageBlockView } from "./coverage";
 import { ChecksBlockView, OpenQuestionsBlockView } from "./questions-checks";
 import type { TDataBlockData, TDataBlockType } from "./types";
 import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
@@ -74,6 +75,7 @@ const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => 
   dataTable: DataTableBlockView,
   openQuestions: OpenQuestionsBlockView,
   checks: ChecksBlockView,
+  coverage: CoverageBlockView,
 };
 
 export const DataBlockExtension = () =>

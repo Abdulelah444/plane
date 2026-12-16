@@ -178,6 +178,59 @@ def generate_free_text(
     return {"markdown": markdown, "error": None}
 
 
+def _attach_coverage(blocks: list[dict], data: dict) -> dict:
+    """Fill each coverage block from the ref column of a sibling table.
+
+    A coverage block declares ``from_column`` (the column whose values are rows)
+    and ``to_column`` (the column whose values are columns); the pairs come from
+    rows that carry both, which is exactly how a Test row names a request.
+    """
+    from plane.utils.template_coverage import build_coverage
+
+    out = dict(data)
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or block.get("type") != "coverage":
+            continue
+        source_key = str(block.get("source_block", 0))
+        source_payload = out.get(source_key)
+        rows_field = block.get("from_column")
+        columns_field = block.get("to_column")
+        if not isinstance(source_payload, dict) or not rows_field or not columns_field:
+            out[str(index)] = {
+                "kind": "coverage",
+                "rows": [],
+                "columns": [],
+                "filled": [],
+                "gaps": [],
+            }
+            continue
+
+        pairs: list[tuple[str, str]] = []
+        new_rows: list[str] = []
+        new_columns: list[str] = []
+        for row in source_payload.get("rows") or []:
+            if not isinstance(row, dict):
+                continue
+            left = row.get(rows_field)
+            right = row.get(columns_field)
+            if isinstance(left, str) and left.strip() and left not in new_rows:
+                new_rows.append(left)
+            if isinstance(right, str) and right.strip() and right not in new_columns:
+                new_columns.append(right)
+            if isinstance(left, str) and isinstance(right, str) and left.strip() and right.strip():
+                pairs.append((left, right))
+
+        payload = build_coverage(
+            new_rows,
+            new_columns,
+            pairs,
+            rows_label=block.get("rows_label") or "Rows",
+            columns_label=block.get("columns_label") or "Columns",
+        )
+        out[str(index)] = payload
+    return out
+
+
 def hydrate_sections(template) -> list[dict]:
     """Template sections as plain dicts, ordered, generated before collected."""
     sections = [
@@ -260,6 +313,10 @@ def generate_document(provider: ResolvedAIProvider, template, source: str) -> di
             outcome = generate_section(provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier)
             data = outcome["data"]
             blocks = declared_blocks
+            # Coverage blocks are built by code from refs the model just wrote,
+            # never asked of it, so the grid can only contain real ids.
+            if data is not None:
+                data = _attach_coverage(blocks, data)
 
         if data is None:
             results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}
