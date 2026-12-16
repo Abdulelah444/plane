@@ -18,6 +18,9 @@ import { EFileAssetType, EIssueServiceType } from "@plane/types";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
+import { CommentThreadsProvider, useCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
+import { CommentThreadPanel } from "@/components/issues/issue-detail/comment-threads/panel";
+import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/issue-activity/helper";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
@@ -50,6 +53,23 @@ type Props = {
 };
 
 export const IssueMainContent = observer(function IssueMainContent(props: Props) {
+  const { workspaceSlug, projectId, issueId, isEditable, isArchived } = props;
+  const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
+
+  return (
+    <CommentThreadsProvider
+      workspaceSlug={workspaceSlug}
+      projectId={projectId}
+      issueId={issueId}
+      activityOperations={activityOperations}
+      enabled={!isArchived && isEditable}
+    >
+      <IssueMainContentInner {...props} />
+    </CommentThreadsProvider>
+  );
+});
+
+const IssueMainContentInner = observer(function IssueMainContentInner(props: Props) {
   const { workspaceSlug, projectId, issueId, issueOperations, isEditable, isArchived } = props;
   // refs
   const editorRef = useRef<EditorRefApi>(null);
@@ -61,6 +81,12 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
   const windowSize = useSize();
   const { data: currentUser } = useUser();
   const { getUserDetails } = useMember();
+  const { selectionActions, setEditorRef } = useCommentThreads();
+  const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
+  // keep the provider's editor ref in sync so threads can be revealed/marked
+  useEffect(() => {
+    setEditorRef(editorRef);
+  }, [setEditorRef, editorRef]);
   const {
     issue: { getIssueById, getIsFetchingIssueDetails },
     peekIssue,
@@ -175,6 +201,7 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
               fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
               initialValue={issue.description_html}
               key={issue.id}
+              selectionActions={isEditable && !isArchived ? selectionActions : undefined}
               onSubmit={async (value, isMigrationUpdate) => {
                 if (!issue.id || !issue.project_id) return;
                 await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {
@@ -243,6 +270,14 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
       )}
 
       <IssueActivity workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} disabled={isArchived} />
+
+      <CommentThreadPanel
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        issueId={issueId}
+        activityOperations={activityOperations}
+        disabled={isArchived || !isEditable}
+      />
     </>
   );
 });

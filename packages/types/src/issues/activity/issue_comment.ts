@@ -22,6 +22,34 @@ export type TCommentReaction = {
   actor: string;
   actor_detail: IUserLite;
 };
+
+/**
+ * Anchor metadata for a comment attached to a quoted range of the work item
+ * description. The highlighted range in the description HTML is the
+ * `<mark data-comment-thread-id="...">` wrapper whose id matches `thread_id`.
+ */
+export type TIssueCommentAnchor = {
+  id: string;
+  thread_id: string;
+  quoted_text: string;
+  prefix: string;
+  suffix: string;
+  created_at: string;
+  updated_at: string;
+};
+
+/**
+ * The payload sent when creating an anchored comment. `thread_id` is generated
+ * on the client so the same id can be written into the description mark and the
+ * comment anchor in one step.
+ */
+export type TCreateCommentAnchor = {
+  thread_id: string;
+  quoted_text: string;
+  prefix?: string;
+  suffix?: string;
+};
+
 export type TIssueComment = {
   id: string;
   workspace: string;
@@ -45,11 +73,23 @@ export type TIssueComment = {
   external_id: string | undefined;
   external_source: string | undefined;
   access: EIssueCommentAccessSpecifier;
+  /** Present when the comment is anchored to a quoted range in the description. */
+  anchor?: TIssueCommentAnchor | null;
+};
+
+/**
+ * A description that is about to be saved with one comment thread applied to a
+ * quoted range. Sent alongside the anchored comment so the highlight and the
+ * thread id are committed together.
+ */
+export type TAnchoredCommentDraft = {
+  anchor: TCreateCommentAnchor;
+  description_html: string;
 };
 
 export type TCommentsOperations = {
   copyCommentLink: (commentId: string) => void;
-  createComment: (data: Partial<TIssueComment>) => Promise<Partial<TIssueComment> | undefined>;
+  createComment: (data: TCreateCommentData) => Promise<Partial<TIssueComment> | undefined>;
   updateComment: (commentId: string, data: Partial<TIssueComment>) => Promise<void>;
   removeComment: (commentId: string) => Promise<void>;
   uploadCommentAsset: (blockId: string, file: File, commentId?: string) => Promise<TFileSignedURLResponse>;
@@ -72,6 +112,14 @@ export type TIssueCommentMap = {
 
 export type TIssueCommentIdMap = {
   [issue_id: string]: string[];
+};
+
+/**
+ * The payload accepted by the comment-create path: comment fields plus an
+ * optional create-shape anchor (no server-assigned id/timestamps yet).
+ */
+export type TCreateCommentData = Partial<Omit<TIssueComment, "anchor">> & {
+  anchor?: TCreateCommentAnchor;
 };
 
 export interface ActorDetail {

@@ -97,6 +97,20 @@
         "private": "Switch to private comment",
         "public": "Switch to public comment"
       },
+      "thread": {
+        "actions": {
+          "comment": "Comment",
+          "copy_link": "Copy link"
+        },
+        "quote": {
+          "remove": "Remove quote"
+        },
+        "panel": {
+          "title": "Thread",
+          "close": "Close thread",
+          "empty": "No comments in this thread yet."
+        }
+      },
       "create": {
         "success": "Comment created successfully",
         "error": "Comment creation failed. Please try again later."

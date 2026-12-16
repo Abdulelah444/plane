@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Komentovať",
+          "copy_link": "Kopírovať odkaz"
+        },
+        "quote": {
+          "remove": "Odstrániť citáciu"
+        },
+        "panel": {
+          "title": "Vlákno",
+          "close": "Zavrieť vlákno",
+          "empty": "V tomto vlákne zatiaľ nie sú žiadne komentáre."
+        }
       }
     },
     "empty_state": {

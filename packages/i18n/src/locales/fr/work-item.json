@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Commenter",
+          "copy_link": "Copier le lien"
+        },
+        "quote": {
+          "remove": "Retirer la citation"
+        },
+        "panel": {
+          "title": "Fil",
+          "close": "Fermer le fil",
+          "empty": "Aucun commentaire dans ce fil pour le moment."
+        }
       }
     },
     "empty_state": {

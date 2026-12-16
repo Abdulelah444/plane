@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "留言",
+          "copy_link": "複製連結"
+        },
+        "quote": {
+          "remove": "移除引用"
+        },
+        "panel": {
+          "title": "主題",
+          "close": "關閉主題",
+          "empty": "此主題中還沒有留言。"
+        }
       }
     },
     "empty_state": {

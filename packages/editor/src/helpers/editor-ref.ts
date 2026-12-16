@@ -19,6 +19,16 @@ import { CORE_EDITOR_META } from "@/constants/meta";
 import type { EditorRefApi, IEditorProps, TEditorCommands } from "@/types";
 // local imports
 import { getParagraphCount } from "./common";
+import {
+  flashCommentThread,
+  getCommentThreadAtSelection,
+  getSelectedPlainText,
+  getSelectionContext,
+  revealCommentThread,
+  scrollToCommentThread,
+  setCommentThreadOnSelection,
+  removeCommentThread,
+} from "./comment-thread";
 import { insertContentAtSavedSelection } from "./insert-content-at-cursor-position";
 import { scrollSummary, scrollToNodeViaDOMCoordinates } from "./scroll-to-node";
 
@@ -175,6 +185,38 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       });
       const selection = nodesArray.join("");
       return selection;
+    },
+    getSelectedPlainText: () => {
+      if (!editor) return "";
+      return getSelectedPlainText(editor);
+    },
+    getSelectionContext: () => {
+      if (!editor) return { prefix: "", suffix: "" };
+      return getSelectionContext(editor);
+    },
+    getCommentThreadAtSelection: () => {
+      if (!editor) return null;
+      return getCommentThreadAtSelection(editor);
+    },
+    setCommentThreadOnSelection: (threadId) => {
+      if (!editor) return false;
+      return setCommentThreadOnSelection(editor, threadId);
+    },
+    removeCommentThread: (threadId) => {
+      if (!editor) return false;
+      return removeCommentThread(editor, threadId);
+    },
+    scrollToCommentThread: (threadId, behavior = "smooth") => {
+      if (!editor) return false;
+      return scrollToCommentThread(editor, threadId, behavior);
+    },
+    flashCommentThread: (threadId, duration) => {
+      if (!editor) return false;
+      return flashCommentThread(editor, threadId, duration);
+    },
+    revealCommentThread: (threadId, behavior = "smooth") => {
+      if (!editor) return false;
+      return revealCommentThread(editor, threadId, behavior);
     },
     insertText: (contentHTML, insertOnNextLine) => {
       if (!editor) return;

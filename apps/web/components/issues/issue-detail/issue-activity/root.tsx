@@ -17,6 +17,7 @@ import { useTranslation } from "@plane/i18n";
 import type { TFileSignedURLResponse, TIssueComment } from "@plane/types";
 // components
 import { CommentCreate } from "@/components/comments/comment-create";
+import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
 // hooks
 import { useProject } from "@/hooks/store/use-project";
 // local imports
@@ -105,6 +106,8 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
 
   // helper hooks
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
+  const commentThreads = useOptionalCommentThreads();
+  const pendingQuote = commentThreads?.pendingQuote ?? null;
 
   const project = getProjectById(projectId);
   const renderCommentCreationBox = useMemo(
@@ -114,9 +117,21 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
         entityId={issueId}
         activityOperations={activityOperations}
         projectId={projectId}
+        quote={pendingQuote ? { threadId: pendingQuote.threadId, text: pendingQuote.text } : null}
+        onClearQuote={commentThreads?.clearPendingQuote}
+        onSubmitQuote={async (data, quotePayload) => {
+          if (!commentThreads || !pendingQuote) return undefined;
+          const comment = await commentThreads.submitAnchoredComment(data, {
+            thread_id: pendingQuote.threadId,
+            quoted_text: quotePayload.text,
+            prefix: pendingQuote.prefix,
+            suffix: pendingQuote.suffix,
+          });
+          return comment?.id as string | undefined;
+        }}
       />
     ),
-    [workspaceSlug, issueId, activityOperations, projectId]
+    [workspaceSlug, issueId, activityOperations, projectId, pendingQuote, commentThreads]
   );
   if (!project) return <></>;
 

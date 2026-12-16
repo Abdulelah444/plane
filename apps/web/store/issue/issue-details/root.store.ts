@@ -15,6 +15,7 @@ import type {
   TIssueReaction,
   TIssueRelationTypes,
   TIssueServiceType,
+  TCreateCommentData,
   TWorkItemWidgets,
 } from "@plane/types";
 // plane web store
@@ -387,7 +388,7 @@ export class IssueDetail implements IIssueDetail {
   // comment
   fetchComments = async (workspaceSlug: string, projectId: string, issueId: string, loaderType?: TCommentLoader) =>
     this.comment.fetchComments(workspaceSlug, projectId, issueId, loaderType);
-  createComment = async (workspaceSlug: string, projectId: string, issueId: string, data: Partial<TIssueComment>) =>
+  createComment = async (workspaceSlug: string, projectId: string, issueId: string, data: TCreateCommentData) =>
     this.comment.createComment(workspaceSlug, projectId, issueId, data);
   updateComment = async (
     workspaceSlug: string,

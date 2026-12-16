@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Comentar",
+          "copy_link": "Copiar link"
+        },
+        "quote": {
+          "remove": "Remover citação"
+        },
+        "panel": {
+          "title": "Tópico",
+          "close": "Fechar tópico",
+          "empty": "Ainda não há comentários neste tópico."
+        }
       }
     },
     "empty_state": {

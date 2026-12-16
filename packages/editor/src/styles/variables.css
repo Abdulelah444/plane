@@ -28,6 +28,10 @@
   --editor-colors-light-blue-background: #c5eff9;
   --editor-colors-dark-blue-background: #c9dafb;
   --editor-colors-purple-background: #e3d8fd;
+  /* comment-thread highlight (soft, tinted) */
+  --editor-colors-comment-highlight: rgba(250, 204, 21, 0.22);
+  --editor-colors-comment-highlight-hover: rgba(250, 204, 21, 0.36);
+  --editor-colors-comment-highlight-flash: rgba(250, 204, 21, 0.6);
 }
 [data-theme*="dark"] {
   --editor-colors-gray-background: #404144;
@@ -38,6 +42,10 @@
   --editor-colors-light-blue-background: #1f495c;
   --editor-colors-dark-blue-background: #223558;
   --editor-colors-purple-background: #3d325a;
+  /* comment-thread highlight (soft, tinted) */
+  --editor-colors-comment-highlight: rgba(250, 204, 21, 0.18);
+  --editor-colors-comment-highlight-hover: rgba(250, 204, 21, 0.3);
+  --editor-colors-comment-highlight-flash: rgba(250, 204, 21, 0.5);
 }
 /* end text background colors */
 

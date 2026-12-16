@@ -511,3 +511,27 @@ span[data-name][data-type="emoji"] img {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* comment-thread highlights: a soft background so quoted text stays readable */
+.ProseMirror mark[data-comment-thread-id] {
+  background-color: var(--editor-colors-comment-highlight, rgba(250, 204, 21, 0.2));
+  color: inherit;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+.ProseMirror mark[data-comment-thread-id]:hover {
+  background-color: var(--editor-colors-comment-highlight-hover, rgba(250, 204, 21, 0.34));
+}
+/* brief flash used when jumping from a quote to its highlight */
+@keyframes comment-thread-flash {
+  0% {
+    background-color: var(--editor-colors-comment-highlight-flash, rgba(250, 204, 21, 0.6));
+  }
+  100% {
+    background-color: var(--editor-colors-comment-highlight, rgba(250, 204, 21, 0.2));
+  }
+}
+.ProseMirror mark[data-comment-thread-id].comment-thread-flash {
+  animation: comment-thread-flash 1.4s ease-out;
+}

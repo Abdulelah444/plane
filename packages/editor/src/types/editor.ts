@@ -37,6 +37,19 @@ import type {
   EventToPayloadMap,
 } from "@/types";
 
+export type TEditorSelectionActions = {
+  /** Label for the "Comment" action; omit to hide it. */
+  commentLabel?: string;
+  /** Called with the plain-text selection when the user picks Comment. */
+  onCommentSelection?: (selection: { text: string; prefix: string; suffix: string }) => void;
+  /** Label for the "Copy link" action; omit to hide it. */
+  copyLinkLabel?: string;
+  /** Called when the user picks Copy link with non-empty selection text. */
+  onCopyLinkSelection?: (selection: { text: string }) => void;
+  /** Called when the reader clicks a comment-thread highlight in the body. */
+  onCommentThreadClick?: (threadId: string) => void;
+};
+
 export type TEditorCommands =
   | "text"
   | "h1"
@@ -129,6 +142,22 @@ export type CoreEditorRefApi = {
   getMarkDown: () => string;
   copyMarkdownToClipboard: () => void;
   getSelectedText: () => string | null;
+  /** The plain text of the current selection (empty string when nothing is selected). */
+  getSelectedPlainText: () => string;
+  /** Context (prefix/suffix) around the current selection, for anchoring a quote. */
+  getSelectionContext: () => { prefix: string; suffix: string };
+  /** The comment thread id under the current selection, if any. */
+  getCommentThreadAtSelection: () => string | null;
+  /** Apply one comment thread's mark to the selection. */
+  setCommentThreadOnSelection: (threadId: string) => boolean;
+  /** Remove one comment thread's mark from the whole document. */
+  removeCommentThread: (threadId: string) => boolean;
+  /** Scroll the first rendered range of a thread into view. */
+  scrollToCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
+  /** Briefly flash every rendered range of a thread. */
+  flashCommentThread: (threadId: string, duration?: number) => boolean;
+  /** Scroll to a thread and flash it in one call. */
+  revealCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
   insertText: (contentHTML: string, insertOnNextLine?: boolean) => void;
   /**
    * Insert a copilot section block at the cursor. The block keeps its template
@@ -191,6 +220,11 @@ export type IEditorProps = {
   autofocus?: boolean;
   bubbleMenuEnabled?: boolean;
   containerClassName?: string;
+  /**
+   * Optional actions shown in the text-selection bubble menu (Comment, Copy
+   * link). When omitted, neither action is rendered.
+   */
+  selectionActions?: TEditorSelectionActions;
   displayConfig?: TDisplayConfig;
   disabledExtensions: TExtensions[];
   editable: boolean;

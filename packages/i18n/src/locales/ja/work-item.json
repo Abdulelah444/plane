@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "コメント",
+          "copy_link": "リンクをコピー"
+        },
+        "quote": {
+          "remove": "引用を削除"
+        },
+        "panel": {
+          "title": "スレッド",
+          "close": "スレッドを閉じる",
+          "empty": "このスレッドにはまだコメントがありません。"
+        }
       }
     },
     "empty_state": {

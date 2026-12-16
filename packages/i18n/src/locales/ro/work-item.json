@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Comentează",
+          "copy_link": "Copiază linkul"
+        },
+        "quote": {
+          "remove": "Elimină citatul"
+        },
+        "panel": {
+          "title": "Fir",
+          "close": "Închide firul",
+          "empty": "Nu există încă comentarii în acest fir."
+        }
       }
     },
     "empty_state": {

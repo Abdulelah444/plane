@@ -18,6 +18,18 @@ export * from "@/constants/common";
 // helpers
 export * from "@/helpers/common";
 export * from "@/helpers/yjs-utils";
+export {
+  COMMENT_THREAD_FLASH_CLASS,
+  commentThreadSelector,
+  flashCommentThread,
+  getCommentThreadAtSelection,
+  getSelectedPlainText,
+  getSelectionContext,
+  removeCommentThread,
+  revealCommentThread,
+  scrollToCommentThread,
+  setCommentThreadOnSelection,
+} from "@/helpers/comment-thread";
 
 export { CORE_EXTENSIONS } from "@/constants/extension";
 export { ADDITIONAL_EXTENSIONS } from "@/constants/extensions";

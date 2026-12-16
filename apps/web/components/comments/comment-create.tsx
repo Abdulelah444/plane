@@ -14,9 +14,11 @@ import type { EditorRefApi } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import type { TIssueComment, TCommentsOperations } from "@plane/types";
 import { isCommentEmpty } from "@plane/utils";
+import { CloseOutline } from "@makeplane/propel/icons";
 // components
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
+import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // services
@@ -28,13 +30,37 @@ type TCommentCreate = {
   activityOperations: TCommentsOperations;
   projectId?: string;
   onSubmitCallback?: (elementId: string) => void;
+  /**
+   * When set, the composer shows a quote chip on top and submits an anchored
+   * comment through `onSubmitQuote` instead of the plain create path.
+   */
+  quote?: TCommentQuote | null;
+  /** Submit the comment attached to `quote`; returns the new comment id on success. */
+  onSubmitQuote?: (data: Partial<Omit<TIssueComment, "anchor">>, quote: TCommentQuote) => Promise<string | undefined>;
+  /** Dismiss the quote chip without submitting. */
+  onClearQuote?: () => void;
+};
+
+/** The quote chip shown above the composer. */
+export type TCommentQuote = {
+  threadId: string;
+  text: string;
 };
 
 // services
 const fileService = new FileService();
 
 export const CommentCreate = observer(function CommentCreate(props: TCommentCreate) {
-  const { workspaceSlug, entityId, activityOperations, projectId, onSubmitCallback } = props;
+  const {
+    workspaceSlug,
+    entityId,
+    activityOperations,
+    projectId,
+    onSubmitCallback,
+    quote,
+    onSubmitQuote,
+    onClearQuote,
+  } = props;
   // translation
   const { t } = useTranslation();
   // states
@@ -53,15 +79,21 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     watch,
     formState: { isSubmitting },
     reset,
-  } = useForm<Partial<TIssueComment>>({
+  } = useForm<Partial<Omit<TIssueComment, "anchor">>>({
     defaultValues: {
       comment_html: "<p></p>",
     },
   });
 
-  const onSubmit = async (formData: Partial<TIssueComment>) => {
+  const onSubmit = async (formData: Partial<Omit<TIssueComment, "anchor">>) => {
     try {
-      const comment = await activityOperations.createComment(formData);
+      let comment: Partial<TIssueComment> | undefined;
+      if (quote && onSubmitQuote) {
+        const id = await onSubmitQuote(formData, quote);
+        comment = id ? ({ id } as Partial<TIssueComment>) : undefined;
+      } else {
+        comment = await activityOperations.createComment(formData);
+      }
       if (comment?.id) onSubmitCallback?.(comment.id);
       if (uploadedAssetIds.length > 0) {
         if (projectId) {
@@ -105,6 +137,28 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
           handleSubmit(onSubmit)(e);
       }}
     >
+      {quote && (
+        <div className="px-1 pb-1" data-testid="comment-quote-chip-container">
+          <QuoteChip
+            text={quote.text}
+            trailing={
+              onClearQuote ? (
+                <button
+                  type="button"
+                  aria-label={t("issue.comments.thread.quote.remove")}
+                  className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onClearQuote();
+                  }}
+                >
+                  <CloseOutline className="size-3.5" />
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
       <Controller
         name="access"
         control={control}

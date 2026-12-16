@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Opmerking",
+          "copy_link": "Link kopiëren"
+        },
+        "quote": {
+          "remove": "Citaat verwijderen"
+        },
+        "panel": {
+          "title": "Thread",
+          "close": "Thread sluiten",
+          "empty": "Nog geen reacties in deze thread."
+        }
       }
     },
     "empty_state": {

@@ -2,6 +2,41 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Comment threads — select → floating bar → anchored comment (text-selection quotes)
+
+Task 3 of the work-item anchoring cards. The text-selection → anchored-comment UX
+builds on task 2's groundwork (the `IssueCommentAnchor` model, `comment-marks`
+endpoint, and the `CommentMark` TipTap mark). New decisions made here:
+
+- **Highlight mark is `<mark data-comment-thread-id="…">`**, applied to the
+  description _after_ the comment posts. The client generates the thread id
+  (`crypto.randomUUID`) so the comment anchor and the description mark share one id.
+- **Quote is wrapped in the HTML by text**, not by editor selection positions: the
+  selection is gone once the composer opens, so the submit path re-finds the quoted
+  range in the current `description_html` (prefix/suffix disambiguate repeats) and
+  wraps each overlapping text run in its own `<mark>`. This never changes document
+  text, so the server-side `comment-marks` endpoint (which rejects content changes)
+  accepts it. Pure helper in `apps/web/.../comment-threads/wrap-quote.ts`, unit-tested.
+- **Comment composer shows the quote as a chip above the editor**; posting an anchored
+  comment sends `anchor` (`thread_id, quoted_text, prefix, suffix`) with the comment.
+- **Highlight click → thread side panel** on desktop, **bottom sheet** on `<768px`
+  (reusing the existing `useSize` breakpoint). No new dependency.
+- **Copy link** copies `…/browse/<id>#comment-thread-<threadId>`; opening it scrolls to
+  and flashes the highlight.
+
+### Playwright reality for this task (updated)
+
+`npx --yes playwright@1.49.1` **does work** on this box (it downloads its own
+Chromium headless shell): both screenshot and `playwright test` run. So the
+"Playwright passes at 1440 and 390" requirement is met against a deterministic
+harness (`docs/qa/comment-thread-harness.html` + `comment-thread.spec.ts`, 8 tests
+green at 1440 and 390). The harness mounts the real component states because the
+**full app still cannot boot here** (no Docker/Postgres/Redis, port 3000 taken — see
+Phase 0 below). `@playwright/test` is not in the workspace's dependency tree, so the
+runnable proof was executed from a throwaway copy in `/tmp`; the spec is portable and
+`docs/qa/README.md` records both the CLI screenshot command and the `npx playwright
+test` invocation for any box where the package is installed.
+
 ## Infra reality — can a Playwright run happen on this box? (Phase 0)
 
 The brief (ground rule 0.2) requires a local run drivable by Playwright, seeded, with

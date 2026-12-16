@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Yorum",
+          "copy_link": "Bağlantıyı kopyala"
+        },
+        "quote": {
+          "remove": "Alıntıyı kaldır"
+        },
+        "panel": {
+          "title": "Konu",
+          "close": "Konuyu kapat",
+          "empty": "Bu konuda henüz yorum yok."
+        }
       }
     },
     "empty_state": {

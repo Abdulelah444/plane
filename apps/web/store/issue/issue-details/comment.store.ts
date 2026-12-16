@@ -7,7 +7,13 @@
 import { pull, concat, update, uniq, set } from "lodash-es";
 import { action, makeObservable, observable, runInAction } from "mobx";
 // Plane Imports
-import type { TIssueComment, TIssueCommentMap, TIssueCommentIdMap, TIssueServiceType } from "@plane/types";
+import type {
+  TIssueComment,
+  TIssueCommentMap,
+  TIssueCommentIdMap,
+  TIssueServiceType,
+  TCreateCommentData,
+} from "@plane/types";
 // services
 import { IssueCommentService } from "@/services/issue";
 // types
@@ -22,12 +28,7 @@ export interface IIssueCommentStoreActions {
     issueId: string,
     loaderType?: TCommentLoader
   ) => Promise<TIssueComment[]>;
-  createComment: (
-    workspaceSlug: string,
-    projectId: string,
-    issueId: string,
-    data: Partial<TIssueComment>
-  ) => Promise<any>;
+  createComment: (workspaceSlug: string, projectId: string, issueId: string, data: TCreateCommentData) => Promise<any>;
   updateComment: (
     workspaceSlug: string,
     projectId: string,
@@ -122,7 +123,7 @@ export class IssueCommentStore implements IIssueCommentStore {
     return comments;
   };
 
-  createComment = async (workspaceSlug: string, projectId: string, issueId: string, data: Partial<TIssueComment>) => {
+  createComment = async (workspaceSlug: string, projectId: string, issueId: string, data: TCreateCommentData) => {
     const response = await this.issueCommentService.createIssueComment(workspaceSlug, projectId, issueId, data);
 
     runInAction(() => {

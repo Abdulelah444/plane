@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "댓글",
+          "copy_link": "링크 복사"
+        },
+        "quote": {
+          "remove": "인용 제거"
+        },
+        "panel": {
+          "title": "스레드",
+          "close": "스레드 닫기",
+          "empty": "이 스레드에는 아직 댓글이 없습니다."
+        }
       }
     },
     "empty_state": {

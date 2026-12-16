@@ -9,7 +9,7 @@ import { debounce } from "lodash-es";
 import { observer } from "mobx-react";
 import { Controller, useForm } from "react-hook-form";
 // plane imports
-import type { EditorRefApi, TExtensions } from "@plane/editor";
+import type { EditorRefApi, TEditorSelectionActions, TExtensions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import type { EFileAssetType, TNameDescriptionLoader } from "@plane/types";
 import { getDescriptionPlaceholderI18n } from "@plane/utils";
@@ -99,6 +99,11 @@ type Props = {
    * @description Issue sequence id, this will be used to get the issue sequence id
    */
   issueSequenceId?: number;
+  /**
+   * @description Optional selection actions (Comment, Copy link) shown in the
+   * editor's text-selection bar.
+   */
+  selectionActions?: TEditorSelectionActions;
 };
 
 /**
@@ -119,6 +124,7 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
     placeholder,
     projectId,
     setIsSubmitting,
+    selectionActions,
     swrDescription,
     workspaceSlug,
   } = props;
@@ -236,6 +242,7 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
           id={entityId}
           issueSequenceId={issueSequenceId}
           disabledExtensions={disabledExtensions}
+          selectionActions={selectionActions}
           initialValue={localDescription.description_html ?? "<p></p>"}
           value={swrDescription ?? null}
           workspaceSlug={workspaceSlug}

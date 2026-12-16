@@ -13,6 +13,7 @@ import type { BubbleMenuProps } from "@tiptap/react/menus";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 // plane imports
 import { Icon } from "@makeplane/propel/components/icon";
+import { ChatOutline, LinkOutline } from "@makeplane/propel/icons";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@makeplane/propel/elements/toolbar";
 // components
 import type { EditorMenuItem } from "@/components/menus";
@@ -33,8 +34,10 @@ import { COLORS_LIST } from "@/constants/common";
 import { CORE_EXTENSIONS } from "@/constants/extension";
 // extensions
 import { isCellSelection } from "@/extensions/table/table/utilities/helpers";
+// helpers
+import { getSelectedPlainText, getSelectionContext } from "@/helpers/comment-thread";
 // types
-import type { IEditorPropsExtended, TEditorCommands, TExtensions } from "@/types";
+import type { IEditorPropsExtended, TEditorCommands, TEditorSelectionActions, TExtensions } from "@/types";
 // local imports
 import { TextAlignmentSelector } from "./alignment-selector";
 import { BubbleMenuLinkSelector } from "./link-selector";
@@ -76,10 +79,11 @@ type Props = {
   editor: Editor;
   extendedEditorProps: IEditorPropsExtended;
   flaggedExtensions: TExtensions[];
+  selectionActions?: TEditorSelectionActions;
 };
 
 export function EditorBubbleMenu(props: Props) {
-  const { editor } = props;
+  const { editor, selectionActions } = props;
   // states
   const [isSelecting, setIsSelecting] = useState(false);
   // refs
@@ -137,6 +141,23 @@ export function EditorBubbleMenu(props: Props) {
     }
     return true;
   }, [editor]);
+
+  const handleCommentSelection = useCallback(() => {
+    if (!selectionActions?.onCommentSelection) return;
+    const text = getSelectedPlainText(editor);
+    if (!text.trim()) return;
+    const { prefix, suffix } = getSelectionContext(editor);
+    selectionActions.onCommentSelection({ text, prefix, suffix });
+  }, [editor, selectionActions]);
+
+  const handleCopyLinkSelection = useCallback(() => {
+    if (!selectionActions?.onCopyLinkSelection) return;
+    const text = getSelectedPlainText(editor);
+    if (!text.trim()) return;
+    selectionActions.onCopyLinkSelection({ text });
+  }, [editor, selectionActions]);
+
+  const showSelectionActions = Boolean(selectionActions?.onCommentSelection || selectionActions?.onCopyLinkSelection);
 
   // memoized: BubbleMenu re-sends its options to the plugin whenever this object changes
   const options: EditorBubbleMenuProps["options"] = useMemo(
@@ -266,6 +287,43 @@ export function EditorBubbleMenu(props: Props) {
             </ToolbarGroup>
             {!editorState.code && <ToolbarSeparator aria-hidden="true" />}
             <TextAlignmentSelector editor={editor} editorState={editorState} />
+            {showSelectionActions && (
+              <>
+                <ToolbarSeparator aria-hidden="true" />
+                <ToolbarGroup role="group" aria-label="Selection actions">
+                  {selectionActions?.onCommentSelection && (
+                    <ToolbarButton
+                      type="button"
+                      size="sm"
+                      aria-label={selectionActions.commentLabel ?? "Comment"}
+                      data-testid="editor-selection-comment"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCommentSelection();
+                      }}
+                    >
+                      <Icon icon={ChatOutline} />
+                      {selectionActions.commentLabel && <span className="ml-1">{selectionActions.commentLabel}</span>}
+                    </ToolbarButton>
+                  )}
+                  {selectionActions?.onCopyLinkSelection && (
+                    <ToolbarButton
+                      type="button"
+                      size="sm"
+                      aria-label={selectionActions.copyLinkLabel ?? "Copy link"}
+                      data-testid="editor-selection-copy-link"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCopyLinkSelection();
+                      }}
+                    >
+                      <Icon icon={LinkOutline} />
+                      {selectionActions.copyLinkLabel && <span className="ml-1">{selectionActions.copyLinkLabel}</span>}
+                    </ToolbarButton>
+                  )}
+                </ToolbarGroup>
+              </>
+            )}
           </Toolbar>
         </div>
       )}

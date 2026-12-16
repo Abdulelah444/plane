@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "评论",
+          "copy_link": "复制链接"
+        },
+        "quote": {
+          "remove": "移除引用"
+        },
+        "panel": {
+          "title": "主题",
+          "close": "关闭主题",
+          "empty": "此主题中还没有评论。"
+        }
       }
     },
     "empty_state": {

@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Komentar",
+          "copy_link": "Salin tautan"
+        },
+        "quote": {
+          "remove": "Hapus kutipan"
+        },
+        "panel": {
+          "title": "Utas",
+          "close": "Tutup utas",
+          "empty": "Belum ada komentar di utas ini."
+        }
       }
     },
     "empty_state": {

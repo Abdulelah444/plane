@@ -22,8 +22,10 @@ import { LiteTextEditor } from "@/components/editor/lite-text";
 // local imports
 import { CommentReactions } from "../comment-reaction";
 import { CommentCardEditForm } from "./edit-form";
+import { QuoteChip } from "../quote-chip";
 import { EmojiReactionButton, EmojiReactionPicker } from "@plane/blocks/emoji-reaction";
 import { useMember } from "@/hooks/store/use-member";
+import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
 
 export type TCommentCardDisplayProps = {
   activityOperations: TCommentsOperations;
@@ -65,6 +67,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   // store hooks
   const { getUserDetails } = useMember();
+  const commentThreads = useOptionalCommentThreads();
   // derived values
   const userDetails = getUserDetails(comment?.actor);
   const displayName = comment?.actor_detail?.is_bot
@@ -162,6 +165,14 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
       footer={!isEditing && reactions ? (renderFooter ? renderFooter(reactions) : reactions) : undefined}
     >
       <div id={commentBlockId}>
+        {comment.anchor?.quoted_text && !isEditing && (
+          <div className="pb-1.5" data-testid="comment-anchor-quote">
+            <QuoteChip
+              text={comment.anchor.quoted_text}
+              onClick={commentThreads ? () => commentThreads.revealThread(comment.anchor!.thread_id) : undefined}
+            />
+          </div>
+        )}
         {isEditing && setIsEditing ? (
           <CommentCardEditForm
             activityOperations={activityOperations}

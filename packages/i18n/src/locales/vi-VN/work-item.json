@@ -152,6 +152,20 @@
             }
           }
         }
+      },
+      "thread": {
+        "actions": {
+          "comment": "Bình luận",
+          "copy_link": "Sao chép liên kết"
+        },
+        "quote": {
+          "remove": "Xóa trích dẫn"
+        },
+        "panel": {
+          "title": "Chủ đề",
+          "close": "Đóng chủ đề",
+          "empty": "Chưa có bình luận nào trong chủ đề này."
+        }
       }
     },
     "empty_state": {

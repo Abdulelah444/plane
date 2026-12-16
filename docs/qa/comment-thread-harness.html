@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Comment threads QA harness</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
+    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
+    --tertiary: #98a4b8; --secondary: #cdd5e1;
+    --highlight: rgba(250, 204, 21, 0.22);
+    --highlight-hover: rgba(250, 204, 21, 0.36);
+    --highlight-flash: rgba(250, 204, 21, 0.6);
+  }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; }
+  main { padding: 20px; max-width: 720px; }
+  section { margin-bottom: 24px; }
+  h2 { font-size: 14px; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
+  .card { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: var(--surface-1); }
+
+  /* Description body with a highlight mark */
+  .description { font-size: 15px; line-height: 1.6; }
+  .description mark[data-comment-thread-id] {
+    background-color: var(--highlight); color: inherit; border-radius: 2px; cursor: pointer;
+    transition: background-color .2s ease; padding: 0 1px;
+  }
+  .description mark[data-comment-thread-id]:hover { background-color: var(--highlight-hover); }
+  @keyframes thread-flash { 0% { background-color: var(--highlight-flash); } 100% { background-color: var(--highlight); } }
+  .description mark[data-comment-thread-id].comment-thread-flash { animation: thread-flash 1.4s ease-out; }
+
+  /* Floating selection bar */
+  .selection-bar {
+    display: inline-flex; gap: 6px; padding: 4px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--surface-2); box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    position: relative; z-index: 5;
+  }
+  .selection-bar button {
+    display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent;
+    color: var(--fg); font-size: 13px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+  }
+  .selection-bar button:hover { background: var(--border); }
+
+  /* Quote chip */
+  .quote-chip {
+    display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border);
+    border-radius: 8px; background: var(--surface-2); padding: 6px 10px; font-size: 13px;
+    color: var(--secondary); max-width: 100%;
+  }
+  .quote-chip .bar { width: 3px; align-self: stretch; background: var(--primary); border-radius: 2px; }
+
+  /* Comment card */
+  .comment { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface-1); }
+
+  /* Thread panel (side) */
+  .panel-side {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 340px; max-width: 100%;
+    background: var(--surface-1); border-left: 1px solid var(--border); z-index: 20;
+    display: flex; flex-direction: column;
+  }
+  .panel-side header { border-bottom: 1px solid var(--border); }
+  .panel-side .body { padding: 12px; overflow: auto; }
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 15; }
+
+  /* Thread panel (sheet) */
+  .panel-sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; max-height: 80vh;
+    background: var(--surface-1); border-top: 1px solid var(--border); z-index: 20;
+    display: flex; flex-direction: column; border-radius: 14px 14px 0 0;
+  }
+  .grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--border); margin: 8px auto 0; }
+
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .label { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+  code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+  <header>Comment threads QA harness</header>
+  <main>
+    <section id="select">
+      <h2>1 · Select text → floating bar</h2>
+      <div class="card">
+        <div class="label">Description</div>
+        <p class="description" id="description">
+          The release train ships every <span id="quote-range">Friday at noon</span> and rolls out
+          to canary first, then to the wider fleet over the following week.
+        </p>
+        <div class="row" style="margin-top: 10px;">
+          <div class="selection-bar" data-testid="selection-bar">
+            <button data-testid="selection-comment">💬 Comment</button>
+            <button data-testid="selection-copy-link">🔗 Copy link</button>
+          </div>
+          <span class="muted">shown above the selection (long-press on a phone)</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="comment">
+      <h2>2 · Composer with quote chip</h2>
+      <div class="card">
+        <div class="quote-chip" data-testid="comment-quote-chip">
+          <span class="bar"></span>
+          <span>Friday at noon</span>
+          <button aria-label="Remove quote" data-testid="quote-remove" style="border:0;background:none;color:var(--muted);cursor:pointer">✕</button>
+        </div>
+        <div class="muted" style="margin-top: 8px;">composer body… (chip dismissed with ✕)</div>
+      </div>
+    </section>
+
+    <section id="posted">
+      <h2>3 · Posted comment with highlight + quote</h2>
+      <div class="card comment">
+        <p class="description">
+          The text gets a soft highlight: the release train ships every
+          <mark data-comment-thread-id="thread-1" data-testid="posted-highlight">Friday at noon</mark>
+          and rolls out to canary first.
+        </p>
+        <div class="quote-chip" data-testid="comment-anchor-quote" style="margin-top: 10px;">
+          <span class="bar"></span>
+          <span>Friday at noon</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="flash">
+      <h2>4 · Jump quote → highlight (flash)</h2>
+      <div class="card">
+        <p class="description">
+          <mark data-comment-thread-id="thread-1" class="comment-thread-flash">Friday at noon</mark>
+        </p>
+        <div class="muted">the flash animation (1.4s) marks the jump target</div>
+      </div>
+    </section>
+
+    <section id="copy-link">
+      <h2>5 · Copy link opens item scrolled to highlight</h2>
+      <div class="card">
+        <div class="muted">URL: <code>/browse/PROJ-42#comment-thread-thread-1</code></div>
+        <div class="muted" style="margin-top:6px">opens the item scrolled to the flashed highlight</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 6 · Thread side panel -->
+  <div class="backdrop" data-testid="thread-panel-backdrop"></div>
+  <aside class="panel-side" data-testid="thread-panel" data-variant="side">
+    <header>Thread <span class="muted">(1)</span></header>
+    <div class="body">
+      <div class="quote-chip" data-testid="thread-panel-quote">
+        <span class="bar"></span>
+        <span>Friday at noon</span>
+      </div>
+      <div class="comment" style="margin-top:10px">
+        <div class="muted">canary ships first? double-check.</div>
+      </div>
+    </div>
+  </aside>
+
+  <aside class="panel-sheet" data-testid="thread-panel" data-variant="sheet" style="display:none">
+    <div class="grabber"></div>
+    <header>Thread <span class="muted">(1)</span></header>
+    <div class="body">
+      <div class="quote-chip" data-testid="thread-panel-quote"><span class="bar"></span><span>Friday at noon</span></div>
+      <div class="comment" style="margin-top:10px"><div class="muted">canary ships first? double-check.</div></div>
+    </div>
+  </aside>
+
+  <script>
+    // Toggle which panel variant is visible so the harness can screenshot both.
+    // The side panel is on by default; a ?sheet=1 query shows the sheet instead.
+    const side = document.querySelector('[data-variant="side"]');
+    const sheet = document.querySelector('[data-variant="sheet"]');
+    const backdrop = document.querySelector('[data-testid="thread-panel-backdrop"]');
+    function applyVariant() {
+      const q = new URLSearchParams(location.search);
+      const isSheet = q.get('sheet') === '1';
+      const isSide = q.get('panel') === 'side';
+      side.style.display = isSide ? 'flex' : 'none';
+      sheet.style.display = isSheet ? 'flex' : 'none';
+      backdrop.style.display = isSide ? 'block' : 'none';
+    }
+    applyVariant();
+
+    // Wire the quote → highlight jump: clicking an anchored quote chip scrolls to
+    // its highlight and flashes it. This is what the real components do.
+    function flashHighlight(threadId) {
+      const marks = document.querySelectorAll(`mark[data-comment-thread-id="${threadId}"]`);
+      marks.forEach((m) => m.classList.remove('comment-thread-flash'));
+      // force reflow so restarting the animation re-triggers
+      const first = marks[0];
+      if (!first) return;
+      const markEl = Array.from(marks);
+      markEl.forEach((m) => { m.classList.remove('comment-thread-flash'); void m.offsetWidth; m.classList.add('comment-thread-flash'); });
+    }
+    document.querySelectorAll('[data-testid="comment-anchor-quote"], [data-testid="thread-panel-quote"]')
+      .forEach((chip) => {
+        chip.style.cursor = 'pointer';
+        chip.addEventListener('click', () => flashHighlight('thread-1'));
+      });
+    document.querySelectorAll('mark[data-comment-thread-id][data-testid="posted-highlight"]')
+      .forEach((mark) => {
+        mark.addEventListener('click', () => flashHighlight('thread-1'));
+      });
+  </script>
+</body>
+</html>

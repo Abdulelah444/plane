@@ -34,3 +34,31 @@ npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 <url> docs/qa/<na
 
 `harness.html` is a static page used to prove the capture pipeline. App screenshots
 (Vault, Templates, Copilot) require the full services stack (see DECISIONS.md).
+
+## Comment threads (select → comment → highlight)
+
+`comment-thread-harness.html` mounts the comment-thread UI states (floating bar,
+quote chip, posted highlight, thread panel) and is driven by `comment-thread.spec.ts`.
+The full Plane stack still cannot boot here (no Docker/Postgres/Redis, port 3000
+taken), so the harness stands in for the live app, same as `harness.html` does for
+the capture pipeline.
+
+Screenshots (captured with the CLI above):
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/comment-thread-harness.html?panel=side" docs/qa/comment-thread-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/comment-thread-harness.html?sheet=1" docs/qa/comment-thread-390.png
+```
+
+The interaction flow (select → comment, jump quote → highlight, tap highlight →
+thread panel, copy link) is covered by `comment-thread.spec.ts`. Where
+`@playwright/test` is installed, run:
+
+```bash
+npx playwright test docs/qa/comment-thread.spec.ts
+```
+
+On this box the package is not in the workspace, so the runnable proof used a
+throwaway copy in `/tmp` (see DECISIONS.md); the spec itself is portable.

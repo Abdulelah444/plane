@@ -6,7 +6,7 @@
 
 // plane types
 import { API_BASE_URL } from "@plane/constants";
-import type { TIssueComment, TIssueServiceType } from "@plane/types";
+import type { TCreateCommentData, TIssueComment, TIssueServiceType } from "@plane/types";
 import { EIssueServiceType } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
@@ -49,7 +49,7 @@ export class IssueCommentService extends APIService {
     workspaceSlug: string,
     projectId: string,
     issueId: string,
-    data: Partial<TIssueComment>
+    data: TCreateCommentData
   ): Promise<TIssueComment> {
     return this.post(
       `/api/workspaces/${workspaceSlug}/projects/${projectId}/${this.serviceType}/${issueId}/comments/`,
@@ -86,6 +86,27 @@ export class IssueCommentService extends APIService {
   ): Promise<void> {
     return this.delete(
       `/api/workspaces/${workspaceSlug}/projects/${projectId}/${this.serviceType}/${issueId}/comments/${commentId}/`
+    )
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
+   * Add or remove comment marks on the work item description. The server only
+   * accepts a `description_html` whose content (minus marks) is unchanged, so it
+   * can never edit the body — it just records which ranges carry a thread id.
+   */
+  async updateDescriptionCommentMarks(
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    descriptionHtml: string
+  ): Promise<{ id: string; description_html: string; description_stripped: string }> {
+    return this.patch(
+      `/api/workspaces/${workspaceSlug}/projects/${projectId}/${this.serviceType}/${issueId}/comment-marks/`,
+      { description_html: descriptionHtml }
     )
       .then((response) => response?.data)
       .catch((error) => {
