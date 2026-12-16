@@ -136,3 +136,53 @@ class TestResolveRef:
     def test_missing_section(self):
         result = resolve_ref("missing.name", {}, {})
         assert result["missing"] == ["missing.name"]
+
+
+@pytest.mark.unit
+class TestCheckSections:
+    def test_bad_ref_is_reported(self):
+        from plane.utils.template_blocks import check_sections
+
+        sections = [
+            {
+                "key": "tests",
+                "heading": "Tests",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "columns": [{"key": "request", "label": "Request", "ref": "requests.id"}],
+                    }
+                ],
+            }
+        ]
+        data_by_key = {"tests": {"0": {"rows": [{"request": "R1"}]}}}
+
+        problems = check_sections(sections, data_by_key)
+        assert any('"requests.id"' in p["message"] for p in problems)
+
+    def test_valid_doc_has_no_problems(self):
+        from plane.utils.template_blocks import check_sections
+
+        sections = [
+            {"key": "requests", "heading": "Requests", "blocks": [{"type": "cards", "id_prefix": "R", "fields": []}]},
+            {
+                "key": "tests",
+                "heading": "Tests",
+                "blocks": [{"type": "table", "columns": [{"key": "request", "ref": "requests.id"}]}],
+            },
+        ]
+        data_by_key = {
+            "requests": {"0": {"cards": [{"title": "Create", "id": "R1"}]}},
+            "tests": {"0": {"rows": [{"request": "R1"}]}},
+        }
+
+        assert check_sections(sections, data_by_key) == []
+
+    def test_min_rows_reported(self):
+        from plane.utils.template_blocks import check_sections
+
+        sections = [{"key": "not", "heading": "Not", "blocks": [{"type": "table", "min_rows": 5, "columns": []}]}]
+        data_by_key = {"not": {"0": {"rows": [{"job": "x"}]}}}
+
+        problems = check_sections(sections, data_by_key)
+        assert any("min_rows 5" in p["message"] for p in problems)

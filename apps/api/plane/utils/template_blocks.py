@@ -333,3 +333,54 @@ def resolve_ref(ref: str, data_by_key: dict, key_map: dict) -> dict:
     if not values:
         missing = [ref]
     return {"section": section_key, "field": field_key, "values": list(dict.fromkeys(values)), "missing": missing}
+
+
+def block_names(sections: list[dict]) -> dict[str, str]:
+    """Map section key -> heading for ref/collector reporting."""
+    return {str(s.get("key")): str(s.get("heading") or s.get("key") or "") for s in sections if s.get("key")}
+
+
+def check_sections(sections: list[dict], data_by_key: dict) -> list[dict]:
+    """Deterministic Checks-strip checks over a generated document.
+
+    Returns problems as ``{"section": heading, "message": ...}``: unresolved
+    ``ref``s and unmet min_rows/min_items. Warns; does not block saving.
+    (The natural-language coverage DSL is layered on separately.)
+    """
+    problems: list[dict] = []
+    names = block_names(sections)
+
+    for section in sections:
+        key = section.get("key")
+        data = data_by_key.get(key)
+        heading_label = section.get("heading") or key
+        blocks = section.get("blocks") or []
+
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            refs: list[str] = []
+            for column in block.get("columns") or []:
+                if isinstance(column, dict) and column.get("ref"):
+                    refs.append(column["ref"])
+            for field in block.get("fields") or []:
+                if isinstance(field, dict) and field.get("ref"):
+                    refs.append(field["ref"])
+            for ref in refs:
+                resolved = resolve_ref(ref, data_by_key, names)
+                if resolved["missing"]:
+                    problems.append(
+                        {
+                            "section": heading_label,
+                            "message": f'Ref "{ref}" does not resolve '
+                            f"(nothing in {resolved['section']}.{resolved['field']}).",
+                        }
+                    )
+
+        if isinstance(data, dict):
+            for index, block in enumerate(blocks):
+                errors = validate_blocks([block], {str(index): data.get(str(index))})
+                for error in errors:
+                    problems.append({"section": heading_label, "message": error})
+
+    return problems
