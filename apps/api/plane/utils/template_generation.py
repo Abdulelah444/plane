@@ -47,11 +47,21 @@ def _schema_for_model(section: dict) -> str:
     the schema, so the model is never invited to write HTML for a document that
     did not ask for it.
     """
+    from plane.utils.template_blocks import is_code_built
+
     blocks = []
     for block in section.get("blocks") or []:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "html" and not (block.get("enabled") or section.get("allow_html")):
+        # Code-built blocks are filled from refs or the rest of the document,
+        # so the model is never asked for them. An html block is off unless the
+        # template enabled it.
+        if block.get("type") == "html":
+            if not (block.get("enabled") or section.get("allow_html")):
+                continue
+            blocks.append(block)
+            continue
+        if is_code_built(block):
             continue
         blocks.append(block)
     return json.dumps(blocks, indent=2, ensure_ascii=False)

@@ -1,0 +1,147 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The generation job: ordered sections, progress written as it goes, stop, failures isolated."""
+
+import pytest
+
+from plane.db.models import ProjectTemplate, ProjectTemplateSection, TemplateGeneration
+from plane.db.models.template_generation import (
+    JOB_DONE,
+    JOB_STOPPED,
+    STATUS_DONE,
+    STATUS_FAILED,
+    STATUS_STOPPED,
+)
+from plane.utils import template_generation_job as job
+from plane.utils.ai_provider import ResolvedAIProvider
+
+PROVIDER = ResolvedAIProvider(
+    base_url="http://localhost:9/v1", model="stub", api_key="k", label="Stub", source="user"
+)
+
+
+@pytest.fixture
+def template(workspace, create_user):
+    from plane.db.models import Project
+
+    project = Project.objects.create(name="Job", identifier="JOB", workspace=workspace)
+    from plane.db.models import ProjectMember
+
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    template = ProjectTemplate.objects.create(
+        project=project, workspace=workspace, name="T", kind="task", rules="Use the source."
+    )
+    ProjectTemplateSection.objects.create(
+        template=template, key="what", heading="What", prompt="p", blocks=[{"type": "prose"}], order=0
+    )
+    ProjectTemplateSection.objects.create(
+        template=template, key="not", heading="Not", prompt="p", blocks=[{"type": "table"}], order=1
+    )
+    ProjectTemplateSection.objects.create(
+        template=template, key="open", heading="Open", source="collected", order=2
+    )
+    return project, template
+
+
+def _run(monkeypatch, template, replies):
+    """Run the worker synchronously with scripted section replies."""
+    calls = []
+
+    def fake_generate_section(provider, section, source, earlier=None):
+        calls.append(section["key"])
+        value = replies.get(section["key"])
+        if value is None:
+            return {"data": None, "error": ["boom"], "attempts": 3}
+        return {"data": value, "error": None, "attempts": 1}
+
+    monkeypatch.setattr(job, "generate_section", fake_generate_section)
+    generation = TemplateGeneration.objects.create(
+        project=template.project,
+        workspace=template.workspace,
+        template=template,
+        source_text="A source document.",
+        status="running",
+    )
+    rows = job.prepare_sections(generation)
+    job._run(str(generation.pk), PROVIDER, manage_connections=False)
+    generation.refresh_from_db()
+    return generation, rows, calls
+
+
+@pytest.mark.contract
+class TestGenerationJob:
+    @pytest.mark.django_db
+    def test_sections_run_in_template_order_with_collected_last(self, monkeypatch, template):
+        project, tpl = template
+        replies = {"what": {"0": {"paragraphs": ["a"]}}, "not": {"0": {"rows": []}}}
+        generation, rows, calls = _run(monkeypatch, tpl, replies)
+
+        # The model is asked only for generated sections, in order.
+        assert calls == ["what", "not"]
+        # Collection happens last, by code.
+        assert [row.key for row in rows] == ["what", "not", "open"]
+        assert generation.status == JOB_DONE
+
+    @pytest.mark.django_db
+    def test_each_section_records_its_status_and_html(self, monkeypatch, template):
+        project, tpl = template
+        replies = {
+            "what": {"0": {"paragraphs": ["one line"]}},
+            "not": {"0": {"rows": [{"job": "x", "owner": "y"}]}},
+        }
+        generation, _, _ = _run(monkeypatch, tpl, replies)
+
+        what = generation.section_runs.get(key="what")
+        assert what.status == STATUS_DONE
+        assert "one line" in what.html
+        assert what.elapsed_ms >= 0
+
+        not_row = generation.section_runs.get(key="not")
+        assert "<table>" in not_row.html
+
+    @pytest.mark.django_db
+    def test_a_failing_section_does_not_stop_the_others(self, monkeypatch, template):
+        project, tpl = template
+        generation, _, _ = _run(monkeypatch, tpl, {"not": {"0": {"rows": []}}})
+
+        assert generation.section_runs.get(key="what").status == STATUS_FAILED
+        assert generation.section_runs.get(key="not").status == STATUS_DONE
+        assert generation.status == JOB_DONE
+
+    @pytest.mark.django_db
+    def test_the_open_questions_section_is_filled_from_other_sections(self, monkeypatch, template):
+        project, tpl = template
+        generation, _, _ = _run(
+            monkeypatch, tpl, {"what": {"0": {"paragraphs": [{"open": "who decides?"}]}}, "not": {"0": {"rows": []}}}
+        )
+
+        assert generation.section_runs.get(key="open").status == STATUS_DONE
+        assert any(item["question"] == "who decides?" for item in generation.open_items)
+
+    @pytest.mark.django_db
+    def test_a_stop_request_leaves_remaining_sections_stopped(self, monkeypatch, template):
+        project, tpl = template
+
+        def stop_after_first(provider, section, source, earlier=None):
+            # The user presses Stop while the first section is in flight.
+            TemplateGeneration.objects.filter(pk=generation.pk).update(status=JOB_STOPPED)
+            return {"data": {"0": {"paragraphs": ["first"]}}, "error": None, "attempts": 1}
+
+        generation = TemplateGeneration.objects.create(
+            project=project,
+            workspace=project.workspace,
+            template=tpl,
+            source_text="s",
+            status="running",
+        )
+        monkeypatch.setattr(job, "generate_section", stop_after_first)
+        job.prepare_sections(generation)
+        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+
+        generation.refresh_from_db()
+        statuses = {row.key: row.status for row in generation.section_runs.all()}
+        assert statuses["what"] == STATUS_DONE
+        assert statuses["not"] == STATUS_STOPPED
+        assert generation.status == JOB_STOPPED

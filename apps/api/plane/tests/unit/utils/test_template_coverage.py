@@ -116,3 +116,25 @@ class TestCoverageRenderingFallback:
         html = render_blocks([{"type": "open_items"}], {"0": {"rows": [{"question": "who?", "section": "Requests"}]}})
         assert "who?" in html
         assert "Requests" in html
+
+
+@pytest.mark.unit
+class TestCodeBuiltBlocksAreNotModelOutput:
+    def test_validation_ignores_coverage_and_relations(self):
+        from plane.utils.template_blocks import validate_blocks
+
+        blocks = [
+            {"type": "table", "columns": [{"key": "a"}]},
+            {"type": "coverage"},
+            {"type": "relations"},
+        ]
+        # The model answered block 0 only; the code-built blocks must not fail it.
+        assert validate_blocks(blocks, {"0": {"rows": [{"a": "x"}]}}) == []
+
+    def test_the_schema_no_longer_asks_for_code_built_blocks(self):
+        schema = tg._schema_for_model(
+            {"heading": "Tests", "blocks": [{"type": "table"}, {"type": "coverage"}, {"type": "open_items"}]}
+        )
+        assert '"table"' in schema
+        assert '"coverage"' not in schema
+        assert '"open_items"' not in schema

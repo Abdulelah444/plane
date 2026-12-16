@@ -276,8 +276,21 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
     return "".join(out)
 
 
+# Blocks our code fills (from refs or the rest of the document). The model is
+# never asked for them, so they must not be validated as model output.
+CODE_BUILT_BLOCK_TYPES = ("coverage", "relations", "open_items", "checks", "html")
+
+
+def is_code_built(block) -> bool:
+    return isinstance(block, dict) and block.get("type") in CODE_BUILT_BLOCK_TYPES
+
+
 def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
-    """Return human-oriented validation errors against the schema (no ref rules)."""
+    """Return human-oriented validation errors against the schema (no ref rules).
+
+    Code-built blocks are skipped: expecting model output for them would fail a
+    section on a block the model was never told to write.
+    """
     errors: list[str] = []
     entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
 
@@ -289,6 +302,8 @@ def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
         )
 
     for index, block in enumerate(entries):
+        if is_code_built(block):
+            continue
         payload = payload_for(index)
         if payload is None:
             errors.append(f"Block {index + 1} ({block.get('type')}) is missing output.")

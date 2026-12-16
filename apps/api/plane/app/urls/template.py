@@ -5,6 +5,12 @@
 from django.urls import path
 
 from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
+from plane.app.views.template_generation import (
+    TemplateGenerationEndpoint,
+    TemplateGenerationSectionRegenerateEndpoint,
+    TemplateGenerationStopEndpoint,
+    TemplateGenerationStreamEndpoint,
+)
 
 urlpatterns = [
     path(
@@ -17,6 +23,9 @@ urlpatterns = [
         ProjectTemplateEndpoint.as_view(),
         name="project-template",
     ),
+    # The old blocking generate path. It now runs the same typed pipeline in one
+    # request, kept only so an older client keeps working; the create modal and
+    # the work item page use the job endpoints below.
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generate/",
         ProjectTemplateGenerateEndpoint.as_view(),
@@ -26,5 +35,31 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/duplicate/",
         ProjectTemplateDuplicateEndpoint.as_view(),
         name="project-template-duplicate",
+    ),
+    # Generation jobs.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/",
+        TemplateGenerationEndpoint.as_view(),
+        name="template-generations",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/",
+        TemplateGenerationEndpoint.as_view(),
+        name="template-generation",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/stream/",
+        TemplateGenerationStreamEndpoint.as_view(),
+        name="template-generation-stream",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/stop/",
+        TemplateGenerationStopEndpoint.as_view(),
+        name="template-generation-stop",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/sections/<str:key>/regenerate/",
+        TemplateGenerationSectionRegenerateEndpoint.as_view(),
+        name="template-generation-section-regenerate",
     ),
 ]

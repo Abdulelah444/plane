@@ -29,10 +29,20 @@ class TestHtmlOffByDefault:
         schema = tg._schema_for_model(_section([{"type": "html"}], allow_html=True))
         assert '"html"' in schema
 
-    def test_other_block_types_are_never_dropped(self):
-        schema = tg._schema_for_model(_section([{"type": "table"}, {"type": "cards"}, {"type": "coverage"}]))
-        for kind in ("table", "cards", "coverage"):
+    def test_model_written_block_types_are_never_dropped(self):
+        schema = tg._schema_for_model(_section([{"type": "table"}, {"type": "cards"}, {"type": "prose"}]))
+        for kind in ("table", "cards", "prose"):
             assert f'"{kind}"' in schema
+
+    def test_code_built_blocks_are_not_offered_to_the_model(self):
+        # coverage/relations/open_items/checks are filled by code from refs and
+        # the rest of the document, so asking the model for them is wrong.
+        schema = tg._schema_for_model(
+            _section([{"type": "table"}, {"type": "coverage"}, {"type": "relations"}, {"type": "checks"}])
+        )
+        assert '"table"' in schema
+        for kind in ("coverage", "relations", "checks"):
+            assert f'"{kind}"' not in schema
 
 
 @pytest.mark.unit

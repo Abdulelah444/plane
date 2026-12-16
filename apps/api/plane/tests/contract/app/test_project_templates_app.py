@@ -211,7 +211,19 @@ class TestSeedTemplateImport:
         # 11 sections: the checks strip at the top, then the ten parts.
         assert len(sections) == 11
         keys = [s.key for s in sections]
-        expected = ["checks", "what", "not", "needs_gives", "requests", "records", "services", "tests", "tasks", "done", "open"]
+        expected = [
+            "checks",
+            "what",
+            "not",
+            "needs_gives",
+            "requests",
+            "records",
+            "services",
+            "tests",
+            "tasks",
+            "done",
+            "open",
+        ]
         assert keys == expected
 
         tests_section = template.sections.get(key="tests")

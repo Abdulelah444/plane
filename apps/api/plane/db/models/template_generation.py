@@ -1,0 +1,116 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""A template generation run: its source, its per-section progress, its result.
+
+The job runs in the background and writes each section's status here as it goes,
+so the UI can stream progress without any single HTTP request waiting on the
+whole document. The source document is stored with the run and linked to the work
+item or page, so a section can be regenerated later from the same source.
+"""
+
+from django.db import models
+
+from .base import BaseModel
+from .project import ProjectBaseModel
+
+# One section's part of a run.
+STATUS_QUEUED = "queued"
+STATUS_GENERATING = "generating"
+STATUS_DONE = "done"
+STATUS_FAILED = "failed"
+STATUS_STOPPED = "stopped"
+
+JOB_PENDING = "pending"
+JOB_RUNNING = "running"
+JOB_DONE = "done"
+JOB_FAILED = "failed"
+JOB_STOPPED = "stopped"
+
+
+class TemplateGeneration(ProjectBaseModel):
+    """One generation run for a template + source, against one target document."""
+
+    TARGET_ISSUE = "issue"
+    TARGET_PAGE = "page"
+    TARGET_CHOICES = ((TARGET_ISSUE, "Work item"), (TARGET_PAGE, "Page"))
+
+    template = models.ForeignKey(
+        "db.ProjectTemplate",
+        on_delete=models.CASCADE,
+        related_name="generations",
+    )
+    status = models.CharField(max_length=16, default=JOB_PENDING)
+
+    # The extracted text of the source, and how much of it we actually used.
+    source_text = models.TextField(blank=True, default="")
+    source_name = models.CharField(max_length=255, blank=True, default="")
+    source_chars = models.IntegerField(default=0)
+    source_truncated = models.BooleanField(default=False)
+
+    # Where the result belongs, so "regenerate" can reuse the same source.
+    target_kind = models.CharField(max_length=16, choices=TARGET_CHOICES, default=TARGET_ISSUE)
+    target_issue = models.ForeignKey(
+        "db.Issue",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="template_generations",
+    )
+    target_page = models.ForeignKey(
+        "db.Page",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="template_generations",
+    )
+
+    # How the model was reached, shown in the generation bar.
+    provider_label = models.CharField(max_length=255, blank=True, default="")
+    model_name = models.CharField(max_length=255, blank=True, default="")
+
+    # Whole-run results, recomputed as sections land.
+    checks = models.JSONField(default=list, blank=True)
+    open_items = models.JSONField(default=list, blank=True)
+    error = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Template Generation"
+        verbose_name_plural = "Template Generations"
+        db_table = "template_generations"
+        ordering = ("-created_at",)
+
+    def __str__(self) -> str:
+        return f"{self.template_id} <{self.status}>"
+
+
+class TemplateGenerationSection(BaseModel):
+    """One section's progress and result inside a run."""
+
+    generation = models.ForeignKey(
+        TemplateGeneration,
+        on_delete=models.CASCADE,
+        related_name="section_runs",
+    )
+    key = models.CharField(max_length=64)
+    heading = models.CharField(max_length=255)
+    order = models.PositiveIntegerField(default=0)
+
+    status = models.CharField(max_length=16, default=STATUS_QUEUED)
+    # Validated block data, and the HTML our renderer produced from it.
+    data = models.JSONField(null=True, blank=True)
+    html = models.TextField(blank=True, default="")
+    markdown = models.TextField(blank=True, default="")
+    error = models.TextField(blank=True, default="")
+    attempts = models.IntegerField(default=0)
+    elapsed_ms = models.IntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Template Generation Section"
+        verbose_name_plural = "Template Generation Sections"
+        db_table = "template_generation_sections"
+        ordering = ("order", "created_at")
+
+    def __str__(self) -> str:
+        return f"{self.generation_id} <{self.key}: {self.status}>"

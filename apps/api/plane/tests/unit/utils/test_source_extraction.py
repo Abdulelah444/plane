@@ -1,0 +1,116 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Source extraction for template generation: every supported type, clear refusals."""
+
+import io
+import json
+import zipfile
+
+import pytest
+
+from plane.utils.source_extraction import (
+    MAX_EXTRACT_CHARS,
+    ExtractionError,
+    extract_text,
+)
+
+
+def _docx_bytes(paragraphs: list[str]) -> bytes:
+    body = "".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs)
+    document = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{body}</w:body></w:document>"
+    )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("word/document.xml", document)
+    return buffer.getvalue()
+
+
+@pytest.mark.unit
+class TestTextSources:
+    def test_markdown_passes_through_and_collapses_blank_lines(self):
+        text, truncated = extract_text(name="a.md", data=b"# T\n\n\n\nbody")
+        assert text == "# T\n\nbody"
+        assert truncated is False
+
+    def test_txt_passes_through(self):
+        text, _ = extract_text(name="a.txt", data=b"  hello \n\n world  ")
+        assert "hello" in text and "world" in text
+
+    def test_html_keeps_text_and_drops_script(self):
+        text, _ = extract_text(
+            name="a.html",
+            data=b"<html><head><style>.a{}</style></head><body><h1>Title</h1><p>Body text</p>"
+            b"<script>var evil=1;</script></body></html>",
+        )
+        assert "Title" in text
+        assert "Body text" in text
+        assert "evil" not in text
+        assert ".a{}" not in text
+
+    def test_csv_becomes_readable_header_value_lines(self):
+        text, _ = extract_text(name="a.csv", data=b"name,age\nAlice,30\nBob,40\n")
+        assert "name, age" in text
+        assert "name: Alice; age: 30" in text
+
+    def test_json_is_pretty_printed(self):
+        text, _ = extract_text(name="a.json", data=json.dumps({"a": 1}).encode())
+        assert '"a": 1' in text
+
+    def test_bad_json_names_the_problem(self):
+        with pytest.raises(ExtractionError) as error:
+            extract_text(name="a.json", data=b'{"a": ')
+        assert "JSON" in error.value.message
+
+
+@pytest.mark.unit
+class TestBinarySources:
+    def test_docx_paragraphs_in_order(self):
+        text, _ = extract_text(name="a.docx", data=_docx_bytes(["First para", "Second para"]))
+        assert text.index("First para") < text.index("Second para")
+
+    def test_a_non_zip_docx_is_refused_clearly(self):
+        with pytest.raises(ExtractionError) as error:
+            extract_text(name="a.docx", data=b"not a zip")
+        assert "Word document" in error.value.message
+
+    def test_a_pdf_without_text_is_refused_clearly(self, monkeypatch):
+        # A blank PDF has no selectable text; say so rather than returning "".
+        from pypdf import PdfWriter
+
+        buffer = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=200)
+        writer.write(buffer)
+
+        with pytest.raises(ExtractionError) as error:
+            extract_text(name="a.pdf", data=buffer.getvalue())
+        assert "no selectable text" in error.value.message
+
+
+@pytest.mark.unit
+class TestLimits:
+    def test_an_oversize_file_is_refused_with_the_numbers(self):
+        big = b"x" * (11 * 1024 * 1024)
+        with pytest.raises(ExtractionError) as error:
+            extract_text(name="a.txt", data=big)
+        assert "limit is 10 MB" in error.value.message
+
+    def test_a_long_document_reports_truncation(self):
+        text, truncated = extract_text(name="a.txt", data=b"y" * (MAX_EXTRACT_CHARS + 10))
+        assert truncated is True
+        assert len(text) == MAX_EXTRACT_CHARS
+
+    def test_pasting_a_binary_type_is_refused_with_advice(self):
+        with pytest.raises(ExtractionError) as error:
+            extract_text(name="a.pdf", text="%PDF")
+        assert "Upload this file" in error.value.message
+
+    def test_pasted_text_is_accepted(self):
+        text, truncated = extract_text(name="pasted-source.md", text="Pasted body")
+        assert text == "Pasted body"
+        assert truncated is False

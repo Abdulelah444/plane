@@ -1,0 +1,349 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { observer } from "mobx-react";
+// plane imports
+import { Button } from "@makeplane/propel/components/button";
+import { API_BASE_URL } from "@plane/constants";
+import { TemplateGenerationService } from "@plane/services";
+import type { TGenerationRun, TGenerationSection } from "@plane/services";
+import { cn } from "@plane/utils";
+
+const generationService = new TemplateGenerationService();
+
+const STATUS_LABEL: Record<string, string> = {
+  queued: "Queued",
+  generating: "Generating…",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
+type Props = {
+  workspaceSlug: string;
+  projectId: string;
+  templateId: string;
+  targetKind?: "issue" | "page";
+  targetId?: string;
+  /** Called with the sections the user accepted, in template order. */
+  onAccept: (sections: { key: string; heading: string; html: string }[]) => void;
+  onClose: () => void;
+};
+
+/**
+ * Run a generation and show its progress.
+ *
+ * Starting returns at once and progress arrives over SSE, so a slow local model
+ * cannot hold a request open. Each section shows queued/generating/done/failed
+ * with elapsed time, a skeleton while generating, per-section Accept/Discard and
+ * Accept all. Typed text in a section is never overwritten: only sections the
+ * user accepts are applied.
+ */
+export const TemplateGenerationPanel = observer(function TemplateGenerationPanel(props: Props) {
+  const { workspaceSlug, projectId, templateId, targetKind, targetId, onAccept, onClose } = props;
+
+  const [source, setSource] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [run, setRun] = useState<TGenerationRun | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const [accepted, setAccepted] = useState<Record<string, boolean>>({});
+  const [discarded, setDiscarded] = useState<Record<string, boolean>>({});
+  const [regenerating, setRegenerating] = useState<string | null>(null);
+  const streamRef = useRef<EventSource | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const closeStream = useCallback(() => {
+    streamRef.current?.close();
+    streamRef.current = null;
+  }, []);
+
+  useEffect(() => () => closeStream(), [closeStream]);
+
+  const listen = useCallback(
+    (runId: string) => {
+      closeStream();
+      const url = `${API_BASE_URL}/api/workspaces/${workspaceSlug}/projects/${projectId}/templates/${templateId}/generations/${runId}/stream/`;
+      const stream = new EventSource(url, { withCredentials: true });
+      streamRef.current = stream;
+
+      const onProgress = (event: MessageEvent) => {
+        try {
+          setRun(JSON.parse(event.data) as TGenerationRun);
+        } catch {
+          // a malformed frame is skipped; the next one carries the full run
+        }
+      };
+      stream.addEventListener("progress", onProgress as EventListener);
+      stream.addEventListener("end", ((event: MessageEvent) => {
+        onProgress(event);
+        closeStream();
+      }) as EventListener);
+      stream.addEventListener("error", () => closeStream());
+    },
+    [closeStream, projectId, templateId, workspaceSlug]
+  );
+
+  const start = async () => {
+    if (!file && !source.trim()) {
+      setError("Paste a source document or choose a file first.");
+      return;
+    }
+    setError(null);
+    setIsStarting(true);
+    try {
+      const started = await generationService.start(workspaceSlug, projectId, templateId, {
+        source: file ? undefined : source,
+        file: file ?? undefined,
+        target_kind: targetKind,
+        target_id: targetId,
+      });
+      setRun(started);
+      listen(started.id);
+    } catch (caught) {
+      setError(
+        typeof caught === "object" && caught && "error" in caught
+          ? String((caught as { error: unknown }).error)
+          : "The generation could not start."
+      );
+    } finally {
+      setIsStarting(false);
+    }
+  };
+
+  const stop = async () => {
+    if (!run) return;
+    closeStream();
+    try {
+      setRun(await generationService.stop(workspaceSlug, projectId, templateId, run.id));
+    } catch (caught) {
+      setError(
+        typeof caught === "object" && caught && "error" in caught
+          ? String((caught as { error: unknown }).error)
+          : "Could not stop."
+      );
+    }
+  };
+
+  const regenerate = async (section: TGenerationSection) => {
+    if (!run) return;
+    setRegenerating(section.key);
+    try {
+      await generationService.regenerateSection(workspaceSlug, projectId, templateId, run.id, section.key);
+      setRun(await generationService.get(workspaceSlug, projectId, templateId, run.id));
+    } catch (caught) {
+      setError(
+        typeof caught === "object" && caught && "error" in caught
+          ? String((caught as { error: unknown }).error)
+          : "That section could not be regenerated."
+      );
+    } finally {
+      setRegenerating(null);
+    }
+  };
+
+  const acceptAll = () => {
+    if (!run) return;
+    const sections = run.sections
+      .filter((section) => section.status === "done" && !discarded[section.key])
+      .map((section) => ({ key: section.key, heading: section.heading, html: section.html }));
+    onAccept(sections);
+    onClose();
+  };
+
+  const acceptOne = (section: TGenerationSection) => {
+    setAccepted((prev) => ({ ...prev, [section.key]: true }));
+    onAccept([{ key: section.key, heading: section.heading, html: section.html }]);
+  };
+
+  const doneCount = run?.sections.filter((section) => section.status === "done").length ?? 0;
+  const total = run?.sections.length ?? 0;
+  const isRunning = run?.status === "running" || run?.status === "pending";
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1/40 p-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-body-sm-medium text-primary">Generate from a document</span>
+        {run && (
+          <span className="text-caption-sm-regular text-tertiary">
+            {run.provider || run.model ? `${run.provider || run.model} · ` : ""}
+            {doneCount}/{total}
+          </span>
+        )}
+        <button
+          type="button"
+          className="ml-auto rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
+          onClick={() => {
+            closeStream();
+            onClose();
+          }}
+        >
+          Close
+        </button>
+      </div>
+
+      {!run && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInput}
+              type="file"
+              className="hidden"
+              accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json"
+              onChange={(e) => {
+                const chosen = e.target.files?.[0] ?? null;
+                setFile(chosen);
+                if (chosen) setSource("");
+              }}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              stretch="auto"
+              label="Choose file"
+              onClick={() => fileInput.current?.click()}
+            />
+            {file && <span className="truncate text-caption-sm-regular text-tertiary">{file.name}</span>}
+            <span className="text-caption-sm-regular text-tertiary">
+              md, txt, html, pdf, docx, csv, json · up to 10 MB
+            </span>
+          </div>
+          <textarea
+            className="min-h-24 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+            placeholder="Paste the source document, or choose a file above…"
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value);
+              if (e.target.value) setFile(null);
+            }}
+            disabled={Boolean(file)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              stretch="auto"
+              label="Generate"
+              loading={isStarting}
+              onClick={() => void start()}
+            />
+          </div>
+        </>
+      )}
+
+      {run && (
+        <>
+          {run.source_truncated && (
+            <p className="text-caption-sm-regular text-warning-primary">
+              The source was cut to {run.source_limit.toLocaleString()} of {run.source_chars.toLocaleString()}{" "}
+              characters.
+            </p>
+          )}
+
+          <ol className="m-0 flex list-none flex-col gap-1 p-0">
+            {run.sections.map((section) => {
+              const isDone = section.status === "done";
+              const isDiscarded = Boolean(discarded[section.key]);
+              return (
+                <li
+                  key={section.key}
+                  className={cn(
+                    "flex flex-col gap-1 rounded-sm border p-1.5",
+                    section.status === "failed" ? "border-danger-subtle" : "border-subtle",
+                    isDiscarded && "opacity-50"
+                  )}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-body-sm-medium text-primary">{section.heading}</span>
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 text-caption-sm-regular",
+                        section.status === "failed"
+                          ? "bg-danger-subtle text-danger-primary"
+                          : section.status === "done"
+                            ? "bg-layer-2 text-success-primary"
+                            : "bg-layer-2 text-tertiary"
+                      )}
+                    >
+                      {STATUS_LABEL[section.status] ?? section.status}
+                    </span>
+                    {section.elapsed_ms > 0 && (
+                      <span className="text-caption-sm-regular text-tertiary">{seconds(section.elapsed_ms)}</span>
+                    )}
+                    <div className="ml-auto flex flex-wrap items-center gap-1">
+                      {isDone && !isDiscarded && !accepted[section.key] && (
+                        <>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            stretch="auto"
+                            label="Accept"
+                            onClick={() => acceptOne(section)}
+                          />
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            stretch="auto"
+                            label="Discard"
+                            onClick={() => setDiscarded((prev) => ({ ...prev, [section.key]: true }))}
+                          />
+                        </>
+                      )}
+                      {accepted[section.key] && (
+                        <span className="text-caption-sm-regular text-success-primary">Accepted</span>
+                      )}
+                      {(isDone || section.status === "failed") && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          stretch="auto"
+                          label="Regenerate"
+                          loading={regenerating === section.key}
+                          onClick={() => void regenerate(section)}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {section.status === "generating" && (
+                    // A skeleton in place: the section's shape while it is written.
+                    <div className="flex flex-col gap-1 py-1" aria-hidden>
+                      <div className="h-2 w-2/3 animate-pulse rounded bg-layer-2" />
+                      <div className="h-2 w-1/2 animate-pulse rounded bg-layer-2" />
+                    </div>
+                  )}
+                  {section.status === "failed" && section.error && (
+                    <p className="text-caption-sm-regular text-danger-primary">{section.error}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+
+          {run.open_items && run.open_items.length > 0 && isRunning && (
+            <p className="text-caption-sm-regular text-tertiary">
+              {run.open_items.length} open question{run.open_items.length === 1 ? "" : "s"} so far.
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isRunning && (
+              <Button variant="secondary" size="sm" stretch="auto" label="Stop" onClick={() => void stop()} />
+            )}
+            {!isRunning && doneCount > 0 && (
+              <Button variant="primary" size="sm" stretch="auto" label="Accept all" onClick={acceptAll} />
+            )}
+          </div>
+        </>
+      )}
+
+      {error && <p className="text-caption-sm-regular text-danger-primary">{error}</p>}
+    </div>
+  );
+});

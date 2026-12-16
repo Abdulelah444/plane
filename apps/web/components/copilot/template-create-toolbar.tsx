@@ -17,10 +17,10 @@ import {
   DialogMain,
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
-import { setToast } from "@plane/blocks/toast";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
+import { TemplateGenerationPanel } from "./template-generation-panel";
 import { escapeAttr, escapeHtml, templateSectionsToHtml } from "./template-section-html";
 
 const templateService = new TemplateService();
@@ -48,10 +48,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [isFilling, setIsFilling] = useState(false);
-  const [source, setSource] = useState("");
-  const [isGenerating, setIsGenerating] = useState(false);
   // A suggestion waiting for Accept / Discard (fill-from-document result).
-  const [suggestion, setSuggestion] = useState<string | null>(null);
   // HTML waiting for Replace / Append / Cancel.
   const [pendingHtml, setPendingHtml] = useState<string | null>(null);
 
@@ -91,49 +88,6 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     if (template) apply(templateSectionsToHtml(template));
   };
 
-  const handleFill = async () => {
-    if (!selectedId || !source.trim()) return;
-    setIsGenerating(true);
-    try {
-      const result = await templateService.generate(workspaceSlug, projectId ?? "", selectedId, { source });
-      const template = templates.find((candidate) => candidate.id === selectedId);
-      const keyByHeading = new Map(template?.sections.map((section) => [section.heading, section.key]) ?? []);
-      const generatedHtml = result.sections
-        .filter((section) => !section.error)
-        .map((section) => {
-          const sectionId = keyByHeading.get(section.heading) || section.heading;
-          return (
-            `<section data-template-section="true" data-template-id="${template ? escapeAttr(template.id) : ""}" ` +
-            `data-section-id="${escapeAttr(String(sectionId))}" data-status="filled">` +
-            `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}</section>`
-          );
-        })
-        .join("");
-      const failed = result.sections.filter((section) => section.error);
-      if (failed.length > 0) {
-        setToast({ type: "error", title: "Some sections failed", message: failed.map((s) => s.heading).join(", ") });
-      }
-      // Show as a suggestion; nothing is written until the user accepts.
-      setSuggestion(generatedHtml);
-    } catch (caught) {
-      const message =
-        typeof caught === "object" && caught && "error" in caught
-          ? String((caught as { error: unknown }).error)
-          : "Generation failed.";
-      setToast({ type: "error", title: "Error", message });
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const acceptSuggestion = () => {
-    if (suggestion === null) return;
-    apply(suggestion);
-    setSuggestion(null);
-    setIsFilling(false);
-    setSource("");
-  };
-
   return (
     <div className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1/40 p-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -161,59 +115,26 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
         )}
       </div>
 
-      {isFilling && (
-        <div className="flex flex-col gap-2">
-          <textarea
-            className="font-mono min-h-32 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-            placeholder="Paste a spec, or upload a document…"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-          />
-          <div className="flex items-center gap-2">
-            <label className="cursor-pointer rounded-sm border border-subtle px-2 py-1 text-caption-sm-regular text-secondary hover:bg-layer-1">
-              Upload
-              <input
-                type="file"
-                accept=".txt,.md,.markdown,.html,.htm"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (file) setSource(await file.text());
-                }}
-              />
-            </label>
-            <Button
-              variant="primary"
-              size="md"
-              stretch="auto"
-              label={isGenerating ? "Generating…" : "Generate"}
-              loading={isGenerating}
-              disabled={!source.trim()}
-              onClick={() => void handleFill()}
-            />
-          </div>
-          {suggestion !== null && (
-            <div className="flex flex-col gap-2 rounded-md border border-accent-subtle bg-accent-subtle/30 p-2">
-              <span className="text-caption-sm-regular text-secondary">
-                Generated a draft — review it, then accept to replace/append, or discard.
-              </span>
-              <div className="flex items-center gap-2">
-                <Button variant="primary" size="md" stretch="auto" label="Accept" onClick={acceptSuggestion} />
-                <Button
-                  variant="secondary"
-                  size="md"
-                  stretch="auto"
-                  label="Discard"
-                  onClick={() => {
-                    setSuggestion(null);
-                    setSource("");
-                    setIsFilling(false);
-                  }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
+      {isFilling && selectedId && (
+        <TemplateGenerationPanel
+          workspaceSlug={workspaceSlug}
+          projectId={projectId ?? ""}
+          templateId={selectedId}
+          onClose={() => setIsFilling(false)}
+          onAccept={(sections) => {
+            // Only accepted sections are written, each as its own templateSection.
+            const template = templates.find((candidate) => candidate.id === selectedId);
+            const html = sections
+              .map(
+                (section) =>
+                  `<section data-template-section="true" data-template-id="${template ? escapeAttr(template.id) : ""}" ` +
+                  `data-section-id="${escapeAttr(section.key)}" data-status="filled">` +
+                  `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}</section>`
+              )
+              .join("");
+            if (html) onApply(html);
+          }}
+        />
       )}
 
       {/* Replace / Append / Cancel decision for a non-empty description. */}
