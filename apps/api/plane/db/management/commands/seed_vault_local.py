@@ -12,33 +12,24 @@ The vault *rows* are seeded; the byte content lives in the object store (MinIO),
 which is not part of this command.
 """
 
-from django.core.management.base import BaseCommand
+import json
+from pathlib import Path
 
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+from plane.app.serializers import ProjectTemplateSerializer
 from plane.db.models import (
     FileAsset,
     Project,
     ProjectMember,
     ProjectTemplate,
-    ProjectTemplateSection,
     ProjectVaultFile,
     ProjectVaultFolder,
     User,
     Workspace,
     WorkspaceMember,
 )
-
-SEED_TEMPLATE_SECTIONS = [
-    ("what", "What it is"),
-    ("not", "What it does not do"),
-    ("needs_gives", "Needs and gives"),
-    ("requests", "Requests"),
-    ("records", "Records"),
-    ("services", "Services"),
-    ("tests", "Tests"),
-    ("tasks", "Tasks"),
-    ("done", "Done means"),
-    ("open", "Open questions"),
-]
 
 
 class Command(BaseCommand):
@@ -110,23 +101,18 @@ class Command(BaseCommand):
         if not ProjectTemplate.objects.filter(
             project=project, workspace=workspace, name="Module design document", deleted_at__isnull=True
         ).exists():
-            template = ProjectTemplate.objects.create(
-                project=project,
-                workspace=workspace,
-                name="Module design document",
-                kind="task",
-                is_default=True,
-                sort_order=0,
-                description="The ten-part plan for one module.",
-                rules=(
-                    "Use only the source document. Never invent a decision, tool, name or number. "
-                    "If the source does not settle something, return an open marker with the question."
-                ),
-            )
-            for order, (key, heading) in enumerate(SEED_TEMPLATE_SECTIONS):
-                ProjectTemplateSection.objects.create(
-                    template=template, key=key, heading=heading, order=order
-                )
+            # Import the shipped template verbatim: headings AND the typed blocks,
+            # prompts, placeholders and coverage. A heading-only seed made every
+            # section "free text", so generation returned model JSON as prose.
+            seed_file = Path(settings.BASE_DIR).parent.parent / "templates" / "module-design-document.json"
+            payload = json.loads(seed_file.read_text(encoding="utf-8"))
+            payload["is_default"] = True
+            serializer = ProjectTemplateSerializer(data=payload, context={"project": project})
+            if not serializer.is_valid():
+                raise CommandError(f"Shipped template is invalid: {dict(serializer.errors)}")
+            template = serializer.save()
+            typed = sum(1 for section in template.sections.all() if section.blocks)
+            self.stdout.write(f"  template sections with typed blocks: {typed}/10")
 
         self.stdout.write(
             self.style.SUCCESS(

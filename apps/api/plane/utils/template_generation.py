@@ -17,10 +17,13 @@ validated against the block schema and retried with the exact errors on failure.
 from __future__ import annotations
 
 import json
+import re
 
 from openai import OpenAI
 
 from plane.utils.ai_provider import ResolvedAIProvider
+from plane.utils.exception_logger import log_exception
+from plane.utils.markdown_free_text import markdown_to_editor_html
 from plane.utils.template_blocks import (
     collect_open_items_across,
     parse_model_json,
@@ -125,6 +128,56 @@ def generate_section(
     return {"data": None, "error": last_errors or ["No valid output"], "attempts": MAX_RETRIES + 1}
 
 
+def build_free_text_messages(rules: str, section: dict, source: str, earlier: dict | None) -> list[dict]:
+    """Messages for a section with no typed blocks: the model writes Markdown."""
+    heading = section.get("heading") or section.get("key") or "Section"
+    system = (
+        f"You write ONE section of a design document: {heading}.\n"
+        "Answer in plain Markdown only: no preamble, no wrapping code fence, and do not repeat "
+        "the section heading. Use GFM tables for tabular facts, and '- [ ]' for checklists. "
+        "Never invent a decision, tool, name or number; if the source does not settle something, "
+        'write it as a list item beginning "OPEN: " followed by the question.'
+    )
+    if rules:
+        system += f"\n\nTemplate rules (apply here too):\n{rules}"
+    if section.get("prompt"):
+        system += f"\n\nInstructions for this section:\n{section['prompt']}"
+
+    user = f"Source document:\n{source}\n"
+    if earlier:
+        user += (
+            "\nSections already written (structured). Use the same names and ids exactly:\n"
+            + json.dumps(earlier, ensure_ascii=False, default=str)
+        )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def generate_free_text(
+    provider: ResolvedAIProvider,
+    section: dict,
+    source: str,
+    earlier: dict | None = None,
+) -> dict:
+    """Generate one free-text section. Returns {"markdown", "error"}."""
+    client = _client(provider)
+    messages = build_free_text_messages(section.get("rules") or "", section or {}, source or "", earlier)
+    try:
+        completion = client.chat.completions.create(model=provider.model, messages=messages)
+        content = completion.choices[0].message.content or ""
+    except Exception as e:  # provider failure is per-section, never fatal to the batch
+        log_exception(e)
+        return {"markdown": None, "error": f"Generation failed: {e.__class__.__name__}"}
+
+    markdown = content.strip()
+    # Strip an accidental wrapping fence around the whole answer.
+    if markdown.startswith("```") and markdown.endswith("```") and markdown.count("```") == 2:
+        markdown = re.sub(r"^```[\w+-]*\n?", "", markdown)
+        markdown = re.sub(r"\n?```$", "", markdown).strip()
+    if not markdown:
+        return {"markdown": None, "error": "The model returned an empty section."}
+    return {"markdown": markdown, "error": None}
+
+
 def hydrate_sections(template) -> list[dict]:
     """Template sections as plain dicts, ordered, generated before collected."""
     sections = [
@@ -160,6 +213,8 @@ def generate_document(provider: ResolvedAIProvider, template, source: str) -> di
     for section in sections:
         key = section["key"]
         earlier = {k: data_by_key[k] for k in data_by_key}
+        declared_blocks = section.get("blocks") or []
+
         if section["source"] == "collected":
             rows = collect_open_items_across(sections, data_by_key)
             # collected open_items: a table of number/question/section/owner.
@@ -182,17 +237,37 @@ def generate_document(provider: ResolvedAIProvider, template, source: str) -> di
                     ],
                 }
             ]
+        elif not declared_blocks:
+            # Free-text section: the model writes Markdown, which we convert to
+            # real editor nodes (GFM tables, task lists) rather than storing it raw.
+            outcome = generate_free_text(
+                provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier
+            )
+            markdown = outcome["markdown"]
+            if markdown is None:
+                results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}
+                continue
+            results[key] = {
+                "data": None,
+                "markdown": markdown,
+                "html": markdown_to_editor_html(markdown, section.get("heading")),
+                "error": None,
+            }
+            # Free text still contributes to later sections as plain text.
+            data_by_key[key] = {"0": {"paragraphs": [markdown]}}
+            continue
         else:
             outcome = generate_section(provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier)
             data = outcome["data"]
-            blocks = section.get("blocks") or []
+            blocks = declared_blocks
 
         if data is None:
-            results[key] = {"data": None, "html": "", "error": "Generation failed"}
+            results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}
             continue
         data_by_key[key] = data
         results[key] = {
             "data": data,
+            "markdown": "",
             "html": render_blocks(blocks, data),
             "error": None,
         }

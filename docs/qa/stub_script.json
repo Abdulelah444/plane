@@ -1,0 +1,111 @@
+{
+  "what": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"paragraphs\":[\"The Tenancy module owns who belongs to which workspace and what they may do. Customer admins use it to invite people and change their roles; everyone else touches it only through the screens that ask who you are.\",\"It is the only module that knows the difference between an invitation that has been sent and a person who has actually joined.\",\"It stores memberships and invitations. It does not store the projects those people then work in.\"]}}\n```"
+        }
+      }
+    ],
+    "heading": "What it is"
+  },
+  "not": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"rows\":[{\"job\":\"It does not decide what a member can see inside a project\",\"owner\":\"Project access\"},{\"job\":\"It does not send the invitation email itself\",\"owner\":\"Notifications\"},{\"job\":\"It does not create the workspace\",\"owner\":\"Workspace setup\"},{\"job\":\"It does not bill for extra seats\",\"owner\":\"Billing\"},{\"job\":\"It does not store profile photos or names\",\"owner\":\"Accounts\"},{\"job\":\"It does not delete the person's projects when they leave\",\"owner\":\"Projects\"}]}}\n```"
+        }
+      }
+    ],
+    "heading": "What it does not do"
+  },
+  "needs_gives": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"rows\":[{\"from\":\"Accounts\",\"what\":\"The person's name and email\",\"why\":\"To address an invitation and to show who joined\"},{\"from\":\"Notifications\",\"what\":\"A way to send an invitation email\",\"why\":\"The invitee has to be told they were invited\"},{\"from\":\"Projects\",\"what\":\"Whether the person still owns a project\",\"why\":\"A workspace's last admin cannot leave while they own work\"}]},\"1\":{\"rows\":[{\"to\":\"Project access\",\"what\":\"Whether this person is a member of the workspace, and their role\"},{\"to\":\"Notifications\",\"what\":\"Who to invite and at what address\"},{\"to\":\"Billing\",\"what\":\"How many active members there are\"}]}}\n```"
+        }
+      }
+    ],
+    "heading": "Needs and gives"
+  },
+  "requests": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"cards\":[{\"title\":\"Create an invitation\",\"who\":\"A workspace admin\",\"in\":\"An email address and a role\",\"out\":\"The invitation, with its expiry date\",\"changes\":\"A new invitation is stored\",\"refused_when\":[\"the email is already a member\",\"the address is not a valid email\",\"the caller is not an admin\"]},{\"title\":\"List invitations\",\"who\":\"A workspace admin\",\"in\":\"Nothing\",\"out\":\"Every invitation that has not expired\",\"changes\":\"Nothing changes\",\"refused_when\":[\"the caller is not an admin\"]},{\"title\":\"Change a member's role\",\"who\":\"A workspace admin\",\"in\":\"The member and the new role\",\"out\":\"The updated membership\",\"changes\":\"The stored role changes\",\"refused_when\":[\"this would leave the workspace with no admin\",\"the caller is not an admin\",\"the role is not one we know\"]},{\"title\":\"Remove a member\",\"who\":\"A workspace admin\",\"in\":\"The member\",\"out\":\"Nothing\",\"changes\":\"The membership is closed\",\"refused_when\":[\"the member still owns a project\",\"this would leave the workspace with no admin\",\"the caller is not an admin\"]},{\"title\":\"Accept an invitation\",\"who\":\"The invited person\",\"in\":\"The invitation code\",\"out\":\"The new membership\",\"changes\":\"The invitation is used up and a membership is created\",\"refused_when\":[\"the invitation has expired\",\"the invitation was already used\",\"the person is already a member\"]}]}}\n```"
+        }
+      }
+    ],
+    "heading": "Requests"
+  },
+  "records": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"cards\":[{\"title\":\"Membership\",\"fields\":[{\"field\":\"person\",\"meaning\":\"Who belongs to the workspace\",\"required\":\"yes\",\"mutable\":\"no\"},{\"field\":\"workspace\",\"meaning\":\"Which workspace they belong to\",\"required\":\"yes\",\"mutable\":\"no\"},{\"field\":\"role\",\"meaning\":\"What they may do in the workspace\",\"required\":\"yes\",\"mutable\":\"yes\"},{\"field\":\"joined_at\",\"meaning\":\"When they joined\",\"required\":\"yes\",\"mutable\":\"no\"}],\"states\":[\"active\",\"closed\"]},{\"title\":\"Invitation\",\"fields\":[{\"field\":\"email\",\"meaning\":\"The address invited\",\"required\":\"yes\",\"mutable\":\"no\"},{\"field\":\"role\",\"meaning\":\"The role they will get\",\"required\":\"yes\",\"mutable\":\"yes\"},{\"field\":\"code\",\"meaning\":\"What the invitee presents\",\"required\":\"yes\",\"mutable\":\"no\"},{\"field\":\"expires_at\",\"meaning\":\"When it stops working\",\"required\":\"yes\",\"mutable\":\"no\"}],\"states\":[\"pending\",\"used\",\"expired\"]}]},\"1\":{\"items\":[\"Passwords\",\"Payment details\",\"The person's project work\"]}}\n```"
+        }
+      }
+    ],
+    "heading": "Records"
+  },
+  "services": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"rows\":[{\"tool\":\"Notification service\",\"for\":\"Sending the invitation email\",\"runs\":\"called and exits\",\"licence\":\"Internal\"},{\"tool\":\"Postgres\",\"for\":\"Storing memberships and invitations\",\"runs\":\"keeps running\",\"licence\":\"AGPL\"}]}}\n```"
+        }
+      }
+    ],
+    "heading": "Services"
+  },
+  "tests": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"rows\":[{\"request\":\"R1\",\"kind\":\"succeeds\",\"name\":\"admin_invites_a_new_address\",\"proves\":\"R1 stores an invitation\"},{\"request\":\"R1\",\"kind\":\"refused\",\"name\":\"invite_of_an_existing_member_is_refused\",\"proves\":\"R1 refusal: already a member\"},{\"request\":\"R1\",\"kind\":\"refused\",\"name\":\"invite_with_a_bad_address_is_refused\",\"proves\":\"R1 refusal: invalid email\"},{\"request\":\"R1\",\"kind\":\"refused\",\"name\":\"non_admin_cannot_invite\",\"proves\":\"R1 refusal: not an admin\"},{\"request\":\"R2\",\"kind\":\"succeeds\",\"name\":\"admin_lists_pending_invitations\",\"proves\":\"R2 returns unexpired invitations\"},{\"request\":\"R2\",\"kind\":\"refused\",\"name\":\"non_admin_cannot_list_invitations\",\"proves\":\"R2 refusal: not an admin\"},{\"request\":\"R3\",\"kind\":\"succeeds\",\"name\":\"admin_changes_a_member_role\",\"proves\":\"R3 updates the stored role\"},{\"request\":\"R3\",\"kind\":\"refused\",\"name\":\"role_change_that_removes_the_last_admin_is_refused\",\"proves\":\"R3 refusal: no admin left\"},{\"request\":\"R3\",\"kind\":\"refused\",\"name\":\"unknown_role_is_refused\",\"proves\":\"R3 refusal: unknown role\"},{\"request\":\"R4\",\"kind\":\"succeeds\",\"name\":\"admin_removes_a_member\",\"proves\":\"R4 closes the membership\"},{\"request\":\"R4\",\"kind\":\"refused\",\"name\":\"removing_a_member_who_owns_a_project_is_refused\",\"proves\":\"R4 refusal: owns a project\"},{\"request\":\"R5\",\"kind\":\"succeeds\",\"name\":\"invited_person_accepts_an_invitation\",\"proves\":\"R5 creates the membership\"},{\"request\":\"R5\",\"kind\":\"refused\",\"name\":\"expired_invitation_cannot_be_accepted\",\"proves\":\"R5 refusal: expired\"}]},\"1\":{\"rows\":[{\"name\":\"A new colleague joins and sees the workspace\",\"steps\":\"Admin invites; colleague opens the email; accepts; lands in the workspace\"},{\"name\":\"A member is promoted then removed\",\"steps\":\"Admin changes the role; the member sees the new power; admin removes them; they lose access\"},{\"name\":\"The last admin cannot leave\",\"steps\":\"The only admin tries to remove themselves; the workspace refuses and explains why\"}]}}\n```"
+        }
+      }
+    ],
+    "heading": "Tests"
+  },
+  "tasks": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"rows\":[{\"task\":\"Store memberships and invitations\",\"depends_on\":\"T0\",\"done_when\":\"admin_invites_a_new_address\"},{\"task\":\"Create an invitation\",\"depends_on\":\"T1\",\"done_when\":\"invite_of_an_existing_member_is_refused\"},{\"task\":\"List pending invitations\",\"depends_on\":\"T2\",\"done_when\":\"admin_lists_pending_invitations\"},{\"task\":\"Change a member role\",\"depends_on\":\"T1\",\"done_when\":\"role_change_that_removes_the_last_admin_is_refused\"},{\"task\":\"Remove a member\",\"depends_on\":\"T4\",\"done_when\":\"removing_a_member_who_owns_a_project_is_refused\"},{\"task\":\"Accept an invitation\",\"depends_on\":\"T2\",\"done_when\":\"expired_invitation_cannot_be_accepted\"},{\"task\":\"The end to end journey\",\"depends_on\":\"T6\",\"done_when\":\"A new colleague joins and sees the workspace\"}]}}\n```"
+        }
+      }
+    ],
+    "heading": "Tasks"
+  },
+  "done": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n{\"0\":{\"items\":[\"An admin can invite, promote and remove somebody end to end\",\"The last admin is protected from leaving\"]}}\n```"
+        }
+      }
+    ],
+    "heading": "Done means"
+  },
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "ok"
+        }
+      }
+    ]
+  }
+}

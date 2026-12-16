@@ -61,8 +61,12 @@ export class TemplateService extends APIService {
     templateId: string,
     data: { source: string }
   ): Promise<{
-    sections: { heading: string; markdown: string; html: string; error?: string }[];
+    sections: { heading: string; key?: string; markdown: string; html: string; error?: string }[];
+    checks?: { section: string; message: string }[];
+    open_items?: { question: string; section: string }[];
     source_truncated: boolean;
+    model?: string;
+    provider?: string;
   }> {
     return this.post(`${this.base(workspaceSlug, projectId)}/${templateId}/generate/`, data)
       .then((response) => response?.data)

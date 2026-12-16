@@ -122,14 +122,17 @@ class ProjectTemplateDuplicateEndpoint(BaseAPIView):
 class ProjectTemplateGenerateEndpoint(BaseAPIView):
     """Fill a template's sections from a pasted/uploaded document.
 
-    One model call per section, each with its own prompt, mirroring the old
-    section generator but driven by a template instead of project settings.
+    Runs the typed pipeline: sections are generated in template order, each
+    receiving the rules and the structured data of the sections before it, and a
+    section that declares ``blocks`` is rendered by our own renderer (real
+    tables, task lists, cards) — never from model-written Markdown. A section
+    with no blocks ("free text") still accepts Markdown, converted to HTML.
     """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id, template_id):
         from plane.utils.ai_provider import AIProviderError, resolve_provider
-        from plane.utils.ai_sections import SectionGenerationError, generate_sections
+        from plane.utils.template_generation import generate_document
 
         template = (
             ProjectTemplate.objects.filter(
@@ -145,41 +148,35 @@ class ProjectTemplateGenerateEndpoint(BaseAPIView):
         if not isinstance(source, str) or not source.strip():
             return Response({"error": "A source document is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        ordered = list(template.sections.all())
-        if not ordered:
+        if not template.sections.exists():
             return Response({"error": "This template has no sections"}, status=status.HTTP_400_BAD_REQUEST)
-
-        generator_sections = [
-            {"key": str(index), "name": section.heading, "prompt": section.prompt}
-            for index, section in enumerate(ordered)
-        ]
 
         try:
             provider = resolve_provider(request.user, task="sections")
-            result = generate_sections(
-                provider,
-                generator_sections,
-                source,
-                include_html=True,
-                include_json=False,
-            )
-        except (AIProviderError, SectionGenerationError) as e:
+            result = generate_document(provider, template, source)
+        except AIProviderError as e:
             return Response({"error": str(e), "code": getattr(e, "code", None)}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Map back to the template's headings, preserving order.
-        by_index = {int(item["key"]): item for item in result["sections"]}
         sections = []
-        for index in range(len(ordered)):
-            item = by_index.get(index)
-            if item is None:
-                continue
+        for section in template.sections.all():
+            outcome = result["sections"].get(section.key) or {}
             sections.append(
                 {
-                    "heading": item["name"],
-                    "markdown": item.get("markdown") or "",
-                    "html": item.get("html") or "",
-                    "error": item.get("error"),
+                    "heading": section.heading,
+                    "key": section.key,
+                    "markdown": outcome.get("markdown") or "",
+                    "html": outcome.get("html") or "",
+                    "error": outcome.get("error"),
                 }
             )
 
-        return Response({"sections": sections, "source_truncated": result.get("source_truncated", False)})
+        return Response(
+            {
+                "sections": sections,
+                "checks": result.get("checks") or [],
+                "open_items": result.get("open_items") or [],
+                "source_truncated": result.get("source_truncated", False),
+                "model": provider.model,
+                "provider": getattr(provider, "label", None) or provider.model,
+            }
+        )

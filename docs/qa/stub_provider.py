@@ -15,6 +15,7 @@ Endpoints:
 
 import argparse
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -66,12 +67,33 @@ class Handler(BaseHTTPRequestHandler):
                 if m.get("role") == "user":
                     last_user = m.get("content") or ""
                     break
-            # Pick the first scripted response whose key appears in the message.
+            # Section generation names the section on its own line
+            # ("Section: What it is"), so match the script key against THAT line
+            # only. Matching the whole conversation picks up headings and column
+            # labels from other sections' schemas and answers the wrong section.
+            system = " ".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
+            section_line = ""
+            match = re.search(r"Section:\s*(.+)", system)
+            if match:
+                section_line = match.group(1).strip().lower()
+
             chosen = None
-            for key in self.script:
-                if key != "default" and key in str(last_user).lower():
-                    chosen = key
-                    break
+            if section_line:
+                for key, entry in self.script.items():
+                    if key == "default":
+                        continue
+                    heading = (entry.get("heading") or key).lower()
+                    if heading == section_line:
+                        chosen = key
+                        break
+                if chosen is None:
+                    # Fall back to a key that is contained in the section heading.
+                    for key in self.script:
+                        if key != "default" and re.search(
+                            r"(?<![\w-])" + re.escape(key.lower()) + r"(?![\w-])", section_line
+                        ):
+                            chosen = key
+                            break
             body = self.script.get(chosen) or self.script.get("default") or self.script
             # Support messages as str (older test idiom) or dict.
             resp = body.get("choices") or [{"message": {"content": body}} if isinstance(body, str) else body]
