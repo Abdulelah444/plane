@@ -7,3 +7,4 @@
 export * from "./extension";
 export * from "./types";
 export * from "./cards";
+export * from "./data-table";

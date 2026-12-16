@@ -10,6 +10,7 @@ import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 // types
 import { CardsBlockView } from "./cards";
+import { DataTableBlockView } from "./data-table";
 import type { TDataBlockData, TDataBlockType } from "./types";
 import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
 
@@ -69,6 +70,7 @@ export const dataFromFallbackElement = (element: HTMLElement): TDataBlockData | 
  */
 const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => React.ReactElement>> = {
   cards: CardsBlockView,
+  dataTable: DataTableBlockView,
 };
 
 export const DataBlockExtension = () =>
@@ -179,26 +181,29 @@ export const DataBlockExtension = () =>
     },
   });
 
-/** Build DOM nodes from the fallback HTML string (shared by renderHTML). */
+/**
+ * Convert the fallback HTML string into ProseMirror DOM descriptors.
+ *
+ * This must recurse: the fallback is a real tree (table > thead > tr > th), and
+ * copying only the top level's text turns every table into one unreadable run
+ * of text in the stored HTML.
+ */
+const toDomDescriptor = (node: ChildNode): unknown => {
+  if (node.nodeType === 3) return node.textContent ?? "";
+  const element = node as HTMLElement;
+  const attrs: Record<string, string> = {};
+  Array.from(element.attributes).forEach((attr) => {
+    attrs[attr.name] = attr.value;
+  });
+  const children = Array.from(element.childNodes).map(toDomDescriptor);
+  return [element.tagName.toLowerCase(), attrs, ...children];
+};
+
 const fallbackDom = (html: string): unknown[] => {
-  // A string child is emitted literally by ProseMirror's DOM serializer, which
-  // would escape it. Returning a single raw element keeps the fallback intact.
   if (typeof document === "undefined") return [];
   const template = document.createElement("div");
   template.innerHTML = html;
-  // oxlint-disable-next-line oxc/no-map-spread -- each entry builds a fresh DOM descriptor
-  return Array.from(template.childNodes).map((node) => {
-    if (node.nodeType === 3) {
-      return ["span", {}, node.textContent ?? ""];
-    }
-    const element = node as HTMLElement;
-    const attrs: Record<string, string> = {};
-    Array.from(element.attributes).forEach((attr) => {
-      attrs[attr.name] = attr.value;
-    });
-    const children: unknown[] = Array.from(element.childNodes).map((child) => child.textContent ?? "");
-    return [element.tagName.toLowerCase(), attrs, ...children];
-  });
+  return Array.from(template.childNodes).map(toDomDescriptor);
 };
 
 const FallbackBlockView = (props: { data: TDataBlockData | null }) => {
