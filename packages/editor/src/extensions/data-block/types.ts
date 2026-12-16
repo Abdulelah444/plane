@@ -109,7 +109,10 @@ export type TDataBlockData =
   | ({ kind: "relations" } & { nodes: TRelationNode[]; edges: TRelationEdge[] })
   | ({ kind: "openQuestions" } & { items: TOpenMarker[] })
   | ({ kind: "checks" } & { problems: TCheckProblem[] })
-  | ({ kind: "htmlBlock" } & { html: string; sourceVisible?: boolean });
+  | THtmlBlockData;
+
+/** HTML the model or a person wrote, shown only inside the sandboxed iframe. */
+export type THtmlBlockData = { kind: "htmlBlock"; html: string; sourceVisible?: boolean };
 
 export const isDataBlockData = (value: unknown): value is TDataBlockData =>
   typeof value === "object" && value !== null && "kind" in value;
@@ -203,7 +206,8 @@ export const dataBlockToHtml = (data: TDataBlockData): string => {
     case "htmlBlock": {
       // The block's whole point is showing HTML, but the fallback is text: a
       // reader outside the sandboxed iframe must never execute it.
-      return `<p>${escapeText(data.html || "")}</p>`;
+      if (!data.html || !data.html.trim()) return "<p>None.</p>";
+      return `<p>${escapeText(data.html)}</p>`;
     }
 
     default:

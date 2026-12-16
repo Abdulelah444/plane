@@ -11,3 +11,4 @@ export * from "./data-table";
 export * from "./questions-checks";
 export * from "./coverage";
 export * from "./relations";
+export * from "./html-block";

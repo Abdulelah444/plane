@@ -40,8 +40,21 @@ def _client(provider: ResolvedAIProvider) -> OpenAI:
 
 
 def _schema_for_model(section: dict) -> str:
-    """A short, concrete description of the section's blocks, sent to the model."""
-    return json.dumps(section.get("blocks") or [], indent=2, ensure_ascii=False)
+    """A short, concrete description of the section's blocks, sent to the model.
+
+    An ``html`` block is off by default per template: unless the template marks
+    the block ``enabled`` (or the section sets ``allow_html``), it is dropped from
+    the schema, so the model is never invited to write HTML for a document that
+    did not ask for it.
+    """
+    blocks = []
+    for block in section.get("blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "html" and not (block.get("enabled") or section.get("allow_html")):
+            continue
+        blocks.append(block)
+    return json.dumps(blocks, indent=2, ensure_ascii=False)
 
 
 def build_messages(rules: str, section: dict, source: str, earlier: dict | None) -> list[dict]:

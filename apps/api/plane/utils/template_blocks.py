@@ -164,6 +164,13 @@ def _render_cards(card_block: dict, payload: dict) -> str:
     return "".join(out)
 
 
+def _render_html_block(raw) -> str:
+    """The html block's plain fallback: its source as escaped text, never live markup."""
+    if not isinstance(raw, str) or not raw.strip():
+        return "<p>None.</p>"
+    return f"<pre><code>{_html.escape(raw)}</code></pre>"
+
+
 def _render_open_items(rows) -> str:
     """The open-questions panel's plain form: a numbered list, or "None."."""
     if not isinstance(rows, list) or not rows:
@@ -251,6 +258,13 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
                     if isinstance(e, dict)
                 )
                 out.append("<ul>" + items + "</ul>")
+        elif btype == "html":
+            # The model may write HTML only here, and only when the template
+            # asked for this block. It is never executed by our renderer: the
+            # block stores it and the editor shows it in a sandboxed iframe.
+            raw = payload.get("html") if isinstance(payload, dict) else payload
+            out.append(_render_html_block(raw))
+
         elif btype == "open_items":
             from plane.utils.template_coverage import render_coverage  # noqa: F401
 
