@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { convertHTMLToMarkdown } from "@plane/utils";
+import { convertHTMLToMarkdown, stripCommentMarks } from "@plane/utils";
 
 /**
  * Export a document as files a person can hand to someone else.
@@ -37,6 +37,7 @@ export const exportFileName = (title: string, extension: string): string => {
  */
 export const documentToStandaloneHtml = (args: { title: string; html: string }): string => {
   const { title, html } = args;
+  const exportHtml = stripCommentMarks(html || "<p></p>") || "<p></p>";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -80,7 +81,7 @@ export const documentToStandaloneHtml = (args: { title: string; html: string }):
 </head>
 <body>
 <article>
-${html || "<p></p>"}
+${exportHtml}
 </article>
 </body>
 </html>`;
@@ -96,7 +97,7 @@ export const documentToMarkdown = (
   html: string,
   convert: (args: { description_html: string }) => string = (args) =>
     convertHTMLToMarkdown({ description_html: args.description_html, metaData: defaultMetaData() })
-): string => convert({ description_html: html || "<p></p>" });
+): string => convert({ description_html: stripCommentMarks(html || "<p></p>") || "<p></p>" });
 
 /** The metadata the converter expects when a document has no custom components. */
 const defaultMetaData = (): Parameters<typeof convertHTMLToMarkdown>[0]["metaData"] =>

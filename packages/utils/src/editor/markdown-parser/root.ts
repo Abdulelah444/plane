@@ -16,6 +16,7 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 // local imports
+import { stripCommentMarks } from "../comment-marks";
 import { parseCustomComponents } from "./custom-components-handler";
 import { parseMarks } from "./marks-handler";
 import type { TCustomComponentsMetaData } from "./types";
@@ -60,16 +61,16 @@ function addSpacesToCheckboxes() {
               // Extract text content from the div, unwrapping any paragraph tags
               const textContent: ElementContent[] = [];
               if (contentDiv.children) {
-                for (const child of contentDiv.children) {
-                  if (child.type === "element" && child.tagName === "p") {
+                for (const contentChild of contentDiv.children) {
+                  if (contentChild.type === "element" && contentChild.tagName === "p") {
                     // Unwrap paragraph - add its children directly
-                    const pElement = child;
+                    const pElement = contentChild;
                     if (pElement.children) {
                       textContent.push(...pElement.children);
                     }
                   } else {
                     // Keep other elements as-is
-                    textContent.push(child);
+                    textContent.push(contentChild);
                   }
                 }
               }
@@ -115,10 +116,10 @@ function sanitizeHTML(str: string): string {
 export function convertHTMLToMarkdown(args: TArgs): string {
   const { description_html, metaData, name } = args;
 
-  let updatedDescriptionHtml = description_html;
+  let updatedDescriptionHtml = stripCommentMarks(description_html);
   if (name) {
     const sanitizedName = sanitizeHTML(name);
-    updatedDescriptionHtml = `<h1>${sanitizedName}</h1>\n\n${description_html}`;
+    updatedDescriptionHtml = `<h1>${sanitizedName}</h1>\n\n${updatedDescriptionHtml}`;
   }
 
   const result = unified()

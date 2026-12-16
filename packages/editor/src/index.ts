@@ -27,5 +27,7 @@ export * from "@/types";
 
 // additional exports
 export { TrailingNode } from "@/extensions/trailing-node";
+export { CommentMark, CommentMarkExtension, COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
+export type { CommentMarkOptions } from "@/extensions/comment";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
 export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";

@@ -9,18 +9,24 @@ import json
 from django.utils import timezone
 from django.db.models import Exists
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 # Third Party imports
 from rest_framework.response import Response
 from rest_framework import status
 
 # Module imports
-from .. import BaseViewSet
-from plane.app.serializers import IssueCommentSerializer, CommentReactionSerializer
+from .. import BaseAPIView, BaseViewSet
+from plane.app.serializers import (
+    CommentReactionSerializer,
+    IssueCommentAnchorSerializer,
+    IssueCommentSerializer,
+)
 from plane.app.permissions import allow_permission, issue_hidden_from_guest, ROLE
 from plane.db.models import IssueComment, ProjectMember, CommentReaction, Project, Issue
 from plane.bgtasks.issue_activities_task import issue_activity
+from plane.utils.comment_marks import normalize_without_comment_marks
+from plane.utils.content_validator import validate_html_content
 from plane.utils.host import base_host
 from plane.bgtasks.webhook_task import model_activity
 from .relation import issue_in_project
@@ -51,7 +57,7 @@ class IssueCommentViewSet(BaseViewSet):
             )
             .select_related("project")
             .select_related("workspace")
-            .select_related("issue")
+            .select_related("issue", "anchor")
             .annotate(
                 is_member=Exists(
                     ProjectMember.objects.filter(
@@ -117,9 +123,35 @@ class IssueCommentViewSet(BaseViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         data = {key: request.data[key] for key in COMMENT_WRITABLE_FIELDS if key in request.data}
+        anchor_data = request.data.get("anchor")
+        anchor_serializer = None
+        if anchor_data is not None:
+            if not isinstance(anchor_data, dict):
+                return Response(
+                    {"anchor": ["Expected an object with thread_id and quoted_text."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            anchor_serializer = IssueCommentAnchorSerializer(data=anchor_data)
+            if not anchor_serializer.is_valid():
+                return Response({"anchor": anchor_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
         serializer = IssueCommentSerializer(data=data)
         if serializer.is_valid():
-            serializer.save(project_id=project_id, issue_id=issue_id, actor=request.user)
+            try:
+                with transaction.atomic():
+                    comment = serializer.save(project_id=project_id, issue_id=issue_id, actor=request.user)
+                    if anchor_serializer is not None:
+                        anchor_serializer.save(
+                            comment=comment,
+                            issue=issue,
+                            project=project,
+                            created_by=request.user if request.user.is_authenticated else None,
+                            updated_by=request.user if request.user.is_authenticated else None,
+                        )
+            except IntegrityError:
+                return Response(
+                    {"anchor": ["This thread id is already in use."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             issue_activity.delay(
                 type="comment.activity.created",
                 requested_data=json.dumps(serializer.data, cls=DjangoJSONEncoder),
@@ -141,7 +173,7 @@ class IssueCommentViewSet(BaseViewSet):
                 slug=slug,
                 origin=base_host(request=request, is_app=True),
             )
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            return Response(IssueCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     @allow_permission(allowed_roles=[ROLE.ADMIN], creator=True, model=IssueComment)
@@ -201,6 +233,85 @@ class IssueCommentViewSet(BaseViewSet):
             origin=base_host(request=request, is_app=True),
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class IssueDescriptionCommentMarkEndpoint(BaseAPIView):
+    """Add or remove comment marks on a work item description.
+
+    The caller sends the full ``description_html`` with its comment marks. The
+    endpoint sanitizes it, removes every comment mark from both the incoming and
+    the stored HTML, and rejects the request unless the remaining content is
+    identical. It can therefore never change the description's content, only
+    which ranges carry a comment thread id. Permission is the same as creating a
+    comment (ADMIN, MEMBER or GUEST with access to the issue).
+    """
+
+    def _update(self, request, slug, project_id, issue_id):
+        issue = Issue.objects.filter(pk=issue_id, workspace__slug=slug, project_id=project_id).first()
+        if issue is None:
+            return Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
+        if issue_hidden_from_guest(request, slug, project_id, issue_id):
+            return Response(
+                {"error": "You are not allowed to view this issue"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        raw_html = request.data.get("description_html")
+        if not isinstance(raw_html, str):
+            return Response(
+                {"description_html": ["This field is required and must be a string."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        is_valid, error_msg, sanitized_html = validate_html_content(raw_html)
+        if not is_valid:
+            return Response(
+                {"description_html": [error_msg or "HTML content is not valid"]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        incoming_html = sanitized_html or ""
+
+        stored_html = issue.description_html or ""
+        if stored_html:
+            stored_valid, stored_error, sanitized_stored = validate_html_content(stored_html)
+            if not stored_valid:
+                return Response(
+                    {"error": stored_error or "Stored description could not be validated"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            stored_html = sanitized_stored or ""
+
+        if normalize_without_comment_marks(incoming_html) != normalize_without_comment_marks(stored_html):
+            return Response(
+                {
+                    "error": (
+                        "This endpoint only adds or removes comment marks; "
+                        "it cannot change the description content."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if incoming_html != issue.description_html:
+            issue.description_html = incoming_html
+            issue.save(update_fields=["description_html"])
+
+        return Response(
+            {
+                "id": str(issue.id),
+                "description_html": issue.description_html,
+                "description_stripped": issue.description_stripped,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def patch(self, request, slug, project_id, issue_id):
+        return self._update(request, slug, project_id, issue_id)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id, issue_id):
+        return self._update(request, slug, project_id, issue_id)
 
 
 class CommentReactionViewSet(BaseViewSet):

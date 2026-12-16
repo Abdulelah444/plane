@@ -138,7 +138,11 @@ from .issue.attachment import (
     IssueAttachmentV2Endpoint,
 )
 
-from .issue.comment import IssueCommentViewSet, CommentReactionViewSet
+from .issue.comment import (
+    IssueCommentViewSet,
+    CommentReactionViewSet,
+    IssueDescriptionCommentMarkEndpoint,
+)
 
 from .issue.label import LabelViewSet, BulkCreateIssueLabelsEndpoint
 

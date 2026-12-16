@@ -83,6 +83,8 @@ CUSTOM_TAGS = {
     # only ids/status — never prompt text — so an unknown reader still sees a
     # heading plus content.
     "section",
+    # anchored comment mark: wraps quoted description text with its thread id.
+    "mark",
 }
 ALLOWED_TAGS = nh3.ALLOWED_TAGS | CUSTOM_TAGS
 
@@ -174,6 +176,9 @@ ATTRIBUTES = {
         "data-collapsed",
         "contenteditable",
     },
+    # Comment marks are only ever anchored by a thread id. Plain <mark> tags are
+    # allowed by the tag list, but no other attributes are needed.
+    "mark": {"data-comment-thread-id"},
     "th": {
         "colspan",
         "rowspan",

@@ -23,6 +23,7 @@ from plane.db.models import (
     Issue,
     IssueActivity,
     IssueComment,
+    IssueCommentAnchor,
     ProjectUserProperty,
     IssueAssignee,
     IssueSubscriber,
@@ -708,12 +709,36 @@ class IssueVoteSerializer(BaseSerializer):
         read_only_fields = fields
 
 
+class IssueCommentAnchorSerializer(BaseSerializer):
+    """Anchor metadata attached to an anchored comment.
+
+    ``quoted_text`` is kept verbatim (no whitespace trimming); surrounding
+    context is intentionally small and optional.
+    """
+
+    thread_id = serializers.UUIDField(required=False)
+    quoted_text = serializers.CharField(max_length=5000, allow_blank=False, trim_whitespace=False)
+    prefix = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="", trim_whitespace=False)
+    suffix = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="", trim_whitespace=False)
+
+    class Meta:
+        model = IssueCommentAnchor
+        fields = ["id", "thread_id", "quoted_text", "prefix", "suffix", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def validate_quoted_text(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Quoted text cannot be blank.")
+        return value
+
+
 class IssueCommentSerializer(BaseSerializer):
     actor_detail = UserLiteSerializer(read_only=True, source="actor")
     issue_detail = IssueFlatSerializer(read_only=True, source="issue")
     project_detail = ProjectLiteSerializer(read_only=True, source="project")
     workspace_detail = WorkspaceLiteSerializer(read_only=True, source="workspace")
     comment_reactions = CommentReactionSerializer(read_only=True, many=True)
+    anchor = IssueCommentAnchorSerializer(read_only=True)
     is_member = serializers.BooleanField(read_only=True)
 
     class Meta:

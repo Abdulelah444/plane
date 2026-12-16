@@ -58,6 +58,7 @@ from .issue import (
     IssueCreateSerializer,
     IssueActivitySerializer,
     IssueCommentSerializer,
+    IssueCommentAnchorSerializer,
     ProjectUserPropertySerializer,
     IssueAssigneeSerializer,
     LabelSerializer,

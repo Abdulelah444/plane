@@ -36,6 +36,7 @@ from .issue import (
     IssueAssignee,
     IssueBlocker,
     IssueComment,
+    IssueCommentAnchor,
     IssueLabel,
     IssueLink,
     IssueMention,

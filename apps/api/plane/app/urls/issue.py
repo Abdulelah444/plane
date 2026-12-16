@@ -14,6 +14,7 @@ from plane.app.views import (
     IssueActivityEndpoint,
     IssueArchiveViewSet,
     IssueCommentViewSet,
+    IssueDescriptionCommentMarkEndpoint,
     IssueListEndpoint,
     IssueReactionViewSet,
     IssueRelationViewSet,
@@ -171,6 +172,17 @@ urlpatterns = [
         name="project-issue-comment",
     ),
     ## End IssueComments
+    # Anchored comment marks on the work item description (mark-only update)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description/comment-marks/",
+        IssueDescriptionCommentMarkEndpoint.as_view(),
+        name="issue-description-comment-marks",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/comment-marks/",
+        IssueDescriptionCommentMarkEndpoint.as_view(),
+        name="issue-comment-marks",
+    ),
     # Issue Subscribers
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/issue-subscribers/",

@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { stripCommentMarks } from "@plane/utils";
 // local imports
 import { documentToMarkdown, documentToStandaloneHtml, downloadText, exportFileName } from "../export-document";
 
@@ -57,6 +58,16 @@ describe("standalone HTML", () => {
   it("handles an empty document", () => {
     expect(documentToStandaloneHtml({ title: "T", html: "" })).toContain("<p></p>");
   });
+
+  it("strips comment marks from the exported HTML", () => {
+    const out = documentToStandaloneHtml({
+      title: "T",
+      html: '<p>Hello <mark data-comment-thread-id="thread-1">world</mark></p>',
+    });
+    expect(out).toContain("<p>Hello world</p>");
+    expect(out).not.toContain("comment-thread-id");
+    expect(out).not.toContain("<mark");
+  });
 });
 
 describe("Markdown export", () => {
@@ -81,6 +92,27 @@ describe("Markdown export", () => {
       return "x";
     });
     expect(called).toBe(1);
+  });
+
+  it("strips comment marks from Markdown export but keeps the text and other marks", () => {
+    const markdown = documentToMarkdown(
+      '<p>Hello <mark data-comment-thread-id="thread-1">world</mark> <strong>again</strong></p>'
+    );
+    expect(markdown).toContain("Hello world");
+    expect(markdown).toContain("**again**");
+    expect(markdown).not.toContain("thread-1");
+    expect(markdown).not.toContain("data-comment-thread-id");
+  });
+});
+
+describe("stripCommentMarks", () => {
+  it("unwraps nested comment marks and keeps plain mark tags", () => {
+    const html =
+      '<p><mark><span>a</span></mark> <mark data-comment-thread-id="a">b<mark data-comment-thread-id="b">c</mark></mark></p>';
+    const stripped = stripCommentMarks(html);
+    expect(stripped).not.toContain("data-comment-thread-id");
+    expect(stripped).toContain("<mark><span>a</span></mark>");
+    expect(stripped).toContain("bc");
   });
 });
 

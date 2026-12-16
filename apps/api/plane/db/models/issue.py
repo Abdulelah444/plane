@@ -448,6 +448,39 @@ class IssueActivity(ProjectBaseModel):
         return str(self.issue)
 
 
+class IssueCommentAnchor(ProjectBaseModel):
+    """The anchor metadata for a comment attached to a quoted range.
+
+    The comment itself is an ordinary ``IssueComment``; the anchor records the
+    thread id carried by the editor's comment mark and the quoted text plus a
+    small amount of surrounding context for re-locating it after edits.
+    """
+
+    comment = models.OneToOneField(
+        "db.IssueComment",
+        on_delete=models.CASCADE,
+        related_name="anchor",
+    )
+    issue = models.ForeignKey(
+        "db.Issue",
+        on_delete=models.CASCADE,
+        related_name="comment_anchors",
+    )
+    thread_id = models.UUIDField(default=uuid4, unique=True)
+    quoted_text = models.TextField()
+    prefix = models.TextField(blank=True, default="")
+    suffix = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Issue Comment Anchor"
+        verbose_name_plural = "Issue Comment Anchors"
+        db_table = "issue_comment_anchors"
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"{self.issue} {self.thread_id}"
+
+
 class IssueComment(ChangeTrackerMixin, ProjectBaseModel):
     comment_stripped = models.TextField(verbose_name="Comment", blank=True)
     comment_json = models.JSONField(blank=True, default=dict)
