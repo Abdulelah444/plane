@@ -178,6 +178,64 @@ def generate_free_text(
     return {"markdown": markdown, "error": None}
 
 
+def _attach_relations(blocks: list[dict], data: dict, self_name: str = "") -> dict:
+    """Build a relations diagram from a needs/gives table, by code.
+
+    The table names other modules; this turns those names into nodes and the
+    direction of each row into an edge. The model never draws the diagram.
+    """
+    out = dict(data)
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or block.get("type") != "relations":
+            continue
+        source_key = str(block.get("source_block", 0))
+        source_payload = out.get(source_key)
+        needs_field = block.get("needs_column", "from")
+        gives_field = block.get("gives_column", "to")
+        what_field = block.get("what_column", "what")
+        self_label = block.get("self") or self_name or "This module"
+
+        nodes: list[dict] = [{"id": self_label, "label": self_label}]
+        edges: list[dict] = []
+        seen = {self_label}
+
+        def add_node(label: str) -> None:
+            if label and label not in seen:
+                seen.add(label)
+                nodes.append({"id": label, "label": label})
+
+        rows = source_payload.get("rows") if isinstance(source_payload, dict) else None
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            # A row that names the module we need from is an incoming edge.
+            need_from = row.get(needs_field)
+            # A module cannot need something from itself: that would draw a loop.
+            if isinstance(need_from, str) and need_from.strip() and need_from.strip() != self_label:
+                add_node(need_from.strip())
+                edges.append(
+                    {
+                        "from": need_from.strip(),
+                        "to": self_label,
+                        "label": str(row.get(what_field) or "needs"),
+                    }
+                )
+            # A row that names the module we give to is an outgoing edge.
+            give_to = row.get(gives_field)
+            if isinstance(give_to, str) and give_to.strip() and give_to.strip() != self_label:
+                add_node(give_to.strip())
+                edges.append(
+                    {
+                        "from": self_label,
+                        "to": give_to.strip(),
+                        "label": str(row.get(what_field) or "gives"),
+                    }
+                )
+
+        out[str(index)] = {"kind": "relations", "nodes": nodes, "edges": edges}
+    return out
+
+
 def _attach_coverage(blocks: list[dict], data: dict) -> dict:
     """Fill each coverage block from the ref column of a sibling table.
 
@@ -317,6 +375,7 @@ def generate_document(provider: ResolvedAIProvider, template, source: str) -> di
             # never asked of it, so the grid can only contain real ids.
             if data is not None:
                 data = _attach_coverage(blocks, data)
+                data = _attach_relations(blocks, data, section.get("heading") or "")
 
         if data is None:
             results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}

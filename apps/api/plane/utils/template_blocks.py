@@ -237,6 +237,20 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             from plane.utils.template_coverage import render_coverage
 
             out.append(render_coverage(block, payload if isinstance(payload, dict) else {}))
+        elif btype == "relations":
+            payload = payload if isinstance(payload, dict) else {}
+            edges = payload.get("edges") or []
+            if not edges:
+                out.append("<p>No links.</p>")
+            else:
+                items = "".join(
+                    f"<li>{_html.escape(str(e.get('from')))} → {_html.escape(str(e.get('to')))}"
+                    + (f": {_html.escape(str(e.get('label')))}" if e.get("label") else "")
+                    + "</li>"
+                    for e in edges
+                    if isinstance(e, dict)
+                )
+                out.append("<ul>" + items + "</ul>")
         elif btype == "open_items":
             from plane.utils.template_coverage import render_coverage  # noqa: F401
 

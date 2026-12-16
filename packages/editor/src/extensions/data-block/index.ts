@@ -10,3 +10,4 @@ export * from "./cards";
 export * from "./data-table";
 export * from "./questions-checks";
 export * from "./coverage";
+export * from "./relations";
