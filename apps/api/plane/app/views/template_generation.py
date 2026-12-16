@@ -9,6 +9,8 @@ from django.http import StreamingHttpResponse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.negotiation import BaseContentNegotiation
+from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
@@ -67,6 +69,24 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
         payload["checks"] = generation.checks or []
         payload["open_items"] = generation.open_items or []
     return payload
+
+
+def _refresh_open_items(generation: TemplateGeneration) -> None:
+    """Recompute the run's open items after a section changed."""
+    from plane.utils.template_blocks import collect_open_items_across
+
+    done = {
+        row.key: row.data
+        for row in TemplateGenerationSection.objects.filter(generation=generation, status=STATUS_DONE)
+        if row.data is not None
+    }
+    template_sections = [
+        {"key": section.key, "heading": section.heading, "blocks": section.blocks or []}
+        for section in generation.template.sections.all()
+    ]
+    TemplateGeneration.objects.filter(pk=generation.pk).update(
+        open_items=collect_open_items_across(template_sections, done)
+    )
 
 
 class TemplateGenerationEndpoint(BaseAPIView):
@@ -176,12 +196,40 @@ class TemplateGenerationEndpoint(BaseAPIView):
         return Response(_run_payload(generation), status=status.HTTP_200_OK)
 
 
+class AlwaysEventStream(BaseContentNegotiation):
+    """Accept whatever the client asked for and answer with the stream renderer."""
+
+    def select_parser(self, request, parsers):
+        return parsers[0] if parsers else None
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        renderer = renderers[0]
+        return renderer, renderer.media_type
+
+
+class ServerSentEventRenderer(BaseRenderer):
+    """An ``EventSource`` sends ``Accept: text/event-stream``; without a renderer
+    that advertises it, DRF answers 406 before the view ever runs."""
+
+    media_type = "text/event-stream"
+    format = "event-stream"
+    charset = "utf-8"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
 class TemplateGenerationStreamEndpoint(BaseAPIView):
     """Stream one run's progress as server-sent events.
 
     Each event is the whole run so far, so a client never has to reconcile
     deltas: queued → generating → done/failed per section, with elapsed time.
     """
+
+    renderer_classes = (ServerSentEventRenderer,)
+    # Skip content negotiation: an EventSource's Accept header must not be able
+    # to turn a working stream into a 406.
+    content_negotiation_class = AlwaysEventStream
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def get(self, request, slug, project_id, template_id, generation_id):
@@ -236,6 +284,108 @@ class TemplateGenerationStopEndpoint(BaseAPIView):
         return Response(_run_payload(generation), status=status.HTTP_200_OK)
 
 
+def regenerate_section(
+    generation: TemplateGeneration, key: str, provider
+) -> tuple[dict | None, str | None, int]:
+    """Regenerate one section of a run from its stored source.
+
+    Returns ``(payload, error, status_code)``: the section plus its dependants on
+    success, or a message and the status the endpoint should return. Shared by the
+    single-section endpoint and the dependants cascade, so both behave identically.
+    """
+    from plane.utils.markdown_free_text import markdown_to_editor_html
+    from plane.utils.template_blocks import render_blocks
+    from plane.utils.template_generation import (
+        _attach_coverage,
+        _attach_relations,
+        generate_free_text,
+        generate_section,
+    )
+
+    row = generation.section_runs.filter(key=key).first()
+    if row is None:
+        return None, "Section not found in this run", status.HTTP_404_NOT_FOUND
+
+    section = generation.template.sections.filter(key=key).first()
+    if section is None:
+        return None, "This section is no longer in the template", status.HTTP_400_BAD_REQUEST
+
+    started = time.monotonic()
+    earlier = {
+        other.key: other.data
+        for other in generation.section_runs.exclude(key=key).filter(status=STATUS_DONE)
+        if other.data is not None
+    }
+    declared = section.blocks or []
+
+    try:
+        if not declared:
+            outcome = generate_free_text(
+                provider,
+                {
+                    "key": section.key,
+                    "heading": section.heading,
+                    "prompt": section.prompt,
+                    "rules": generation.template.rules or "",
+                },
+                generation.source_text or "",
+                earlier,
+            )
+            markdown = outcome.get("markdown") or ""
+            if not markdown:
+                return None, outcome.get("error") or "The model returned nothing.", status.HTTP_400_BAD_REQUEST
+            data = {"0": {"paragraphs": [markdown]}}
+            html = "".join(markdown_to_editor_html(markdown, section.heading))
+        else:
+            outcome = generate_section(
+                provider,
+                {
+                    "key": section.key,
+                    "heading": section.heading,
+                    "prompt": section.prompt,
+                    "blocks": declared,
+                    "rules": generation.template.rules or "",
+                },
+                generation.source_text or "",
+                earlier,
+            )
+            data = outcome.get("data")
+            if data is None:
+                return None, "; ".join(outcome.get("error") or ["Generation failed"]), status.HTTP_400_BAD_REQUEST
+            data = _attach_coverage(declared, data)
+            data = _attach_relations(declared, data, section.heading)
+            html = render_blocks(declared, data)
+            markdown = ""
+    except Exception as exc:
+        log_exception(exc)
+        return None, "Regeneration failed.", status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    TemplateGenerationSection.objects.filter(pk=row.pk).update(
+        status=STATUS_DONE,
+        data=data,
+        html=html,
+        markdown=markdown,
+        error="",
+        elapsed_ms=int((time.monotonic() - started) * 1000),
+        updated_at=timezone.now(),
+    )
+    row.refresh_from_db()
+    _refresh_open_items(generation)
+
+    from plane.utils.template_dependants import dependants_of
+
+    unique = dependants_of(key, list(generation.template.sections.all()))
+    return (
+        {
+            "section": _section_payload(row),
+            "dependants": unique,
+            "may_be_out_of_date": unique,
+        },
+        None,
+        status.HTTP_200_OK,
+    )
+
+
 class TemplateGenerationSectionRegenerateEndpoint(BaseAPIView):
     """Regenerate ONE section from the run's stored source.
 
@@ -252,109 +402,66 @@ class TemplateGenerationSectionRegenerateEndpoint(BaseAPIView):
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        row = generation.section_runs.filter(key=key).first()
-        if row is None:
-            return Response({"error": "Section not found in this run"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            provider = resolve_provider(request.user, task="sections")
+        except AIProviderError as exc:
+            return Response({"error": str(exc), "code": getattr(exc, "code", None)}, status=status.HTTP_400_BAD_REQUEST)
+
+        payload, error, code = regenerate_section(generation, key, provider)
+        if payload is None:
+            return Response({"error": error}, status=code)
+        return Response(payload, status=code)
+
+
+class TemplateGenerationDependantsRegenerateEndpoint(BaseAPIView):
+    """Regenerate every section that depends on ``key``, in template order.
+
+    Returned one at a time in the response body: each dependant is regenerated
+    from the stored source with the updated sections as context, so a section
+    regenerated earlier in the list is already visible to the later ones.
+    A dependant that fails is reported and the rest still run.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, template_id, generation_id, key):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        generation = (
+            TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
+        )
+        if generation is None:
+            return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        from plane.utils.template_dependants import dependants_of
+
+        dependants = dependants_of(key, list(generation.template.sections.all()))
+        if not dependants:
+            return Response({"regenerated": [], "failed": [], "dependants": []}, status=status.HTTP_200_OK)
 
         try:
             provider = resolve_provider(request.user, task="sections")
         except AIProviderError as exc:
             return Response({"error": str(exc), "code": getattr(exc, "code", None)}, status=status.HTTP_400_BAD_REQUEST)
 
-        started = time.monotonic()
-        from plane.utils.template_generation import generate_free_text, generate_section
-        from plane.utils.markdown_free_text import markdown_to_editor_html
-        from plane.utils.template_blocks import render_blocks
-        from plane.utils.template_generation import _attach_coverage, _attach_relations
+        regenerated: list[dict] = []
+        failed: list[dict] = []
 
-        section = generation.template.sections.filter(key=key).first()
-        if section is None:
-            return Response({"error": "This section is no longer in the template"}, status=status.HTTP_400_BAD_REQUEST)
-
-        earlier = {
-            other.key: other.data
-            for other in generation.section_runs.exclude(key=key).filter(status=STATUS_DONE)
-            if other.data is not None
-        }
-        declared = section.blocks or []
-
-        try:
-            if not declared:
-                outcome = generate_free_text(
-                    provider,
-                    {
-                        "key": section.key,
-                        "heading": section.heading,
-                        "prompt": section.prompt,
-                        "rules": generation.template.rules or "",
-                    },
-                    generation.source_text or "",
-                    earlier,
-                )
-                markdown = outcome.get("markdown") or ""
-                if not markdown:
-                    return Response(
-                        {"error": outcome.get("error") or "The model returned nothing."},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                data = {"0": {"paragraphs": [markdown]}}
-                html = "".join(markdown_to_editor_html(markdown, section.heading))
-            else:
-                outcome = generate_section(
-                    provider,
-                    {
-                        "key": section.key,
-                        "heading": section.heading,
-                        "prompt": section.prompt,
-                        "blocks": declared,
-                        "rules": generation.template.rules or "",
-                    },
-                    generation.source_text or "",
-                    earlier,
-                )
-                data = outcome.get("data")
-                if data is None:
-                    return Response(
-                        {"error": "; ".join(outcome.get("error") or ["Generation failed"])},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                data = _attach_coverage(declared, data)
-                data = _attach_relations(declared, data, section.heading)
-                html = render_blocks(declared, data)
-                markdown = ""
-        except Exception as exc:
-            log_exception(exc)
-            return Response({"error": "Regeneration failed."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-        TemplateGenerationSection.objects.filter(pk=row.pk).update(
-            status=STATUS_DONE,
-            data=data,
-            html=html,
-            markdown=markdown,
-            error="",
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-            updated_at=timezone.now(),
-        )
-        row.refresh_from_db()
-
-        # Sections that reference this one may now be out of date.
-        dependants = []
-        for other in generation.template.sections.all():
-            for block in other.blocks or []:
-                for column in block.get("columns") or []:
-                    if isinstance(column, dict) and str(column.get("ref", "")).startswith(f"{key}."):
-                        dependants.append({"key": other.key, "heading": other.heading})
-                for field in block.get("fields") or []:
-                    if isinstance(field, dict) and str(field.get("ref", "")).startswith(f"{key}."):
-                        dependants.append({"key": other.key, "heading": other.heading})
-        seen = set()
-        unique = []
         for dependant in dependants:
-            if dependant["key"] not in seen:
-                seen.add(dependant["key"])
-                unique.append(dependant)
+            if not generation.section_runs.filter(key=dependant["key"]).exists():
+                continue
+            payload, error, _code = regenerate_section(generation, dependant["key"], provider)
+            if payload is not None:
+                regenerated.append(payload.get("section"))
+            else:
+                failed.append({"key": dependant["key"], "heading": dependant["heading"], "error": error})
 
+        _refresh_open_items(generation)
+        generation.refresh_from_db()
         return Response(
-            {"section": _section_payload(row), "dependants": unique, "may_be_out_of_date": unique},
+            {
+                "regenerated": regenerated,
+                "failed": failed,
+                "dependants": dependants,
+                "run": _run_payload(generation),
+            },
             status=status.HTTP_200_OK,
         )

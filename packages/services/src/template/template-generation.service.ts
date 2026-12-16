@@ -101,6 +101,28 @@ export class TemplateGenerationService extends APIService {
       });
   }
 
+  async regenerateDependants(
+    workspaceSlug: string,
+    projectId: string,
+    templateId: string,
+    generationId: string,
+    key: string
+  ): Promise<{
+    regenerated: TGenerationSection[];
+    failed: { key: string; heading: string; error: string }[];
+    dependants: { key: string; heading: string }[];
+    run: TGenerationRun;
+  }> {
+    return this.post(
+      `${this.base(workspaceSlug, projectId, templateId)}/${generationId}/sections/${key}/regenerate-dependants/`,
+      {}
+    )
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The dependants could not be regenerated." };
+      });
+  }
+
   async regenerateSection(
     workspaceSlug: string,
     projectId: string,

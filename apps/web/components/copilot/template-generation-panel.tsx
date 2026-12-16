@@ -56,6 +56,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [accepted, setAccepted] = useState<Record<string, boolean>>({});
   const [discarded, setDiscarded] = useState<Record<string, boolean>>({});
   const [regenerating, setRegenerating] = useState<string | null>(null);
+  // Sections that reference the one just regenerated, offered as a cascade.
+  const [stale, setStale] = useState<{ key: string; heading: string }[]>([]);
+  const [staleFrom, setStaleFrom] = useState<string | null>(null);
+  const [cascading, setCascading] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -134,9 +138,22 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const regenerate = async (section: TGenerationSection) => {
     if (!run) return;
     setRegenerating(section.key);
+    setStale([]);
+    setStaleFrom(null);
     try {
-      await generationService.regenerateSection(workspaceSlug, projectId, templateId, run.id, section.key);
+      const result = await generationService.regenerateSection(
+        workspaceSlug,
+        projectId,
+        templateId,
+        run.id,
+        section.key
+      );
       setRun(await generationService.get(workspaceSlug, projectId, templateId, run.id));
+      // A regenerated section can leave the ones that reference it out of date.
+      if (result.may_be_out_of_date?.length) {
+        setStale(result.may_be_out_of_date);
+        setStaleFrom(section.heading);
+      }
     } catch (caught) {
       setError(
         typeof caught === "object" && caught && "error" in caught
@@ -145,6 +162,33 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       );
     } finally {
       setRegenerating(null);
+    }
+  };
+
+  const regenerateDependants = async () => {
+    if (!run || !staleFrom) return;
+    const origin = run.sections.find((section) => section.heading === staleFrom);
+    if (!origin) return;
+    setCascading(true);
+    try {
+      const result = await generationService.regenerateDependants(
+        workspaceSlug,
+        projectId,
+        templateId,
+        run.id,
+        origin.key
+      );
+      setRun(result.run);
+      setStale([]);
+      setStaleFrom(null);
+    } catch (caught) {
+      setError(
+        typeof caught === "object" && caught && "error" in caught
+          ? String((caught as { error: unknown }).error)
+          : "The dependants could not be regenerated."
+      );
+    } finally {
+      setCascading(false);
     }
   };
 
@@ -325,6 +369,31 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
               );
             })}
           </ol>
+
+          {stale.length > 0 && (
+            <div className="flex flex-col gap-1 rounded-sm border border-warning-subtle bg-warning-subtle/30 p-1.5">
+              <span className="text-caption-sm-regular text-warning-primary">
+                Regenerating “{staleFrom}” may have left {stale.map((item) => item.heading).join(", ")} out of date.
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label={`Regenerate ${stale.length} dependant${stale.length === 1 ? "" : "s"}`}
+                  loading={cascading}
+                  onClick={() => void regenerateDependants()}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Keep as they are"
+                  onClick={() => setStale([])}
+                />
+              </div>
+            </div>
+          )}
 
           {run.open_items && run.open_items.length > 0 && isRunning && (
             <p className="text-caption-sm-regular text-tertiary">
