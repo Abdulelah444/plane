@@ -73,8 +73,14 @@ export type TProjectTemplateKind = "task" | "page";
 
 export type TProjectTemplateSection = {
   id?: string;
+  key?: string;
   heading: string;
   prompt: string;
+  placeholder?: string;
+  blocks?: unknown[];
+  source?: "generated" | "collected";
+  collector?: string;
+  coverage?: string[];
   order?: number;
 };
 

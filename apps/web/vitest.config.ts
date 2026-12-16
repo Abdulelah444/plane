@@ -10,6 +10,6 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["components/vault/**/*.test.ts"],
+    include: ["components/**/*.test.ts"],
   },
 });

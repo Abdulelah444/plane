@@ -4,38 +4,28 @@
  * See the LICENSE file for details.
  */
 
-import type { TProjectTemplateSection } from "@plane/types";
+import type { TProjectTemplate } from "@plane/types";
 
 export const escapeHtml = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-const escapeAttr = (text: string): string => escapeHtml(text).replace(/"/g, "&quot;");
-
+export const escapeAttr = (text: string): string => escapeHtml(text).replace(/"/g, "&quot;");
 /**
- * Injects the section prompt back onto the first paragraph of generated body
- * HTML so a filled section can still be regenerated per-section later (the hint
- * is what the regenerate control reads as the prompt).
+ * Render a template as ``templateSection`` nodes: each section is a
+ * ``<section>`` carrying only the template id + section id + status, wrapping an
+ * ``<h2>`` (the heading) and an empty body. No prompt, rules or hint text is ever
+ * written into the document — the prompt lives in the template DB row.
  */
-export function injectSectionHint(html: string, hint: string): string {
-  const trimmed = hint.trim();
-  if (!trimmed) return html;
-  const attr = ` data-hint="${escapeAttr(trimmed)}"`;
-  return html.replace(/<p\b/, (match) => `${match}${attr}`);
-}
-
-/**
- * Render template sections as plain headings with an empty body, plus a
- * `data-hint` on the body paragraph. The hint is a greyed placeholder shown
- * only while the body is empty — it is not saved as content, so an untouched
- * section saves as a heading plus an empty paragraph.
- */
-export function templateSectionsToHtml(sections: TProjectTemplateSection[]): string {
-  return sections
+export function templateSectionsToHtml(template: TProjectTemplate): string {
+  return template.sections
     .map((section) => {
-      const heading = section.heading.trim();
-      const hint = section.prompt.trim();
-      const hintAttr = hint ? ` data-hint="${escapeAttr(hint)}"` : "";
-      return `<h2>${escapeHtml(heading)}</h2><p${hintAttr}></p>`;
+      const heading = (section.heading || "").trim();
+      const sectionId = section.key || section.id || `${section.order ?? 0}`;
+      return (
+        `<section data-template-section="true" data-template-id="${escapeAttr(template.id)}" ` +
+        `data-section-id="${escapeAttr(String(sectionId))}" data-status="empty">` +
+        `<h2>${escapeHtml(heading)}</h2><p></p></section>`
+      );
     })
     .join("");
 }
