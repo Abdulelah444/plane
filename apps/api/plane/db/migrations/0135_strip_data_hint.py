@@ -8,7 +8,11 @@ The old template system stored the section's AI prompt in a ``data-hint``
 attribute on a paragraph. Prompts must never live in the document. This strips
 the attribute wherever it is present; it deliberately does NOT rewrite the
 surrounding content (a document already damaged by a broken attribute is left
-otherwise untouched — see the template-classification fix).
+otherwise untouched).
+
+Uses raw SQL rather than ORM managers: the soft-delete managers on ``Issue``
+(``issue_objects``) and ``Page`` are not serialised into migration state, so
+``Issue.objects`` raises ``AttributeError`` inside a migration.
 """
 
 import re
@@ -25,18 +29,20 @@ def strip_data_hint(value):
 
 
 def forwards(apps, schema_editor):
-    Issue = apps.get_model("db", "Issue")
-    Page = apps.get_model("db", "Page")
-
-    for issue in Issue.objects.exclude(description_html=None).exclude(description_html="").iterator():
-        stripped = strip_data_hint(issue.description_html)
-        if stripped != issue.description_html:
-            Issue.objects.filter(pk=issue.pk).update(description_html=stripped)
-
-    for page in Page.objects.exclude(description_html=None).exclude(description_html="").iterator():
-        stripped = strip_data_hint(page.description_html)
-        if stripped != page.description_html:
-            Page.objects.filter(pk=page.pk).update(description_html=stripped)
+    connection = schema_editor.connection
+    for table in ("issues", "pages"):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f'SELECT id, description_html FROM "{table}" '
+                "WHERE description_html IS NOT NULL AND description_html <> ''"
+            )
+            updates = [(row[0], strip_data_hint(row[1])) for row in cursor.fetchall()]
+            for pk, stripped in updates:
+                with connection.cursor() as write_cursor:
+                    write_cursor.execute(
+                        f'UPDATE "{table}" SET description_html = %s WHERE id = %s',
+                        [stripped, pk],
+                    )
 
 
 def reverse_migrate(apps, schema_editor):
