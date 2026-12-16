@@ -9,6 +9,13 @@ export type TAIMenuProps = {
   onClose: () => void;
 };
 
+/** Handlers for the template-section node, supplied by the host app. */
+export type TTemplateSectionHandlers = {
+  onRegenerateSection?: (context: { templateId: string; sectionId: string }) => void;
+  onClearSection?: (context: { templateId: string; sectionId: string }) => void;
+  getPlaceholder?: (context: { templateId: string; sectionId: string }) => string | undefined;
+};
+
 export type TAIHandler = {
   menu?: (props: TAIMenuProps) => React.ReactNode;
   /**
@@ -35,6 +42,11 @@ export type TAIHandler = {
    * editor deletes the query and inserts that HTML at the slash position.
    */
   onPickTemplate?: () => Promise<string | null>;
+  /**
+   * Handlers for the template-section node (regenerate/clear/placeholder).
+   * The editor renders the node; the app owns the pipeline and the DB lookup.
+   */
+  templateSectionHandlers?: TTemplateSectionHandlers;
 };
 
 export type TSectionRegenerateParams = {

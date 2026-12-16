@@ -13,6 +13,7 @@ export * from "./image";
 export * from "./mentions";
 export * from "./slash-commands";
 export * from "./table";
+export * from "./template-section";
 export * from "./typography";
 export * from "./work-item-embed";
 export * from "./core-without-props";

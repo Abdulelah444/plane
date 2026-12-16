@@ -31,6 +31,7 @@ import {
   TableCell,
   TableHeader,
   TableRow,
+  TemplateSectionExtension,
   UtilityExtension,
 } from "@/extensions";
 // plane editor extensions
@@ -133,6 +134,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     CustomCalloutExtension,
     AISectionExtension(aiHandler),
     SectionRegenerateExtension(aiHandler),
+    TemplateSectionExtension(aiHandler?.templateSectionHandlers),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,
