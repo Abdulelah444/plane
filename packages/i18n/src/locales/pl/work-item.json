@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Skomentuj",
-          "copy_link": "Kopiuj link"
+          "copy_link": "Kopiuj link",
+          "resolve": "Rozwiąż",
+          "reopen": "Otwórz ponownie"
         },
         "quote": {
           "remove": "Usuń cytat"
         },
         "panel": {
           "title": "Wątek",
+          "list_title": "Wątki",
           "close": "Zamknij wątek",
-          "empty": "W tym wątku nie ma jeszcze komentarzy."
+          "back": "Wróć do wątków",
+          "empty": "W tym wątku nie ma jeszcze komentarzy.",
+          "list_empty": "Żaden wątek nie pasuje do tego filtra.",
+          "orphaned": "Tekst, do którego to się odnosiło, został zmieniony."
+        },
+        "filters": {
+          "all": "Wszystkie",
+          "open": "Otwarte",
+          "mine": "Moje",
+          "resolved": "Rozwiązane"
+        },
+        "status": {
+          "resolved": "Rozwiązany"
+        },
+        "resolve": {
+          "error": "Nie udało się zaktualizować wątku. Spróbuj ponownie później."
         }
       }
     },

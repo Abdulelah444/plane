@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { setToast } from "@plane/blocks/toast";
@@ -18,7 +18,7 @@ import { useProject } from "@/hooks/store/use-project";
 // services
 import { IssueCommentService } from "@/services/issue";
 // local imports
-import { wrapQuotedRange } from "./wrap-quote";
+import { wrapQuotedRange, quotedTextPresent } from "./wrap-quote";
 
 /** A quote the reader selected and is about to comment on. */
 export type TPendingCommentQuote = {
@@ -27,6 +27,22 @@ export type TPendingCommentQuote = {
   prefix: string;
   suffix: string;
 };
+
+/** How a thread shows up in the thread list. */
+export type TCommentThreadSummary = {
+  threadId: string;
+  /** The quoted range; empty string when the anchor was lost entirely. */
+  quotedText: string;
+  /** Author of the thread's first comment (used for the "mine" filter). */
+  authorId: string;
+  commentCount: number;
+  resolved: boolean;
+  /** True when the quoted text can no longer be found in the description. */
+  orphaned: boolean;
+};
+
+/** Thread-list filters shown in the thread panel. */
+export type TCommentThreadFilter = "all" | "open" | "mine" | "resolved";
 
 type TCommentThreadsContext = {
   /** The quote awaiting a comment, or null. */
@@ -37,8 +53,12 @@ type TCommentThreadsContext = {
   clearPendingQuote: () => void;
   /** The thread open in the side panel / bottom sheet, or null. */
   activeThreadId: string | null;
+  /** Whether the thread panel (list or detail) is shown. */
+  isPanelOpen: boolean;
   /** Open a thread in the panel. */
   openThread: (threadId: string) => void;
+  /** Open the panel showing the thread list (no thread active). */
+  openThreads: () => void;
   /** Close the thread panel. */
   closeThread: () => void;
   /** Scroll to a thread's highlight and flash it. */
@@ -47,6 +67,16 @@ type TCommentThreadsContext = {
   copyThreadLink: (threadId: string) => void;
   /** Comments belonging to a thread (usually one, until replies are added). */
   getCommentsForThread: (threadId: string) => TIssueComment[];
+  /** All threads in the work item, newest first, with their resolved/orphan state. */
+  getThreads: () => TCommentThreadSummary[];
+  /** Whether a thread has been resolved. */
+  isThreadResolved: (threadId: string) => boolean;
+  /** Whether a thread's quoted text can no longer be found in the description. */
+  isThreadOrphaned: (threadId: string) => boolean;
+  /** Resolve a thread (drops its highlight). */
+  resolveThread: (threadId: string) => Promise<void>;
+  /** Reopen a resolved thread (restores its highlight). */
+  reopenThread: (threadId: string) => Promise<void>;
   /**
    * Persist an anchored comment: create the comment with its anchor and write the
    * thread mark into the description so the quote is highlighted.
@@ -87,6 +117,7 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
   // states
   const [pendingQuote, setPendingQuote] = useState<TPendingCommentQuote | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
   // refs
   const editorRefHolder = useRef<React.RefObject<EditorRefApi | null> | null>(null);
   // hooks
@@ -132,20 +163,32 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       // The thread exists but its mark is missing (e.g. the description was
       // edited) — still open the panel so the comment stays reachable.
       setActiveThreadId(threadId);
+      setIsPanelOpen(true);
     }
   }, []);
 
   const openThread = useCallback((threadId: string) => {
     if (!threadId) return;
     setActiveThreadId(threadId);
+    setIsPanelOpen(true);
   }, []);
 
-  const closeThread = useCallback(() => setActiveThreadId(null), []);
+  /** Open the thread list (no specific thread active). */
+  const openThreads = useCallback(() => {
+    setActiveThreadId(null);
+    setIsPanelOpen(true);
+  }, []);
+
+  const closeThread = useCallback(() => {
+    setActiveThreadId(null);
+    setIsPanelOpen(false);
+  }, []);
 
   const startCommentOnQuote = useCallback((quote: Omit<TPendingCommentQuote, "threadId">) => {
     const threadId = generateThreadId();
     setPendingQuote({ threadId, ...quote });
     setActiveThreadId(null);
+    setIsPanelOpen(false);
   }, []);
 
   const clearPendingQuote = useCallback(() => setPendingQuote(null), []);
@@ -176,6 +219,115 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
     },
     [commentMap, getCommentsByIssueId, issueId]
   );
+
+  /** The id of the thread a comment belongs to, or null for a plain comment. */
+  const threadIdOf = useCallback((comment: TIssueComment | undefined): string | null => {
+    if (!comment?.anchor?.thread_id) return null;
+    return comment.anchor.thread_id;
+  }, []);
+
+  /** Whether a thread is resolved, read from any of its comments' anchors. */
+  const isThreadResolved = useCallback(
+    (threadId: string): boolean => {
+      const comments = getCommentsForThread(threadId);
+      return comments.some((comment) => Boolean(comment.anchor?.resolved_at));
+    },
+    [getCommentsForThread]
+  );
+
+  /**
+   * Whether a thread's quoted text can no longer be found in the current
+   * description. A thread whose mark was lost but whose text still matches is not
+   * orphaned (the quote can be re-found); one whose text was changed/deleted is.
+   */
+  const isThreadOrphaned = useCallback(
+    (threadId: string): boolean => {
+      const comments = getCommentsForThread(threadId);
+      if (comments.length === 0) return false;
+      const quotedText = comments[0].anchor?.quoted_text ?? "";
+      if (!quotedText) return false;
+      const editorDoc = getEditor();
+      const text = editorDoc?.getDocumentText() ?? issueDetails?.description_html ?? "";
+      return !quotedTextPresent(text, quotedText);
+    },
+    [getCommentsForThread, issueDetails?.description_html]
+  );
+
+  /** Group every anchored comment into its thread, newest activity first. */
+  const getThreads = useCallback((): TCommentThreadSummary[] => {
+    const ids = getCommentsByIssueId(issueId) ?? [];
+    const byThread = new Map<string, TIssueComment[]>();
+    for (const id of ids) {
+      const comment = commentMap[id];
+      const threadId = threadIdOf(comment);
+      if (!threadId) continue;
+      const list = byThread.get(threadId) ?? [];
+      list.push(comment);
+      byThread.set(threadId, list);
+    }
+
+    const documentText = getEditor()?.getDocumentText() ?? issueDetails?.description_html ?? "";
+    const summaries = Array.from(byThread.entries()).map(([threadId, comments]) => {
+      // The list is ordered newest-first, so the thread's first (root) comment is
+      // its earliest `created_at`.
+      const root = comments.reduce((oldest, comment) =>
+        new Date(comment.created_at).getTime() < new Date(oldest.created_at).getTime() ? comment : oldest
+      );
+      return {
+        threadId,
+        quotedText: root?.anchor?.quoted_text ?? "",
+        authorId: root?.actor ?? "",
+        commentCount: comments.length,
+        resolved: comments.some((comment) => Boolean(comment.anchor?.resolved_at)),
+        orphaned: !quotedTextPresent(documentText, root?.anchor?.quoted_text ?? ""),
+      };
+    });
+
+    // Newest activity first: order threads by their most recent comment.
+    const newest = new Map<string, number>();
+    for (const id of ids) {
+      const comment = commentMap[id];
+      const threadId = threadIdOf(comment);
+      if (!threadId) continue;
+      const time = new Date(comment.created_at).getTime();
+      if (!(threadId in newest) || time > (newest.get(threadId) ?? 0)) newest.set(threadId, time);
+    }
+    return summaries.reduce<TCommentThreadSummary[]>((acc, summary) => {
+      const time = newest.get(summary.threadId) ?? 0;
+      const insertAt = acc.findIndex((s) => (newest.get(s.threadId) ?? 0) < time);
+      if (insertAt === -1) acc.push(summary);
+      else acc.splice(insertAt, 0, summary);
+      return acc;
+    }, []);
+  }, [commentMap, getCommentsByIssueId, issueId, threadIdOf, issueDetails?.description_html]);
+
+  const resolveThread = useCallback(
+    async (threadId: string) => {
+      await activityOperations.setThreadResolved(threadId, true);
+    },
+    [activityOperations]
+  );
+
+  const reopenThread = useCallback(
+    async (threadId: string) => {
+      await activityOperations.setThreadResolved(threadId, false);
+    },
+    [activityOperations]
+  );
+
+  // Keep the editor's resolved styling in sync as comments load or change.
+  const resolvedThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const id of getCommentsByIssueId(issueId) ?? []) {
+      const comment = commentMap[id];
+      if (comment?.anchor?.thread_id && comment.anchor.resolved_at) ids.add(comment.anchor.thread_id);
+    }
+    return Array.from(ids);
+  }, [commentMap, getCommentsByIssueId, issueId]);
+
+  useEffect(() => {
+    getEditor()?.setResolvedCommentThreads(resolvedThreadIds);
+  }, [resolvedThreadIds, issueDetails?.description_html]);
 
   const submitAnchoredComment = useCallback(
     async (data: Partial<Omit<TIssueComment, "anchor">>, anchor: TCreateCommentAnchor) => {
@@ -251,11 +403,18 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       startCommentOnQuote,
       clearPendingQuote,
       activeThreadId,
+      isPanelOpen,
       openThread,
+      openThreads,
       closeThread,
       revealThread,
       copyThreadLink,
       getCommentsForThread,
+      getThreads,
+      isThreadResolved,
+      isThreadOrphaned,
+      resolveThread,
+      reopenThread,
       submitAnchoredComment,
       selectionActions,
       setEditorRef,
@@ -265,11 +424,18 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       startCommentOnQuote,
       clearPendingQuote,
       activeThreadId,
+      isPanelOpen,
       openThread,
+      openThreads,
       closeThread,
       revealThread,
       copyThreadLink,
       getCommentsForThread,
+      getThreads,
+      isThreadResolved,
+      isThreadOrphaned,
+      resolveThread,
+      reopenThread,
       submitAnchoredComment,
       selectionActions,
       setEditorRef,

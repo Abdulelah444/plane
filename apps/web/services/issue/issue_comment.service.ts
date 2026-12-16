@@ -94,6 +94,27 @@ export class IssueCommentService extends APIService {
   }
 
   /**
+   * Resolve (or reopen) a comment thread. The server writes the resolve state to
+   * every anchor sharing `threadId`, so the response lists the updated anchors.
+   */
+  async setThreadResolved(
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    threadId: string,
+    resolved: boolean
+  ): Promise<Array<{ thread_id: string; resolved_at: string | null }>> {
+    const action = resolved ? "resolve" : "reopen";
+    return this.post(
+      `/api/workspaces/${workspaceSlug}/projects/${projectId}/${this.serviceType}/${issueId}/comment-threads/${threadId}/${action}/`
+    )
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
    * Add or remove comment marks on the work item description. The server only
    * accepts a `description_html` whose content (minus marks) is unchanged, so it
    * can never edit the body — it just records which ranges carry a thread id.

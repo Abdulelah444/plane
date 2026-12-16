@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "评论",
-          "copy_link": "复制链接"
+          "copy_link": "复制链接",
+          "resolve": "解决",
+          "reopen": "重新打开"
         },
         "quote": {
           "remove": "移除引用"
         },
         "panel": {
           "title": "主题",
+          "list_title": "主题",
           "close": "关闭主题",
-          "empty": "此主题中还没有评论。"
+          "back": "返回主题列表",
+          "empty": "此主题中还没有评论。",
+          "list_empty": "没有符合此筛选条件的主题。",
+          "orphaned": "此内容引用的文本已更改。"
+        },
+        "filters": {
+          "all": "全部",
+          "open": "未解决",
+          "mine": "我的",
+          "resolved": "已解决"
+        },
+        "status": {
+          "resolved": "已解决"
+        },
+        "resolve": {
+          "error": "更新主题失败，请稍后重试。"
         }
       }
     },

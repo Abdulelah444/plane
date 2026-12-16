@@ -28,6 +28,7 @@ import {
   scrollToCommentThread,
   setCommentThreadOnSelection,
   removeCommentThread,
+  setResolvedCommentThreads,
 } from "./comment-thread";
 import { insertContentAtSavedSelection } from "./insert-content-at-cursor-position";
 import { scrollSummary, scrollToNodeViaDOMCoordinates } from "./scroll-to-node";
@@ -217,6 +218,14 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
     revealCommentThread: (threadId, behavior = "smooth") => {
       if (!editor) return false;
       return revealCommentThread(editor, threadId, behavior);
+    },
+    setResolvedCommentThreads: (threadIds) => {
+      if (!editor) return 0;
+      return setResolvedCommentThreads(editor, threadIds);
+    },
+    getDocumentText: () => {
+      if (!editor) return "";
+      return editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n", "\n");
     },
     insertText: (contentHTML, insertOnNextLine) => {
       if (!editor) return;

@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "留言",
-          "copy_link": "複製連結"
+          "copy_link": "複製連結",
+          "resolve": "解決",
+          "reopen": "重新開啟"
         },
         "quote": {
           "remove": "移除引用"
         },
         "panel": {
           "title": "主題",
+          "list_title": "主題",
           "close": "關閉主題",
-          "empty": "此主題中還沒有留言。"
+          "back": "返回主題列表",
+          "empty": "此主題中還沒有留言。",
+          "list_empty": "沒有符合此篩選條件的主題。",
+          "orphaned": "此內容引用的文字已變更。"
+        },
+        "filters": {
+          "all": "全部",
+          "open": "未解決",
+          "mine": "我的",
+          "resolved": "已解決"
+        },
+        "status": {
+          "resolved": "已解決"
+        },
+        "resolve": {
+          "error": "更新主題失敗，請稍後重試。"
         }
       }
     },

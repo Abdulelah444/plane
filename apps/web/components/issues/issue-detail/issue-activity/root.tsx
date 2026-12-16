@@ -108,6 +108,7 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   const commentThreads = useOptionalCommentThreads();
   const pendingQuote = commentThreads?.pendingQuote ?? null;
+  const threadCount = commentThreads?.getThreads().length ?? 0;
 
   const project = getProjectById(projectId);
   const renderCommentCreationBox = useMemo(
@@ -148,6 +149,17 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
         ariaLabel={t("common.activity")}
         actionsElement={
           <>
+            {commentThreads && threadCount > 0 && (
+              <button
+                type="button"
+                onClick={() => commentThreads.openThreads()}
+                className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+                data-testid="open-threads"
+              >
+                {t("issue.comments.thread.panel.list_title")}
+                <span className="text-tertiary">({threadCount})</span>
+              </button>
+            )}
             {activeTabFilters.length > 1 && (
               <ActivityFilterRoot
                 selectedFilters={effectiveFilters}

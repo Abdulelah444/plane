@@ -23,7 +23,7 @@ from plane.app.serializers import (
     IssueCommentSerializer,
 )
 from plane.app.permissions import allow_permission, issue_hidden_from_guest, ROLE
-from plane.db.models import IssueComment, ProjectMember, CommentReaction, Project, Issue
+from plane.db.models import IssueComment, IssueCommentAnchor, ProjectMember, CommentReaction, Project, Issue
 from plane.bgtasks.issue_activities_task import issue_activity
 from plane.utils.comment_marks import normalize_without_comment_marks
 from plane.utils.content_validator import validate_html_content
@@ -140,13 +140,27 @@ class IssueCommentViewSet(BaseViewSet):
                 with transaction.atomic():
                     comment = serializer.save(project_id=project_id, issue_id=issue_id, actor=request.user)
                     if anchor_serializer is not None:
-                        anchor_serializer.save(
+                        anchor = anchor_serializer.save(
                             comment=comment,
                             issue=issue,
                             project=project,
                             created_by=request.user if request.user.is_authenticated else None,
                             updated_by=request.user if request.user.is_authenticated else None,
                         )
+                        # A reply to an already-resolved thread inherits the resolve
+                        # state, so a late reply never silently reopens the thread.
+                        if anchor.thread_id:
+                            resolved_sibling = (
+                                IssueCommentAnchor.objects.filter(
+                                    issue_id=issue_id, thread_id=anchor.thread_id, resolved_at__isnull=False
+                                )
+                                .order_by("resolved_at")
+                                .first()
+                            )
+                            if resolved_sibling is not None:
+                                anchor.resolved_at = resolved_sibling.resolved_at
+                                anchor.resolved_by = resolved_sibling.resolved_by
+                                anchor.save(update_fields=["resolved_at", "resolved_by"])
             except IntegrityError:
                 return Response(
                     {"anchor": ["This thread id is already in use."]},
@@ -312,6 +326,50 @@ class IssueDescriptionCommentMarkEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
     def post(self, request, slug, project_id, issue_id):
         return self._update(request, slug, project_id, issue_id)
+
+
+class IssueCommentThreadResolveEndpoint(BaseAPIView):
+    """Resolve or reopen a comment thread.
+
+    A thread is the set of anchors sharing ``thread_id``. Resolving writes
+    ``resolved_at``/``resolved_by`` to every anchor of the thread (so any comment
+    in the thread reports the same state); reopening clears them. The description
+    mark is left untouched — the client drops the highlight by styling resolved
+    threads, keeping the quote locatable under the Resolved filter.
+    """
+
+    def _anchors(self, slug, project_id, issue_id, thread_id):
+        issue = Issue.objects.filter(pk=issue_id, workspace__slug=slug, project_id=project_id).first()
+        if issue is None:
+            return None, Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
+        if issue_hidden_from_guest(self.request, slug, project_id, issue_id):
+            return None, Response(
+                {"error": "You are not allowed to view this issue"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        anchors = IssueCommentAnchor.objects.filter(issue_id=issue_id, thread_id=thread_id)
+        if not anchors.exists():
+            return None, Response({"error": "Thread not found"}, status=status.HTTP_404_NOT_FOUND)
+        return anchors, None
+
+    def _apply(self, request, slug, project_id, issue_id, thread_id, resolved):
+        anchors, error = self._anchors(slug, project_id, issue_id, thread_id)
+        if error is not None:
+            return error
+        updated_at = timezone.now()
+        resolved_by = request.user if (resolved and request.user.is_authenticated) else None
+        anchors.update(
+            resolved_at=updated_at if resolved else None,
+            resolved_by=resolved_by,
+            updated_at=updated_at,
+        )
+        anchors = IssueCommentAnchor.objects.filter(issue_id=issue_id, thread_id=thread_id)
+        return Response(IssueCommentAnchorSerializer(anchors, many=True).data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id, issue_id, thread_id, action=None):
+        # `action` is "resolve" or "reopen"; anything but an explicit reopen resolves.
+        return self._apply(request, slug, project_id, issue_id, thread_id, action != "reopen")
 
 
 class CommentReactionViewSet(BaseViewSet):

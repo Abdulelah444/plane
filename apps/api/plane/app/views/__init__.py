@@ -140,6 +140,7 @@ from .issue.attachment import (
 
 from .issue.comment import (
     IssueCommentViewSet,
+    IssueCommentThreadResolveEndpoint,
     CommentReactionViewSet,
     IssueDescriptionCommentMarkEndpoint,
 )

@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Yorum",
-          "copy_link": "Bağlantıyı kopyala"
+          "copy_link": "Bağlantıyı kopyala",
+          "resolve": "Çöz",
+          "reopen": "Yeniden aç"
         },
         "quote": {
           "remove": "Alıntıyı kaldır"
         },
         "panel": {
           "title": "Konu",
+          "list_title": "Konular",
           "close": "Konuyu kapat",
-          "empty": "Bu konuda henüz yorum yok."
+          "back": "Konulara dön",
+          "empty": "Bu konuda henüz yorum yok.",
+          "list_empty": "Bu filtreyle eşleşen konu yok.",
+          "orphaned": "Bunun atıfta bulunduğu metin değiştirildi."
+        },
+        "filters": {
+          "all": "Tümü",
+          "open": "Açık",
+          "mine": "Benim",
+          "resolved": "Çözüldü"
+        },
+        "status": {
+          "resolved": "Çözüldü"
+        },
+        "resolve": {
+          "error": "Konu güncellenemedi. Lütfen daha sonra tekrar deneyin."
         }
       }
     },

@@ -351,15 +351,23 @@ def notifications(
 
                     # If activity is of issue comment fetch the comment
                     issue_comment = (
-                        IssueComment.objects.filter(
+                        IssueComment.objects.select_related("anchor")
+                        .filter(
                             id=issue_activity.get("issue_comment"),
                             issue_id=issue_id,
                             project_id=project_id,
                             workspace_id=project.workspace_id,
-                        ).first()
+                        )
+                        .first()
                         if issue_activity.get("issue_comment")
                         else None
                     )
+
+                    # The quoted range an anchored comment is attached to, carried along
+                    # so the notification can show the quote the reply is about.
+                    anchor = getattr(issue_comment, "anchor", None) if issue_comment is not None else None
+                    quoted_text = anchor.quoted_text if anchor is not None else None
+                    comment_thread = str(anchor.thread_id) if anchor is not None else None
 
                     # Create in app notification
                     bulk_notifications.append(
@@ -391,6 +399,8 @@ def notifications(
                                     "issue_comment": str(
                                         issue_comment.comment_stripped if issue_comment is not None else ""
                                     ),
+                                    "quoted_text": quoted_text,
+                                    "comment_thread": comment_thread,
                                     "old_identifier": (
                                         str(issue_activity.get("old_identifier"))
                                         if issue_activity.get("old_identifier")
@@ -434,6 +444,8 @@ def notifications(
                                         "issue_comment": str(
                                             issue_comment.comment_stripped if issue_comment is not None else ""
                                         ),
+                                        "quoted_text": quoted_text,
+                                        "comment_thread": comment_thread,
                                         "old_identifier": (
                                             str(issue_activity.get("old_identifier"))
                                             if issue_activity.get("old_identifier")

@@ -523,6 +523,13 @@ span[data-name][data-type="emoji"] img {
 .ProseMirror mark[data-comment-thread-id]:hover {
   background-color: var(--editor-colors-comment-highlight-hover, rgba(250, 204, 21, 0.34));
 }
+/* Resolved threads lose the highlight but keep the mark, so the quote stays
+   clickable and reachable under the Resolved filter. */
+.ProseMirror mark[data-comment-thread-id].comment-thread-resolved,
+.ProseMirror mark[data-comment-thread-id].comment-thread-resolved:hover {
+  background-color: transparent;
+  outline: none;
+}
 /* brief flash used when jumping from a quote to its highlight */
 @keyframes comment-thread-flash {
   0% {

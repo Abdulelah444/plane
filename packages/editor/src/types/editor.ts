@@ -158,6 +158,10 @@ export type CoreEditorRefApi = {
   flashCommentThread: (threadId: string, duration?: number) => boolean;
   /** Scroll to a thread and flash it in one call. */
   revealCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
+  /** Drop the highlight on resolved threads; returns the number of marks restyled. */
+  setResolvedCommentThreads: (threadIds: string[]) => number;
+  /** The plain text of the whole document (mark text included). */
+  getDocumentText: () => string;
   insertText: (contentHTML: string, insertOnNextLine?: boolean) => void;
   /**
    * Insert a copilot section block at the cursor. The block keeps its template

@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Comentează",
-          "copy_link": "Copiază linkul"
+          "copy_link": "Copiază linkul",
+          "resolve": "Rezolvă",
+          "reopen": "Redeschide"
         },
         "quote": {
           "remove": "Elimină citatul"
         },
         "panel": {
           "title": "Fir",
+          "list_title": "Fire",
           "close": "Închide firul",
-          "empty": "Nu există încă comentarii în acest fir."
+          "back": "Înapoi la fire",
+          "empty": "Nu există încă comentarii în acest fir.",
+          "list_empty": "Niciun fir nu corespunde acestui filtru.",
+          "orphaned": "Textul la care se referea acest lucru a fost modificat."
+        },
+        "filters": {
+          "all": "Toate",
+          "open": "Deschise",
+          "mine": "Ale mele",
+          "resolved": "Rezolvate"
+        },
+        "status": {
+          "resolved": "Rezolvat"
+        },
+        "resolve": {
+          "error": "Nu s-a putut actualiza firul. Încercați din nou mai târziu."
         }
       }
     },

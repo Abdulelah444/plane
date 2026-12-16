@@ -15,6 +15,8 @@ import {
   getCommentThreadAtSelection,
   setCommentThreadOnSelection,
   removeCommentThread,
+  setResolvedCommentThreads,
+  COMMENT_THREAD_RESOLVED_CLASS,
 } from "../comment-thread";
 
 let editor: Editor | undefined;
@@ -78,5 +80,23 @@ describe("comment-thread helpers", () => {
     const instance = createEditor("<p>Hello world</p>");
     instance.commands.setTextSelection({ from: 1, to: 3 });
     expect(getCommentThreadAtSelection(instance)).toBeNull();
+  });
+
+  it("adds and removes the resolved class on matching marks", () => {
+    const instance = createEditor(
+      '<p><mark data-comment-thread-id="t1">a</mark> <mark data-comment-thread-id="t2">b</mark></p>'
+    );
+    const dom = instance.view.dom;
+    const mark1 = dom.querySelector('mark[data-comment-thread-id="t1"]');
+    expect(mark1).toBeTruthy();
+
+    setResolvedCommentThreads(instance, ["t1"]);
+    expect(mark1!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(true);
+    expect(
+      dom.querySelector('mark[data-comment-thread-id="t2"]')!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)
+    ).toBe(false);
+
+    setResolvedCommentThreads(instance, []);
+    expect(mark1!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(false);
   });
 });

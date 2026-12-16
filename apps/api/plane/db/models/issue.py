@@ -454,6 +454,13 @@ class IssueCommentAnchor(ProjectBaseModel):
     The comment itself is an ordinary ``IssueComment``; the anchor records the
     thread id carried by the editor's comment mark and the quoted text plus a
     small amount of surrounding context for re-locating it after edits.
+
+    A *thread* is the set of comments whose anchors share a ``thread_id``: the
+    first comment opens the thread and every reply reuses the same id. Because a
+    thread has several comments (and therefore several anchors), ``thread_id`` is
+    indexed but not unique. ``resolved_at``/``resolved_by`` are thread-level and
+    are written to every anchor of the thread when it is resolved or reopened, so
+    any comment in the thread reports the same state without a root lookup.
     """
 
     comment = models.OneToOneField(
@@ -466,10 +473,18 @@ class IssueCommentAnchor(ProjectBaseModel):
         on_delete=models.CASCADE,
         related_name="comment_anchors",
     )
-    thread_id = models.UUIDField(default=uuid4, unique=True)
+    thread_id = models.UUIDField(default=uuid4, db_index=True)
     quoted_text = models.TextField()
     prefix = models.TextField(blank=True, default="")
     suffix = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_comment_threads",
+    )
 
     class Meta:
         verbose_name = "Issue Comment Anchor"

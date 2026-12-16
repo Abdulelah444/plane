@@ -2,6 +2,44 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Comment threads — replies, resolve/reopen, filters, orphans (Task 4)
+
+Task 4 of the anchoring cards, on top of Task 3's text-selection → anchored-comment
+flow. Decisions made here:
+
+- **A thread is the set of comments whose anchors share a `thread_id`.** The first
+  comment opens it; replies reuse the same id. `IssueCommentAnchor.thread_id` is
+  therefore no longer `unique=True` — it is indexed instead, and the server-side
+  `IntegrityError` for "thread id already in use" is gone (replies create one anchor
+  each). Replies in the panel reuse the existing `CommentCreate` composer with the
+  root's quote; the existing `parent` self-FK was left untouched because anchors
+  already group a thread deterministically.
+- **Resolve/reopen is thread-level and lives on the anchor**, not the comment or
+  the description mark. New `resolved_at`/`resolved_by` fields are written to every
+  anchor of a thread at once (migration `0145`), so any comment in the thread
+  reports the same state with no root lookup. The description stays untouched on
+  resolve — the client drops the highlight by adding a `comment-thread-resolved`
+  class, which the editor styles with a transparent background. An explicit
+  `POST …/comment-threads/<thread_id>/resolve|reopen/` endpoint applies it
+  (`allow_permission` ADMIN/MEMBER/GUEST, same as commenting). A reply posted after
+  resolve inherits the resolve state so a late reply never silently reopens.
+- **Thread list lives in the same panel** (Task 3's side panel / bottom sheet). It
+  shows only the thread list when no thread is active (`openThreads`), with tabs
+  selected by the `all` / `open` / `mine` / `resolved` filters.
+- **Notification carries the quote.** The comment activity's `issue_activity` data
+  now includes `quoted_text` and `comment_thread` (from the anchor of the comment),
+  so the existing notification system can render the quoted range the reply is about.
+  No new notification type — it rides the existing comment-activity notification.
+- **Orphans: try to re-find, then keep greyed with a note.** A thread whose mark was
+  lost but whose `quoted_text` still matches the description is not orphaned (the
+  quote can be re-found and re-highlighted). One whose text was changed/deleted is
+  orphaned: it stays in the thread list, greyed, with the note "the text this
+  referred to was changed" and the highlight unavailable. Detection uses a pure
+  `quotedTextPresent` helper (visible-text match over the editor/`description_html`),
+  unit-tested alongside `wrapQuotedRange`.
+- All i18n `issue.comments.thread.*` additions are translated across all 21 locales
+  via the `translate` skill; `sync:check` is green.
+
 ## Comment threads — select → floating bar → anchored comment (text-selection quotes)
 
 Task 3 of the work-item anchoring cards. The text-selection → anchored-comment UX

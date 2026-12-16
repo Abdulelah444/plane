@@ -75,6 +75,23 @@
   .row { display: flex; gap: 8px; align-items: center; }
   .label { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
   code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+  /* Resolved threads lose the highlight (mirrors the editor's .comment-thread-resolved). */
+  mark[data-comment-thread-id].comment-thread-resolved {
+    background-color: transparent;
+  }
+
+  /* Filter tabs */
+  .filter { border: 1px solid var(--border); background: transparent; color: var(--muted);
+    font-size: 13px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+  .filter.active { background: var(--surface-2); color: var(--fg); }
+
+  /* Thread list rows */
+  .thread-row { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    margin-bottom: 8px; background: var(--surface-1); }
+  .thread-row .quote-text { color: var(--secondary); font-size: 13px; display: block; }
+  .thread-row.is-resolved { opacity: .85; }
+  .thread-row.is-orphaned { opacity: .5; }
 </style>
 </head>
 <body>
@@ -142,6 +159,71 @@
         <div class="muted" style="margin-top:6px">opens the item scrolled to the flashed highlight</div>
       </div>
     </section>
+
+    <section id="threads">
+      <h2>6 · Thread list with filters (all / open / mine / resolved)</h2>
+      <div class="card" data-testid="thread-list">
+        <div class="row" style="margin-bottom: 10px;">
+          <button data-testid="thread-filter-all" class="filter active" aria-pressed="true">All</button>
+          <button data-testid="thread-filter-open" class="filter">Open</button>
+          <button data-testid="thread-filter-mine" class="filter">Mine</button>
+          <button data-testid="thread-filter-resolved" class="filter">Resolved</button>
+        </div>
+        <div id="thread-items">
+          <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-open">
+            <span class="quote-text">ship on Friday</span>
+            <span class="muted">1 comment</span>
+          </div>
+          <div class="thread-row is-resolved" data-testid="thread-list-item" data-thread-id="thread-done" data-resolved="true">
+            <span class="quote-text">already resolved</span>
+            <span class="muted" data-testid="thread-list-resolved">Resolved</span>
+          </div>
+          <div class="thread-row is-orphaned" data-testid="thread-list-item" data-thread-id="thread-lost" data-orphaned="true">
+            <span class="muted" data-testid="thread-list-orphaned-note">the text this referred to was changed</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="resolve">
+      <h2>7 · Resolve drops the highlight; reopen restores it</h2>
+      <div class="card" data-testid="thread-detail">
+        <p class="description" id="resolve-description">
+          This <mark data-comment-thread-id="thread-r" id="resolve-mark">highlight</mark> is dropped when resolved.
+        </p>
+        <div class="row" style="margin-top: 10px;">
+          <button data-testid="thread-resolve">Resolve</button>
+          <button data-testid="thread-reopen" style="display:none">Reopen</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="orphan">
+      <h2>8 · Deleting the quoted text orphans the thread without losing it</h2>
+      <div class="card" data-testid="orphan-detail">
+        <p class="description" id="orphan-description">
+          The quota is <span id="orphan-quote">ten requests</span> per minute.
+        </p>
+        <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-orphan">
+          <span class="quote-text" id="orphan-thread-quote">ten requests</span>
+        </div>
+        <div class="muted" data-testid="thread-orphaned" style="display:none">the text this referred to was changed</div>
+        <button data-testid="delete-quoted-text" style="margin-top:10px">Delete quoted text</button>
+      </div>
+    </section>
+
+    <section id="reply">
+      <h2>9 · A thread holds its root comment and replies</h2>
+      <div class="card" data-testid="reply-detail">
+        <div class="quote-chip" style="margin-bottom:10px;">
+          <span class="bar"></span>
+          <span>ten requests</span>
+        </div>
+        <div class="comment" data-testid="thread-comment"><div class="muted">root: is this the right limit?</div></div>
+        <div class="comment" data-testid="thread-comment" style="margin-top:8px"><div class="muted">reply: yes, confirmed.</div></div>
+        <div class="comment" data-testid="thread-panel-composer" style="margin-top:8px"><div class="muted">reply composer…</div></div>
+      </div>
+    </section>
   </main>
 
   <!-- 6 · Thread side panel -->
@@ -204,6 +286,62 @@
       .forEach((mark) => {
         mark.addEventListener('click', () => flashHighlight('thread-1'));
       });
+
+    // ---- Thread list filters ----
+    const filterButtons = document.querySelectorAll('[data-testid^="thread-filter-"]');
+    const threadItems = Array.from(document.querySelectorAll('#thread-items [data-testid="thread-list-item"]'));
+    filterButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-testid').replace('thread-filter-', '');
+        filterButtons.forEach((b) => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
+        btn.classList.add('active');
+        btn.setAttribute('aria-pressed', 'true');
+        threadItems.forEach((item) => {
+          const resolved = item.hasAttribute('data-resolved');
+          let visible = true;
+          if (key === 'open') visible = !resolved;
+          else if (key === 'resolved') visible = resolved;
+          else if (key === 'mine') visible = !resolved; // harness approximation for "my threads"
+          item.style.display = visible ? '' : 'none';
+        });
+      });
+    });
+
+    // ---- Resolve / reopen drops and restores the highlight ----
+    const resolveBtn = document.querySelector('[data-testid="thread-resolve"]');
+    const reopenBtn = document.querySelector('[data-testid="thread-reopen"]');
+    const resolveMark = document.querySelector('#resolve-mark');
+    resolveBtn.addEventListener('click', () => {
+      resolveMark.classList.add('comment-thread-resolved');
+      resolveMark.setAttribute('data-resolved', 'true');
+      resolveBtn.style.display = 'none';
+      reopenBtn.style.display = '';
+    });
+    reopenBtn.addEventListener('click', () => {
+      resolveMark.classList.remove('comment-thread-resolved');
+      resolveMark.removeAttribute('data-resolved');
+      reopenBtn.style.display = 'none';
+      resolveBtn.style.display = '';
+    });
+
+    // ---- Deleting quoted text orphans the thread without losing it ----
+    const deleteBtn = document.querySelector('[data-testid="delete-quoted-text"]');
+    const orphanQuote = document.querySelector('#orphan-quote');
+    const orphanThreadQuote = document.querySelector('#orphan-thread-quote');
+    const orphanNote = document.querySelector('[data-testid="thread-orphaned"]');
+    deleteBtn.addEventListener('click', () => {
+      orphanQuote.textContent = '';               // the quoted text is gone from the description
+      orphanThreadQuote.textContent = '';          // the thread keeps its record, now greyed
+      orphanNote.style.display = '';
+      const row = document.querySelector('#orphan [data-testid="thread-list-item"]');
+      row.classList.add('is-orphaned');
+      row.setAttribute('data-orphaned', 'true');
+      const note = document.createElement('span');
+      note.className = 'muted';
+      note.setAttribute('data-testid', 'thread-list-orphaned-note');
+      note.textContent = 'the text this referred to was changed';
+      row.appendChild(note);
+    });
   </script>
 </body>
 </html>

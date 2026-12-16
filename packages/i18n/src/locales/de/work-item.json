@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Kommentar",
-          "copy_link": "Link kopieren"
+          "copy_link": "Link kopieren",
+          "resolve": "Auflösen",
+          "reopen": "Wieder öffnen"
         },
         "quote": {
           "remove": "Zitat entfernen"
         },
         "panel": {
           "title": "Thread",
+          "list_title": "Threads",
           "close": "Thread schließen",
-          "empty": "In diesem Thread gibt es noch keine Kommentare."
+          "back": "Zurück zu den Threads",
+          "empty": "In diesem Thread gibt es noch keine Kommentare.",
+          "list_empty": "Keine Threads entsprechen diesem Filter.",
+          "orphaned": "Der Text, auf den sich dies bezog, wurde geändert."
+        },
+        "filters": {
+          "all": "Alle",
+          "open": "Offen",
+          "mine": "Meine",
+          "resolved": "Aufgelöst"
+        },
+        "status": {
+          "resolved": "Aufgelöst"
+        },
+        "resolve": {
+          "error": "Der Thread konnte nicht aktualisiert werden. Bitte versuchen Sie es später erneut."
         }
       }
     },

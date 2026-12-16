@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Komentar",
-          "copy_link": "Salin tautan"
+          "copy_link": "Salin tautan",
+          "resolve": "Selesaikan",
+          "reopen": "Buka kembali"
         },
         "quote": {
           "remove": "Hapus kutipan"
         },
         "panel": {
           "title": "Utas",
+          "list_title": "Utas",
           "close": "Tutup utas",
-          "empty": "Belum ada komentar di utas ini."
+          "back": "Kembali ke utas",
+          "empty": "Belum ada komentar di utas ini.",
+          "list_empty": "Tidak ada utas yang cocok dengan filter ini.",
+          "orphaned": "Teks yang dirujuk ini telah diubah."
+        },
+        "filters": {
+          "all": "Semua",
+          "open": "Terbuka",
+          "mine": "Milik saya",
+          "resolved": "Selesai"
+        },
+        "status": {
+          "resolved": "Selesai"
+        },
+        "resolve": {
+          "error": "Gagal memperbarui utas. Silakan coba lagi nanti."
         }
       }
     },

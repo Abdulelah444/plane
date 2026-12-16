@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 // local imports
-import { wrapQuotedRange } from "./wrap-quote";
+import { quotedTextPresent, wrapQuotedRange } from "./wrap-quote";
 
 describe("wrapQuotedRange", () => {
   it("wraps a single occurrence with a comment-thread mark", () => {
@@ -47,5 +47,22 @@ describe("wrapQuotedRange", () => {
     const html = "<p>He said &quot;hi&quot;</p>";
     const out = wrapQuotedRange(html, "hi", "t", "", "");
     expect(out).toBe('<p>He said &quot;<mark data-comment-thread-id="t">hi</mark>&quot;</p>');
+  });
+});
+
+describe("quotedTextPresent", () => {
+  it("finds the quote inside marks and formatting", () => {
+    expect(quotedTextPresent('<p>Hello <mark data-comment-thread-id="t">world</mark></p>', "world")).toBe(true);
+    expect(quotedTextPresent("<p>a <strong>qu</strong>ote</p>", "quote")).toBe(true);
+  });
+
+  it("decodes entities when matching", () => {
+    expect(quotedTextPresent("<p>He said &quot;hi&quot;</p>", '"hi"')).toBe(true);
+  });
+
+  it("is false when the quoted text was changed or deleted", () => {
+    expect(quotedTextPresent("<p>Hello there</p>", "world")).toBe(false);
+    expect(quotedTextPresent("<p></p>", "world")).toBe(false);
+    expect(quotedTextPresent("", "world")).toBe(false);
   });
 });

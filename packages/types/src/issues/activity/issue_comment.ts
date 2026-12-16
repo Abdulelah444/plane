@@ -34,6 +34,9 @@ export type TIssueCommentAnchor = {
   quoted_text: string;
   prefix: string;
   suffix: string;
+  /** Set on every anchor of a thread once it is resolved; null when open. */
+  resolved_at?: string | null;
+  resolved_by?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -104,6 +107,8 @@ export type TCommentsOperations = {
     | undefined;
   userReactions: (commentId: string) => string[] | undefined;
   getReactionUsers: (reaction: string, reactionIds: Record<string, string[]>) => string;
+  /** Resolve (or reopen) an anchored comment thread by its `thread_id`. */
+  setThreadResolved: (threadId: string, resolved: boolean) => Promise<void>;
 };
 
 export type TIssueCommentMap = {

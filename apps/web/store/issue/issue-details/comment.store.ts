@@ -37,6 +37,13 @@ export interface IIssueCommentStoreActions {
     data: Partial<TIssueComment>
   ) => Promise<any>;
   removeComment: (workspaceSlug: string, projectId: string, issueId: string, commentId: string) => Promise<any>;
+  setThreadResolved: (
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    threadId: string,
+    resolved: boolean
+  ) => Promise<any>;
 }
 
 export interface IIssueCommentStore extends IIssueCommentStoreActions {
@@ -71,6 +78,7 @@ export class IssueCommentStore implements IIssueCommentStore {
       createComment: action,
       updateComment: action,
       removeComment: action,
+      setThreadResolved: action,
     });
     // root store
     this.serviceType = serviceType;
@@ -177,6 +185,33 @@ export class IssueCommentStore implements IIssueCommentStore {
     runInAction(() => {
       pull(this.comments[issueId], commentId);
       delete this.commentMap[commentId];
+    });
+
+    return response;
+  };
+
+  setThreadResolved = async (
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    threadId: string,
+    resolved: boolean
+  ) => {
+    const response = await this.issueCommentService.setThreadResolved(
+      workspaceSlug,
+      projectId,
+      issueId,
+      threadId,
+      resolved
+    );
+
+    // Reflect the server's resolved state on every local comment in the thread.
+    runInAction(() => {
+      Object.values(this.commentMap).forEach((comment) => {
+        if (comment?.anchor?.thread_id === threadId) {
+          set(this.commentMap, [comment.id, "anchor", "resolved_at"], response?.[0]?.resolved_at ?? null);
+        }
+      });
     });
 
     return response;

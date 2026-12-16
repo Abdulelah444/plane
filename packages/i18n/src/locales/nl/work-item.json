@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Opmerking",
-          "copy_link": "Link kopiëren"
+          "copy_link": "Link kopiëren",
+          "resolve": "Oplossen",
+          "reopen": "Opnieuw openen"
         },
         "quote": {
           "remove": "Citaat verwijderen"
         },
         "panel": {
           "title": "Thread",
+          "list_title": "Threads",
           "close": "Thread sluiten",
-          "empty": "Nog geen reacties in deze thread."
+          "back": "Terug naar threads",
+          "empty": "Nog geen reacties in deze thread.",
+          "list_empty": "Geen threads komen overeen met dit filter.",
+          "orphaned": "De tekst waarnaar dit verwees, is gewijzigd."
+        },
+        "filters": {
+          "all": "Alle",
+          "open": "Open",
+          "mine": "Van mij",
+          "resolved": "Opgelost"
+        },
+        "status": {
+          "resolved": "Opgelost"
+        },
+        "resolve": {
+          "error": "De thread kon niet worden bijgewerkt. Probeer het later opnieuw."
         }
       }
     },

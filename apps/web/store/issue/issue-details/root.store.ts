@@ -399,6 +399,13 @@ export class IssueDetail implements IIssueDetail {
   ) => this.comment.updateComment(workspaceSlug, projectId, issueId, commentId, data);
   removeComment = async (workspaceSlug: string, projectId: string, issueId: string, commentId: string) =>
     this.comment.removeComment(workspaceSlug, projectId, issueId, commentId);
+  setThreadResolved = async (
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    threadId: string,
+    resolved: boolean
+  ) => this.comment.setThreadResolved(workspaceSlug, projectId, issueId, threadId, resolved);
 
   // comment reaction
   fetchCommentReactions = async (workspaceSlug: string, projectId: string, commentId: string) =>

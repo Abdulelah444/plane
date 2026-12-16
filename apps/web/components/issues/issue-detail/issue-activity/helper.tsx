@@ -29,6 +29,7 @@ export const useWorkItemCommentOperations = (
     removeComment,
     createCommentReaction,
     removeCommentReaction,
+    setThreadResolved: setThreadResolvedStore,
     issue: { getIssueById },
   } = useIssueDetail();
   const { getProjectById } = useProject();
@@ -208,9 +209,30 @@ export const useWorkItemCommentOperations = (
         const formattedUsers = formatTextList(reactionUsers);
         return formattedUsers;
       },
+      setThreadResolved: async (threadId, resolved) => {
+        try {
+          if (!workspaceSlug || !projectId || !issueId) throw new Error("Missing fields");
+          await setThreadResolvedStore(workspaceSlug, projectId, issueId, threadId, resolved);
+        } catch {
+          setToast({
+            title: t("common.error.label"),
+            type: "error",
+            message: t("issue.comments.thread.resolve.error"),
+          });
+        }
+      },
     };
     return ops;
-  }, [workspaceSlug, projectId, issueId, createComment, updateComment, uploadEditorAsset, removeComment]);
+  }, [
+    workspaceSlug,
+    projectId,
+    issueId,
+    createComment,
+    updateComment,
+    uploadEditorAsset,
+    removeComment,
+    setThreadResolvedStore,
+  ]);
 
   return operations;
 };

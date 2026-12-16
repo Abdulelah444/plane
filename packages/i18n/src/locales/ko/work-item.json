@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "댓글",
-          "copy_link": "링크 복사"
+          "copy_link": "링크 복사",
+          "resolve": "해결",
+          "reopen": "다시 열기"
         },
         "quote": {
           "remove": "인용 제거"
         },
         "panel": {
           "title": "스레드",
+          "list_title": "스레드",
           "close": "스레드 닫기",
-          "empty": "이 스레드에는 아직 댓글이 없습니다."
+          "back": "스레드로 돌아가기",
+          "empty": "이 스레드에는 아직 댓글이 없습니다.",
+          "list_empty": "이 필터와 일치하는 스레드가 없습니다.",
+          "orphaned": "이것이 참조하던 텍스트가 변경되었습니다."
+        },
+        "filters": {
+          "all": "전체",
+          "open": "미해결",
+          "mine": "내 스레드",
+          "resolved": "해결됨"
+        },
+        "status": {
+          "resolved": "해결됨"
+        },
+        "resolve": {
+          "error": "스레드를 업데이트하지 못했습니다. 나중에 다시 시도해 주세요."
         }
       }
     },

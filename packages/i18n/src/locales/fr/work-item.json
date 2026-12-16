@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Commenter",
-          "copy_link": "Copier le lien"
+          "copy_link": "Copier le lien",
+          "resolve": "Résoudre",
+          "reopen": "Rouvrir"
         },
         "quote": {
           "remove": "Retirer la citation"
         },
         "panel": {
           "title": "Fil",
+          "list_title": "Fils",
           "close": "Fermer le fil",
-          "empty": "Aucun commentaire dans ce fil pour le moment."
+          "back": "Retour aux fils",
+          "empty": "Aucun commentaire dans ce fil pour le moment.",
+          "list_empty": "Aucun fil ne correspond à ce filtre.",
+          "orphaned": "Le texte auquel ceci faisait référence a été modifié."
+        },
+        "filters": {
+          "all": "Tous",
+          "open": "Ouverts",
+          "mine": "Les miens",
+          "resolved": "Résolus"
+        },
+        "status": {
+          "resolved": "Résolu"
+        },
+        "resolve": {
+          "error": "Impossible de mettre à jour le fil. Veuillez réessayer plus tard."
         }
       }
     },

@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Comentar",
-          "copy_link": "Copiar link"
+          "copy_link": "Copiar link",
+          "resolve": "Resolver",
+          "reopen": "Reabrir"
         },
         "quote": {
           "remove": "Remover citação"
         },
         "panel": {
           "title": "Tópico",
+          "list_title": "Tópicos",
           "close": "Fechar tópico",
-          "empty": "Ainda não há comentários neste tópico."
+          "back": "Voltar aos tópicos",
+          "empty": "Ainda não há comentários neste tópico.",
+          "list_empty": "Nenhum tópico corresponde a este filtro.",
+          "orphaned": "O texto ao qual isso se referia foi alterado."
+        },
+        "filters": {
+          "all": "Todos",
+          "open": "Abertos",
+          "mine": "Meus",
+          "resolved": "Resolvidos"
+        },
+        "status": {
+          "resolved": "Resolvido"
+        },
+        "resolve": {
+          "error": "Não foi possível atualizar o tópico. Tente novamente mais tarde."
         }
       }
     },

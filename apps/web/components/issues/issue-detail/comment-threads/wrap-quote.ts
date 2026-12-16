@@ -154,6 +154,18 @@ export function wrapQuotedRange(html: string, quotedText: string, threadId: stri
   return result;
 }
 
+/**
+ * Whether the quoted text is still present in the description's visible text.
+ * Used to decide orphan status: a thread whose quoted text can no longer be found
+ * (the mark and the text were changed/deleted) is orphaned, while a thread whose
+ * mark was lost but text still matches is not.
+ */
+export function quotedTextPresent(html: string, quotedText: string): boolean {
+  if (!html || !quotedText) return false;
+  const { visibleText } = splitRuns(html);
+  return visibleText.includes(quotedText);
+}
+
 /** Map a visible-character offset within a run to its source offset. */
 function visibleOffsetInRun(html: string, run: TRun, visibleOffset: number): number {
   if (visibleOffset <= 0) return 0;

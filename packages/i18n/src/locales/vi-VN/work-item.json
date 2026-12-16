@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Bình luận",
-          "copy_link": "Sao chép liên kết"
+          "copy_link": "Sao chép liên kết",
+          "resolve": "Giải quyết",
+          "reopen": "Mở lại"
         },
         "quote": {
           "remove": "Xóa trích dẫn"
         },
         "panel": {
           "title": "Chủ đề",
+          "list_title": "Chủ đề",
           "close": "Đóng chủ đề",
-          "empty": "Chưa có bình luận nào trong chủ đề này."
+          "back": "Quay lại danh sách chủ đề",
+          "empty": "Chưa có bình luận nào trong chủ đề này.",
+          "list_empty": "Không có chủ đề nào khớp với bộ lọc này.",
+          "orphaned": "Đoạn văn bản mà nội dung này tham chiếu đã bị thay đổi."
+        },
+        "filters": {
+          "all": "Tất cả",
+          "open": "Đang mở",
+          "mine": "Của tôi",
+          "resolved": "Đã giải quyết"
+        },
+        "status": {
+          "resolved": "Đã giải quyết"
+        },
+        "resolve": {
+          "error": "Không thể cập nhật chủ đề. Vui lòng thử lại sau."
         }
       }
     },

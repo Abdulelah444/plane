@@ -15,6 +15,9 @@ import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
  */
 export const COMMENT_THREAD_FLASH_CLASS = "comment-thread-flash";
 
+/** Class applied to resolved threads so their highlight is dropped visually. */
+export const COMMENT_THREAD_RESOLVED_CLASS = "comment-thread-resolved";
+
 /** Selector for every rendered range belonging to a thread. */
 export const commentThreadSelector = (threadId: string) => `mark[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"]`;
 
@@ -119,4 +122,29 @@ export function revealCommentThread(editor: Editor, threadId: string, behavior: 
   const found = scrollToCommentThread(editor, threadId, behavior);
   if (found) flashCommentThread(editor, threadId);
   return found;
+}
+
+/**
+ * Mark the given threads as resolved in the rendered document: their highlight is
+ * dropped (the class is styled with a transparent background) but the mark stays,
+ * so the quote remains clickable and locatable under the Resolved filter.
+ * Returns the number of marks restyled.
+ */
+export function setResolvedCommentThreads(editor: Editor, threadIds: string[]): number {
+  if (!editor) return 0;
+  const resolved = new Set(threadIds);
+  let restyled = 0;
+  editor.view.dom.querySelectorAll<HTMLElement>("mark[data-comment-thread-id]").forEach((mark) => {
+    const threadId = mark.getAttribute("data-comment-thread-id") ?? "";
+    const shouldResolve = resolved.has(threadId);
+    const currentlyResolved = mark.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
+    if (shouldResolve && !currentlyResolved) {
+      mark.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
+      restyled += 1;
+    } else if (!shouldResolve && currentlyResolved) {
+      mark.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
+      restyled += 1;
+    }
+  });
+  return restyled;
 }

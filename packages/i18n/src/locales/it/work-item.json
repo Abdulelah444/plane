@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Commenta",
-          "copy_link": "Copia link"
+          "copy_link": "Copia link",
+          "resolve": "Risolvi",
+          "reopen": "Riapri"
         },
         "quote": {
           "remove": "Rimuovi citazione"
         },
         "panel": {
           "title": "Thread",
+          "list_title": "Thread",
           "close": "Chiudi thread",
-          "empty": "Ancora nessun commento in questo thread."
+          "back": "Torna ai thread",
+          "empty": "Ancora nessun commento in questo thread.",
+          "list_empty": "Nessun thread corrisponde a questo filtro.",
+          "orphaned": "Il testo a cui si riferiva è stato modificato."
+        },
+        "filters": {
+          "all": "Tutti",
+          "open": "Aperti",
+          "mine": "I miei",
+          "resolved": "Risolti"
+        },
+        "status": {
+          "resolved": "Risolto"
+        },
+        "resolve": {
+          "error": "Impossibile aggiornare il thread. Riprova più tardi."
         }
       }
     },

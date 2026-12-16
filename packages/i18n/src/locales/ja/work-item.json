@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "コメント",
-          "copy_link": "リンクをコピー"
+          "copy_link": "リンクをコピー",
+          "resolve": "解決する",
+          "reopen": "再度開く"
         },
         "quote": {
           "remove": "引用を削除"
         },
         "panel": {
           "title": "スレッド",
+          "list_title": "スレッド",
           "close": "スレッドを閉じる",
-          "empty": "このスレッドにはまだコメントがありません。"
+          "back": "スレッド一覧に戻る",
+          "empty": "このスレッドにはまだコメントがありません。",
+          "list_empty": "このフィルターに一致するスレッドはありません。",
+          "orphaned": "参照していたテキストが変更されました。"
+        },
+        "filters": {
+          "all": "すべて",
+          "open": "未解決",
+          "mine": "自分",
+          "resolved": "解決済み"
+        },
+        "status": {
+          "resolved": "解決済み"
+        },
+        "resolve": {
+          "error": "スレッドを更新できませんでした。後でもう一度お試しください。"
         }
       }
     },

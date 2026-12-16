@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Comentar",
-          "copy_link": "Copiar enlace"
+          "copy_link": "Copiar enlace",
+          "resolve": "Resolver",
+          "reopen": "Reabrir"
         },
         "quote": {
           "remove": "Quitar cita"
         },
         "panel": {
           "title": "Hilo",
+          "list_title": "Hilos",
           "close": "Cerrar hilo",
-          "empty": "Aún no hay comentarios en este hilo."
+          "back": "Volver a los hilos",
+          "empty": "Aún no hay comentarios en este hilo.",
+          "list_empty": "Ningún hilo coincide con este filtro.",
+          "orphaned": "El texto al que se refería esto ha cambiado."
+        },
+        "filters": {
+          "all": "Todos",
+          "open": "Abiertos",
+          "mine": "Míos",
+          "resolved": "Resueltos"
+        },
+        "status": {
+          "resolved": "Resuelto"
+        },
+        "resolve": {
+          "error": "No se pudo actualizar el hilo. Inténtelo de nuevo más tarde."
         }
       }
     },

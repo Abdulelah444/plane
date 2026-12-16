@@ -62,3 +62,16 @@ npx playwright test docs/qa/comment-thread.spec.ts
 
 On this box the package is not in the workspace, so the runnable proof used a
 throwaway copy in `/tmp` (see DECISIONS.md); the spec itself is portable.
+
+## Comment thread management (reply / resolve / reopen / orphan)
+
+`comment-thread-manage.spec.ts` adds the Task 4 interactions to the same harness:
+the thread composer (root + replies), resolve drops the highlight and surfaces
+reopen, reopen restores it, the Resolved filter keeps resolved threads while All
+shows everything, and deleting the quoted text orphans the thread without losing
+it (it stays greyed with "the text this referred to was changed"). Run both specs
+together:
+
+```bash
+npx playwright test docs/qa/comment-thread.spec.ts docs/qa/comment-thread-manage.spec.ts
+```

@@ -723,8 +723,18 @@ class IssueCommentAnchorSerializer(BaseSerializer):
 
     class Meta:
         model = IssueCommentAnchor
-        fields = ["id", "thread_id", "quoted_text", "prefix", "suffix", "created_at", "updated_at"]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "thread_id",
+            "quoted_text",
+            "prefix",
+            "suffix",
+            "resolved_at",
+            "resolved_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "resolved_at", "resolved_by", "created_at", "updated_at"]
 
     def validate_quoted_text(self, value):
         if not value or not value.strip():

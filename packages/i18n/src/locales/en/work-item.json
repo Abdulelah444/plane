@@ -100,15 +100,33 @@
       "thread": {
         "actions": {
           "comment": "Comment",
-          "copy_link": "Copy link"
+          "copy_link": "Copy link",
+          "resolve": "Resolve",
+          "reopen": "Reopen"
         },
         "quote": {
           "remove": "Remove quote"
         },
+        "filters": {
+          "all": "All",
+          "open": "Open",
+          "mine": "Mine",
+          "resolved": "Resolved"
+        },
+        "status": {
+          "resolved": "Resolved"
+        },
+        "resolve": {
+          "error": "Failed to update the thread. Please try again later."
+        },
         "panel": {
           "title": "Thread",
+          "list_title": "Threads",
           "close": "Close thread",
-          "empty": "No comments in this thread yet."
+          "back": "Back to threads",
+          "empty": "No comments in this thread yet.",
+          "list_empty": "No threads match this filter.",
+          "orphaned": "The text this referred to was changed."
         }
       },
       "create": {

@@ -156,15 +156,33 @@
       "thread": {
         "actions": {
           "comment": "Komentář",
-          "copy_link": "Kopírovat odkaz"
+          "copy_link": "Kopírovat odkaz",
+          "resolve": "Vyřešit",
+          "reopen": "Znovu otevřít"
         },
         "quote": {
           "remove": "Odebrat citaci"
         },
         "panel": {
           "title": "Vlákno",
+          "list_title": "Vlákna",
           "close": "Zavřít vlákno",
-          "empty": "V tomto vlákně zatím nejsou žádné komentáře."
+          "back": "Zpět na vlákna",
+          "empty": "V tomto vlákně zatím nejsou žádné komentáře.",
+          "list_empty": "Tomuto filtru neodpovídají žádná vlákna.",
+          "orphaned": "Text, na který toto odkazovalo, byl změněn."
+        },
+        "filters": {
+          "all": "Vše",
+          "open": "Otevřená",
+          "mine": "Moje",
+          "resolved": "Vyřešená"
+        },
+        "status": {
+          "resolved": "Vyřešeno"
+        },
+        "resolve": {
+          "error": "Vlákno se nepodařilo aktualizovat. Zkuste to prosím znovu později."
         }
       }
     },
