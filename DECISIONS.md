@@ -30,7 +30,24 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 ## Product decisions (Part 1, Templates)
 
-- Prompts/rules/blocks live in the DB only. The document carries `templateId` +
+- **Format builder is "free text by default".** A section with no `blocks` is
+  "Free text" and the server falls back to prose, so simple templates need no
+  setup (brief 1.3 b). The builder is opt-in per section.
+- **Section `key` is derived from the heading and then frozen.** Saving fills a
+  missing key from the heading (slugified, `tasks` → `tasks-2` on collision) but
+  never rewrites a key that already exists, so `ref`s cannot silently break when
+  a heading is edited.
+- **Import is all-or-nothing with line numbers.** Every problem is collected and
+  reported (`Line 3: kind — …`) and nothing is created unless the whole file
+  validates. Errors are located by scanning the raw text for the offending
+  key/value, because `JSON.parse` reports only a character position.
+- **Import never creates a default template.** An imported template is always
+  `is_default: false`, so pasting a file cannot silently change what new work
+  items start with. Duplicate headings/keys in a file are rejected (headings are
+  the human identity inside a template).
+- **Export shape == import shape**, so an export can be pasted straight back
+  (round-trip is unit tested).
+- **Prompts/rules/blocks live in the DB only.** The document carries `templateId` +
   `sectionId` + `status` + `collapsed`; **no `data-hint`, no prompt text, no rules text**
   in saved HTML (sanitizer allowlist for the new `<section data-template-*>` node; migration
   0135 strips legacy `data-hint` without rewriting the content).

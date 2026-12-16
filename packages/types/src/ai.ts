@@ -91,6 +91,10 @@ export type TProjectTemplate = {
   kind: TProjectTemplateKind;
   is_default: boolean;
   sort_order: number;
+  /** Short summary shown in the template picker. */
+  description?: string;
+  /** Instructions sent with every section of this template. */
+  rules?: string;
   created_at: string;
   updated_at: string;
   sections: TProjectTemplateSection[];
@@ -101,6 +105,8 @@ export type TProjectTemplateInput = {
   icon?: string;
   kind: TProjectTemplateKind;
   is_default?: boolean;
+  description?: string;
+  rules?: string;
   sections: TProjectTemplateSection[];
 };
 

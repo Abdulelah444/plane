@@ -18,14 +18,22 @@ import type {
   TProjectTemplateKind,
   TProjectTemplateSection,
 } from "@plane/types";
+// local imports
+import { TemplateBlockBuilder } from "./template-block-builder";
+import { assignSectionKeys, slugify, type TFormatBlock } from "./template-format";
+import { TemplateImportExport, exportTemplate } from "./template-import-export";
 
 const templateService = new TemplateService();
 
 let sectionSeq = 0;
 const newSection = (order: number): TProjectTemplateSection => ({
   id: `new-${++sectionSeq}`,
+  key: "",
   heading: "",
   prompt: "",
+  placeholder: "",
+  blocks: [],
+  source: "generated",
   order,
 });
 
@@ -33,8 +41,15 @@ const emptyTemplate = (): TProjectTemplateInput => ({
   name: "",
   kind: "task",
   is_default: false,
+  description: "",
+  rules: "",
   sections: [newSection(0)],
 });
+
+const PLACEHOLDER_LIMIT = 140;
+
+const fieldClass =
+  "w-full rounded-sm border border-subtle bg-layer-2 px-2 py-1.5 text-body-sm-regular text-primary outline-none focus:border-accent-strong";
 
 type Props = {
   workspaceSlug: string;
@@ -93,11 +108,26 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
     }
     setIsSaving(true);
     try {
+      // Keys are derived from headings for any section that lacks one, and
+      // de-duplicated so two "Tasks" sections do not collide.
+      const keyed = assignSectionKeys(clean);
       const payload: TProjectTemplateInput = {
         name: editing.name.trim(),
         kind: editing.kind,
         is_default: editing.is_default,
-        sections: clean.map((section, i) => ({ heading: section.heading.trim(), prompt: section.prompt, order: i })),
+        description: (editing.description ?? "").trim(),
+        rules: (editing.rules ?? "").trim(),
+        sections: keyed.map((section, i) => ({
+          key: section.key,
+          heading: section.heading.trim(),
+          placeholder: (section.placeholder ?? "").slice(0, PLACEHOLDER_LIMIT),
+          prompt: section.prompt,
+          blocks: section.blocks ?? [],
+          source: section.source ?? "generated",
+          collector: section.collector ?? "",
+          coverage: section.coverage ?? [],
+          order: i,
+        })),
       };
       if (editingId) await templateService.update(workspaceSlug, projectId, editingId, payload);
       else await templateService.create(workspaceSlug, projectId, payload);
@@ -132,12 +162,34 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
     void mutate();
   };
 
+  const startEdit = (template: TProjectTemplate) => {
+    setEditingId(template.id);
+    setEditing({
+      name: template.name,
+      kind: template.kind,
+      is_default: template.is_default,
+      description: template.description ?? "",
+      rules: template.rules ?? "",
+      sections: template.sections.map((section) => ({
+        ...section,
+        blocks: (section.blocks ?? []) as TFormatBlock[],
+      })),
+    });
+  };
+
+  /** Section options offered as `ref` targets: every other section by key. */
+  const sectionOptions = (index: number) =>
+    (editing?.sections ?? [])
+      .map((section, i) => ({ index: i, section }))
+      .filter(({ index: i, section }) => i !== index && section.heading.trim())
+      .map(({ section }) => ({ key: section.key || slugify(section.heading), heading: section.heading }));
+
   if (isLoading) return <div className="py-6 text-body-sm-regular text-tertiary">Loading templates…</div>;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-col">
           <h3 className="text-h6-medium text-primary">Templates</h3>
           <p className="text-body-sm-regular text-tertiary">
             Reusable document structures for work items and pages. Pick one when creating, or fill the sections with AI
@@ -145,22 +197,29 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
           </p>
         </div>
         {isAdmin && !editing && (
-          <Button
-            variant="primary"
-            size="md"
-            stretch="auto"
-            label="New template"
-            onClick={() => {
-              setEditingId(null);
-              setEditing(emptyTemplate());
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+            <TemplateImportExport
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              onImported={() => void mutate()}
+            />
+            <Button
+              variant="primary"
+              size="md"
+              stretch="auto"
+              label="New template"
+              onClick={() => {
+                setEditingId(null);
+                setEditing(emptyTemplate());
+              }}
+            />
+          </div>
         )}
       </div>
 
       {editing && (
-        <div className="flex flex-col gap-4 rounded-md border border-subtle p-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-4 rounded-md border border-subtle p-3 sm:p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <InputField
               label="Name"
               value={editing.name}
@@ -181,55 +240,121 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
             </div>
           </div>
 
+          <InputField
+            label="Description"
+            placeholder="The ten-part plan for one module."
+            value={editing.description ?? ""}
+            onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+            orientation="vertical"
+            size="md"
+          />
+
+          <label className="flex flex-col gap-1">
+            <span className="text-caption-md-medium text-secondary">Rules</span>
+            <span className="text-caption-sm-regular text-tertiary">
+              Sent with every section of this template. Write it once.
+            </span>
+            <textarea
+              className="min-h-20 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+              placeholder="Use only the source document. Never invent a decision, tool, name or number…"
+              value={editing.rules ?? ""}
+              onChange={(e) => setEditing({ ...editing, rules: e.target.value })}
+            />
+          </label>
+
           <div className="flex flex-col gap-2">
             <span className="text-caption-md-medium text-secondary">Sections</span>
-            {editing.sections.map((section, index) => (
-              <div
-                key={section.id ?? `section-${section.order}`}
-                className="flex flex-col gap-2 rounded-sm border border-subtle p-3"
-              >
-                <div className="flex items-center gap-2">
-                  <InputField
-                    label={`Heading ${index + 1}`}
-                    placeholder="What it is"
-                    value={section.heading}
-                    onChange={(e) => updateSection(index, { heading: e.target.value })}
-                    orientation="vertical"
-                    size="md"
-                  />
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    stretch="auto"
-                    label="↑"
-                    disabled={index === 0}
-                    onClick={() => moveSection(index, -1)}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    stretch="auto"
-                    label="↓"
-                    disabled={index === editing.sections.length - 1}
-                    onClick={() => moveSection(index, 1)}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    stretch="auto"
-                    label="Remove"
-                    onClick={() => setEditing({ ...editing, sections: editing.sections.filter((_, i) => i !== index) })}
+            {editing.sections.map((section, index) => {
+              const placeholderLength = (section.placeholder ?? "").length;
+              return (
+                <div
+                  key={section.id ?? `section-${section.order}`}
+                  className="flex flex-col gap-2 rounded-sm border border-subtle p-2 sm:p-3"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="min-w-0 flex-1">
+                      <InputField
+                        label={`Heading ${index + 1}`}
+                        placeholder="What it is"
+                        value={section.heading}
+                        onChange={(e) => updateSection(index, { heading: e.target.value })}
+                        orientation="vertical"
+                        size="md"
+                      />
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label="↑"
+                        disabled={index === 0}
+                        onClick={() => moveSection(index, -1)}
+                      />
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label="↓"
+                        disabled={index === editing.sections.length - 1}
+                        onClick={() => moveSection(index, 1)}
+                      />
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label="Remove"
+                        onClick={() =>
+                          setEditing({ ...editing, sections: editing.sections.filter((_, i) => i !== index) })
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">Key (stable reference)</span>
+                      <input
+                        className={fieldClass}
+                        placeholder={slugify(section.heading) || "tasks"}
+                        value={section.key ?? ""}
+                        maxLength={60}
+                        onChange={(e) => updateSection(index, { key: e.target.value })}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-caption-sm-regular text-secondary">
+                        Placeholder ({placeholderLength}/{PLACEHOLDER_LIMIT})
+                      </span>
+                      <input
+                        className={fieldClass}
+                        placeholder="Three lines, plain words."
+                        value={section.placeholder ?? ""}
+                        maxLength={PLACEHOLDER_LIMIT}
+                        onChange={(e) => updateSection(index, { placeholder: e.target.value })}
+                      />
+                    </label>
+                  </div>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="text-caption-sm-regular text-secondary">AI prompt</span>
+                    <textarea
+                      className="min-h-16 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+                      placeholder="Instructions the AI follows to write this section…"
+                      value={section.prompt}
+                      onChange={(e) => updateSection(index, { prompt: e.target.value })}
+                    />
+                  </label>
+
+                  <TemplateBlockBuilder
+                    blocks={(section.blocks ?? []) as TFormatBlock[]}
+                    onChange={(blocks) => updateSection(index, { blocks })}
+                    sectionOptions={sectionOptions(index)}
                   />
                 </div>
-                <textarea
-                  className="min-h-16 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                  placeholder="Instructions the AI follows to write this section…"
-                  value={section.prompt}
-                  onChange={(e) => updateSection(index, { prompt: e.target.value })}
-                />
-              </div>
-            ))}
-            <div className="flex items-center gap-2">
+              );
+            })}
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="secondary"
                 size="md"
@@ -252,7 +377,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
 
           {error && <p className="text-body-sm-regular text-danger-primary">{error}</p>}
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               size="md"
@@ -284,11 +409,11 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
           {templates.map((template) => (
             <div
               key={template.id}
-              className="flex items-center justify-between gap-3 rounded-md border border-subtle p-3"
+              className="flex flex-col gap-3 rounded-md border border-subtle p-3 sm:flex-row sm:items-center sm:justify-between"
             >
-              <div className="flex min-w-0 flex-col gap-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-body-sm-medium text-primary">{template.name}</span>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 truncate text-body-sm-medium text-primary">{template.name}</span>
                   {template.is_default && (
                     <span className="shrink-0 rounded-full bg-accent-subtle px-2 py-0.5 text-caption-sm-regular text-accent-primary">
                       Default
@@ -299,11 +424,13 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
                   </span>
                 </div>
                 <span className="truncate text-caption-sm-regular text-tertiary">
-                  {template.sections.map((section) => section.heading).join(" · ")}
+                  {template.description ||
+                    template.sections.map((section) => section.heading).join(" · ") ||
+                    "No sections yet"}
                 </span>
               </div>
               {isAdmin && (
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 flex-wrap items-center gap-1">
                   {!template.is_default && (
                     <Button
                       variant="secondary"
@@ -324,16 +451,15 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
                     variant="secondary"
                     size="md"
                     stretch="auto"
+                    label="Export"
+                    onClick={() => exportTemplate(template)}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    stretch="auto"
                     label="Edit"
-                    onClick={() => {
-                      setEditingId(template.id);
-                      setEditing({
-                        name: template.name,
-                        kind: template.kind,
-                        is_default: template.is_default,
-                        sections: template.sections,
-                      });
-                    }}
+                    onClick={() => startEdit(template)}
                   />
                   <Button
                     variant="secondary"
