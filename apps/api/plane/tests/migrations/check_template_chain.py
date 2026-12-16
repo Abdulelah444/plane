@@ -2,19 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Migration-chain check for the template section ``key`` constraint + data-hint strip.
+"""Migration-chain check for the data-hint strip + section-key constraint.
 
-Drives MigrationExecutor against a scratch database named ``plane_chain_check``:
+Drives MigrationExecutor against a scratch database ``plane_chain_check``:
 
-1. migrate to 0132 (pre-``key`` schema),
-2. seed a template with 10 sections (two shared headings, one empty heading) and a
-   work item whose description holds the old ``data-hint`` markup,
-3. migrate forward to 0137,
-4. assert keys are unique/non-empty and ``data-hint`` is stripped.
+1. migrate to 0132,
+2. seed a 10-section template (two shared headings, one empty heading) plus
+   work items, a page, a draft and a comment carrying old ``data-hint`` markup —
+   including one soft-deleted work item,
+3. migrate forward to the latest,
+4. assert keys are unique/non-empty and every ``data-hint`` is stripped,
+   including the soft-deleted row.
 
-Run:  DATABASE_URL=postgresql://plane@127.0.0.1:5432/plane_chain_check \
-      DJANGO_SETTINGS_MODULE=plane.settings.local uv run python \
-      plane/tests/migrations/check_template_chain.py
+Run:
+  DATABASE_URL=postgresql://plane@127.0.0.1:5432/plane_chain_check \
+  DJANGO_SETTINGS_MODULE=plane.settings.local uv run python \
+  plane/tests/migrations/check_template_chain.py
 """
 
 import os
@@ -27,6 +30,9 @@ django.setup()
 
 from django.db import connection  # noqa: E402
 from django.db.migrations.executor import MigrationExecutor  # noqa: E402
+from django.utils import timezone  # noqa: E402
+
+HINT = '<h2>A</h2><p data-hint="RULES &lt;q&gt;">body</p>'
 
 
 def seed_at_0132():
@@ -38,6 +44,9 @@ def seed_at_0132():
     ProjectTemplate = apps.get_model("db", "ProjectTemplate")
     ProjectTemplateSection = apps.get_model("db", "ProjectTemplateSection")
     Issue = apps.get_model("db", "Issue")
+    Page = apps.get_model("db", "Page")
+    DraftIssue = apps.get_model("db", "DraftIssue")
+    IssueComment = apps.get_model("db", "IssueComment")
 
     user = User.objects.create(email="chain@example.com", username="chain")
     workspace = Workspace.objects.create(slug="chain-ws", name="Chain", owner=user)
@@ -50,51 +59,61 @@ def seed_at_0132():
     for order, heading in enumerate(headings):
         ProjectTemplateSection.objects.create(template=template, heading=heading, prompt="p", order=order)
 
-    manager = getattr(Issue, "objects", None) or getattr(Issue, "issue_objects", None)
-    issue = manager.create(
-        project=project,
-        workspace=workspace,
-        name="item",
-        sequence_id=1,
-        description_html='<h2>A</h2><p data-hint="RULES &lt;q&gt;">body</p>',
+    issue_manager = getattr(Issue, "objects", None) or Issue.issue_objects
+    issue = issue_manager.create(
+        project=project, workspace=workspace, name="item", sequence_id=1, description_html=HINT
     )
-    return user, workspace, project, template, issue
+    soft = issue_manager.create(
+        project=project, workspace=workspace, name="archived", sequence_id=2, description_html=HINT
+    )
+    issue_manager.filter(pk=soft.pk).update(deleted_at=timezone.now())
+
+    Page.objects.create(workspace=workspace, owned_by=user, name="page", description_html=HINT)
+    DraftIssue.objects.create(workspace=workspace, name="draft", description_html=HINT)
+    IssueComment.objects.create(project=project, workspace=workspace, issue=issue, comment_html=HINT)
+
+    return workspace, project, template, issue, soft
+
 
 def main():
-    # Ensure a clean scratch DB.
     with connection.cursor() as cursor:
         cursor.execute("DROP SCHEMA public CASCADE")
         cursor.execute("CREATE SCHEMA public")
 
-    # 1. migrate to 0132
     executor = MigrationExecutor(connection)
     executor.migrate([("db", "0132_split_page_templates")])
 
-    # 2. seed
-    user, workspace, project, template, issue = seed_at_0132()
-    print("seeded template sections:", template.sections.count())
+    workspace, project, template, issue, soft = seed_at_0132()
+    print("seeded sections:", template.sections.count())
 
-    # 3. migrate forward to the latest (0137)
     executor = MigrationExecutor(connection)
     executor.migrate(executor.loader.graph.leaf_nodes())
 
-    # 4. assert using the live model registry (post-migration)
-    from plane.db.models import Issue, ProjectTemplateSection
+    from plane.db.models import Issue, IssueComment, DraftIssue, Page, ProjectTemplateSection
 
     sections = ProjectTemplateSection.objects.filter(template_id=template.id).order_by("order")
     keys = [s.key for s in sections]
     print("keys:", keys)
+    assert len(keys) == 10
+    assert "" not in keys
+    assert len(set(keys)) == len(keys)
+    assert keys.count("same") == 1 and keys.count("same-2") == 1
 
-    assert len(keys) == 10, f"expected 10 sections, got {len(keys)}"
-    assert "" not in keys, f"an empty key remains: {keys}"
-    assert len(set(keys)) == len(keys), f"keys not unique: {keys}"
-    # "Same" dedups to "same", "same-2"; empty heading -> "section" (or suffixed)
-    assert keys.count("same") == 1 and keys.count("same-2") == 1, keys
-
-    issue = Issue.objects.get(pk=issue.pk)
-    print("issue html:", issue.description_html)
-    assert "data-hint" not in issue.description_html, "data-hint was not stripped"
-    assert "body" in issue.description_html, "content was damaged"
+    # data-hint stripped everywhere, including the soft-deleted issue.
+    page = Page.all_objects.filter(workspace__slug="chain-ws", name="page").first()
+    draft = DraftIssue.all_objects.filter(workspace__slug="chain-ws", name="draft").first()
+    comment = IssueComment.all_objects.filter(issue_id=str(issue.pk)).first()
+    for label, obj in (
+        ("issue", Issue.all_objects.get(pk=issue.pk)),
+        ("soft-deleted issue", Issue.all_objects.get(pk=soft.pk)),
+        ("page", page),
+        ("draft", draft),
+        ("comment", comment),
+    ):
+        assert obj is not None, f"{label} missing"
+        html = getattr(obj, "description_html", None) or getattr(obj, "comment_html", None) or ""
+        assert "data-hint" not in html, f"{label}: {html}"
+        assert "body" in html, f"{label} lost content: {html}"
 
     print("CHAIN CHECK: PASS")
 
