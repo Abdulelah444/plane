@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
 import { setToast } from "@plane/blocks/toast";
+import type { TProjectTemplateFileSection } from "./template-format";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplate } from "@plane/types";
 // local imports
@@ -216,6 +217,7 @@ export const exportTemplate = (template: TProjectTemplate) => {
     sections: template.sections.map((section) => ({
       ...section,
       blocks: (section.blocks ?? []) as TFormatBlock[],
+      rules: (section.rules ?? []) as NonNullable<TProjectTemplateFileSection["rules"]>,
     })),
   });
   const blob = new Blob([json], { type: "application/json" });

@@ -206,6 +206,24 @@ export type TTemplateFile = {
   sections: TProjectTemplateFileSection[];
 };
 
+/**
+ * A structured rule on a template section. Running one produces FLAGS for a
+ * person to judge; it never passes, fails, blocks or auto-fixes anything.
+ */
+export type TTemplateRule = {
+  id?: string;
+  kind: "covered_by" | "has_at_least_one" | "appears_exactly_once" | "unknown";
+  from?: string;
+  field?: string;
+  to?: string;
+  target_field?: string;
+  link_field?: string;
+  kind_field?: string;
+  kind_value?: string;
+  /** The rule in words, kept so a flag's reason reads plainly. */
+  label?: string;
+};
+
 export type TProjectTemplateFileSection = {
   key?: string;
   heading: string;
@@ -214,7 +232,10 @@ export type TProjectTemplateFileSection = {
   blocks?: TFormatBlock[];
   source?: "generated" | "collected";
   collector?: string;
+  /** The old prose rules. Kept so an older export still imports. */
   coverage?: string[];
+  /** Structured rules: the working form. */
+  rules?: TTemplateRule[];
 };
 
 export type TImportError = {
@@ -345,6 +366,7 @@ export const parseTemplateFile = (raw: string): TImportResult => {
       source,
       collector: asString(entry.collector),
       coverage: Array.isArray(entry.coverage) ? entry.coverage.map((rule) => String(rule)) : [],
+      rules: parseRules(entry.rules, entry.coverage),
     });
   });
 
@@ -360,6 +382,33 @@ export const parseTemplateFile = (raw: string): TImportResult => {
       sections: assignSectionKeys(sections),
     },
   };
+};
+
+/**
+ * A section's rules from a file.
+ *
+ * Structured `rules` are used as they are. A file that only carries the old
+ * prose `coverage` has it translated, so an older export still gains working
+ * flags instead of silently losing them.
+ */
+const parseRules = (rawRules: unknown, rawCoverage: unknown): TTemplateRule[] => {
+  if (Array.isArray(rawRules) && rawRules.length > 0) {
+    return rawRules
+      .filter((rule): rule is Record<string, unknown> => typeof rule === "object" && rule !== null)
+      .map((rule) => {
+        const parsed = rule as unknown as TTemplateRule;
+        return Object.assign({}, parsed, { kind: asString(rule.kind) as TTemplateRule["kind"] });
+      });
+  }
+  if (!Array.isArray(rawCoverage)) return [];
+  return (
+    rawCoverage
+      .map((sentence) => asString(sentence).trim())
+      .filter(Boolean)
+      // Unknown prose becomes an "unknown" rule: reported as not checked rather
+      // than pretended to be enforced.
+      .map((sentence) => ({ kind: "unknown" as const, label: sentence }))
+  );
 };
 
 const validateBlocks = (rawBlocks: unknown, raw: string, path: string, errors: TImportError[]): TFormatBlock[] => {
@@ -453,7 +502,7 @@ export const templateToFile = (template: {
         entry.source = "collected";
         if (section.collector) entry.collector = section.collector;
       }
-      if (section.coverage && section.coverage.length > 0) entry.coverage = section.coverage;
+      if (section.rules && section.rules.length > 0) entry.rules = section.rules;
       return entry;
     }),
   };

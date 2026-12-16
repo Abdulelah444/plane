@@ -70,8 +70,15 @@ class TemplateGeneration(ProjectBaseModel):
     provider_label = models.CharField(max_length=255, blank=True, default="")
     model_name = models.CharField(max_length=255, blank=True, default="")
 
-    # Whole-run results, recomputed as sections land.
+    # Flags for a person to judge (see plane/utils/template_rules.py). They never
+    # block or change anything; `checks` is the stored column name.
     checks = models.JSONField(default=list, blank=True)
+    # Rules that could not be run, with their text and the reason, so the UI can
+    # say "2 rules not checked" rather than implying everything is clear.
+    unchecked_rules = models.JSONField(default=list, blank=True)
+    # Flags a person dismissed, with who and why. Kept so they can be restored;
+    # a dismissal is a human judgement, never something the app decides.
+    dismissed_flags = models.JSONField(default=list, blank=True)
     open_items = models.JSONField(default=list, blank=True)
     error = models.TextField(blank=True, default="")
 

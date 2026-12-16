@@ -270,6 +270,31 @@
       "coverage": [
         "each requests.refused_when item is covered by a tests row of kind refused for that request",
         "each request has a tests row of kind succeeds"
+      ],
+      "rules": [
+        {
+          "id": "r-4a7231c5",
+          "kind": "covered_by",
+          "from": "requests",
+          "field": "refused_when",
+          "to": "tests",
+          "kind_field": "kind",
+          "kind_value": "refused",
+          "link_field": "request",
+          "case_label": "refusal case",
+          "label": "each requests.refused_when item is covered by a tests row of kind refused for that request"
+        },
+        {
+          "id": "r-b5428996",
+          "kind": "has_at_least_one",
+          "from": "requests",
+          "field": "id",
+          "to": "tests",
+          "target_field": "request",
+          "kind_field": "kind",
+          "kind_value": "succeeds",
+          "label": "each request has a tests row of kind succeeds"
+        }
       ]
     },
     {
@@ -306,7 +331,18 @@
           "role": "tasks"
         }
       ],
-      "coverage": ["each tests.name appears in exactly one tasks.done_when"]
+      "coverage": ["each tests.name appears in exactly one tasks.done_when"],
+      "rules": [
+        {
+          "id": "r-0dce80d0",
+          "kind": "appears_exactly_once",
+          "from": "tests",
+          "field": "name",
+          "to": "tasks",
+          "target_field": "done_when",
+          "label": "each tests.name appears in exactly one tasks.done_when"
+        }
+      ]
     },
     {
       "key": "done",

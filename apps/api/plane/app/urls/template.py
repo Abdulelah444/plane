@@ -7,6 +7,7 @@ from django.urls import path
 from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
 from plane.app.views.template_generation import (
     TemplateGenerationDependantsRegenerateEndpoint,
+    TemplateGenerationFlagDismissEndpoint,
     TemplateGenerationEndpoint,
     TemplateGenerationSectionRegenerateEndpoint,
     TemplateGenerationStopEndpoint,
@@ -67,5 +68,10 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/sections/<str:key>/regenerate-dependants/",
         TemplateGenerationDependantsRegenerateEndpoint.as_view(),
         name="template-generation-dependants-regenerate",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/flags/",
+        TemplateGenerationFlagDismissEndpoint.as_view(),
+        name="template-generation-flags",
     ),
 ]

@@ -81,6 +81,19 @@ export type TProjectTemplateSection = {
   source?: "generated" | "collected";
   collector?: string;
   coverage?: string[];
+  /** Structured rules whose violations become flags for people to judge. */
+  rules?: {
+    id?: string;
+    kind: string;
+    from?: string;
+    field?: string;
+    to?: string;
+    target_field?: string;
+    link_field?: string;
+    kind_field?: string;
+    kind_value?: string;
+    label?: string;
+  }[];
   order?: number;
 };
 

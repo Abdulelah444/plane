@@ -18,7 +18,19 @@ def _slugify_heading(heading):
 class ProjectTemplateSectionSerializer(BaseSerializer):
     class Meta:
         model = ProjectTemplateSection
-        fields = ["id", "key", "heading", "placeholder", "prompt", "blocks", "source", "collector", "coverage", "order"]
+        fields = [
+            "id",
+            "key",
+            "heading",
+            "placeholder",
+            "prompt",
+            "blocks",
+            "source",
+            "collector",
+            "coverage",
+            "rules",
+            "order",
+        ]
         read_only_fields = ["id", "order"]
 
     def validate_heading(self, value):
@@ -33,6 +45,17 @@ class ProjectTemplateSectionSerializer(BaseSerializer):
         for block in value:
             if not isinstance(block, dict) or "type" not in block:
                 raise serializers.ValidationError("Each block needs a type")
+        return value
+
+    def validate_rules(self, value):
+        """Structured rules only; each needs a kind and a readable label."""
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Rules must be a list")
+        for rule in value:
+            if not isinstance(rule, dict) or not rule.get("kind"):
+                raise serializers.ValidationError("Each rule needs a kind")
         return value
 
     def validate_coverage(self, value):
@@ -138,5 +161,6 @@ class ProjectTemplateSerializer(BaseSerializer):
                 source=section.get("source", "generated"),
                 collector=section.get("collector", ""),
                 coverage=section.get("coverage", []),
+                rules=section.get("rules", []),
                 order=section.get("order", order),
             )

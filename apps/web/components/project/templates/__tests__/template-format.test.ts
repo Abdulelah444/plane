@@ -300,3 +300,63 @@ describe("shipped starter template", () => {
     }
   });
 });
+
+describe("rules in template files", () => {
+  const rule = {
+    id: "r1",
+    kind: "covered_by" as const,
+    from: "requests",
+    field: "refused_when",
+    to: "tests",
+    kind_value: "refused",
+    link_field: "request",
+    label: "each requests.refused_when item is covered by a tests row of kind refused for that request",
+  };
+
+  it("round-trips structured rules", () => {
+    const json = templateToFile({
+      name: "T",
+      kind: "task",
+      sections: [{ key: "tests", heading: "Tests", rules: [rule] }],
+    });
+    const result = parseTemplateFile(json);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.template.sections[0].rules).toEqual([rule]);
+  });
+
+  it("translates an older file that only carries prose coverage", () => {
+    const result = parseTemplateFile(
+      JSON.stringify({
+        name: "Old",
+        sections: [
+          {
+            key: "tests",
+            heading: "Tests",
+            coverage: ["each tests.name appears in exactly one tasks.done_when"],
+          },
+        ],
+      })
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const rules = result.template.sections[0].rules ?? [];
+    // Unknown prose is kept, so the UI can say it was not checked.
+    expect(rules[0].kind).toBe("unknown");
+    expect(rules[0].label).toBe("each tests.name appears in exactly one tasks.done_when");
+  });
+
+  it("prefers structured rules over prose when both are present", () => {
+    const result = parseTemplateFile(
+      JSON.stringify({
+        name: "Both",
+        sections: [{ key: "t", heading: "T", rules: [rule], coverage: ["something old"] }],
+      })
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.template.sections[0].rules).toEqual([rule]);
+  });
+});

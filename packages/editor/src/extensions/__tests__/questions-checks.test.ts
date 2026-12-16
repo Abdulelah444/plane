@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 // local imports
-import { checksSummary, collectOpenItems, collectOpenMarkers, runChecks } from "../data-block/questions-checks";
+import { collectOpenItems, collectOpenMarkers, flagsSummary, runChecks } from "../data-block/questions-checks";
 
 describe("open markers: collection", () => {
   it("finds an explicit {question} marker", () => {
@@ -75,7 +75,8 @@ describe("checks", () => {
       blocks: blocks([{ kind: "openQuestions", data: { kind: "openQuestions", items: [] } }]),
     });
     expect(problems).toEqual([]);
-    expect(checksSummary(problems)).toBe("All checks pass.");
+    // Never the language of a test result.
+    expect(flagsSummary(problems)).toBe("No flags");
   });
 
   it("reports duplicate row ids in a table", () => {
@@ -106,8 +107,11 @@ describe("checks", () => {
   });
 
   it("summarises the count", () => {
-    expect(checksSummary([{ message: "a" }, { message: "b" }])).toBe("2 problems");
-    expect(checksSummary([{ message: "a" }])).toBe("1 problem");
+    expect(flagsSummary([{ message: "a" }, { message: "b" }])).toBe("2 flags");
+    expect(flagsSummary([{ message: "a" }])).toBe("1 flag");
+    for (const word of ["pass", "fail", "valid", "error"]) {
+      expect(flagsSummary([{ message: "a" }]).toLowerCase()).not.toContain(word);
+    }
   });
 
   it("never throws on malformed data", () => {

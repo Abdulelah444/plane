@@ -102,3 +102,39 @@ class TestImportTemplateCommand:
         live = ProjectTemplate.objects.filter(project=project, deleted_at__isnull=True)
         assert live.count() == 1
         assert live.first().sections.get(key="requests").blocks
+
+
+@pytest.mark.unit
+class TestShippedRules:
+    def test_the_shipped_template_carries_structured_rules(self):
+        import json
+
+        payload = json.loads(SEED_TEMPLATE.read_text(encoding="utf-8"))
+        by_key = {section["key"]: section for section in payload["sections"]}
+
+        # The three sentences are now real rules.
+        assert [rule["kind"] for rule in by_key["tests"]["rules"]] == ["covered_by", "has_at_least_one"]
+        assert by_key["tasks"]["rules"][0]["kind"] == "appears_exactly_once"
+        for section in (by_key["tests"], by_key["tasks"]):
+            for rule in section["rules"]:
+                assert rule.get("label"), "each rule keeps its English label"
+                assert rule["kind"] != "unknown", "no shipped rule is left untranslated"
+
+
+@pytest.mark.contract
+class TestRulesPersist:
+    @pytest.mark.django_db
+    def test_imported_rules_are_saved(self, workspace, create_user):
+        from django.core.management import call_command
+
+        from plane.db.models import Project, ProjectMember, ProjectTemplate
+
+        project = Project.objects.create(name="Rules", identifier="RUL", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+
+        call_command("import_template", project=str(project.id), file=str(SEED_TEMPLATE))
+
+        template = ProjectTemplate.objects.get(project=project, deleted_at__isnull=True)
+        tests = template.sections.get(key="tests")
+        assert [rule["kind"] for rule in tests.rules] == ["covered_by", "has_at_least_one"]
+        assert tests.rules[0]["kind_value"] == "refused"

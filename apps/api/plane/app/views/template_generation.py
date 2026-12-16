@@ -91,9 +91,40 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
         "sections": [_section_payload(row) for row in rows],
     }
     if include_results:
-        payload["checks"] = generation.checks or []
+        # Named for people: flags, dismissals, and the rules that could not be run.
+        payload["flags"] = generation.checks or []
+        payload["dismissed_flags"] = generation.dismissed_flags or []
+        payload["unchecked_rules"] = generation.unchecked_rules or []
         payload["open_items"] = generation.open_items or []
     return payload
+
+
+def _refresh_flags(generation: TemplateGeneration) -> None:
+    """Recompute flags for a run from its finished sections.
+
+    Flags are pointers for a person to judge: they never block or change
+    anything. Unchecked rules travel with them so the UI can say how many were
+    not run instead of implying everything is clear.
+    """
+    from plane.utils.template_rules import collect_flags
+
+    done = {
+        row.key: row.data
+        for row in TemplateGenerationSection.objects.filter(generation=generation, status=STATUS_DONE)
+        if row.data is not None
+    }
+    template_sections = [
+        {
+            "key": section.key,
+            "heading": section.heading,
+            "rules": section.rules or [],
+        }
+        for section in generation.template.sections.all()
+    ]
+    result = collect_flags(template_sections, done)
+    TemplateGeneration.objects.filter(pk=generation.pk).update(
+        checks=result["flags"], unchecked_rules=result["unchecked"]
+    )
 
 
 def _refresh_open_items(generation: TemplateGeneration) -> None:
@@ -399,6 +430,7 @@ def regenerate_section(
     )
     row.refresh_from_db()
     _refresh_open_items(generation)
+    _refresh_flags(generation)
 
     from plane.utils.template_dependants import dependants_of
 
@@ -493,3 +525,62 @@ class TemplateGenerationDependantsRegenerateEndpoint(BaseAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class TemplateGenerationFlagDismissEndpoint(BaseAPIView):
+    """Dismiss a flag with a reason, or restore one.
+
+    A flag is a pointer for a person to judge. This records that judgement (who
+    and why) so it can be shown and undone; it never changes the document, the
+    run, or any other flag, and it is never done automatically.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, template_id, generation_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        generation = (
+            TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
+        )
+        if generation is None:
+            return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        action = str(request.data.get("action") or "dismiss")
+        flag = request.data.get("flag") or {}
+        if action not in ("dismiss", "restore"):
+            return Response({"error": "action must be dismiss or restore"}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(flag, dict) or not (flag.get("rule") and flag.get("value")):
+            return Response({"error": "A flag needs its rule and value"}, status=status.HTTP_400_BAD_REQUEST)
+
+        dismissed = list(generation.dismissed_flags or [])
+        key = (str(flag.get("rule")), str(flag.get("value")))
+
+        if action == "dismiss":
+            reason = str(request.data.get("reason") or "").strip()
+            if not reason:
+                return Response({"error": "A reason is required to dismiss a flag"}, status=status.HTTP_400_BAD_REQUEST)
+            dismissed = [
+                entry
+                for entry in dismissed
+                if (str(entry.get("rule")), str(entry.get("value"))) != key
+            ]
+            dismissed.append(
+                {
+                    "rule": key[0],
+                    "value": key[1],
+                    "section": flag.get("section"),
+                    "message": flag.get("message"),
+                    "reason": reason[:500],
+                    "dismissed_by": request.user.email,
+                    "dismissed_at": timezone.now().isoformat(),
+                }
+            )
+        else:
+            dismissed = [
+                entry
+                for entry in dismissed
+                if (str(entry.get("rule")), str(entry.get("value"))) != key
+            ]
+
+        TemplateGeneration.objects.filter(pk=generation.pk).update(dismissed_flags=dismissed)
+        generation.refresh_from_db()
+        return Response(_run_payload(generation), status=status.HTTP_200_OK)

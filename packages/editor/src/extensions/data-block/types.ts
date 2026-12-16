@@ -34,8 +34,40 @@ export type TDataBlockType = (typeof DATA_BLOCK_TYPES)[number];
 /** One open question raised anywhere in a document. */
 export type TOpenMarker = { question: string; section?: string };
 
-/** A problem reported by the template's checks. */
-export type TCheckProblem = { message: string; section?: string; blockId?: string };
+/**
+ * A flag: a pointer for a person to judge. Not a test result — it has no pass or
+ * fail, it never blocks or changes anything, and only a person dismisses it.
+ */
+export type TCheckProblem = {
+  rule?: string;
+  kind?: string;
+  message: string;
+  section?: string;
+  /** The value the flag is about, e.g. a request id. */
+  value?: string;
+  blockId?: string;
+};
+
+/** A rule that could not be run, with its text and the reason. */
+export type TUncheckedRule = { rule?: string; section?: string; text?: string; reason: string };
+
+/** A dismissal, kept so it can be shown and undone. */
+export type TDismissedFlag = {
+  rule: string;
+  value: string;
+  section?: string;
+  message?: string;
+  reason: string;
+  dismissed_by?: string;
+  dismissed_at?: string;
+};
+
+export type TFlagsPayload = {
+  problems: TCheckProblem[];
+  /** Shown so the panel never implies everything was looked at. */
+  unchecked?: TUncheckedRule[];
+  dismissed?: TDismissedFlag[];
+};
 
 /* --------------------------------------------------------------------- */
 /* Payloads                                                              */
@@ -108,7 +140,7 @@ export type TDataBlockData =
   | ({ kind: "coverage" } & TCoveragePayload)
   | ({ kind: "relations" } & { nodes: TRelationNode[]; edges: TRelationEdge[] })
   | ({ kind: "openQuestions" } & { items: TOpenMarker[] })
-  | ({ kind: "checks" } & { problems: TCheckProblem[] })
+  | ({ kind: "checks" } & TFlagsPayload)
   | THtmlBlockData;
 
 /** HTML the model or a person wrote, shown only inside the sandboxed iframe. */

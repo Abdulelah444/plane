@@ -208,9 +208,20 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
             {"key": section.key, "heading": section.heading, "blocks": section.blocks or []}
             for section in template.sections.all()
         ]
+        # Flags: pointers for a person to judge, plus the rules that could not be
+        # run. They never block, change or fix anything.
+        from plane.utils.template_rules import collect_flags
+
+        rule_sections = [
+            {"key": section.key, "heading": section.heading, "rules": section.rules or []}
+            for section in template.sections.all()
+        ]
+        flag_result = collect_flags(rule_sections, done_rows)
         TemplateGeneration.objects.filter(pk=generation.pk).update(
             status=JOB_DONE,
             open_items=collect_open_items_across(template_sections, done_rows),
+            checks=flag_result["flags"],
+            unchecked_rules=flag_result["unchecked"],
         )
     except Exception as exc:
         log_exception(exc)

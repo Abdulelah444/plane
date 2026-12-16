@@ -10,7 +10,8 @@ import { NodeViewWrapper } from "@tiptap/react";
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
 // local imports
-import type { TCheckProblem, TOpenMarker } from "./types";
+import { useState } from "react";
+import type { TCheckProblem, TDismissedFlag, TFlagsPayload, TOpenMarker } from "./types";
 
 /* ------------------------------------------------------------------ */
 /* Collectors: pure, so the block and the generator agree exactly     */
@@ -143,8 +144,12 @@ export const runChecks = ({ blocks }: TCheckInput): TCheckProblem[] => {
 };
 
 /** A one-line summary for the strip when everything passes. */
-export const checksSummary = (problems: TCheckProblem[]): string =>
-  problems.length === 0 ? "All checks pass." : `${problems.length} problem${problems.length === 1 ? "" : "s"}`;
+/**
+ * A count, in the words of a thing to look at. Never "pass", "fail", "valid" or
+ * "error": a flag is a judgement for a person, not a verdict.
+ */
+export const flagsSummary = (problems: TCheckProblem[]): string =>
+  problems.length === 0 ? "No flags" : `${problems.length} flag${problems.length === 1 ? "" : "s"}`;
 
 /* ------------------------------------------------------------------ */
 /* Views                                                              */
@@ -219,41 +224,70 @@ export const OpenQuestionsPanel = (props: OpenQuestionsProps) => {
   );
 };
 
-type ChecksStripProps = {
-  data: { kind: "checks"; problems: TCheckProblem[] };
+type FlagsStripProps = {
+  data: { kind: "checks" } & TFlagsPayload;
   editable: boolean;
-  /** Jump to the block a problem came from. */
+  /** Jump to the block a flag came from. */
   onJump: (blockId: string) => void;
+  /** Record a person's decision about a flag, with their reason. */
+  onDismiss: (flag: TCheckProblem, reason: string) => void;
+  /** Undo a dismissal. */
+  onRestore: (dismissal: TDismissedFlag) => void;
   onDelete: () => void;
 };
 
 /**
- * Checks strip: the template's checks, each problem linking to its block.
- * Green when the document passes; it warns and never blocks saving.
+ * Flags: pointers for a person to judge.
+ *
+ * Deliberately not a test result: it says "No flags" or "3 flags", never pass,
+ * fail, valid or error. Flags never block saving, accepting or approving, are
+ * never auto-fixed, and only a person dismisses one — with a reason that is kept
+ * and can be restored.
+ *
+ * If any rule could not be run, it says how many and why, so "No flags" can
+ * never be read as "everything was looked at".
  */
-export const ChecksStrip = (props: ChecksStripProps) => {
-  const { data, onJump, onDelete } = props;
-  const problems = data.problems;
+export const FlagsStrip = (props: FlagsStripProps) => {
+  const { data, editable, onJump, onDismiss, onRestore, onDelete } = props;
+  const [dismissing, setDismissing] = useState<TCheckProblem | null>(null);
+  const [reason, setReason] = useState("");
+  const [showDismissed, setShowDismissed] = useState(false);
+
+  const dismissed = data.dismissed ?? [];
+  const unchecked = data.unchecked ?? [];
+  const isDismissed = (flag: TCheckProblem) =>
+    dismissed.some((entry) => entry.rule === flag.rule && entry.value === flag.value);
+  const open = (data.problems ?? []).filter((flag) => !isDismissed(flag));
+
+  const submitDismiss = () => {
+    if (!dismissing || !reason.trim()) return;
+    onDismiss(dismissing, reason.trim());
+    setDismissing(null);
+    setReason("");
+  };
 
   return (
     <NodeViewWrapper className="data-block data-block-checks my-3" data-block-kind="checks">
       <div
         className={cn(
           "min-w-0 rounded-md border px-2 py-1.5",
-          problems.length === 0 ? "border-subtle" : "border-warning-strong/40 bg-warning-subtle/40"
+          open.length === 0 ? "border-subtle" : "border-warning-strong/40 bg-warning-subtle/40"
         )}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={cn(
-              "text-caption-sm-regular",
-              problems.length === 0 ? "text-success-primary" : "text-warning-primary"
-            )}
-          >
-            {problems.length === 0 ? "✓" : "!"}
+          <span className="text-body-sm-medium text-primary">Flags</span>
+          <span className="text-caption-sm-regular text-tertiary">
+            {open.length === 0 ? "No flags" : `${open.length} flag${open.length === 1 ? "" : "s"}`}
           </span>
-          <span className="text-body-sm-medium text-primary">Checks</span>
-          <span className="text-caption-sm-regular text-tertiary">{checksSummary(problems)}</span>
+          {dismissed.length > 0 && (
+            <button
+              type="button"
+              className="rounded-sm px-1 text-caption-sm-regular text-tertiary hover:text-primary"
+              onClick={() => setShowDismissed((value) => !value)}
+            >
+              {showDismissed ? "Hide" : "Show"} {dismissed.length} dismissed
+            </button>
+          )}
           <button
             type="button"
             className="ml-auto rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-danger-primary"
@@ -263,22 +297,103 @@ export const ChecksStrip = (props: ChecksStripProps) => {
           </button>
         </div>
 
-        {problems.length > 0 && (
+        {/* Honesty: "No flags" is only honest when every rule ran. */}
+        {unchecked.length > 0 && (
+          <details className="mt-1">
+            <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
+              {unchecked.length} rule{unchecked.length === 1 ? "" : "s"} not checked
+            </summary>
+            <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+              {unchecked.map((rule) => (
+                <li
+                  key={`${rule.rule ?? ""}-${rule.text ?? ""}-${rule.reason}`}
+                  className="text-caption-sm-regular text-tertiary"
+                >
+                  {rule.text ? `“${rule.text}” — ` : ""}
+                  {rule.reason}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {open.length > 0 && (
           <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">
-            {problems.map((problem) => (
-              <li key={`${problem.blockId ?? ""}-${problem.message}`} className="flex min-w-0 items-start gap-2">
+            {open.map((flag) => (
+              <li
+                key={`${flag.rule ?? ""}-${flag.value ?? ""}-${flag.message}`}
+                className="flex min-w-0 items-start gap-2"
+              >
                 <span className="shrink-0 text-caption-sm-regular text-warning-primary">•</span>
                 <button
                   type="button"
                   className="min-w-0 text-left text-caption-sm-regular break-words text-primary underline-offset-2 hover:underline"
-                  onClick={() => problem.blockId && onJump(problem.blockId)}
+                  onClick={() => flag.blockId && onJump(flag.blockId)}
                 >
-                  {problem.section ? `${problem.section}: ` : ""}
-                  {problem.message}
+                  {flag.message}
                 </button>
+                {editable && (
+                  <button
+                    type="button"
+                    className="ml-auto shrink-0 rounded-sm px-1 text-caption-sm-regular text-tertiary hover:text-primary"
+                    onClick={() => {
+                      setDismissing(flag);
+                      setReason("");
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                )}
               </li>
             ))}
           </ul>
+        )}
+
+        {showDismissed && dismissed.length > 0 && (
+          <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 border-t border-subtle pt-1">
+            {dismissed.map((entry) => (
+              <li
+                key={`${entry.rule}-${entry.value}-${entry.reason}`}
+                className="flex min-w-0 items-start gap-2 opacity-70"
+              >
+                <span className="min-w-0 text-caption-sm-regular text-tertiary">
+                  {entry.message ?? entry.value}
+                  {" — "}
+                  {entry.reason}
+                  {entry.dismissed_by ? ` (${entry.dismissed_by})` : ""}
+                </span>
+                {editable && (
+                  <button
+                    type="button"
+                    className="ml-auto shrink-0 rounded-sm px-1 text-caption-sm-regular text-tertiary hover:text-primary"
+                    onClick={() => onRestore(entry)}
+                  >
+                    Restore
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {dismissing && (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-subtle pt-1">
+            <input
+              className="h-7 min-w-0 flex-1 rounded-sm border border-subtle bg-layer-2 px-2 text-caption-sm-regular text-primary outline-none"
+              placeholder="Why is this flag fine? (kept, and can be restored)"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+            <Button
+              variant="primary"
+              size="sm"
+              stretch="auto"
+              label="Dismiss"
+              disabled={!reason.trim()}
+              onClick={submitDismiss}
+            />
+            <Button variant="secondary" size="sm" stretch="auto" label="Cancel" onClick={() => setDismissing(null)} />
+          </div>
         )}
       </div>
     </NodeViewWrapper>
@@ -301,18 +416,44 @@ export const OpenQuestionsBlockView = (props: NodeViewProps) => {
   );
 };
 
-/** The tiptap node view for a checks strip. */
+/** The tiptap node view for the flags strip. */
 export const ChecksBlockView = (props: NodeViewProps) => {
-  const data = (props.node.attrs.data as { kind: "checks"; problems: TCheckProblem[] } | null) ?? {
+  const data = (props.node.attrs.data as ({ kind: "checks" } & TFlagsPayload) | null) ?? {
     kind: "checks",
     problems: [],
   };
+
+  const dismiss = (flag: TCheckProblem, reason: string) => {
+    // A person's decision, with their reason. Nothing else changes: not the
+    // document, not another flag, and nothing is auto-fixed.
+    const dismissed = [
+      ...(data.dismissed ?? []).filter((entry) => !(entry.rule === flag.rule && entry.value === flag.value)),
+      {
+        rule: flag.rule ?? "",
+        value: flag.value ?? "",
+        section: flag.section,
+        message: flag.message,
+        reason,
+      },
+    ];
+    props.updateAttributes({ data: { ...data, dismissed } });
+  };
+
+  const restore = (dismissal: TDismissedFlag) => {
+    const dismissed = (data.dismissed ?? []).filter(
+      (entry) => !(entry.rule === dismissal.rule && entry.value === dismissal.value)
+    );
+    props.updateAttributes({ data: { ...data, dismissed } });
+  };
+
   return (
-    <ChecksStrip
+    <FlagsStrip
       data={data}
       editable={props.editor.isEditable}
+      onDismiss={dismiss}
+      onRestore={restore}
       onJump={(blockId) => {
-        // Select the block that raised the problem so the reader lands on it.
+        // Select the block that raised the flag so the reader lands on it.
         const { state, view } = props.editor;
         state.doc.descendants((node, pos) => {
           if (node.type.name === "dataBlock" && node.attrs.blockId === blockId) {

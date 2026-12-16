@@ -89,7 +89,12 @@ class ProjectTemplateSection(BaseModel):
     collector = models.CharField(max_length=32, blank=True, default="")
     # Cross-section consistency rules, expressed as short natural-language sentences
     # (parsed by the checks engine). See the seed template for examples.
+    # Structured rules whose violations become FLAGS for a person to judge.
+    # Each is {"id", "kind", "from", "field", "to", ..., "label"}; see
+    # plane/utils/template_rules.py. The old prose `coverage` list is migrated
+    # into this shape, and kept only as each rule's human label.
     coverage = models.JSONField(default=list, blank=True)
+    rules = models.JSONField(default=list, blank=True)
     order = models.PositiveIntegerField(default=0)
 
     class Meta:

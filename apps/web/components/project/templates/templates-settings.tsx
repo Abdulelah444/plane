@@ -20,7 +20,8 @@ import type {
 } from "@plane/types";
 // local imports
 import { TemplateBlockBuilder } from "./template-block-builder";
-import { assignSectionKeys, slugify, type TFormatBlock } from "./template-format";
+import { TemplateRuleEditor } from "./template-rule-editor";
+import { assignSectionKeys, slugify, type TFormatBlock, type TTemplateRule } from "./template-format";
 import { StarterTemplates } from "./starter-templates";
 import { TemplateImportExport, exportTemplate } from "./template-import-export";
 
@@ -127,6 +128,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
           source: section.source ?? "generated",
           collector: section.collector ?? "",
           coverage: section.coverage ?? [],
+          rules: section.rules ?? [],
           order: i,
         })),
       };
@@ -357,6 +359,12 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
                     blocks={(section.blocks ?? []) as TFormatBlock[]}
                     onChange={(blocks) => updateSection(index, { blocks })}
                     sectionOptions={sectionOptions(index)}
+                  />
+
+                  <TemplateRuleEditor
+                    rules={(section.rules ?? []) as TTemplateRule[]}
+                    onChange={(rules) => updateSection(index, { rules })}
+                    sections={sectionOptions(index)}
                   />
                 </div>
               );
