@@ -11,6 +11,7 @@ import type { NodeViewProps } from "@tiptap/react";
 // types
 import { CardsBlockView } from "./cards";
 import { DataTableBlockView } from "./data-table";
+import { ChecksBlockView, OpenQuestionsBlockView } from "./questions-checks";
 import type { TDataBlockData, TDataBlockType } from "./types";
 import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
 
@@ -71,6 +72,8 @@ export const dataFromFallbackElement = (element: HTMLElement): TDataBlockData | 
 const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => React.ReactElement>> = {
   cards: CardsBlockView,
   dataTable: DataTableBlockView,
+  openQuestions: OpenQuestionsBlockView,
+  checks: ChecksBlockView,
 };
 
 export const DataBlockExtension = () =>
