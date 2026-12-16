@@ -212,3 +212,133 @@ class TestVaultReadFile:
 
         assert "error" in result
         assert "folders" not in result
+
+
+@pytest.mark.contract
+class TestVaultWrites:
+    @pytest.mark.django_db
+    def test_a_folder_is_created_with_its_parents(self, tree, create_user):
+        project, _specs, _designs = tree
+        result = copilot_vault.vault_create_folder(project, "/Archive/2026", create_user)
+
+        assert result["created"] == "/Archive/2026"
+        assert copilot_vault.vault_list(project, "/Archive/2026")["path"] == "/Archive/2026"
+
+    @pytest.mark.django_db
+    def test_a_file_is_saved_from_text(self, tree, create_user, monkeypatch):
+        project, _specs, _designs = tree
+        monkeypatch.setattr(
+            "django.core.files.storage.FileSystemStorage.save",
+            lambda self, name, content, max_length=None: name,
+        )
+        result = copilot_vault.vault_save_file(
+            project, "/Specs", "new.md", project.created_by, text="# New\n\nBody"
+        )
+
+        assert result["saved"] == "/Specs/new.md"
+        saved = copilot_vault.vault_file_info(project, "/Specs/new.md")
+        assert saved["uploaded"] is True
+
+    @pytest.mark.django_db
+    def test_saving_never_overwrites_an_existing_name(self, tree, create_user):
+        project, _specs, _designs = tree
+        result = copilot_vault.vault_save_file(
+            project, "/Specs", "tenancy.md", project.created_by, text="different"
+        )
+        assert "already exists" in result["error"]
+
+    @pytest.mark.django_db
+    def test_rename_and_move_a_file(self, tree, create_user):
+        project, _specs, _designs = tree
+        renamed = copilot_vault.vault_rename(project, "/Specs/tenancy.md", "tenancy-2.md", create_user)
+        assert renamed["path"] == "/Specs/tenancy-2.md"
+
+        moved = copilot_vault.vault_move(project, "/Specs/tenancy-2.md", "/Specs/Designs", create_user)
+        assert moved["to"] == "/Specs/Designs"
+        assert copilot_vault.vault_file_info(project, "/Specs/Designs/tenancy-2.md")["name"] == "tenancy-2.md"
+
+    @pytest.mark.django_db
+    def test_a_folder_cannot_be_moved_inside_itself(self, tree, create_user):
+        project, _specs, designs = tree
+        result = copilot_vault.vault_move(project, "/Specs", "/Specs/Designs", create_user)
+        assert "inside itself" in result["error"]
+
+    @pytest.mark.django_db
+    def test_delete_preview_lists_every_file_with_a_count(self, tree):
+        project, _specs, _designs = tree
+        preview = copilot_vault.vault_delete_preview(project, "/Specs")
+
+        assert preview["kind"] == "folder"
+        assert preview["count"] == 2
+        assert sorted(preview["files"]) == ["flow.html", "tenancy.md"]
+
+    @pytest.mark.django_db
+    def test_deleting_a_folder_removes_its_subtree(self, tree, create_user):
+        project, _specs, _designs = tree
+        result = copilot_vault.vault_delete(project, "/Specs", create_user)
+
+        assert result["files"] == 2
+        assert copilot_vault.vault_list(project)["folders"] == []
+        # The root file is untouched.
+        assert [f["name"] for f in copilot_vault.vault_list(project)["files"]] == ["root.txt"]
+
+    @pytest.mark.django_db
+    def test_deleting_a_single_file(self, tree, create_user):
+        project, _specs, _designs = tree
+        result = copilot_vault.vault_delete(project, "/Specs/tenancy.md", create_user)
+
+        assert result["files"] == 1
+        assert "no file" in copilot_vault.vault_file_info(project, "/Specs/tenancy.md")["error"]
+
+    @pytest.mark.django_db
+    def test_the_vault_root_is_never_deleted(self, tree, create_user):
+        project, _specs, _designs = tree
+        assert "root" in copilot_vault.vault_delete(project, "/", create_user)["error"].lower()
+
+
+@pytest.mark.contract
+class TestVaultWritesThroughTheCopilot:
+    @pytest.mark.django_db
+    def test_delete_is_the_destructive_tier_and_off_by_default(self, project):
+        from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS, disabled_tools_for, is_destructive
+
+        assert is_destructive("vault_delete")
+        assert "vault_delete" in DESTRUCTIVE_TOOLS
+        # A workspace that never opted in cannot delete.
+        assert "vault_delete" in disabled_tools_for(project.workspace)
+        assert "vault_save_file" not in disabled_tools_for(project.workspace)
+
+    @pytest.mark.django_db
+    def test_the_approval_card_names_the_files_and_the_count(self, tree, create_user):
+        from plane.utils.ai_copilot import describe_action
+
+        project, _specs, _designs = tree
+        # The acting user is the project member, as in a real turn.
+        description = describe_action(
+            create_user,
+            project.workspace.slug,
+            "vault_delete",
+            {"project_id": str(project.id), "path": "/Specs"},
+        )
+
+        assert "/Specs" in description
+        assert "2 files" in description
+        assert "flow.html" in description and "tenancy.md" in description
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_write_to_the_vault(self, tree):
+        from plane.utils.ai_copilot import execute_action
+
+        project, _specs, _designs = tree
+        outsider = User.objects.create(email="vault-writer@example.com", username="writer")
+
+        result = execute_action(
+            outsider,
+            project.workspace.slug,
+            "vault_delete",
+            {"project_id": str(project.id), "path": "/Specs"},
+        )
+
+        assert "error" in result
+        # Nothing was deleted.
+        assert copilot_vault.vault_list(project, "/Specs")["files"]

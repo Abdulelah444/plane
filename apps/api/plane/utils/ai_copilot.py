@@ -61,12 +61,18 @@ MUTATING_TOOLS = {
     "create_work_items_from_table",
     "add_work_item_comment",
     "insert_html_block",
+    # The vault can be changed, but only with approval.
+    "vault_create_folder",
+    "vault_save_file",
+    "vault_rename",
+    "vault_move",
 }
 
 # Destructive actions: separate tier, separate approval, switchable per workspace.
 DESTRUCTIVE_TOOLS = {
     "archive_work_item",
     "delete_work_item",
+    "vault_delete",
 }
 
 # Single source of truth for which tools exist, shared with the workspace
@@ -203,6 +209,101 @@ def _tool_schemas() -> list[dict]:
                         "identifier": {"type": "string"},
                     },
                     "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "vault_create_folder",
+                "description": (
+                    "Create a folder in the project vault, including missing parents. "
+                    'Requires approval. Example: {"project_id": "TENANCY", "path": "/Specs/Designs"}'
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "path": {"type": "string"},
+                    },
+                    "required": ["project_id", "path"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "vault_save_file",
+                "description": (
+                    "Save a file into the vault from text you wrote, or from a file the user attached "
+                    "to the chat (pass attachment_id). Never overwrites an existing name. Requires "
+                    "approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "folder": {"type": "string", "description": "Folder path; / for the root"},
+                        "name": {"type": "string", "description": "File name, e.g. notes.md"},
+                        "text": {"type": "string", "description": "The contents, when writing them yourself"},
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "A file attached to this conversation, to save instead of text",
+                        },
+                        "description": {"type": "string"},
+                    },
+                    "required": ["project_id", "name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "vault_rename",
+                "description": "Rename a vault file or folder in place. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "path": {"type": "string"},
+                        "new_name": {"type": "string"},
+                    },
+                    "required": ["project_id", "path", "new_name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "vault_move",
+                "description": "Move a vault file or folder into another folder. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "path": {"type": "string"},
+                        "folder": {"type": "string"},
+                    },
+                    "required": ["project_id", "path", "folder"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "vault_delete",
+                "description": (
+                    "Delete a vault file, or a folder with everything inside it. This is the "
+                    "destructive tier: it needs its own approval that lists every file, and cannot "
+                    "be auto-approved. Ask for exactly what the user named."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "path": {"type": "string"},
+                    },
+                    "required": ["project_id", "path"],
                 },
             },
         },
@@ -659,6 +760,51 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             offset=args.get("offset") or 0,
         )
 
+    if name in ("vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"):
+        from plane.utils import copilot_vault
+
+        vault_project = _resolve_project(user, slug, args.get("project_id"))
+        if vault_project is None:
+            return {"error": "Project not found or access denied"}
+
+        if name == "vault_create_folder":
+            return copilot_vault.vault_create_folder(vault_project, args.get("path") or "", user)
+
+        if name == "vault_save_file":
+            text = args.get("text")
+            content = None
+            content_type = None
+            attachment_id = args.get("attachment_id")
+            if attachment_id:
+                # Chat attachments are not built yet: say so plainly rather than
+                # saving an empty file or failing obscurely.
+                return {
+                    "error": "Saving a chat attachment is not available yet. "
+                    "Write the contents with `text`, or save a vault file instead."
+                }
+            return copilot_vault.vault_save_file(
+                vault_project,
+                args.get("folder") or "",
+                args.get("name") or "",
+                user,
+                text=text,
+                content=content,
+                content_type=content_type,
+                description=args.get("description") or "",
+            )
+
+        if name == "vault_rename":
+            return copilot_vault.vault_rename(
+                vault_project, args.get("path") or "", args.get("new_name") or "", user
+            )
+
+        if name == "vault_move":
+            return copilot_vault.vault_move(
+                vault_project, args.get("path") or "", args.get("folder") or "", user
+            )
+
+        return copilot_vault.vault_delete(vault_project, args.get("path") or "", user)
+
     if name == "get_project_context":
         project = _resolve_project(user, slug, args.get("project_id"))
         if project is None:
@@ -720,6 +866,34 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "add_work_items_to_module":
         count = len(args.get("identifiers") or [])
         return f"Add {count} work item(s) to module"
+    if name == "vault_delete":
+        # The card must name what goes, with a count: read the folder now so the
+        # person approving sees every file.
+        from plane.utils import copilot_vault
+
+        vault_project = _resolve_project(user, slug, args.get("project_id"))
+        preview = (
+            copilot_vault.vault_delete_preview(vault_project, args.get("path") or "")
+            if vault_project
+            else {"error": "not found"}
+        )
+        if preview.get("error"):
+            return f"Delete {args.get('path', 'this')} from the vault ({preview['error']})"
+        names = preview.get("files") or []
+        listed = ", ".join(names[:8]) + ("…" if len(names) > 8 else "")
+        noun = "file" if preview["count"] == 1 else "files"
+        return (
+            f"Delete {preview['path']} — {preview['count']} {noun}"
+            + (f" ({listed})" if listed else "")
+        )
+    if name == "vault_save_file":
+        return f"Save “{args.get('name', '')}” to the vault"
+    if name == "vault_create_folder":
+        return f"Create the folder “{args.get('path', '')}”"
+    if name == "vault_rename":
+        return f"Rename {args.get('path', '')} to “{args.get('new_name', '')}”"
+    if name == "vault_move":
+        return f"Move {args.get('path', '')} to “{args.get('folder', '')}”"
     if name == "create_work_items_from_table":
         return f"Create work items from the tasks table in {args.get('identifier', 'this work item')}"
     return f"Run {name}"

@@ -187,3 +187,246 @@ def vault_read_file(project: Project, path: str, offset: int = 0, request=None) 
         "next_offset": start + len(window) if start + len(window) < len(text) else None,
         "truncated_on_extract": truncated,
     }
+
+
+# --------------------------------------------------------------------------
+# Writes. These change the vault, so they are proposed and approved like every
+# other write; the destructive ones get their own red card.
+# --------------------------------------------------------------------------
+
+
+def _find_file(project: Project, cleaned_path: str):
+    """A file by full path ("/Specs/x.md"), or None."""
+    folder_path, _, name = cleaned_path.rpartition("/")
+    folder = resolve_folder(project, folder_path) if folder_path else None
+    if isinstance(folder, str):
+        return None
+    return _files(project).filter(folder=folder, name=name).first()
+
+
+def _storage_key(name: str) -> str:
+    import uuid
+
+    return f"{uuid.uuid4().hex}-{name}"
+
+
+def vault_create_folder(project: Project, path: str, user) -> dict:
+    """Create a folder, including any missing parents ("/Specs/Designs")."""
+    cleaned = (path or "").strip().strip("/")
+    if not cleaned:
+        return {"error": "A folder path is required"}
+    parts = [part for part in cleaned.split("/") if part.strip()]
+
+    parent: Optional[ProjectVaultFolder] = None
+    for part in parts:
+        existing = _folders(project).filter(name=part, parent=parent).first()
+        if existing is None:
+            existing = ProjectVaultFolder.objects.create(
+                project=project,
+                workspace=project.workspace,
+                name=part[:255],
+                parent=parent,
+                created_by=user,
+                updated_by=user,
+            )
+        parent = existing
+    return {"created": _folder_path(parent), "name": parent.name if parent else None}
+
+
+def vault_save_file(
+    project: Project,
+    folder_path: str,
+    name: str,
+    user,
+    *,
+    text: Optional[str] = None,
+    content: Optional[bytes] = None,
+    content_type: Optional[str] = None,
+    description: str = "",
+) -> dict:
+    """Save a file into a folder, from text the assistant wrote or from bytes.
+
+    Overwrites nothing: an existing name is refused so an approval can never
+    silently replace someone's file.
+    """
+    from django.core.files.base import ContentFile
+
+    from plane.db.models import FileAsset
+
+    if not name or not name.strip():
+        return {"error": "A file name is required"}
+    name = name.strip()[:255]
+
+    folder = resolve_folder(project, folder_path)
+    if isinstance(folder, str):
+        return {"error": folder}
+    if _files(project).filter(folder=folder, name=name).exists():
+        return {"error": f"“{name}” already exists there. Choose another name or move the existing file."}
+
+    if content is None:
+        if text is None:
+            return {"error": "There is nothing to save"}
+        content = text.encode("utf-8")
+    if content_type is None:
+        content_type = "text/markdown" if name.lower().endswith((".md", ".markdown")) else "text/plain"
+
+    asset_key = _storage_key(name)
+    asset = FileAsset.objects.create(
+        attributes={"name": name, "type": content_type, "size": len(content)},
+        asset=asset_key,
+        size=len(content),
+        user=user,
+        created_by=user,
+        entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+        project=project,
+        workspace=project.workspace,
+    )
+    try:
+        # Written through the storage backend's own file field, so it lands in the
+        # same bucket and under the same naming as an uploaded file.
+        asset.asset.save(name, ContentFile(content), save=False)
+        asset.is_uploaded = True
+        asset.save(update_fields=["asset", "is_uploaded"])
+    except Exception as exc:  # noqa: BLE001 - storage failure becomes a sentence
+        from plane.utils.exception_logger import log_exception
+
+        log_exception(exc)
+        asset.delete()
+        return {"error": "The file could not be written to storage."}
+
+    vault_file = ProjectVaultFile.objects.create(
+        project=project,
+        workspace=project.workspace,
+        asset=asset,
+        folder=folder,
+        name=name,
+        description=description or "",
+        created_by=user,
+        updated_by=user,
+    )
+    return {
+        "saved": f"{_folder_path(folder).rstrip('/')}/{vault_file.name}",
+        "size": len(content),
+        "type": content_type,
+    }
+
+
+def vault_rename(project: Project, path: str, new_name: str, user) -> dict:
+    """Rename a file or folder in place."""
+    new_name = (new_name or "").strip().strip("/")
+    if not new_name:
+        return {"error": "A new name is required"}
+
+    cleaned = (path or "").strip().strip("/")
+    file = _find_file(project, cleaned)
+    if file is not None:
+        if _files(project).filter(folder=file.folder, name=new_name).exclude(pk=file.pk).exists():
+            return {"error": f"“{new_name}” already exists there."}
+        old = file.name
+        file.name = new_name[:255]
+        file.updated_by = user
+        file.save(update_fields=["name", "updated_by", "updated_at"])
+        return {"renamed": f"{old} → {file.name}", "path": f"{_folder_path(file.folder).rstrip('/')}/{file.name}"}
+
+    folder = resolve_folder(project, cleaned)
+    if isinstance(folder, str) or folder is None:
+        return {"error": f"There is no file or folder “{cleaned}” in this project's vault."}
+    if _folders(project).filter(parent=folder.parent, name=new_name).exclude(pk=folder.pk).exists():
+        return {"error": f"A folder “{new_name}” already exists there."}
+    old = folder.name
+    folder.name = new_name[:255]
+    folder.updated_by = user
+    folder.save(update_fields=["name", "updated_by", "updated_at"])
+    return {"renamed": f"{old} → {folder.name}", "path": _folder_path(folder)}
+
+
+def vault_move(project: Project, path: str, folder_path: str, user) -> dict:
+    """Move a file (or folder) into another folder."""
+    cleaned = (path or "").strip().strip("/")
+    destination = resolve_folder(project, folder_path)
+    if isinstance(destination, str):
+        return {"error": destination}
+
+    file = _find_file(project, cleaned)
+    if file is not None:
+        if _files(project).filter(folder=destination, name=file.name).exclude(pk=file.pk).exists():
+            return {"error": f"“{file.name}” already exists in that folder."}
+        file.folder = destination
+        file.updated_by = user
+        file.save(update_fields=["folder", "updated_by", "updated_at"])
+        return {"moved": file.name, "to": _folder_path(destination)}
+
+    folder = resolve_folder(project, cleaned)
+    if isinstance(folder, str) or folder is None:
+        return {"error": f"There is no file or folder “{cleaned}” in this project's vault."}
+    # A folder cannot be moved inside itself.
+    if destination is not None and (destination.id == folder.id or destination.id in folder.descendant_ids()):
+        return {"error": "A folder cannot be moved inside itself."}
+    folder.parent = destination
+    folder.updated_by = user
+    folder.save(update_fields=["parent", "updated_by", "updated_at"])
+    return {"moved": folder.name, "to": _folder_path(destination)}
+
+
+def vault_delete_preview(project: Project, path: str) -> dict:
+    """What a delete would remove, listed by name with a count.
+
+    The destructive approval card shows this, so a person sees every file before
+    anything goes.
+    """
+    cleaned = (path or "").strip().strip("/")
+    if not cleaned:
+        return {"error": "Refusing to delete the vault root"}
+
+    file = _find_file(project, cleaned)
+    if file is not None:
+        return {
+            "kind": "file",
+            "path": f"{_folder_path(file.folder).rstrip('/')}/{file.name}",
+            "files": [file.name],
+            "count": 1,
+        }
+
+    folder = resolve_folder(project, cleaned)
+    if isinstance(folder, str) or folder is None:
+        return {"error": f"There is no file or folder “{cleaned}” in this project's vault."}
+
+    folder_ids = [folder.id, *folder.descendant_ids()]
+    files = list(_files(project).filter(folder_id__in=folder_ids).order_by("name"))
+    return {
+        "kind": "folder",
+        "path": _folder_path(folder),
+        "folders": _folders(project).filter(id__in=folder_ids).count(),
+        "files": [item.name for item in files],
+        "count": len(files),
+    }
+
+
+def vault_delete(project: Project, path: str, user) -> dict:
+    """Delete a file or a folder subtree (soft delete, same as the UI)."""
+    from django.utils import timezone
+
+    preview = vault_delete_preview(project, path)
+    if "error" in preview:
+        return preview
+    now = timezone.now()
+
+    if preview["kind"] == "file":
+        file = _find_file(project, preview["path"].strip("/"))
+        if file is None:
+            return {"error": "That file is no longer there."}
+        ProjectVaultFile.objects.filter(pk=file.pk).update(deleted_at=now, updated_by=user)
+        return {"deleted": preview["path"], "files": 1}
+
+    folder = resolve_folder(project, preview["path"])
+    if isinstance(folder, str) or folder is None:
+        return {"error": "That folder is no longer there."}
+    folder_ids = [folder.id, *folder.descendant_ids()]
+    # One timestamp, as the UI does: everything in a deleted folder goes together.
+    removed = ProjectVaultFile.objects.filter(
+        project=project, folder_id__in=folder_ids, deleted_at__isnull=True
+    ).update(deleted_at=now, updated_by=user)
+    ProjectVaultFolder.objects.filter(id__in=folder_ids, deleted_at__isnull=True).update(
+        deleted_at=now, updated_by=user
+    )
+    return {"deleted": preview["path"], "files": removed, "folders": len(folder_ids)}
