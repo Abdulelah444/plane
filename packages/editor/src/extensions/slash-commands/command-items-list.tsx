@@ -43,6 +43,7 @@ import {
 } from "@/helpers/editor-commands";
 // plane editor extensions
 import { coreEditorAdditionalSlashCommandOptions } from "@/extensions/additional-slash-command-options";
+import type { TDataBlockType } from "@/extensions/data-block/types";
 // types
 import type { CommandProps, ISlashCommandItem, TSlashCommandSectionKeys } from "@/types";
 // local types
@@ -63,6 +64,52 @@ export const getSlashCommandFilteredSections =
       flaggedExtensions,
       onPickTemplate,
     } = args;
+    // Data blocks are insertable by hand, not only through a template.
+    const dataBlockCommands: { kind: TDataBlockType; title: string; description: string; searchTerms: string[] }[] = [
+      {
+        kind: "cards",
+        title: "Cards",
+        description: "A grid of titled cards with fields.",
+        searchTerms: ["request", "card", "grid"],
+      },
+      {
+        kind: "dataTable",
+        title: "Table",
+        description: "A real sortable table with a header row.",
+        searchTerms: ["table", "rows", "columns", "grid"],
+      },
+      {
+        kind: "coverage",
+        title: "Coverage grid",
+        description: "Rows from one list against columns from another.",
+        searchTerms: ["coverage", "matrix", "gaps"],
+      },
+      {
+        kind: "relations",
+        title: "Relations diagram",
+        description: "A node diagram drawn from a table of links.",
+        searchTerms: ["relations", "diagram", "graph", "links"],
+      },
+      {
+        kind: "openQuestions",
+        title: "Open questions",
+        description: "Every open marker in this document.",
+        searchTerms: ["open", "questions", "todo", "tbd"],
+      },
+      {
+        kind: "checks",
+        title: "Checks",
+        description: "Problems the template's checks find.",
+        searchTerms: ["checks", "lint", "validation"],
+      },
+      {
+        kind: "htmlBlock",
+        title: "HTML block",
+        description: "Sandboxed HTML, shown in an isolated frame.",
+        searchTerms: ["html", "iframe", "embed"],
+      },
+    ];
+
     const SLASH_COMMAND_SECTIONS: TSlashCommandSection[] = [
       {
         key: "general",
@@ -85,6 +132,21 @@ export const getSlashCommandFilteredSections =
                 },
               ] as ISlashCommandItem[])
             : []),
+          ...dataBlockCommands.map(
+            (block) =>
+              ({
+                commandKey: "data-block",
+                key: `data-block-${block.kind}`,
+                title: block.title,
+                description: block.description,
+                searchTerms: [...block.searchTerms, "block", "data"],
+                icon: <TableEditorOutline className="size-3.5" />,
+                badge: <span className="text-caption-sm-regular text-tertiary">Block</span>,
+                command: ({ editor, range }: CommandProps) => {
+                  editor.chain().focus().deleteRange(range).insertDataBlock({ kind: block.kind }).run();
+                },
+              }) as ISlashCommandItem
+          ),
           {
             commandKey: "text",
             key: "text",

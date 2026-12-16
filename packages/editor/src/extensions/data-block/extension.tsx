@@ -1,0 +1,215 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import type React from "react";
+import { mergeAttributes, Node } from "@tiptap/core";
+import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
+import type { NodeViewProps } from "@tiptap/react";
+// types
+import type { TDataBlockData, TDataBlockType } from "./types";
+import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
+
+export const DATA_BLOCK_ATTR = "data-block";
+export const BLOCK_KIND_ATTR = "data-block-kind";
+export const BLOCK_ID_ATTR = "data-block-id";
+export const BLOCK_DATA_ATTR = "data-block-data";
+export const DATA_BLOCK_NODE_NAME = "dataBlock";
+
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    dataBlock: {
+      /** Insert a data block at the cursor. */
+      insertDataBlock: (props: { kind: TDataBlockType; data?: TDataBlockData; blockId?: string }) => ReturnType;
+      /** Replace one block's data by its block id. */
+      updateDataBlock: (props: { blockId: string; data: TDataBlockData }) => ReturnType;
+    };
+  }
+}
+
+/**
+ * Read a stored block's JSON. The attribute holds JSON *text*, so the saved HTML
+ * stays a plain document, and a corrupt value degrades to null instead of
+ * throwing inside the editor.
+ */
+export const parseBlockData = (value: unknown): TDataBlockData | null => {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as TDataBlockData;
+    } catch {
+      return null;
+    }
+  }
+  return (value as TDataBlockData) ?? null;
+};
+
+/**
+ * Decode a block's plain HTML fallback back into data.
+ *
+ * Readers (exports, the API, the Copilot) only ever see this HTML. Re-opening a
+ * *published export* in the editor therefore has to reconstruct the block, so
+ * the fallback shape is itself the contract: an h3 "R1. Title" plus a field
+ * table for cards, a header table for a data table, etc.
+ */
+export const dataFromFallbackElement = (element: HTMLElement): TDataBlockData | null => {
+  const kind = element.getAttribute(BLOCK_KIND_ATTR) as TDataBlockType | null;
+  if (kind) {
+    const data = parseBlockData(element.getAttribute(BLOCK_DATA_ATTR));
+    if (data) return data;
+  }
+  return null;
+};
+
+const renderers: Partial<Record<TDataBlockType, (props: NodeViewProps) => React.ReactElement>> = {};
+
+/** Register the component that draws one block kind. */
+export const registerDataBlockRenderer = (
+  kind: TDataBlockType,
+  renderer: (props: NodeViewProps) => React.ReactElement
+) => {
+  renderers[kind] = renderer;
+};
+
+export const DataBlockExtension = () =>
+  Node.create({
+    name: DATA_BLOCK_NODE_NAME,
+    group: "block",
+    // Atomic: no editable text inside. The JSON is edited through a form, so a
+    // collaborative merge applies a block edit as one unit and can never
+    // half-merge two people's versions.
+    atom: true,
+    selectable: true,
+    draggable: true,
+    isolating: false,
+
+    addAttributes() {
+      return {
+        kind: {
+          default: "cards" as TDataBlockType,
+          parseHTML: (element: HTMLElement) => element.getAttribute(BLOCK_KIND_ATTR) || "cards",
+          renderHTML: (attributes: Record<string, unknown>) => ({ [BLOCK_KIND_ATTR]: attributes.kind }),
+        },
+        blockId: {
+          default: "",
+          parseHTML: (element: HTMLElement) => element.getAttribute(BLOCK_ID_ATTR) || "",
+          renderHTML: (attributes: Record<string, unknown>) => ({ [BLOCK_ID_ATTR]: attributes.blockId }),
+        },
+        data: {
+          default: null,
+          parseHTML: (element: HTMLElement) => dataFromFallbackElement(element),
+          renderHTML: (attributes: Record<string, unknown>) => {
+            const data = attributes.data as TDataBlockData | null;
+            return data ? { [BLOCK_DATA_ATTR]: JSON.stringify(data) } : {};
+          },
+        },
+      };
+    },
+
+    parseHTML() {
+      return [{ tag: `div[${DATA_BLOCK_ATTR}]` }];
+    },
+
+    renderHTML({ node, HTMLAttributes }) {
+      const data = (node.attrs.data as TDataBlockData | null) ?? null;
+      const kind = node.attrs.kind as TDataBlockType;
+      const fallbackHtml = dataBlockToHtml(data ?? emptyBlockData(kind));
+      return [
+        "div",
+        mergeAttributes(HTMLAttributes, {
+          [DATA_BLOCK_ATTR]: "true",
+          // A short label so the plain HTML is self-describing to a reader.
+          "data-block-label": escapeBlockAttr(kind),
+        }),
+        // The fallback is rendered raw (parseHTML reads only the attributes, so
+        // these children are for readers, not for the editor's model).
+        ["div", { class: "data-block-fallback", "data-parsed": "false" }, ...fallbackDom(fallbackHtml)],
+      ];
+    },
+
+    addNodeView() {
+      return ReactNodeViewRenderer((props: NodeViewProps) => {
+        const kind = props.node.attrs.kind as TDataBlockType;
+        const data = props.node.attrs.data as TDataBlockData | null;
+        const renderer = renderers[kind];
+        if (renderer) return renderer(props);
+        // A kind with no renderer still shows its data rather than vanishing.
+        return <FallbackBlockView data={data} />;
+      });
+    },
+
+    addCommands() {
+      return {
+        insertDataBlock:
+          (props: { kind: TDataBlockType; data?: TDataBlockData; blockId?: string }) =>
+          ({ chain }) => {
+            const node = {
+              type: DATA_BLOCK_NODE_NAME,
+              attrs: {
+                kind: props.kind,
+                blockId: props.blockId || newBlockId(),
+                data: props.data ?? emptyBlockData(props.kind),
+              },
+            };
+            // A block is atomic, so replace the current selection and leave an
+            // empty paragraph after it: the cursor always has somewhere to go,
+            // and two blocks inserted in a row cannot overwrite each other.
+            return chain()
+              .insertContent([node, { type: "paragraph" }])
+              .run();
+          },
+        updateDataBlock:
+          (props: { blockId: string; data: TDataBlockData }) =>
+          ({ tr, state }) => {
+            let found = false;
+            state.doc.descendants((node, pos) => {
+              if (node.type.name === DATA_BLOCK_NODE_NAME && node.attrs.blockId === props.blockId) {
+                tr.setNodeMarkup(pos, undefined, { ...node.attrs, data: props.data });
+                found = true;
+                return false;
+              }
+              return true;
+            });
+            return found;
+          },
+      };
+    },
+  });
+
+/** Build DOM nodes from the fallback HTML string (shared by renderHTML). */
+const fallbackDom = (html: string): unknown[] => {
+  // A string child is emitted literally by ProseMirror's DOM serializer, which
+  // would escape it. Returning a single raw element keeps the fallback intact.
+  if (typeof document === "undefined") return [];
+  const template = document.createElement("div");
+  template.innerHTML = html;
+  // oxlint-disable-next-line oxc/no-map-spread -- each entry builds a fresh DOM descriptor
+  return Array.from(template.childNodes).map((node) => {
+    if (node.nodeType === 3) {
+      return ["span", {}, node.textContent ?? ""];
+    }
+    const element = node as HTMLElement;
+    const attrs: Record<string, string> = {};
+    Array.from(element.attributes).forEach((attr) => {
+      attrs[attr.name] = attr.value;
+    });
+    const children: unknown[] = Array.from(element.childNodes).map((child) => child.textContent ?? "");
+    return [element.tagName.toLowerCase(), attrs, ...children];
+  });
+};
+
+const FallbackBlockView = (props: { data: TDataBlockData | null }) => {
+  const html = props.data ? dataBlockToHtml(props.data) : "<p>Empty block</p>";
+  // NodeViewWrapper is required: tiptap's React renderer refuses a plain element,
+  // and an unrenderable node view silently drops the block from the document.
+  return (
+    <NodeViewWrapper className="data-block my-2" data-block-kind={props.data?.kind ?? "unknown"}>
+      <div
+        className="rounded-sm border border-subtle p-2 text-caption-sm-regular text-tertiary"
+        // The fallback is our own generated HTML (all values escaped).
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    </NodeViewWrapper>
+  );
+};

@@ -66,6 +66,7 @@ export type TEditorCommands =
   | "attachment"
   | "emoji"
   | "external-embed"
+  | "data-block"
   | TExtendedEditorCommands;
 
 export type TCommandExtraProps = {

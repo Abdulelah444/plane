@@ -1,0 +1,277 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+/**
+ * Data blocks: structured content that lives *inside* a rich-text document.
+ *
+ * A block is one ProseMirror node whose `data` attribute holds JSON. A node view
+ * draws it; a plain HTML serialisation of the same data is what reaches the API,
+ * search, exports and the Copilot. The model never writes the HTML: our renderer
+ * turns validated JSON into nodes, and the block's own atom is what is stored.
+ *
+ * Two invariants keep documents safe:
+ *  1. The atom is atomic (`atom: true`, no editable content), so a collaborative
+ *     merge can never half-apply one person's block edit over another's.
+ *  2. Serialising to HTML always produces ordinary HTML (headings, tables,
+ *     lists), so a reader that does not know about blocks still gets the data.
+ */
+
+export const DATA_BLOCK_TYPES = [
+  "cards",
+  "dataTable",
+  "coverage",
+  "relations",
+  "openQuestions",
+  "checks",
+  "htmlBlock",
+] as const;
+
+export type TDataBlockType = (typeof DATA_BLOCK_TYPES)[number];
+
+/** One open question raised anywhere in a document. */
+export type TOpenMarker = { question: string; section?: string };
+
+/** A problem reported by the template's checks. */
+export type TCheckProblem = { message: string; section?: string; blockId?: string };
+
+/* --------------------------------------------------------------------- */
+/* Payloads                                                              */
+/* --------------------------------------------------------------------- */
+
+export type TCardField = {
+  /** Stable key used by refs, e.g. "refused_when". */
+  key: string;
+  label: string;
+  value: string | string[];
+  /** "text" (default), "list" (bullets/chips) or "table". */
+  kind?: "text" | "list" | "table";
+  /** Shown in red: a refusal or other blocking condition. */
+  tone?: "default" | "refusal";
+  rows?: { cells: string[] }[];
+};
+
+export type TCard = {
+  /** Code-assigned id, e.g. R1. Never written by the model. */
+  id: string;
+  title: string;
+  fields: TCardField[];
+};
+
+export type TDataTableColumn = {
+  key: string;
+  label: string;
+  /** Another section's key + field, e.g. "requests.id". */
+  ref?: string;
+};
+
+export type TDataTableRow = {
+  id?: string;
+  cells: (string | string[] | TOpenMarker)[];
+};
+
+export type TCoverageGap = { row: string; column: string };
+export type TCoveragePayload = {
+  rowsLabel: string;
+  columnsLabel: string;
+  rows: string[];
+  columns: string[];
+  /** Filled cells as "rowIndex:columnIndex". */
+  filled: string[];
+  gaps: TCoverageGap[];
+};
+
+export type TRelationNode = { id: string; label: string };
+export type TRelationEdge = { from: string; to: string; label?: string };
+
+/* --------------------------------------------------------------------- */
+/* Block data union                                                      */
+/* --------------------------------------------------------------------- */
+
+export type TCardsData = { kind: "cards"; title?: string; cards: TCard[] };
+
+export type TDataTableData = {
+  kind: "dataTable";
+  title?: string;
+  columns: TDataTableColumn[];
+  rows: TDataTableRow[];
+  rowIdPrefix?: string;
+  /** Marks this table as a task list ("create work items from rows"). */
+  role?: "tasks";
+};
+
+export type TDataBlockData =
+  | TCardsData
+  | TDataTableData
+  | ({ kind: "coverage" } & TCoveragePayload)
+  | ({ kind: "relations" } & { nodes: TRelationNode[]; edges: TRelationEdge[] })
+  | ({ kind: "openQuestions" } & { items: TOpenMarker[] })
+  | ({ kind: "checks" } & { problems: TCheckProblem[] })
+  | ({ kind: "htmlBlock" } & { html: string; sourceVisible?: boolean });
+
+export const isDataBlockData = (value: unknown): value is TDataBlockData =>
+  typeof value === "object" && value !== null && "kind" in value;
+
+/* --------------------------------------------------------------------- */
+/* Plain-HTML fallback                                                   */
+/* --------------------------------------------------------------------- */
+
+const escapeText = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+const escapeAttr = (value: string): string => escapeText(value).replace(/"/g, "&quot;");
+
+const cellText = (value: string | string[] | TOpenMarker): string => {
+  if (Array.isArray(value)) return value.join("; ");
+  if (typeof value === "object" && value !== null) return `OPEN: ${value.question}`;
+  return String(value ?? "");
+};
+
+const rowsTable = (columns: string[], rows: string[][]): string => {
+  const head = "<tr>" + columns.map((label) => `<th>${escapeText(label)}</th>`).join("") + "</tr>";
+  const body = rows
+    .map((row) => "<tr>" + row.map((cell) => `<td>${escapeText(cell)}</td>`).join("") + "</tr>")
+    .join("");
+  return `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+};
+
+/**
+ * Render a block's data as ordinary HTML. This is what an API reader, an export,
+ * the Copilot and a text search see — never the block node's own markup.
+ */
+export const dataBlockToHtml = (data: TDataBlockData): string => {
+  switch (data.kind) {
+    case "cards": {
+      const out = data.cards
+        .map((card) => {
+          const fields = card.fields
+            .map((field) => {
+              const value = Array.isArray(field.value) ? field.value.join("; ") : String(field.value ?? "");
+              return `<tr><th>${escapeText(field.label)}</th><td>${escapeText(value)}</td></tr>`;
+            })
+            .join("");
+          return `<h3>${escapeText(card.id)}. ${escapeText(card.title)}</h3><table><tbody>${fields}</tbody></table>`;
+        })
+        .join("");
+      return out || "<p></p>";
+    }
+
+    case "dataTable": {
+      const columns = data.columns.map((column) => column.label);
+      if (data.rowIdPrefix) columns.unshift("#");
+      const rows = data.rows.map((row) => {
+        const cells = row.cells.map(cellText);
+        if (data.rowIdPrefix) cells.unshift(row.id ?? "");
+        return cells;
+      });
+      return rowsTable(columns, rows);
+    }
+
+    case "coverage": {
+      const head = [data.rowsLabel, ...data.columns];
+      const rows = data.rows.map((rowLabel, rowIndex) => [
+        rowLabel,
+        ...data.columns.map((_, columnIndex) => (data.filled.includes(`${rowIndex}:${columnIndex}`) ? "yes" : "GAP")),
+      ]);
+      return rowsTable(head, rows);
+    }
+
+    case "relations": {
+      const labelOf = (id: string) => data.nodes.find((node) => node.id === id)?.label ?? id;
+      const rows = data.edges.map((edge) => [labelOf(edge.from), labelOf(edge.to), edge.label ?? ""]);
+      return rowsTable(["From", "To", "How"], rows);
+    }
+
+    case "openQuestions": {
+      if (data.items.length === 0) return "<p>None.</p>";
+      const rows = data.items.map((item, index) => [String(index + 1), item.question, item.section ?? ""]);
+      return rowsTable(["#", "Question", "Section"], rows);
+    }
+
+    case "checks": {
+      if (data.problems.length === 0) return "<p>All checks pass.</p>";
+      const items = data.problems
+        .map(
+          (problem) =>
+            `<li>${escapeText(problem.section ? `${problem.section}: ${problem.message}` : problem.message)}</li>`
+        )
+        .join("");
+      return `<ul>${items}</ul>`;
+    }
+
+    case "htmlBlock": {
+      // The block's whole point is showing HTML, but the fallback is text: a
+      // reader outside the sandboxed iframe must never execute it.
+      return `<p>${escapeText(data.html || "")}</p>`;
+    }
+
+    default:
+      return "<p></p>";
+  }
+};
+
+/** A short, human title for the block (used in menus and the read-only view). */
+export const dataBlockTitle = (data: TDataBlockData): string => {
+  switch (data.kind) {
+    case "cards":
+      return data.title || "Cards";
+    case "dataTable":
+      return data.title || (data.role === "tasks" ? "Tasks" : "Table");
+    case "coverage":
+      return "Coverage";
+    case "relations":
+      return "Relations";
+    case "openQuestions":
+      return "Open questions";
+    case "checks":
+      return "Checks";
+    case "htmlBlock":
+      return "HTML";
+    default:
+      return "Block";
+  }
+};
+
+/** Stable id for a block instance (used by the Checks strip to link to it). */
+export const newBlockId = (): string =>
+  `blk-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+
+/** A freshly inserted block starts empty but editable. */
+export const emptyBlockData = (kind: TDataBlockType): TDataBlockData => {
+  switch (kind) {
+    case "cards":
+      return { kind: "cards", cards: [] };
+    case "dataTable":
+      return {
+        kind: "dataTable",
+        columns: [
+          { key: "a", label: "Column A" },
+          { key: "b", label: "Column B" },
+        ],
+        rows: [],
+      };
+    case "coverage":
+      return {
+        kind: "coverage",
+        rowsLabel: "Rows",
+        columnsLabel: "Columns",
+        rows: [],
+        columns: [],
+        filled: [],
+        gaps: [],
+      };
+    case "relations":
+      return { kind: "relations", nodes: [], edges: [] };
+    case "openQuestions":
+      return { kind: "openQuestions", items: [] };
+    case "checks":
+      return { kind: "checks", problems: [] };
+    case "htmlBlock":
+      return { kind: "htmlBlock", html: "" };
+    default:
+      return { kind: "cards", cards: [] };
+  }
+};
+
+export { escapeText as escapeBlockText, escapeAttr as escapeBlockAttr, cellText };

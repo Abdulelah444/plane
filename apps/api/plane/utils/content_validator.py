@@ -155,6 +155,17 @@ ATTRIBUTES = {
         "data-layout",
         "contenteditable",
     },
+    # Data blocks store their JSON in an attribute and their readable fallback as
+    # children (headings, tables, lists). Keeping the data attribute is what lets
+    # the editor rebuild the block on reload; the fallback is ordinary HTML.
+    "div": {
+        "data-block",
+        "data-block-kind",
+        "data-block-id",
+        "data-block-data",
+        "data-block-label",
+        "data-block-title",
+    },
     "section": {
         "data-template-section",
         "data-template-id",

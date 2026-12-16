@@ -27,6 +27,7 @@ import {
   CustomTypographyExtension,
   ImageExtension,
   ListKeymap,
+  DataBlockExtension,
   Table,
   TableCell,
   TableHeader,
@@ -135,6 +136,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     AISectionExtension(aiHandler),
     SectionRegenerateExtension(aiHandler),
     TemplateSectionExtension(aiHandler?.templateSectionHandlers),
+    DataBlockExtension(),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,

@@ -12,6 +12,7 @@ export * from "./custom-list-keymap";
 export * from "./image";
 export * from "./mentions";
 export * from "./slash-commands";
+export * from "./data-block";
 export * from "./table";
 export * from "./template-section";
 export * from "./typography";

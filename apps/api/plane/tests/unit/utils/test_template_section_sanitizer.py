@@ -48,3 +48,31 @@ class TestStripDataHint:
     def test_leaves_clean_html_alone(self):
         migration = self._migration()
         assert migration.strip_data_hint("<p>no hint</p>") == "<p>no hint</p>"
+
+
+@pytest.mark.unit
+class TestDataBlockSanitizer:
+    def test_block_attributes_survive(self):
+        html = (
+            '<div data-block="true" data-block-kind="cards" data-block-id="blk-1" '
+            'data-block-data="{&quot;kind&quot;:&quot;cards&quot;,&quot;cards&quot;:[]}">'
+            "<h3>R1. Create an invitation</h3><table><tbody><tr><th>Who</th><td>Admin</td></tr></tbody></table></div>"
+        )
+        valid, _message, clean = validate_html_content(html)
+
+        assert valid
+        assert 'data-block="true"' in clean
+        assert 'data-block-kind="cards"' in clean
+        assert 'data-block-id="blk-1"' in clean
+        assert "data-block-data" in clean
+        # The readable fallback survives too: a reader gets a heading and a table.
+        assert "<h3>R1. Create an invitation</h3>" in clean
+        assert "<table>" in clean
+
+    def test_a_script_inside_a_block_is_still_removed(self):
+        html = '<div data-block="true" data-block-kind="htmlBlock"><script>alert(1)</script><p>x</p></div>'
+        valid, _message, clean = validate_html_content(html)
+
+        assert valid
+        assert "<script" not in clean
+        assert "alert(1)" not in clean

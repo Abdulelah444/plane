@@ -24,6 +24,7 @@ import { CustomQuoteExtension } from "./quote";
 import SectionRegenerateExtension from "./section-regenerate";
 import { SectionHintParagraph } from "./section-paragraph";
 import { TemplateSectionExtension } from "./template-section";
+import { DataBlockExtension } from "./data-block";
 import { CustomStarterKitExtension } from "./starter-kit";
 import { TableHeader, TableCell, TableRow, Table } from "./table";
 import { CustomTextAlignExtension } from "./text-align";
@@ -41,6 +42,7 @@ export const CoreEditorExtensionsWithoutProps = [
   }),
   SectionRegenerateExtension(),
   TemplateSectionExtension(),
+  DataBlockExtension(),
   EmojiExtension,
   CustomQuoteExtension,
   CustomHorizontalRule,
