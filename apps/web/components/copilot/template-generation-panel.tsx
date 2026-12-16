@@ -60,6 +60,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [stale, setStale] = useState<{ key: string; heading: string }[]>([]);
   const [staleFrom, setStaleFrom] = useState<string | null>(null);
   const [cascading, setCascading] = useState(false);
+  const [streamDegraded, setStreamDegraded] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -69,6 +70,45 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   }, []);
 
   useEffect(() => () => closeStream(), [closeStream]);
+
+  // Poll as a fallback: a stream can be blocked by a proxy, or drop when the tab
+  // sleeps. Without this the panel would sit on "Queued" forever, because the
+  // stream is the only thing that ever said otherwise.
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopPolling = useCallback(() => {
+    if (pollTimer.current) {
+      clearInterval(pollTimer.current);
+      pollTimer.current = null;
+    }
+  }, []);
+
+  const poll = useCallback(
+    async (runId: string) => {
+      try {
+        const latest = await generationService.fetchRun(workspaceSlug, projectId, templateId, runId);
+        setRun(latest);
+        if (latest.status !== "running" && latest.status !== "pending") stopPolling();
+      } catch {
+        // keep polling: the run is still on the server, and a blip must not lie
+      }
+    },
+    [projectId, stopPolling, templateId, workspaceSlug]
+  );
+
+  const startPolling = useCallback(
+    (runId: string) => {
+      if (pollTimer.current) return;
+      pollTimer.current = setInterval(() => void poll(runId), 1200);
+    },
+    [poll]
+  );
+
+  useEffect(
+    () => () => {
+      stopPolling();
+    },
+    [stopPolling]
+  );
 
   const listen = useCallback(
     (runId: string) => {
@@ -89,9 +129,17 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         onProgress(event);
         closeStream();
       }) as EventListener);
-      stream.addEventListener("error", () => closeStream());
+      // A stream that cannot open (proxy, auth, a server that will not stream)
+      // falls back to polling so the run is still followed, and says so.
+      stream.addEventListener("error", () => {
+        closeStream();
+        setStreamDegraded(true);
+        startPolling(runId);
+      });
+      // Belt and braces: poll as well while the stream is being established.
+      startPolling(runId);
     },
-    [closeStream, projectId, templateId, workspaceSlug]
+    [closeStream, projectId, startPolling, templateId, workspaceSlug]
   );
 
   const start = async () => {
@@ -124,6 +172,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const stop = async () => {
     if (!run) return;
     closeStream();
+    stopPolling();
     try {
       setRun(await generationService.stop(workspaceSlug, projectId, templateId, run.id));
     } catch (caught) {
@@ -148,7 +197,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         run.id,
         section.key
       );
-      setRun(await generationService.get(workspaceSlug, projectId, templateId, run.id));
+      setRun(await generationService.fetchRun(workspaceSlug, projectId, templateId, run.id));
       // A regenerated section can leave the ones that reference it out of date.
       if (result.may_be_out_of_date?.length) {
         setStale(result.may_be_out_of_date);
@@ -206,6 +255,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     onAccept([{ key: section.key, heading: section.heading, html: section.html }]);
   };
 
+  const runningSection = run?.sections.find((section) => section.status === "generating");
   const doneCount = run?.sections.filter((section) => section.status === "done").length ?? 0;
   const total = run?.sections.length ?? 0;
   const isRunning = run?.status === "running" || run?.status === "pending";
@@ -220,11 +270,18 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
             {doneCount}/{total}
           </span>
         )}
+        {run && isRunning && runningSection && (
+          <span className="text-caption-sm-regular text-accent-primary">· {runningSection.heading}</span>
+        )}
+        {streamDegraded && run && isRunning && (
+          <span className="text-caption-sm-regular text-tertiary">· live updates unavailable, checking…</span>
+        )}
         <button
           type="button"
           className="ml-auto rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
           onClick={() => {
             closeStream();
+            stopPolling();
             onClose();
           }}
         >

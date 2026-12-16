@@ -75,7 +75,12 @@ export class TemplateGenerationService extends APIService {
       });
   }
 
-  async get(
+  /**
+   * Read one run. Named fetchRun, not get: a method called ``get`` that calls
+   * ``this.get`` resolves to itself and recurses forever instead of issuing the
+   * request, which silently broke the polling fallback.
+   */
+  async fetchRun(
     workspaceSlug: string,
     projectId: string,
     templateId: string,
