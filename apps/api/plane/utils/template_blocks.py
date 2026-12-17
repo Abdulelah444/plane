@@ -119,13 +119,19 @@ def _render_table(table: dict) -> str:
 
     body_rows = []
     for index, row in enumerate(rows):
+        # A row id is assigned by code (never the model) and is the stable
+        # identity a comment anchor can point at: it survives regeneration
+        # exactly when the row does, so an anchored `data-row-id` is the anchor
+        # target an editor re-locates by id rather than by text.
+        row_id = f"{row_id_prefix}{index + 1}"
+        tr_attrs = f' data-row-id="{_html.escape(row_id, quote=True)}"' if row_id_prefix else ""
         cells = []
         if row_id_prefix:
-            cells.append(f"<td>{_html.escape(row_id_prefix)}{index + 1}</td>")
+            cells.append(f"<td>{_html.escape(row_id)}</td>")
         for column in columns:
             value = row.get(column.get("key"), "") if isinstance(row, dict) else ""
             cells.append(f"<td>{leaf(value)}</td>")
-        body_rows.append("<tr>" + "".join(cells) + "</tr>")
+        body_rows.append(f"<tr{tr_attrs}>" + "".join(cells) + "</tr>")
 
     return "<table><thead><tr>" + "".join(head_cells) + "</tr></thead><tbody>" + "".join(body_rows) + "</tbody></table>"
 
@@ -142,7 +148,13 @@ def _render_cards(card_block: dict, payload: dict) -> str:
             card = {}
         card_id = f"{id_prefix}{index + 1}"
         title = card.get("title") or card.get(title_label) or f"{id_prefix}{index + 1}"
-        out.append(f"<h3>{_html.escape(card_id)}. {_html.escape(str(title))}</h3>")
+        # The card id is the stable anchor target: a comment can point at "R3"
+        # or at one field of "R3" ("R3 — Refused when"), and the editor
+        # re-locates the anchor by this id, not by its text.
+        out.append(
+            f'<h3 data-card-id="{_html.escape(card_id, quote=True)}">'
+            f"{_html.escape(card_id)}. {_html.escape(str(title))}</h3>"
+        )
 
         rows = []
         for field in fields:
@@ -150,6 +162,7 @@ def _render_cards(card_block: dict, payload: dict) -> str:
             label = field.get("label") or key or ""
             value = card.get(key, "")
             kind = field.get("kind", "text")
+            field_key_attr = f' data-field-key="{_html.escape(str(key), quote=True)}"' if key else ""
             if kind == "list":
                 items = value if isinstance(value, list) else ([] if is_open(value) else [value])
                 cell = "<ul>" + "".join(f"<li>{leaf(item)}</li>" for item in items) + "</ul>"
@@ -159,7 +172,9 @@ def _render_cards(card_block: dict, payload: dict) -> str:
                 )
             else:
                 cell = leaf(value)
-            rows.append(f"<tr><th>{_html.escape(str(label))}</th><td>{cell}</td></tr>")
+            rows.append(
+                f"<tr{field_key_attr}><th>{_html.escape(str(label))}</th><td>{cell}</td></tr>"
+            )
         out.append("<table><tbody>" + "".join(rows) + "</tbody></table>")
     return "".join(out)
 

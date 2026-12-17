@@ -138,7 +138,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     AISectionExtension(aiHandler),
     SectionRegenerateExtension(aiHandler),
     TemplateSectionExtension(aiHandler?.templateSectionHandlers),
-    DataBlockExtension(),
+    DataBlockExtension(aiHandler?.dataBlockCommentHandlers),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,

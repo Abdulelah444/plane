@@ -23,13 +23,16 @@ export {
   commentThreadSelector,
   flashCommentThread,
   getCommentThreadAtSelection,
+  getCommentThreadLocations,
   getSelectedPlainText,
   getSelectionContext,
+  getCommentTargetAtSelection,
   removeCommentThread,
   revealCommentThread,
   scrollToCommentThread,
   setCommentThreadOnSelection,
 } from "@/helpers/comment-thread";
+export type { TCommentThreadLocation } from "@/helpers/comment-thread";
 
 export { CORE_EXTENSIONS } from "@/constants/extension";
 export { ADDITIONAL_EXTENSIONS } from "@/constants/extensions";
@@ -53,4 +56,6 @@ export { applyCommentMarkTargets, commentMarkRuns, documentHasThread } from "@/h
 export type { TApplyCommentMarksResult } from "@/helpers/comment-mark-doc";
 export type { CommentMarkOptions } from "@/extensions/comment";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
+export { DataBlockExtension } from "@/extensions/data-block/extension";
+export type { TDataBlockCommentHandlers } from "@/extensions/data-block/extension";
 export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";

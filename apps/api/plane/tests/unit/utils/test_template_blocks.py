@@ -64,6 +64,9 @@ class TestRenderBlocks:
         )
         assert "<td>T1</td>" in html
         assert "<td>T2</td>" in html
+        # Each row carries its stable id as an anchorable attribute.
+        assert '<tr data-row-id="T1">' in html
+        assert '<tr data-row-id="T2">' in html
 
     def test_cards_assign_ids_and_render_fields(self):
         html = render_blocks(
@@ -77,7 +80,8 @@ class TestRenderBlocks:
             ],
             {"0": {"cards": [{"title": "Create", "who": "Admin"}]}},
         )
-        assert "<h3>R1. Create</h3>" in html
+        assert '<h3 data-card-id="R1">R1. Create</h3>' in html
+        assert '<tr data-field-key="who">' in html
         assert "<th>Who may call</th>" in html
         assert "<td>Admin</td>" in html
 

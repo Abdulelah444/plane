@@ -6,7 +6,20 @@
 
 import type { ReactNode } from "react";
 // plane imports
+import type { TCommentAnchorTarget } from "@plane/types";
 import { cn } from "@plane/utils";
+
+/** The short, human label for a structural anchor target: "R3", "T2", "R3 · Refused when". */
+export function formatCommentTarget(target: TCommentAnchorTarget): string {
+  switch (target.kind) {
+    case "card":
+      return target.id;
+    case "row":
+      return target.id;
+    case "field":
+      return `${target.id} · ${target.fieldKey}`;
+  }
+}
 
 type TQuoteChipProps = {
   /** The quoted text. */
@@ -15,6 +28,8 @@ type TQuoteChipProps = {
   onClick?: () => void;
   /** Optional trailing control, e.g. a dismiss button in the composer. */
   trailing?: ReactNode;
+  /** The stable card/row/field id the quote points at; shown as a leading badge. */
+  target?: TCommentAnchorTarget;
   /** Optional leading icon. */
   leading?: ReactNode;
   className?: string;
@@ -26,13 +41,21 @@ type TQuoteChipProps = {
  * in a posted comment jumps back to its highlight in the description.
  */
 export function QuoteChip(props: TQuoteChipProps) {
-  const { text, onClick, trailing, leading, className } = props;
+  const { text, onClick, trailing, leading, target, className } = props;
   const normalized = text.replace(/\s+/g, " ").trim();
   const isInteractive = Boolean(onClick);
 
   const content = (
     <>
       {leading && <span className="shrink-0 text-tertiary">{leading}</span>}
+      {target && (
+        <span
+          className="font-mono shrink-0 rounded-sm bg-accent-subtle px-1.5 py-0.5 text-caption-sm-regular text-accent-primary"
+          data-testid="comment-quote-target-id"
+        >
+          {formatCommentTarget(target)}
+        </span>
+      )}
       <span className="min-w-0 truncate text-body-sm-regular text-secondary">{normalized}</span>
       {trailing && <span className="shrink-0">{trailing}</span>}
     </>

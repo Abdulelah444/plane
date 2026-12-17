@@ -184,7 +184,7 @@ describe("node view rendering", () => {
 describe("plain HTML fallback", () => {
   it("renders cards as a heading plus a field table", () => {
     const html = dataBlockToHtml(CARDS);
-    expect(html).toContain("<h3>R1. Create an invitation</h3>");
+    expect(html).toContain('<h3 data-card-id="R1">R1. Create an invitation</h3>');
     expect(html).toContain("<th>Who may call</th>");
     expect(html).toContain("already a member; not an admin");
   });

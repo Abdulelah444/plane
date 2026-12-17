@@ -12,7 +12,7 @@ import { CommentBox } from "@plane/blocks/comment-box";
 import { EIssueCommentAccessSpecifier } from "@plane/constants";
 import type { EditorRefApi } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TIssueComment, TCommentsOperations } from "@plane/types";
+import type { TIssueComment, TCommentsOperations, TCommentAnchorTarget } from "@plane/types";
 import { isCommentEmpty } from "@plane/utils";
 import { CloseOutline } from "@makeplane/propel/icons";
 // components
@@ -49,6 +49,8 @@ type TCommentCreate = {
 export type TCommentQuote = {
   threadId: string;
   text: string;
+  /** The stable card/row/field id the quote points at, when on a data block. */
+  target?: TCommentAnchorTarget;
 };
 
 // services
@@ -145,6 +147,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
         <div className="px-1 pb-1" data-testid="comment-quote-chip-container">
           <QuoteChip
             text={quote.text}
+            target={quote.target}
             trailing={
               onClearQuote ? (
                 <button

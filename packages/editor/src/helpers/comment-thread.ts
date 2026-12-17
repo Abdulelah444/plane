@@ -5,6 +5,7 @@
  */
 
 import type { Editor } from "@tiptap/react";
+import type { TCommentAnchorTarget } from "@plane/types";
 // local imports
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 
@@ -53,6 +54,50 @@ export function getSelectionContext(editor: Editor, contextLength = 32): { prefi
   };
 }
 
+/**
+ * The card/row/field the current selection sits inside, or null when it is not
+ * over a templated data block. Resolved from the rendered DOM's `data-card-id` /
+ * `data-row-id` / `data-field-key` attributes, which the data-block node views
+ * put on every card, row and field. A field resolves to its enclosing card's id
+ * plus the field key, so `R3 — Refused when` is a stable, human-readable target.
+ */
+export function getCommentTargetAtSelection(editor: Editor): TCommentAnchorTarget | null {
+  const { view, state } = editor;
+  const { from } = state.selection;
+  if (state.selection.empty) return null;
+
+  // The rendered element under the selection start. Text selections span the
+  // resolved DOM position; walking up finds the nearest card / row / field.
+  const domPos = view.coordsAtPos(from);
+  if (!domPos) return null;
+  // coordsAtPos gives a point; resolve the element under it. The data-block node
+  // views put `data-card-id`/`data-row-id`/`data-field-key` on every card, row
+  // and field, so walking up from that element names the target.
+  const target = document.elementFromPoint(domPos.left, domPos.top) as HTMLElement | null;
+
+  if (target && view.dom.contains(target)) {
+    const field = target.closest<HTMLElement>("[data-field-key]");
+    const card = target.closest<HTMLElement>("[data-card-id]");
+    const row = target.closest<HTMLElement>("[data-row-id]");
+
+    // A field is the most specific: it belongs to a card and names its own key.
+    if (field && card && field !== card && card.contains(field)) {
+      const cardId = card.getAttribute("data-card-id");
+      const fieldKey = field.getAttribute("data-field-key");
+      if (cardId && fieldKey) return { kind: "field", id: cardId, fieldKey };
+    }
+    if (card) {
+      const cardId = card.getAttribute("data-card-id");
+      if (cardId) return { kind: "card", id: cardId };
+    }
+    if (row) {
+      const rowId = row.getAttribute("data-row-id");
+      if (rowId) return { kind: "row", id: rowId };
+    }
+  }
+  return null;
+}
+
 /** The comment thread id of the range the selection currently sits in, if any. */
 export function getCommentThreadAtSelection(editor: Editor): string | null {
   const { state } = editor;
@@ -71,6 +116,48 @@ export function getCommentThreadAtSelection(editor: Editor): string | null {
     return undefined;
   });
   return threadId;
+}
+
+/** One comment thread's position in the document, for the per-section/block count. */
+export type TCommentThreadLocation = {
+  threadId: string;
+  /** The `data-section-id` of the enclosing template section, when inside one. */
+  sectionId?: string;
+  /** The `data-block-id` of the enclosing data block, when inside one. */
+  blockId?: string;
+};
+
+/**
+ * Enumerate every rendered comment thread and the section/block that wraps it.
+ * The DOM (not the doc JSON) is the source of truth here: data-block nodes are
+ * atomic and their inner structure lives in the React view, so walking
+ * `editor.view.dom` sees the rendered `data-section-id` / `data-block-id`
+ * attributes directly. One entry per distinct thread id.
+ */
+export function getCommentThreadLocations(editor: Editor): TCommentThreadLocation[] {
+  if (!editor) return [];
+  const root = editor.view.dom;
+  const byThread = new Map<string, TCommentThreadLocation>();
+  const marks = root.querySelectorAll<HTMLElement>("mark[data-comment-thread-id]");
+  marks.forEach((mark) => {
+    const threadId = mark.getAttribute("data-comment-thread-id");
+    if (!threadId) return;
+    const section = mark.closest<HTMLElement>("[data-section-id]");
+    const block = mark.closest<HTMLElement>("[data-block-id]");
+    const existing = byThread.get(threadId);
+    if (!existing) {
+      byThread.set(threadId, {
+        threadId,
+        sectionId: section?.getAttribute("data-section-id") ?? undefined,
+        blockId: block?.getAttribute("data-block-id") ?? undefined,
+      });
+    } else {
+      // A thread spanning multiple sections keeps its first location.
+      existing.sectionId ||= section?.getAttribute("data-section-id") ?? undefined;
+      existing.blockId ||= block?.getAttribute("data-block-id") ?? undefined;
+    }
+  });
+  return Array.from(byThread.values());
 }
 
 /** Apply one thread's comment mark to the current selection. */

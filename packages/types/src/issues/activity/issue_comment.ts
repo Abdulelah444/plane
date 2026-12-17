@@ -28,12 +28,25 @@ export type TCommentReaction = {
  * description. The highlighted range in the description HTML is the
  * `<mark data-comment-thread-id="...">` wrapper whose id matches `thread_id`.
  */
+/**
+ * A structural anchor target: a comment pinned to a templated data block by a
+ * stable id instead of a text substring. `id` is the code-assigned card/row id
+ * (R3, T2); `fieldKey` names the field for a `field` target. Survives
+ * regeneration when the id does, and orphans when it disappears.
+ */
+export type TCommentAnchorTarget =
+  | { kind: "card"; id: string }
+  | { kind: "row"; id: string }
+  | { kind: "field"; id: string; fieldKey: string };
+
 export type TIssueCommentAnchor = {
   id: string;
   thread_id: string;
   quoted_text: string;
   prefix: string;
   suffix: string;
+  /** Present when the comment is anchored to a card/row/field id. */
+  target?: TCommentAnchorTarget | null;
   /** Set on every anchor of a thread once it is resolved; null when open. */
   resolved_at?: string | null;
   resolved_by?: string | null;
@@ -51,6 +64,7 @@ export type TCreateCommentAnchor = {
   quoted_text: string;
   prefix?: string;
   suffix?: string;
+  target?: TCommentAnchorTarget;
 };
 
 export type TIssueComment = {

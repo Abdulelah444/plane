@@ -4,17 +4,24 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef, useMemo } from "react";
 import { debounce } from "lodash-es";
 import { observer } from "mobx-react";
 import { Controller, useForm } from "react-hook-form";
 // plane imports
-import type { EditorRefApi, TEditorSelectionActions, TExtensions } from "@plane/editor";
+import type {
+  EditorRefApi,
+  TEditorSelectionActions,
+  TExtensions,
+  TAIHandler,
+  TDataBlockCommentHandlers,
+} from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import type { EFileAssetType, TNameDescriptionLoader } from "@plane/types";
 import { getDescriptionPlaceholderI18n } from "@plane/utils";
 // components
 import { RichTextEditor } from "@/components/editor/rich-text";
+import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
 // hooks
 import { useEditorAsset } from "@/hooks/store/use-editor-asset";
 import { useWorkspace } from "@/hooks/store/use-workspace";
@@ -141,8 +148,38 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
   // store hooks
   const { getWorkspaceBySlug } = useWorkspace();
   const { uploadEditorAsset, duplicateEditorAsset } = useEditorAsset();
+  // comment threads (mounted by the issue main content) supply the count badge.
+  const commentThreads = useOptionalCommentThreads();
   // derived values
   const workspaceDetails = getWorkspaceBySlug(workspaceSlug);
+
+  const commentHandlers = useMemo(() => {
+    const getThreadCount = commentThreads
+      ? ({ sectionId, blockId }: { sectionId?: string; blockId?: string }) =>
+          blockId
+            ? (commentThreads.getOpenCountByBlock().get(blockId) ?? 0)
+            : sectionId
+              ? (commentThreads.getOpenCountBySection().get(sectionId) ?? 0)
+              : 0
+      : undefined;
+    const onOpenThreads = commentThreads
+      ? ({ sectionId, blockId }: { sectionId?: string; blockId?: string }) => {
+          commentThreads.openThreads();
+          void sectionId;
+          void blockId;
+        }
+      : undefined;
+    const dataBlockCommentHandlers: TDataBlockCommentHandlers | undefined = commentThreads
+      ? {
+          getThreadCount: (blockId: string) => commentThreads.getOpenCountByBlock().get(blockId) ?? 0,
+          onOpenThreads: () => commentThreads.openThreads(),
+        }
+      : undefined;
+    return {
+      templateSectionHandlers: commentThreads ? { getThreadCount, onOpenThreads } : undefined,
+      dataBlockCommentHandlers,
+    } satisfies Partial<TAIHandler>;
+  }, [commentThreads]);
   // translation
   const { t } = useTranslation();
   // form info
@@ -243,6 +280,7 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
           issueSequenceId={issueSequenceId}
           disabledExtensions={disabledExtensions}
           selectionActions={selectionActions}
+          aiHandler={commentHandlers}
           initialValue={localDescription.description_html ?? "<p></p>"}
           value={swrDescription ?? null}
           workspaceSlug={workspaceSlug}

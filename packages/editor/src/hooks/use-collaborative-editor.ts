@@ -82,7 +82,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       // editor: template sections and typed data blocks. Without these a page
       // containing one would open them as plain HTML.
       TemplateSectionExtension(aiHandler?.templateSectionHandlers),
-      DataBlockExtension(),
+      DataBlockExtension(aiHandler?.dataBlockCommentHandlers),
       Collaboration.configure({
         document: provider.document,
         field: "default",

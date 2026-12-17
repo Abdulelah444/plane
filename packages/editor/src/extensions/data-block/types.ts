@@ -163,10 +163,13 @@ const cellText = (value: string | string[] | TOpenMarker): string => {
   return String(value ?? "");
 };
 
-const rowsTable = (columns: string[], rows: string[][]): string => {
+const rowsTable = (columns: string[], rows: string[][], rowIds?: string[]): string => {
   const head = "<tr>" + columns.map((label) => `<th>${escapeText(label)}</th>`).join("") + "</tr>";
   const body = rows
-    .map((row) => "<tr>" + row.map((cell) => `<td>${escapeText(cell)}</td>`).join("") + "</tr>")
+    .map((row, index) => {
+      const rowIdAttr = rowIds?.[index] ? ` data-row-id="${escapeAttr(rowIds[index]!)}"` : "";
+      return `<tr${rowIdAttr}>` + row.map((cell) => `<td>${escapeText(cell)}</td>`).join("") + "</tr>";
+    })
     .join("");
   return `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
 };
@@ -183,10 +186,12 @@ export const dataBlockToHtml = (data: TDataBlockData): string => {
           const fields = card.fields
             .map((field) => {
               const value = Array.isArray(field.value) ? field.value.join("; ") : String(field.value ?? "");
-              return `<tr><th>${escapeText(field.label)}</th><td>${escapeText(value)}</td></tr>`;
+              const fieldKey = field.key ? ` data-field-key="${escapeAttr(field.key)}"` : "";
+              return `<tr${fieldKey}><th>${escapeText(field.label)}</th><td>${escapeText(value)}</td></tr>`;
             })
             .join("");
-          return `<h3>${escapeText(card.id)}. ${escapeText(card.title)}</h3><table><tbody>${fields}</tbody></table>`;
+          const cardId = card.id ? ` data-card-id="${escapeAttr(card.id)}"` : "";
+          return `<h3${cardId}>${escapeText(card.id)}. ${escapeText(card.title)}</h3><table><tbody>${fields}</tbody></table>`;
         })
         .join("");
       return out || "<p></p>";
@@ -200,7 +205,10 @@ export const dataBlockToHtml = (data: TDataBlockData): string => {
         if (data.rowIdPrefix) cells.unshift(row.id ?? "");
         return cells;
       });
-      return rowsTable(columns, rows);
+      // The row id is a stable anchor target, emitted as an attribute on the
+      // row; the "#" cell holds the same id as readable text.
+      const rowIds = data.rowIdPrefix ? data.rows.map((row) => row.id ?? "") : undefined;
+      return rowsTable(columns, rows, rowIds);
     }
 
     case "coverage": {

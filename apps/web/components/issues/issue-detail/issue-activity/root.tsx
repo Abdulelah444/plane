@@ -118,7 +118,11 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
         entityId={issueId}
         activityOperations={activityOperations}
         projectId={projectId}
-        quote={pendingQuote ? { threadId: pendingQuote.threadId, text: pendingQuote.text } : null}
+        quote={
+          pendingQuote
+            ? { threadId: pendingQuote.threadId, text: pendingQuote.text, target: pendingQuote.target }
+            : null
+        }
         onClearQuote={commentThreads?.clearPendingQuote}
         onSubmitQuote={async (data, quotePayload) => {
           if (!commentThreads || !pendingQuote) return undefined;
@@ -127,6 +131,7 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
             quoted_text: quotePayload.text,
             prefix: pendingQuote.prefix,
             suffix: pendingQuote.suffix,
+            target: pendingQuote.target,
           });
           return comment?.id as string | undefined;
         }}

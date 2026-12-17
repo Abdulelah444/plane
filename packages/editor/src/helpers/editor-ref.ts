@@ -23,6 +23,7 @@ import { getParagraphCount } from "./common";
 import {
   flashCommentThread,
   getCommentThreadAtSelection,
+  getCommentThreadLocations,
   getSelectedPlainText,
   getSelectionContext,
   revealCommentThread,
@@ -193,10 +194,10 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       return getSelectedPlainText(editor);
     },
     hasCommentThread: (threadId) => {
-    if (!editor) return false;
-    return documentHasThread(editor.state.doc, "comment", threadId);
-  },
-  getSelectionContext: () => {
+      if (!editor) return false;
+      return documentHasThread(editor.state.doc, "comment", threadId);
+    },
+    getSelectionContext: () => {
       if (!editor) return { prefix: "", suffix: "" };
       return getSelectionContext(editor);
     },
@@ -227,6 +228,10 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
     setResolvedCommentThreads: (threadIds) => {
       if (!editor) return 0;
       return setResolvedCommentThreads(editor, threadIds);
+    },
+    getCommentThreadLocations: () => {
+      if (!editor) return [];
+      return getCommentThreadLocations(editor);
     },
     getDocumentText: () => {
       if (!editor) return "";

@@ -87,31 +87,39 @@ class MarkTarget:
     used to pick the right occurrence when ``quoted_text`` appears more than
     once. Thread ids are opaque strings: pages and work items generate them on
     the client, and only work item anchors require a UUID.
+
+    An optional structural ``target`` pins the range to a templated data-block
+    id instead of to a text substring: ``{"kind": "card"|"row"|"field",
+    "id": "R3", "fieldKey": "refused_when"}``. Placement by id survives a
+    regeneration that keeps the id and dies cleanly (the target is unplaced)
+    when the id disappears.
     """
 
-    __slots__ = ("thread_id", "quoted_text", "prefix", "suffix")
+    __slots__ = ("thread_id", "quoted_text", "prefix", "suffix", "target")
 
-    def __init__(self, thread_id: str, quoted_text: str, prefix: str = "", suffix: str = ""):
+    def __init__(self, thread_id: str, quoted_text: str, prefix: str = "", suffix: str = "", target=None):
         self.thread_id = thread_id
         self.quoted_text = quoted_text
         self.prefix = prefix or ""
         self.suffix = suffix or ""
+        self.target = target
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, MarkTarget):
             return NotImplemented
-        return (self.thread_id, self.quoted_text, self.prefix, self.suffix) == (
+        return (self.thread_id, self.quoted_text, self.prefix, self.suffix, self.target) == (
             other.thread_id,
             other.quoted_text,
             other.prefix,
             other.suffix,
+            other.target,
         )
 
     def __hash__(self) -> int:
-        return hash((self.thread_id, self.quoted_text, self.prefix, self.suffix))
+        return hash((self.thread_id, self.quoted_text, self.prefix, self.suffix, repr(self.target)))
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
-        return f"MarkTarget({self.thread_id!r}, {self.quoted_text!r})"
+        return f"MarkTarget({self.thread_id!r}, {self.quoted_text!r}, target={self.target!r})"
 
 
 class MarkTargetError(ValueError):
@@ -162,12 +170,33 @@ def parse_mark_targets(raw: object) -> list[MarkTarget]:
         if not isinstance(prefix, str) or not isinstance(suffix, str):
             raise MarkTargetError(f"marks[{index}].prefix and suffix must be strings.")
 
+        target = item.get("target")
+        if target is not None:
+            if not isinstance(target, dict):
+                raise MarkTargetError(f"marks[{index}].target must be an object.")
+            kind = target.get("kind")
+            if kind not in ("card", "row", "field"):
+                raise MarkTargetError(f"marks[{index}].target.kind must be card, row or field.")
+            target_id = target.get("id")
+            if not isinstance(target_id, str) or not target_id.strip():
+                raise MarkTargetError(f"marks[{index}].target.id is required.")
+            if _UNSAFE_THREAD_ID.search(target_id):
+                raise MarkTargetError(f"marks[{index}].target.id must be a plain id.")
+            clean = {"kind": kind, "id": target_id.strip()}
+            if kind == "field":
+                field_key = target.get("fieldKey")
+                if not isinstance(field_key, str) or not field_key.strip():
+                    raise MarkTargetError(f"marks[{index}].target.fieldKey is required for a field.")
+                clean["fieldKey"] = field_key.strip()
+            target = clean
+
         targets.append(
             MarkTarget(
                 thread_id=thread_id,
                 quoted_text=quoted_text,
                 prefix=prefix[:MAX_CONTEXT_LENGTH],
                 suffix=suffix[:MAX_CONTEXT_LENGTH],
+                target=target,
             )
         )
     return targets
@@ -187,7 +216,42 @@ def build_marked_html(html: Optional[str], targets: Iterable[MarkTarget]) -> str
     return str(soup)
 
 
+# An id-based target is located by one of these attributes, then every text
+# node inside the element is wrapped. The attribute name is the anchor target,
+# so a regeneration that keeps the id keeps the anchor and one that drops it
+# leaves the target unplaced — never guessed.
+_TARGET_ATTRS = {
+    "card": "data-card-id",
+    "row": "data-row-id",
+    "field": "data-field-key",
+}
+
+
+def _find_target_element(soup: BeautifulSoup, target: dict):
+    """Locate the element a structural target points at, or None."""
+    kind = target.get("kind")
+    target_id = target.get("id")
+    attr = _TARGET_ATTRS.get(kind)
+    if not attr or not target_id:
+        return None
+    if kind == "field":
+        # A field belongs to a card: find the field row (data-field-key) inside
+        # the card identified by data-card-id.
+        card = soup.find(attrs={"data-card-id": target_id})
+        if card is None:
+            return None
+        return card.find_next(attrs={"data-field-key": target.get("fieldKey")})
+    return soup.find(attrs={attr: target_id})
+
+
 def _apply_target(soup: BeautifulSoup, target: MarkTarget) -> None:
+    if target.target is not None:
+        element = _find_target_element(soup, target.target)
+        if element is None:
+            return
+        _wrap_element_texts(soup, element, target.thread_id)
+        return
+
     runs = _text_runs(soup)
     start = _find_quote("".join(run.text for run in runs), target.quoted_text, target.prefix, target.suffix)
     if start is None:
@@ -333,6 +397,31 @@ def _wrap_run(soup: BeautifulSoup, string: NavigableString, spans: list[tuple[in
         anchor.insert_after(node)
         anchor = node
     string.extract()
+
+
+def _wrap_element_texts(soup: BeautifulSoup, element, thread_id: str) -> None:
+    """Wrap every text node inside ``element`` in a ``<mark data-comment-thread-id>``.
+
+    Used for id-based targets: a card heading, a table row, or a card field row
+    is highlighted as a whole. Inline elements (``<strong>``, ``<td>``) keep
+    their shape; only the text inside them is wrapped, so the result stays valid
+    HTML (a ``<mark>`` never wraps a ``<tr>`` or ``<table>``).
+    """
+    # Collect text nodes first: wrapping mutates the tree, so the set of nodes
+    # must be fixed before any string is replaced.
+    text_nodes: list[NavigableString] = []
+    for node in element.descendants:
+        if isinstance(node, NavigableString) and node.string and node.string.strip():
+            text_nodes.append(node)
+
+    for string in text_nodes:
+        if string.parent and string.parent.name == COMMENT_MARK_TAG:
+            continue  # already anchored; never wrap twice
+        text = str(string)
+        mark = soup.new_tag(COMMENT_MARK_TAG)
+        mark[COMMENT_MARK_ATTRIBUTE] = thread_id
+        mark.append(NavigableString(text))
+        string.replace_with(mark)
 
 
 def escape_attribute(value: str) -> str:

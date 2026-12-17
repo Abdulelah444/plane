@@ -107,3 +107,35 @@ clients' marks merging across concurrent edits) is unit tested where it lives:
 ```bash
 cd apps/live && pnpm exec vitest run tests/lib/comment-marks-in-document.test.ts
 ```
+
+## Data-block anchors (cards / rows / fields) and regenerate survival
+
+`comment-thread-data-block.spec.ts` covers the three things only a rendered
+surface can prove — anchored to a stable id (R3, T2, "R3 · Refused when"), the
+per-section and per-block open-thread count badge, and the regenerate rule:
+
+* **ids kept → anchors kept** — a regeneration that keeps the card id re-applies
+  the highlight at that id; and
+* **ids gone → orphaned** — a regeneration that drops the id removes the
+  highlight and greys the thread with the note.
+
+```bash
+npx playwright test docs/qa/comment-thread-data-block.spec.ts
+```
+
+Screenshots (section 12 of the harness):
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/comment-thread-harness.html" docs/qa/comment-data-block-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/comment-thread-harness.html" docs/qa/comment-data-block-390.png
+```
+
+The id-based placement logic (client and server) and the regenerate-survival
+helper are unit tested where they live:
+
+```bash
+cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_comment_mark_placement.py
+cd apps/web && pnpm exec vitest run components/issues/issue-detail/comment-threads/wrap-quote.test.ts
+```

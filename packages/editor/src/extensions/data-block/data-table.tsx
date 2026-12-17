@@ -10,6 +10,7 @@ import { NodeViewWrapper } from "@tiptap/react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 // local imports
+import type { TDataBlockCommentHandlers } from "./extension";
 import type { TDataTableColumn, TDataTableData, TDataTableRow } from "./types";
 
 type Props = {
@@ -17,6 +18,11 @@ type Props = {
   editable: boolean;
   onChange: (data: TDataTableData) => void;
   onDelete: () => void;
+  /** The block's stable id, set on the wrapper so a thread can be attributed. */
+  blockId?: string;
+  /** Open comment threads inside this block, for the count badge. */
+  threadCount?: number;
+  onOpenThreads?: () => void;
 };
 
 type TSort = { column: number; direction: "asc" | "desc" } | null;
@@ -64,7 +70,7 @@ export const sortRows = (rows: TDataTableRow[], sort: TSort): TDataTableRow[] =>
  * form; the page never scrolls sideways, only the table's own box does.
  */
 export const DataTable = (props: Props) => {
-  const { data, editable, onChange, onDelete } = props;
+  const { data, editable, onChange, onDelete, blockId, threadCount = 0, onOpenThreads } = props;
   const [sort, setSort] = useState<TSort>(null);
   const [editingRow, setEditingRow] = useState<{ index: number; row: TDataTableRow } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -97,7 +103,7 @@ export const DataTable = (props: Props) => {
   };
 
   return (
-    <NodeViewWrapper className="data-block data-block-table my-3" data-block-kind="dataTable">
+    <NodeViewWrapper className="data-block data-block-table my-3" data-block-kind="dataTable" data-block-id={blockId}>
       <div className="@container min-w-0 rounded-md border border-subtle">
         <div className="flex flex-wrap items-center gap-2 border-b border-subtle p-2">
           <span className="text-body-sm-medium text-primary">
@@ -106,6 +112,18 @@ export const DataTable = (props: Props) => {
           <span className="text-caption-sm-regular text-tertiary">
             {data.rows.length} row{data.rows.length === 1 ? "" : "s"}
           </span>
+          {threadCount > 0 && (
+            <button
+              type="button"
+              className="grid size-4 place-items-center rounded-full bg-surface-2 text-caption-xs-regular text-tertiary hover:bg-surface-1"
+              title={`${threadCount} open comment thread${threadCount === 1 ? "" : "s"}`}
+              aria-label={`${threadCount} open comment threads`}
+              data-testid="block-thread-count"
+              onClick={onOpenThreads}
+            >
+              {threadCount}
+            </button>
+          )}
           {sort && (
             <span className="text-caption-sm-regular text-tertiary">
               sorted by {data.columns[sort.column]?.label ?? "column"} ({sort.direction})
@@ -162,7 +180,7 @@ export const DataTable = (props: Props) => {
                   const originalIndex = data.rows.indexOf(row);
                   const id = rowId(row, originalIndex);
                   return (
-                    <tr key={id || originalIndex} className="align-top">
+                    <tr key={id || originalIndex} data-row-id={id || undefined} className="align-top">
                       {data.rowIdPrefix && (
                         <td className="font-mono border-b border-subtle px-2 py-1 text-caption-sm-regular whitespace-nowrap text-tertiary">
                           {id}
@@ -333,12 +351,18 @@ export const DataTableBlockView = (props: NodeViewProps) => {
     columns: [],
     rows: [],
   };
+  const blockId = (props.node.attrs.blockId as string) || "";
+  const handlers = (props.extension.storage as { handlers?: TDataBlockCommentHandlers } | undefined)?.handlers;
+  const threadCount = handlers?.getThreadCount?.(blockId) ?? 0;
   return (
     <DataTable
       data={data}
       editable={props.editor.isEditable}
       onChange={(next) => props.updateAttributes({ data: next })}
       onDelete={props.deleteNode}
+      blockId={blockId}
+      threadCount={threadCount}
+      onOpenThreads={handlers?.onOpenThreads ? () => handlers.onOpenThreads?.(blockId) : undefined}
     />
   );
 };

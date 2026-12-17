@@ -176,6 +176,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
           <div className="pb-1.5" data-testid="comment-anchor-quote">
             <QuoteChip
               text={comment.anchor.quoted_text}
+              target={comment.anchor.target ?? undefined}
               onClick={commentThreads ? () => commentThreads.revealThread(comment.anchor!.thread_id) : undefined}
             />
           </div>

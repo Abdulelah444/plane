@@ -82,7 +82,13 @@ const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => 
   htmlBlock: HtmlBlockView,
 };
 
-export const DataBlockExtension = () =>
+/** Host-supplied comment plumbing for data blocks (count badge + open threads). */
+export type TDataBlockCommentHandlers = {
+  getThreadCount?: (blockId: string) => number;
+  onOpenThreads?: (blockId: string) => void;
+};
+
+export const DataBlockExtension = (handlers?: TDataBlockCommentHandlers) =>
   Node.create({
     name: DATA_BLOCK_NODE_NAME,
     group: "block",
@@ -93,6 +99,10 @@ export const DataBlockExtension = () =>
     selectable: true,
     draggable: true,
     isolating: false,
+
+    addStorage() {
+      return { handlers } as { handlers?: TDataBlockCommentHandlers };
+    },
 
     addAttributes() {
       return {

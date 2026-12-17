@@ -11,6 +11,9 @@ import type { EditorProps, EditorView } from "@tiptap/pm/view";
 import type { NodeViewProps as TNodeViewProps } from "@tiptap/react";
 // plane imports
 import type { TCustomComponentsMetaData } from "@plane/utils";
+import type { TCommentAnchorTarget } from "@plane/types";
+// helper types
+import type { TCommentThreadLocation } from "@/helpers/comment-thread";
 // extension types
 import type { TTextAlign } from "@/extensions";
 // plane editor imports
@@ -40,8 +43,18 @@ import type {
 export type TEditorSelectionActions = {
   /** Label for the "Comment" action; omit to hide it. */
   commentLabel?: string;
-  /** Called with the plain-text selection when the user picks Comment. */
-  onCommentSelection?: (selection: { text: string; prefix: string; suffix: string }) => void;
+  /**
+   * Called with the plain-text selection when the user picks Comment. The
+   * optional `target` is present when the selection sits inside a templated
+   * data block (a card, a table row, or a card field): it names the stable id
+   * the anchor should point at instead of the text.
+   */
+  onCommentSelection?: (selection: {
+    text: string;
+    prefix: string;
+    suffix: string;
+    target?: TCommentAnchorTarget;
+  }) => void;
   /** Label for the "Copy link" action; omit to hide it. */
   copyLinkLabel?: string;
   /** Called when the user picks Copy link with non-empty selection text. */
@@ -162,6 +175,8 @@ export type CoreEditorRefApi = {
   revealCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
   /** Drop the highlight on resolved threads; returns the number of marks restyled. */
   setResolvedCommentThreads: (threadIds: string[]) => number;
+  /** Every rendered thread with its enclosing section/block, for the count badge. */
+  getCommentThreadLocations: () => TCommentThreadLocation[];
   /** The plain text of the whole document (mark text included). */
   getDocumentText: () => string;
   insertText: (contentHTML: string, insertOnNextLine?: boolean) => void;

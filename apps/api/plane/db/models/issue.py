@@ -477,6 +477,12 @@ class IssueCommentAnchor(ProjectBaseModel):
     quoted_text = models.TextField()
     prefix = models.TextField(blank=True, default="")
     suffix = models.TextField(blank=True, default="")
+    # Optional structural target: a comment anchored to a templated data block
+    # points at a stable id ("R3", "T2") and, for a field, the field key — never
+    # at a text substring. `{"kind": "card"|"row"|"field", "id": "R3", "fieldKey": "refused_when"}`.
+    # Null for a plain text-range anchor. Survives regeneration by id, and orphans
+    # when the id disappears.
+    target = models.JSONField(null=True, blank=True, default=None)
     resolved_at = models.DateTimeField(null=True, blank=True)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

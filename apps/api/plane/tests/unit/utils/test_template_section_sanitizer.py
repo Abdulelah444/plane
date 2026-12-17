@@ -76,3 +76,33 @@ class TestDataBlockSanitizer:
         assert valid
         assert "<script" not in clean
         assert "alert(1)" not in clean
+
+
+@pytest.mark.unit
+class TestAnchorIdSanitizer:
+    """Card/row/field ids are the stable anchor targets; they must round-trip."""
+
+    def test_card_row_and_field_ids_survive(self):
+        html = (
+            '<section data-template-section="true" data-section-id="reqs">'
+            '<h3 data-card-id="R3">R3. Open the gate</h3>'
+            '<table><tbody><tr data-field-key="refused_when"><th>Refused when</th>'
+            "<td>before noon</td></tr></tbody></table>"
+            '<table><thead><tr><th></th><th>Job</th></tr></thead><tbody>'
+            '<tr data-row-id="T2"><td>T2</td><td>File a ticket</td></tr></tbody></table>'
+            "</section>"
+        )
+        valid, _message, clean = validate_html_content(html)
+
+        assert valid
+        assert 'data-card-id="R3"' in clean
+        assert 'data-field-key="refused_when"' in clean
+        assert 'data-row-id="T2"' in clean
+        assert "Open the gate" in clean
+        assert "before noon" in clean
+
+    def test_unknown_anchor_attribute_is_stripped(self):
+        html = '<h3 data-card-id="R1" data-rogue="x">R1. Title</h3>'
+        _valid, _message, clean = validate_html_content(html)
+        assert 'data-card-id="R1"' in clean
+        assert "data-rogue" not in clean

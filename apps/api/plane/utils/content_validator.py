@@ -195,7 +195,12 @@ ATTRIBUTES = {
         "textcolor",
         "style",
     },
-    "tr": {"background", "textColor", "textcolor", "style"},
+    # Card/row/field ids are the stable anchor targets a comment can point at.
+    # The template renderer emits them on the heading / row / field row; the
+    # editor re-locates an anchor by id, so stripping these would orphan every
+    # anchored comment on the next save.
+    "h3": {"data-card-id"},
+    "tr": {"background", "textColor", "textcolor", "style", "data-row-id", "data-field-key"},
     "pre": {"language"},
     "code": {"language", "spellcheck"},
     "input": {"type", "checked"},

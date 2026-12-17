@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import type { TDataBlockCommentHandlers } from "@/extensions/data-block/extension";
+
 export type TAIMenuProps = {
   isOpen: boolean;
   onClose: () => void;
@@ -14,6 +16,13 @@ export type TTemplateSectionHandlers = {
   onRegenerateSection?: (context: { templateId: string; sectionId: string }) => void;
   onClearSection?: (context: { templateId: string; sectionId: string }) => void;
   getPlaceholder?: (context: { templateId: string; sectionId: string }) => string | undefined;
+  /**
+   * The number of open (unresolved) comment threads inside this section (or
+   * block, when `blockId` is given). Shown as a small count badge; omit/return
+   * 0 to hide it. `onOpenThreads` is called with the same key when clicked.
+   */
+  getThreadCount?: (key: { sectionId?: string; blockId?: string }) => number;
+  onOpenThreads?: (key: { sectionId?: string; blockId?: string }) => void;
 };
 
 export type TAIHandler = {
@@ -47,6 +56,12 @@ export type TAIHandler = {
    * The editor renders the node; the app owns the pipeline and the DB lookup.
    */
   templateSectionHandlers?: TTemplateSectionHandlers;
+  /**
+   * Comment plumbing for data blocks (the open-thread count badge shown in a
+   * block's header). The editor reads the count and opens the thread list; the
+   * app owns the comment store.
+   */
+  dataBlockCommentHandlers?: TDataBlockCommentHandlers;
 };
 
 export type TSectionRegenerateParams = {

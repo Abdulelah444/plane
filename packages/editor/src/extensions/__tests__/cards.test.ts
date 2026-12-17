@@ -71,9 +71,10 @@ describe("cards: search", () => {
 describe("cards: plain fallback keeps every value", () => {
   it("renders each card with its id, title and fields", () => {
     const html = dataBlockToHtml(CARDS);
-    expect(html).toContain("<h3>R1. Create an invitation</h3>");
-    expect(html).toContain("<h3>R2. List invitations</h3>");
+    expect(html).toContain('<h3 data-card-id="R1">R1. Create an invitation</h3>');
+    expect(html).toContain('<h3 data-card-id="R2">R2. List invitations</h3>');
     expect(html).toContain("<th>Who may call</th>");
+    expect(html).toContain('data-field-key="refused_when"');
     // A list field is flattened so a reader still gets every item.
     expect(html).toContain("already a member; not an admin");
   });

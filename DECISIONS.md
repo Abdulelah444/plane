@@ -2,6 +2,40 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Comment anchors on data blocks — by id, counted, and regenerate-stable (Task 7)
+
+Anchors can now point at a templated data block by its **stable id** — a card
+(`R3`), a table row (`T2`), or one field of a card (`R3 · Refused when`) — and
+the quote chip shows the id next to the text.
+
+- **Ids become attributes, not text.** The template renderer
+  (`template_blocks.py`) and the editor fallback (`dataBlockToHtml`) emit
+  `data-card-id` / `data-row-id` / `data-field-key` on the heading / row / field;
+  the sanitizer allows the three and a round-trip test guards them. The live
+  node views (`cards.tsx`, `data-table.tsx`) carry the same attributes so a
+  selection can resolve to a target.
+- **The anchor stores a `target`, not just a quote.** `IssueCommentAnchor.target`
+  (JSONField, migration 0147) holds `{kind: card|row|field, id, fieldKey?}`. An
+  id-anchored thread is placed by id — `comment_marks.py` (server) and
+  `wrap-quote.ts` (client) share the rule "locate the element, wrap its text" —
+  and a missing id leaves the target unplaced instead of guessing.
+- **Regenerate survival is by id, not by text.** A regeneration replaces a
+  section's body wholesale, dropping marks. `reapplyTargetMarks` walks the old
+  body's marks, and for each one whose target id still exists in the new body it
+  re-applies the mark at that id; an id the model dropped is left unmapped, and
+  the thread's orphan check (`targetPresent`) reports it. So "ids kept → anchors
+  kept, ids gone → orphaned" is a determinate outcome, not a text match.
+- **Count badges read the rendered document.** `getCommentThreadLocations` walks
+  `editor.view.dom` once and maps each thread to its enclosing
+  `data-section-id` / `data-block-id`; the provider derives open counts per
+  section and per block. The section header and the cards/table block header show
+  a count chip; the thread panel opens from it.
+
+Verification: `docs/qa/comment-thread-data-block.spec.ts` drives section 12 of
+the harness at 1440 and 390 (id badge, count badges, and both regenerate
+outcomes), with screenshots `comment-data-block-1440.png` / `-390.png`. Unit
+tests cover server and client id placement and `reapplyTargetMarks`.
+
 ## Comment threads — pages, and comments on comments (Task 6)
 
 The same anchoring flow, on the two surfaces that did not have it: a

@@ -35,7 +35,7 @@ import { CORE_EXTENSIONS } from "@/constants/extension";
 // extensions
 import { isCellSelection } from "@/extensions/table/table/utilities/helpers";
 // helpers
-import { getSelectedPlainText, getSelectionContext } from "@/helpers/comment-thread";
+import { getSelectedPlainText, getSelectionContext, getCommentTargetAtSelection } from "@/helpers/comment-thread";
 // types
 import type { IEditorPropsExtended, TEditorCommands, TEditorSelectionActions, TExtensions } from "@/types";
 // local imports
@@ -147,7 +147,8 @@ export function EditorBubbleMenu(props: Props) {
     const text = getSelectedPlainText(editor);
     if (!text.trim()) return;
     const { prefix, suffix } = getSelectionContext(editor);
-    selectionActions.onCommentSelection({ text, prefix, suffix });
+    const target = getCommentTargetAtSelection(editor);
+    selectionActions.onCommentSelection(target ? { text, prefix, suffix, target } : { text, prefix, suffix });
   }, [editor, selectionActions]);
 
   const handleCopyLinkSelection = useCallback(() => {

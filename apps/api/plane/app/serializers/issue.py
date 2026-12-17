@@ -720,6 +720,7 @@ class IssueCommentAnchorSerializer(BaseSerializer):
     quoted_text = serializers.CharField(max_length=5000, allow_blank=False, trim_whitespace=False)
     prefix = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="", trim_whitespace=False)
     suffix = serializers.CharField(max_length=1000, required=False, allow_blank=True, default="", trim_whitespace=False)
+    target = serializers.JSONField(required=False, allow_null=True, default=None)
 
     class Meta:
         model = IssueCommentAnchor
@@ -729,6 +730,7 @@ class IssueCommentAnchorSerializer(BaseSerializer):
             "quoted_text",
             "prefix",
             "suffix",
+            "target",
             "resolved_at",
             "resolved_by",
             "created_at",
@@ -740,6 +742,29 @@ class IssueCommentAnchorSerializer(BaseSerializer):
         if not value or not value.strip():
             raise serializers.ValidationError("Quoted text cannot be blank.")
         return value
+
+    def validate_target(self, value):
+        # A structural target is optional, but when present it must be the exact
+        # shape the placement code reads: a card/row/field id, and for a field,
+        # the field key. Anything else would silently fail to re-locate the
+        # anchor after regeneration.
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Target must be an object.")
+        kind = value.get("kind")
+        if kind not in ("card", "row", "field"):
+            raise serializers.ValidationError("Target.kind must be card, row or field.")
+        target_id = value.get("id")
+        if not isinstance(target_id, str) or not target_id.strip():
+            raise serializers.ValidationError("Target.id is required.")
+        if kind == "field" and not isinstance(value.get("fieldKey"), str):
+            raise serializers.ValidationError("Target.fieldKey is required for a field.")
+        # Keep only the keys we understand; never store a larger payload.
+        clean = {"kind": kind, "id": target_id.strip()}
+        if kind == "field":
+            clean["fieldKey"] = value["fieldKey"].strip()
+        return clean
 
 
 class IssueCommentSerializer(BaseSerializer):

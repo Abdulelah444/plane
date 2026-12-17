@@ -22,8 +22,8 @@ from plane.utils.comment_marks import (
 )
 
 
-def _mark(thread_id, text, prefix="", suffix=""):
-    return MarkTarget(thread_id=thread_id, quoted_text=text, prefix=prefix, suffix=suffix)
+def _mark(thread_id, text, prefix="", suffix="", target=None):
+    return MarkTarget(thread_id=thread_id, quoted_text=text, prefix=prefix, suffix=suffix, target=target)
 
 
 @pytest.mark.unit
@@ -108,6 +108,55 @@ class TestBuildMarkedHtml:
         twice = build_marked_html(once, [_mark("t", "world")])
 
         assert twice == once
+
+
+@pytest.mark.unit
+class TestBuildMarkedHtmlById:
+    """Structural anchors locate a card/row/field by id, not by text."""
+
+    CARD = '<h3 data-card-id="R3">R3. Open the gate</h3><table><tbody><tr data-field-key="refused_when"><th>Refused when</th><td>before noon</td></tr></tbody></table>'
+    TABLE = '<table><thead><tr><th></th><th>Job</th></tr></thead><tbody><tr data-row-id="T2"><td>T2</td><td>File a ticket</td></tr></tbody></table>'
+
+    def test_card_target_wraps_the_heading(self):
+        marked = build_marked_html(self.CARD, [_mark("t", "R3. Open the gate", target={"kind": "card", "id": "R3"})])
+
+        assert '<mark data-comment-thread-id="t">R3. Open the gate</mark>' in marked
+        assert 'data-card-id="R3"' in marked
+
+    def test_field_target_wraps_only_that_fields_value(self):
+        marked = build_marked_html(
+            self.CARD,
+            [_mark("t", "before noon", target={"kind": "field", "id": "R3", "fieldKey": "refused_when"})],
+        )
+
+        assert '<mark data-comment-thread-id="t">before noon</mark>' in marked
+        assert '<mark data-comment-thread-id="t">Refused when</mark>' in marked
+        # The card id is not itself wrapped by a field target.
+        assert "R3. Open the gate</mark>" not in marked
+
+    def test_row_target_wraps_every_cell(self):
+        marked = build_marked_html(self.TABLE, [_mark("t", "T2", target={"kind": "row", "id": "T2"})])
+
+        assert '<mark data-comment-thread-id="t">T2</mark>' in marked
+        assert '<mark data-comment-thread-id="t">File a ticket</mark>' in marked
+        assert 'data-row-id="T2"' in marked
+
+    def test_missing_id_leaves_the_document_unchanged(self):
+        html = self.CARD
+        assert build_marked_html(html, [_mark("t", "x", target={"kind": "card", "id": "R9"})]) == html
+
+    def test_missing_field_key_leaves_the_document_unchanged(self):
+        html = self.CARD
+        assert (
+            build_marked_html(html, [_mark("t", "x", target={"kind": "field", "id": "R3", "fieldKey": "gone"})])
+            == html
+        )
+
+    def test_id_anchor_ignores_quoted_text(self):
+        # Placement is by id; quoted_text is display/orphan context only.
+        marked = build_marked_html(self.CARD, [_mark("t", "anything", target={"kind": "card", "id": "R3"})])
+
+        assert '<mark data-comment-thread-id="t">R3. Open the gate</mark>' in marked
 
     def test_second_thread_inside_an_existing_mark_is_left_alone(self):
         # The visible text offered for wrapping ends at the mark's boundary, so

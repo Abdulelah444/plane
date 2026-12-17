@@ -11,6 +11,7 @@ import { NodeViewWrapper } from "@tiptap/react";
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
 // local imports
+import type { TDataBlockCommentHandlers } from "./extension";
 import type { TCard, TCardField, TCardsData } from "./types";
 import { newBlockId } from "./types";
 
@@ -20,6 +21,11 @@ type Props = {
   editable: boolean;
   onChange: (data: TCardsData) => void;
   onDelete: () => void;
+  /** The block's stable id, set on the wrapper so a thread can be attributed. */
+  blockId?: string;
+  /** Open comment threads inside this block, for the count badge. */
+  threadCount?: number;
+  onOpenThreads?: () => void;
 };
 
 export const isRefusalField = (field: TCardField): boolean =>
@@ -45,7 +51,7 @@ export const matches = (card: TCard, query: string): boolean => {
  * by typing into the structure.
  */
 export const CardsGrid = (props: Props) => {
-  const { data, editable, onChange, onDelete } = props;
+  const { data, editable, onChange, onDelete, blockId, threadCount = 0, onOpenThreads } = props;
   const [query, setQuery] = useState("");
   const [onlyRefusals, setOnlyRefusals] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -88,7 +94,7 @@ export const CardsGrid = (props: Props) => {
   const nextId = () => `C${data.cards.length + 1}`;
 
   return (
-    <NodeViewWrapper className="data-block data-block-cards my-3" data-block-kind="cards">
+    <NodeViewWrapper className="data-block data-block-cards my-3" data-block-kind="cards" data-block-id={blockId}>
       {/* min-w-0 + break-words keep this readable even if it is embedded in a
           narrow container (a table cell); the controls wrap instead of squashing. */}
       <div className="@container min-w-0 rounded-md border border-subtle">
@@ -97,6 +103,18 @@ export const CardsGrid = (props: Props) => {
           <span className="text-caption-sm-regular text-tertiary">
             {data.cards.length} card{data.cards.length === 1 ? "" : "s"}
           </span>
+          {threadCount > 0 && (
+            <button
+              type="button"
+              className="grid size-4 place-items-center rounded-full bg-surface-2 text-caption-xs-regular text-tertiary hover:bg-surface-1"
+              title={`${threadCount} open comment thread${threadCount === 1 ? "" : "s"}`}
+              aria-label={`${threadCount} open comment threads`}
+              data-testid="block-thread-count"
+              onClick={onOpenThreads}
+            >
+              {threadCount}
+            </button>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <input
               className="h-7 w-full min-w-0 rounded-sm border border-subtle bg-layer-2 px-2 text-caption-sm-regular text-primary outline-none focus:border-accent-strong sm:w-40"
@@ -135,7 +153,11 @@ export const CardsGrid = (props: Props) => {
             {visible.map((card) => {
               const isCollapsed = Boolean(collapsed[card.id]);
               return (
-                <div key={card.id} className="flex min-w-0 flex-col rounded-sm border border-subtle bg-layer-1">
+                <div
+                  key={card.id}
+                  data-card-id={card.id}
+                  className="flex min-w-0 flex-col rounded-sm border border-subtle bg-layer-1"
+                >
                   <div className="flex items-start gap-1 p-1.5">
                     <button
                       type="button"
@@ -167,7 +189,7 @@ export const CardsGrid = (props: Props) => {
                         const refusal = isRefusalField(field);
                         const values = asList(field.value);
                         return (
-                          <div key={field.key} className="flex flex-col gap-0.5">
+                          <div key={field.key} data-field-key={field.key} className="flex flex-col gap-0.5">
                             <dt className="text-caption-sm-regular text-tertiary">{field.label}</dt>
                             <dd
                               className={cn(
@@ -370,12 +392,18 @@ const CardForm = (props: CardFormProps) => {
 /** The tiptap node view for a cards block. */
 export const CardsBlockView = (props: NodeViewProps) => {
   const data = (props.node.attrs.data as TCardsData | null) ?? { kind: "cards", cards: [] };
+  const blockId = (props.node.attrs.blockId as string) || "";
+  const handlers = (props.extension.storage as { handlers?: TDataBlockCommentHandlers } | undefined)?.handlers;
+  const threadCount = handlers?.getThreadCount?.(blockId) ?? 0;
   return (
     <CardsGrid
       data={data}
       editable={props.editor.isEditable}
       onChange={(next) => props.updateAttributes({ data: next })}
       onDelete={props.deleteNode}
+      blockId={blockId}
+      threadCount={threadCount}
+      onOpenThreads={handlers?.onOpenThreads ? () => handlers.onOpenThreads?.(blockId) : undefined}
     />
   );
 };

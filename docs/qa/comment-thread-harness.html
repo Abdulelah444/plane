@@ -92,6 +92,22 @@
   .thread-row .quote-text { color: var(--secondary); font-size: 13px; display: block; }
   .thread-row.is-resolved { opacity: .85; }
   .thread-row.is-orphaned { opacity: .5; }
+
+  /* Template section + data block chrome (cards / rows with stable ids) */
+  .template-section { border-left: 2px solid var(--border); padding-left: 12px; margin-bottom: 16px; }
+  .section-header { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .id-badge { font-family: ui-monospace, monospace; background: var(--surface-2); border: 1px solid var(--border);
+    padding: 1px 6px; border-radius: 6px; color: var(--secondary); font-size: 12px; }
+  .count-badge { font-family: ui-monospace, monospace; background: var(--surface-2); border-radius: 999px;
+    color: var(--muted); font-size: 11px; min-width: 18px; height: 18px; display: inline-grid; place-items: center; padding: 0 5px; }
+  .quote-chip .bar { width: 3px; align-self: stretch; background: var(--primary); border-radius: 2px; }
+  .block { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 8px 0; background: var(--surface-1); }
+  .block header { display: flex; align-items: center; gap: 8px; border: 0; padding: 0 0 8px; font-size: 13px; color: var(--fg); }
+  table.plain { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.plain th, table.plain td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+  .btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--fg);
+    padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .btn:hover { background: var(--border); }
 </style>
 </head>
 <body>
@@ -258,6 +274,67 @@
         </div>
       </div>
     </section>
+
+    <section id="data-block-anchors">
+      <h2>12 · Anchor to a card / row / field by id, with a count badge, across regeneration</h2>
+      <div class="card" data-testid="data-block-anchors">
+        <div class="template-section" id="section-requests" data-section-id="requests">
+          <div class="section-header">
+            <span>Requests</span>
+            <span class="count-badge" data-testid="section-thread-count" data-section-count="1">1</span>
+          </div>
+
+          <div class="block" data-block-id="blk-cards">
+            <header>
+              <span>Cards</span>
+              <span class="count-badge" data-testid="block-thread-count" data-block-count="1">1</span>
+            </header>
+            <div data-card-id="R3" data-testid="card-r3">
+              <h3 style="margin:0 0 6px; font-size:14px;">R3. Open the gate</h3>
+              <table class="plain">
+                <tbody>
+                  <tr data-field-key="refused_when" data-testid="field-refused-when">
+                    <th>Refused when</th>
+                    <td data-testid="field-value">before noon</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="block" data-block-id="blk-table" data-testid="block-table">
+            <header><span>Tasks</span></header>
+            <table class="plain">
+              <thead><tr><th>#</th><th>Job</th></tr></thead>
+              <tbody>
+                <tr data-row-id="T2" data-testid="row-t2"><td>T2</td><td>File a ticket</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- The anchored card: its heading is marked, and the quote chip shows the id badge. -->
+        <div class="template-section" id="section-anchored" style="margin-top:16px">
+          <div class="block">
+            <div data-card-id="R3" id="card-regenerate">
+              <h3 style="margin:0 0 6px; font-size:14px;">R3. <mark data-comment-thread-id="t-card-r3" data-testid="mark-r3">Open the gate</mark></h3>
+              <div class="quote-chip" data-testid="quote-chip-r3">
+                <span class="bar"></span>
+                <span class="id-badge" data-testid="quote-target-id">R3</span>
+                <span>Open the gate</span>
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:10px; gap:10px;">
+            <button class="btn" data-testid="regenerate-keep">Regenerate (keep ids)</button>
+            <button class="btn" data-testid="regenerate-drop">Regenerate (drop R3)</button>
+          </div>
+          <div class="muted" data-testid="regenerate-outcome" style="margin-top:8px;">
+            ids kept → anchors kept · ids gone → orphaned
+          </div>
+        </div>
+      </div>
+    </section>
 </main>
 
   <!-- 6 · Thread side panel -->
@@ -392,6 +469,46 @@
     const innerMark = document.querySelector('[data-testid="comment-inner-mark"]');
     innerMark.addEventListener('click', () => {
       innerMark.setAttribute('data-opened', 'true');
+    });
+
+    // ---- Template data-block anchors: regenerate survival ----
+    const cardRegen = document.querySelector('#card-regenerate');
+    const markR3 = document.querySelector('[data-testid="mark-r3"]');
+    const regenOutcome = document.querySelector('[data-testid="regenerate-outcome"]');
+    const quoteChipR3 = document.querySelector('[data-testid="quote-chip-r3"]');
+
+    function rewrapCard(newTitle, threadId) {
+      // Rebuild the heading with the mark around the new title (ids kept).
+      const h3 = cardRegen.querySelector('h3');
+      h3.innerHTML = 'R3. <mark data-comment-thread-id="' + threadId + '" data-testid="mark-r3">' + newTitle + '</mark>';
+    }
+
+    document.querySelector('[data-testid="regenerate-keep"]').addEventListener('click', () => {
+      // The model regenerated the same card, so the id R3 survives. The anchor
+      // is re-applied at that id, and the thread stays open.
+      rewrapCard('Open the gate promptly', 't-card-r3');
+      cardRegen.setAttribute('data-anchor-state', 'kept');
+      regenOutcome.textContent = 'ids kept → anchor kept: the highlight survived regeneration';
+      regenOutcome.setAttribute('data-outcome', 'kept');
+    });
+
+    document.querySelector('[data-testid="regenerate-drop"]').addEventListener('click', () => {
+      // R3 was dropped/reordered, so the id is gone. The anchor is orphaned:
+      // the highlight is removed and the thread is greyed with the note.
+      cardRegen.setAttribute('data-anchor-state', 'orphaned');
+      cardRegen.setAttribute('data-card-id', 'R4');
+      const h3 = cardRegen.querySelector('h3');
+      h3.innerHTML = 'R4. Something else';
+      // The thread record stays, greyed, with the orphan note.
+      quoteChipR3.classList.add('is-orphaned');
+      quoteChipR3.setAttribute('data-orphaned', 'true');
+      const note = document.createElement('span');
+      note.className = 'muted';
+      note.setAttribute('data-testid', 'thread-orphaned-note');
+      note.textContent = 'the text this referred to was changed';
+      if (!quoteChipR3.querySelector('[data-testid="thread-orphaned-note"]')) quoteChipR3.appendChild(note);
+      regenOutcome.textContent = 'ids gone → orphaned: the highlight is gone and the thread is greyed';
+      regenOutcome.setAttribute('data-outcome', 'orphaned');
     });
   </script>
 </body>

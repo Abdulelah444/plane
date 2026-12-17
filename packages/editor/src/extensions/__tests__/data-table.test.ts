@@ -85,6 +85,18 @@ describe("data table: row ids", () => {
     expect(html).toContain("<th>#</th><th>Task</th>");
     expect(html).toContain("<td>T1</td>");
     expect(html).toContain("<td>T3</td>");
+    // The stable anchor target rides on the row, alongside the readable cell.
+    expect(html).toContain('data-row-id="T1"');
+    expect(html).toContain('data-row-id="T3"');
+  });
+
+  it("omits the row-id attribute when there is no prefix", () => {
+    const html = dataBlockToHtml({
+      kind: "dataTable",
+      columns: [{ key: "a", label: "A" }],
+      rows: [{ cells: ["x"] }],
+    });
+    expect(html).not.toContain("data-row-id");
   });
 });
 
@@ -92,7 +104,7 @@ describe("data table: fallback", () => {
   it("renders a real table with one row per stored row", () => {
     const html = dataBlockToHtml(TABLE);
     expect(html).toContain("<table>");
-    expect(html.match(/<tr>/g)?.length).toBe(4); // header + 3 rows
+    expect(html.match(/<tr\b/g)?.length).toBe(4); // header + 3 rows
   });
 
   it("escapes cell content", () => {

@@ -368,6 +368,7 @@ def notifications(
                     anchor = getattr(issue_comment, "anchor", None) if issue_comment is not None else None
                     quoted_text = anchor.quoted_text if anchor is not None else None
                     comment_thread = str(anchor.thread_id) if anchor is not None else None
+                    anchor_target = anchor.target if anchor is not None else None
 
                     # Create in app notification
                     bulk_notifications.append(
@@ -401,6 +402,7 @@ def notifications(
                                     ),
                                     "quoted_text": quoted_text,
                                     "comment_thread": comment_thread,
+                                    "anchor_target": anchor_target,
                                     "old_identifier": (
                                         str(issue_activity.get("old_identifier"))
                                         if issue_activity.get("old_identifier")
@@ -446,6 +448,7 @@ def notifications(
                                         ),
                                         "quoted_text": quoted_text,
                                         "comment_thread": comment_thread,
+                                        "anchor_target": anchor_target,
                                         "old_identifier": (
                                             str(issue_activity.get("old_identifier"))
                                             if issue_activity.get("old_identifier")

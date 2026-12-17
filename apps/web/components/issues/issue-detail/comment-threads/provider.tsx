@@ -10,7 +10,7 @@ import { observer } from "mobx-react";
 import { setToast } from "@plane/blocks/toast";
 import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TCommentsOperations, TCreateCommentAnchor, TIssueComment } from "@plane/types";
+import type { TCommentsOperations, TCommentAnchorTarget, TCreateCommentAnchor, TIssueComment } from "@plane/types";
 import { copyUrlToClipboard, generateWorkItemLink } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -18,7 +18,7 @@ import { useProject } from "@/hooks/store/use-project";
 // services
 import { IssueCommentService } from "@/services/issue";
 // local imports
-import { wrapQuotedRange, quotedTextPresent } from "./wrap-quote";
+import { wrapQuotedRange, quotedTextPresent, targetPresent } from "./wrap-quote";
 
 /** A quote the reader selected and is about to comment on. */
 export type TPendingCommentQuote = {
@@ -26,6 +26,8 @@ export type TPendingCommentQuote = {
   text: string;
   prefix: string;
   suffix: string;
+  /** The card/row/field id the anchor points at, when the selection was on a block. */
+  target?: TCommentAnchorTarget;
 };
 
 /** How a thread shows up in the thread list. */
@@ -33,11 +35,15 @@ export type TCommentThreadSummary = {
   threadId: string;
   /** The quoted range; empty string when the anchor was lost entirely. */
   quotedText: string;
+  /** The stable card/row/field id the thread points at, when on a data block. */
+  target?: TCommentAnchorTarget;
+  /** The enclosing template section id, when the thread sits inside one. */
+  sectionId?: string;
   /** Author of the thread's first comment (used for the "mine" filter). */
   authorId: string;
   commentCount: number;
   resolved: boolean;
-  /** True when the quoted text can no longer be found in the description. */
+  /** True when the quoted text (or the target id) can no longer be found. */
   orphaned: boolean;
 };
 
@@ -69,6 +75,10 @@ type TCommentThreadsContext = {
   getCommentsForThread: (threadId: string) => TIssueComment[];
   /** All threads in the work item, newest first, with their resolved/orphan state. */
   getThreads: () => TCommentThreadSummary[];
+  /** Open (unresolved) thread count per template section id. */
+  getOpenCountBySection: () => Map<string, number>;
+  /** Open (unresolved) thread count per data block id. */
+  getOpenCountByBlock: () => Map<string, number>;
   /** Whether a thread has been resolved. */
   isThreadResolved: (threadId: string) => boolean;
   /** Whether a thread's quoted text can no longer be found in the description. */
@@ -235,6 +245,9 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
     [getCommentsForThread]
   );
 
+  /** The rendered location of every thread, read fresh from the live document. */
+  const getThreadLocations = useCallback(() => getEditor()?.getCommentThreadLocations() ?? [], []);
+
   /**
    * Whether a thread's quoted text can no longer be found in the current
    * description. A thread whose mark was lost but whose text still matches is not
@@ -248,6 +261,10 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       if (!quotedText) return false;
       const editorDoc = getEditor();
       const text = editorDoc?.getDocumentText() ?? issueDetails?.description_html ?? "";
+      // An id-anchored thread is orphaned exactly when its card/row/field id is
+      // gone (regenerated away), not when its text merely changed.
+      const target = comments[0].anchor?.target;
+      if (target) return !targetPresent(text, target);
       return !quotedTextPresent(text, quotedText);
     },
     [getCommentsForThread, issueDetails?.description_html]
@@ -273,13 +290,20 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       const root = comments.reduce((oldest, comment) =>
         new Date(comment.created_at).getTime() < new Date(oldest.created_at).getTime() ? comment : oldest
       );
+      const target = root?.anchor?.target ?? undefined;
+      const orphaned = target
+        ? !targetPresent(documentText, target)
+        : !quotedTextPresent(documentText, root?.anchor?.quoted_text ?? "");
+      const location = getThreadLocations().find((entry) => entry.threadId === threadId);
       return {
         threadId,
         quotedText: root?.anchor?.quoted_text ?? "",
+        target,
+        sectionId: location?.sectionId,
         authorId: root?.actor ?? "",
         commentCount: comments.length,
         resolved: comments.some((comment) => Boolean(comment.anchor?.resolved_at)),
-        orphaned: !quotedTextPresent(documentText, root?.anchor?.quoted_text ?? ""),
+        orphaned,
       };
     });
 
@@ -299,7 +323,7 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       else acc.splice(insertAt, 0, summary);
       return acc;
     }, []);
-  }, [commentMap, getCommentsByIssueId, issueId, threadIdOf, issueDetails?.description_html]);
+  }, [commentMap, getCommentsByIssueId, issueId, threadIdOf, issueDetails?.description_html, getThreadLocations]);
 
   const resolveThread = useCallback(
     async (threadId: string) => {
@@ -307,6 +331,36 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
     },
     [activityOperations]
   );
+
+  /** Open (unresolved) thread count per template section. */
+  const getOpenCountBySection = useCallback((): Map<string, number> => {
+    const resolved = new Set(
+      getThreads()
+        .filter((summary) => summary.resolved)
+        .map((summary) => summary.threadId)
+    );
+    const counts = new Map<string, number>();
+    for (const location of getThreadLocations()) {
+      if (!location.sectionId || resolved.has(location.threadId)) continue;
+      counts.set(location.sectionId, (counts.get(location.sectionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [getThreadLocations, getThreads]);
+
+  /** Open (unresolved) thread count per data block. */
+  const getOpenCountByBlock = useCallback((): Map<string, number> => {
+    const resolved = new Set(
+      getThreads()
+        .filter((summary) => summary.resolved)
+        .map((summary) => summary.threadId)
+    );
+    const counts = new Map<string, number>();
+    for (const location of getThreadLocations()) {
+      if (!location.blockId || resolved.has(location.threadId)) continue;
+      counts.set(location.blockId, (counts.get(location.blockId) ?? 0) + 1);
+    }
+    return counts;
+  }, [getThreadLocations, getThreads]);
 
   const reopenThread = useCallback(
     async (threadId: string) => {
@@ -343,7 +397,8 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
           anchor.quoted_text,
           anchor.thread_id,
           anchor.prefix,
-          anchor.suffix
+          anchor.suffix,
+          anchor.target
         );
         if (markedHtml && markedHtml !== currentHtml) {
           try {
@@ -373,7 +428,8 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
             copyLinkLabel: t("issue.comments.thread.actions.copy_link"),
-            onCommentSelection: ({ text, prefix, suffix }) => startCommentOnQuote({ text, prefix, suffix }),
+            onCommentSelection: ({ text, prefix, suffix, target }) =>
+              startCommentOnQuote({ text, prefix, suffix, target }),
             onCopyLinkSelection: ({ text }) => {
               const threadId = getEditor()?.getCommentThreadAtSelection();
               if (threadId) {
@@ -411,6 +467,8 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       copyThreadLink,
       getCommentsForThread,
       getThreads,
+      getOpenCountBySection,
+      getOpenCountByBlock,
       isThreadResolved,
       isThreadOrphaned,
       resolveThread,
@@ -432,6 +490,8 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       copyThreadLink,
       getCommentsForThread,
       getThreads,
+      getOpenCountBySection,
+      getOpenCountByBlock,
       isThreadResolved,
       isThreadOrphaned,
       resolveThread,

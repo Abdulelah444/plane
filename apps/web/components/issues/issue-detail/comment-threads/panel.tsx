@@ -126,6 +126,7 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
             quoted_text: quotePayload.text,
             prefix: getCommentsForThread(activeThreadId)[0]?.anchor?.prefix ?? "",
             suffix: getCommentsForThread(activeThreadId)[0]?.anchor?.suffix ?? "",
+            target: getCommentsForThread(activeThreadId)[0]?.anchor?.target ?? undefined,
           })
         )?.id as string | undefined
       }
@@ -230,7 +231,7 @@ function ThreadDetail(props: {
     <div className="flex min-h-0 flex-1 flex-col">
       {quotedText && (
         <div className="px-4 pt-3" data-testid="thread-panel-quote">
-          <QuoteChip text={quotedText} onClick={onReveal} />
+          <QuoteChip text={quotedText} target={anchor?.target ?? undefined} onClick={onReveal} />
         </div>
       )}
       {orphaned && (

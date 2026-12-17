@@ -42,6 +42,7 @@ export function TemplateSectionBlock(props: Props) {
   const heading = node.firstChild?.textContent?.trim() || sectionId || "Section";
   const handlers = extension.storage?.handlers;
   const placeholder = handlers?.getPlaceholder?.({ templateId, sectionId }) || "Empty";
+  const threadCount = handlers?.getThreadCount?.({ sectionId }) ?? 0;
 
   // The body is everything after the heading (first child).
   const isBodyEmpty = node.childCount <= 1 || (node.childCount === 2 && node.lastChild?.childCount === 0);
@@ -76,6 +77,19 @@ export function TemplateSectionBlock(props: Props) {
           )}
         />
         {collapsed && <span className="min-w-0 truncate text-body-sm-medium text-primary">{heading}</span>}
+
+        {threadCount > 0 && (
+          <button
+            type="button"
+            className="grid size-4 place-items-center rounded-full bg-surface-2 text-caption-xs-regular text-tertiary hover:bg-surface-1"
+            title={`${threadCount} open comment thread${threadCount === 1 ? "" : "s"}`}
+            aria-label={`${threadCount} open comment threads`}
+            data-testid="section-thread-count"
+            onClick={() => handlers?.onOpenThreads?.({ sectionId })}
+          >
+            {threadCount}
+          </button>
+        )}
 
         <span className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/section:opacity-100 focus-within:opacity-100">
           <button
