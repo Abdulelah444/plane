@@ -5,12 +5,12 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { Loader } from "@plane/blocks/skeleton";
-import type { EditorRefApi } from "@plane/editor";
+import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import type { TNameDescriptionLoader } from "@plane/types";
 import { EFileAssetType, EIssueServiceType } from "@plane/types";
@@ -22,14 +22,17 @@ import { CommentThreadsProvider, useCommentThreads } from "@/components/issues/i
 import { CommentThreadPanel } from "@/components/issues/issue-detail/comment-threads/panel";
 import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/issue-activity/helper";
 // hooks
+import { useCopilot } from "@/hooks/store/use-copilot";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
+import { useProject } from "@/hooks/store/use-project";
 import { useUser } from "@/hooks/store/user";
 import useReloadConfirmations from "@/hooks/use-reload-confirmation";
 import useSize from "@/hooks/use-window-size";
 // services
 import { WorkItemVersionService } from "@/services/issue";
 // local imports
+import { buildAskCopilotChips } from "./copilot-context";
 import { IssueDetailWidgets } from "../issue-detail-widgets";
 import { NameDescriptionUpdateStatus } from "../issue-update-status";
 import { PeekOverviewProperties } from "../peek-overview/properties";
@@ -81,7 +84,9 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const windowSize = useSize();
   const { data: currentUser } = useUser();
   const { getUserDetails } = useMember();
-  const { selectionActions, setEditorRef } = useCommentThreads();
+  const { selectionActions, setEditorRef, getThreads } = useCommentThreads();
+  const copilot = useCopilot();
+  const { getProjectById } = useProject();
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   // keep the provider's editor ref in sync so threads can be revealed/marked
   useEffect(() => {
@@ -94,6 +99,29 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { setShowAlert } = useReloadConfirmations(isSubmitting === "submitting");
   // derived values
   const issue = issueId ? getIssueById(issueId) : undefined;
+  const projectIdentifier = issue?.project_id ? getProjectById(issue.project_id)?.identifier : undefined;
+
+  // "Ask Copilot" rides on the same selection bar as the comment action, so it is
+  // exposed whenever the description is editable. It opens the copilot with the
+  // selected text and the work item's threads as separate context.
+  const selectionActionsWithCopilot = useMemo<TEditorSelectionActions | undefined>(() => {
+    if (!selectionActions?.onCommentSelection || !issue) return selectionActions;
+    return {
+      ...selectionActions,
+      askCopilotLabel: "Ask Copilot",
+      onAskCopilotSelection: ({ text }) => {
+        const identifier = projectIdentifier ? `${projectIdentifier}-${issue.sequence_id}` : issue.id;
+        copilot.attachContextChips(
+          buildAskCopilotChips({
+            selectedText: text,
+            workItem: { id: issue.id, identifier, name: issue.name },
+            threads: getThreads(),
+          })
+        );
+        copilot.toggle(true);
+      },
+    };
+  }, [selectionActions, issue, projectIdentifier, getThreads, copilot]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -201,7 +229,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
               fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
               initialValue={issue.description_html}
               key={issue.id}
-              selectionActions={isEditable && !isArchived ? selectionActions : undefined}
+              selectionActions={isEditable && !isArchived ? selectionActionsWithCopilot : undefined}
               onSubmit={async (value, isMigrationUpdate) => {
                 if (!issue.id || !issue.project_id) return;
                 await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {

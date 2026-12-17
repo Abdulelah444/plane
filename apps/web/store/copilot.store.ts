@@ -13,6 +13,21 @@ const copilotService = new AICopilotService();
 
 export type TCopilotMessageState = "complete" | "streaming" | "error";
 
+/**
+ * A small piece of context the copilot is working with, attached by an inline
+ * action (e.g. "Ask Copilot" on a selection) and shown as a removable chip above
+ * the composer. Its payload is sent under its own key on the next turn, so it
+ * never reaches the model mixed into the document text.
+ */
+export type TCopilotContextChip = {
+  id: string;
+  kind: "text" | "work_item";
+  /** Short label shown on the chip, e.g. the item identifier or a truncated quote. */
+  label: string;
+  /** Merged into the request context under its own key. */
+  payload: Record<string, unknown>;
+};
+
 export type TCopilotTurn = TAICopilotMessage & {
   id: string;
   state: TCopilotMessageState;
@@ -34,9 +49,15 @@ export interface ICopilotStore {
   /** Which workspace the loaded/active conversation belongs to. */
   workspaceSlug: string | null;
   isLoadingSession: boolean;
+  /** Context chips attached by inline actions (e.g. "Ask Copilot" on a selection). */
+  contextChips: TCopilotContextChip[];
 
   toggle: (value?: boolean) => void;
   reset: () => void;
+  /** Attach context chips, replacing any already present with the same id. */
+  attachContextChips: (chips: TCopilotContextChip[]) => void;
+  /** Remove one context chip. */
+  removeContextChip: (id: string) => void;
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
@@ -53,6 +74,7 @@ export class CopilotStore implements ICopilotStore {
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
+  contextChips: TCopilotContextChip[] = [];
 
   constructor() {
     makeObservable(this, {
@@ -62,8 +84,11 @@ export class CopilotStore implements ICopilotStore {
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
+      contextChips: observable,
       toggle: action,
       reset: action,
+      attachContextChips: action,
+      removeContextChip: action,
       cancel: action,
       send: action,
       approve: action,
@@ -81,7 +106,18 @@ export class CopilotStore implements ICopilotStore {
     this.abortController?.abort();
     this.abortController = null;
     this.turns = [];
+    this.contextChips = [];
     this.isStreaming = false;
+  };
+
+  attachContextChips = (chips: TCopilotContextChip[]) => {
+    const byId = new Map(this.contextChips.map((chip) => [chip.id, chip]));
+    for (const chip of chips) byId.set(chip.id, chip);
+    this.contextChips = Array.from(byId.values());
+  };
+
+  removeContextChip = (id: string) => {
+    this.contextChips = this.contextChips.filter((chip) => chip.id !== id);
   };
 
   cancel = () => {
@@ -127,6 +163,10 @@ export class CopilotStore implements ICopilotStore {
     };
     const history = [...this.history(), { role: "user" as const, content: content.trim() }];
     const read_memory = this.readMemory();
+    // Context chips ride along on every turn as their own keys, separate from
+    // whatever route/project context the panel supplied.
+    const chipContext: Record<string, unknown> = {};
+    for (const chip of this.contextChips) Object.assign(chipContext, chip.payload);
 
     const assistantTurn: TCopilotTurn = {
       id: `assistant-${Date.now()}`,
@@ -145,7 +185,7 @@ export class CopilotStore implements ICopilotStore {
     try {
       await copilotService.streamCopilotTurn(
         workspaceSlug,
-        { messages: history, context, read_memory },
+        { messages: history, context: { ...context, ...chipContext }, read_memory },
         {
           signal: controller.signal,
           onEvent: (event) => {
@@ -286,6 +326,7 @@ export class CopilotStore implements ICopilotStore {
     await copilotService.clearCopilotSession(workspaceSlug).catch(() => {});
     runInAction(() => {
       this.turns = [];
+      this.contextChips = [];
       this.isStreaming = false;
     });
   };

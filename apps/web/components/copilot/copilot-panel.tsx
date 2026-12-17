@@ -58,6 +58,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     cancel,
     loadSession,
     newChat,
+    contextChips,
+    removeContextChip,
     workspaceSlug: loadedFor,
   } = useCopilot();
   const [input, setInput] = useState("");
@@ -227,6 +229,36 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         </div>
 
         <div className="border-t border-subtle p-3">
+          {contextChips.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              {contextChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  className="flex items-center gap-1 rounded-full border border-subtle bg-layer-2 px-2 py-0.5 text-caption-sm-regular text-secondary"
+                >
+                  {chip.kind === "work_item" ? (
+                    <span className="text-accent-primary" aria-hidden>
+                      <AiStar1Outline className="size-3" />
+                    </span>
+                  ) : (
+                    <span className="text-tertiary" aria-hidden>
+                      “
+                    </span>
+                  )}
+                  <span className="max-w-56 truncate">{chip.label}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${chip.label}`}
+                    title="Remove"
+                    onClick={() => removeContextChip(chip.id)}
+                    className="grid size-4 place-items-center rounded-sm text-tertiary hover:text-primary"
+                  >
+                    <CloseOutline className="size-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <textarea
             className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
             placeholder="Ask the copilot…"

@@ -13,7 +13,7 @@ import type { BubbleMenuProps } from "@tiptap/react/menus";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 // plane imports
 import { Icon } from "@makeplane/propel/components/icon";
-import { ChatOutline, LinkOutline } from "@makeplane/propel/icons";
+import { ChatOutline, LinkOutline, AiStar1Outline } from "@makeplane/propel/icons";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@makeplane/propel/elements/toolbar";
 // components
 import type { EditorMenuItem } from "@/components/menus";
@@ -158,7 +158,18 @@ export function EditorBubbleMenu(props: Props) {
     selectionActions.onCopyLinkSelection({ text });
   }, [editor, selectionActions]);
 
-  const showSelectionActions = Boolean(selectionActions?.onCommentSelection || selectionActions?.onCopyLinkSelection);
+  const handleAskCopilotSelection = useCallback(() => {
+    if (!selectionActions?.onAskCopilotSelection) return;
+    const text = getSelectedPlainText(editor);
+    if (!text.trim()) return;
+    selectionActions.onAskCopilotSelection({ text });
+  }, [editor, selectionActions]);
+
+  const showSelectionActions = Boolean(
+    selectionActions?.onCommentSelection ||
+    selectionActions?.onCopyLinkSelection ||
+    selectionActions?.onAskCopilotSelection
+  );
 
   // memoized: BubbleMenu re-sends its options to the plugin whenever this object changes
   const options: EditorBubbleMenuProps["options"] = useMemo(
@@ -320,6 +331,23 @@ export function EditorBubbleMenu(props: Props) {
                     >
                       <Icon icon={LinkOutline} />
                       {selectionActions.copyLinkLabel && <span className="ml-1">{selectionActions.copyLinkLabel}</span>}
+                    </ToolbarButton>
+                  )}
+                  {selectionActions?.onAskCopilotSelection && (
+                    <ToolbarButton
+                      type="button"
+                      size="sm"
+                      aria-label={selectionActions.askCopilotLabel ?? "Ask Copilot"}
+                      data-testid="editor-selection-ask-copilot"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAskCopilotSelection();
+                      }}
+                    >
+                      <Icon icon={AiStar1Outline} />
+                      {selectionActions.askCopilotLabel && (
+                        <span className="ml-1">{selectionActions.askCopilotLabel}</span>
+                      )}
                     </ToolbarButton>
                   )}
                 </ToolbarGroup>

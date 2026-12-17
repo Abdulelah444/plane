@@ -61,6 +61,10 @@ export type TEditorSelectionActions = {
   onCopyLinkSelection?: (selection: { text: string }) => void;
   /** Called when the reader clicks a comment-thread highlight in the body. */
   onCommentThreadClick?: (threadId: string) => void;
+  /** Label for the "Ask Copilot" action; omit to hide it. */
+  askCopilotLabel?: string;
+  /** Called when the user picks Ask Copilot with the non-empty selection text. */
+  onAskCopilotSelection?: (selection: { text: string }) => void;
 };
 
 export type TEditorCommands =
