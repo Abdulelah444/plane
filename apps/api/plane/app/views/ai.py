@@ -287,6 +287,17 @@ COPILOT_TOOL_CATALOGUE = {
     "enable_webhook": {"label": "Enable webhooks", "kind": "write"},
     "disable_webhook": {"label": "Disable webhooks", "kind": "write"},
     "delete_webhook": {"label": "Delete webhooks", "kind": "destructive"},
+    # Document templates
+    "list_templates": {"label": "List document templates", "kind": "read"},
+    "get_template": {"label": "Read a template's sections and prompts", "kind": "read"},
+    "list_template_flags": {"label": "List a generated document's flags", "kind": "read"},
+    "create_document_from_template": {
+        "label": "Create a document from a template and a source",
+        "kind": "write",
+    },
+    "regenerate_template_section": {"label": "Regenerate a templated section", "kind": "write"},
+    "edit_template_card": {"label": "Edit a templated card", "kind": "write"},
+    "edit_template_row": {"label": "Edit a templated table row", "kind": "write"},
 }
 
 

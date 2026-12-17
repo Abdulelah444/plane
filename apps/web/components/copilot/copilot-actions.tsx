@@ -18,6 +18,7 @@ type Action = TCopilotTurn["actions"][number];
 const DESTRUCTIVE_ACTIONS = new Set([
   "delete_work_item",
   "archive_work_item",
+  "vault_delete",
   "archive_module",
   "delete_module",
   "delete_view",

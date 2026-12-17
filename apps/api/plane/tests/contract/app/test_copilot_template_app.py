@@ -1,0 +1,336 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The Copilot's vault writes and document-template tools.
+
+Covers the acceptance scenarios — "create a design document for Tenancy from
+Tenancy-source.md" (a template + vault source produces a document with all its
+sections) and "delete the two test files in this folder" (the red card names
+both) — plus per-tool matrix cases: allowed, permission-refused, not-found.
+"""
+
+import uuid
+
+import pytest
+
+from plane.db.models import (
+    Project,
+    ProjectMember,
+    ProjectTemplate,
+    ProjectTemplateSection,
+    ProjectVaultFile,
+    ProjectVaultFolder,
+    User,
+)
+from plane.utils.ai_copilot import (
+    ALL_TOOLS,
+    DESTRUCTIVE_TOOLS,
+    MUTATING_TOOLS,
+    READ_TOOLS,
+    describe_action,
+    execute_action,
+    is_destructive,
+    run_read_tool,
+)
+from plane.utils.ai_provider import ResolvedAIProvider
+
+
+FAKE_PROVIDER = ResolvedAIProvider(
+    base_url="http://localhost:9/v1",
+    model="stub-model",
+    api_key="stub",
+    label="stub-model",
+    source="user",
+)
+
+
+@pytest.fixture
+def project(workspace, create_user):
+    project = Project.objects.create(name="Templates", identifier="TPL", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+@pytest.fixture
+def stranger():
+    token = uuid.uuid4().hex[:8]
+    return User.objects.create(email=f"tpl-stranger-{token}@example.com", username=f"tpl-stranger-{token}")
+
+
+@pytest.fixture
+def template(project):
+    template = ProjectTemplate.objects.create(
+        project=project, workspace=project.workspace, name="Design doc", kind="task", rules="Use the source."
+    )
+    ProjectTemplateSection.objects.create(
+        template=template, key="needs", heading="Needs", prompt="One row per module.", order=0,
+        blocks=[{"type": "table", "columns": [{"key": "from", "label": "From"}, {"key": "what", "label": "Needs"}]}],
+    )
+    ProjectTemplateSection.objects.create(
+        template=template, key="notes", heading="Notes", prompt="Free text.", order=1, blocks=[]
+    )
+    return template
+
+
+def _stub_model(monkeypatch, replies):
+    """Patch the provider and the completion client with deterministic replies."""
+    import plane.utils.ai_provider as ai_provider_module
+    import plane.utils.template_generation as tg
+
+    monkeypatch.setattr(ai_provider_module, "resolve_provider", lambda user, task=None: FAKE_PROVIDER)
+
+    class Completions:
+        def create(self, **kwargs):
+            messages = kwargs.get("messages") or []
+            system = messages[0]["content"] if messages else ""
+            content = replies.get("default", "{}")
+            for key, reply in replies.items():
+                if key != "default" and key in system:
+                    content = reply
+                    break
+            message = type("M", (), {"content": content})()
+            choice = type("C", (), {"message": message})()
+            return type("R", (), {"choices": [choice]})()
+
+    fake_client = type("Client", (), {"chat": type("Chat", (), {"completions": Completions()})()})()
+    monkeypatch.setattr(tg, "_client", lambda provider: fake_client)
+
+
+@pytest.mark.unit
+class TestRegistry:
+    def test_template_tools_are_registered(self):
+        for tool in ("list_templates", "get_template", "list_template_flags"):
+            assert tool in READ_TOOLS
+            assert tool in ALL_TOOLS
+        for tool in (
+            "create_document_from_template",
+            "regenerate_template_section",
+            "edit_template_card",
+            "edit_template_row",
+        ):
+            assert tool in MUTATING_TOOLS
+            assert tool in ALL_TOOLS
+        assert "vault_delete" in DESTRUCTIVE_TOOLS
+        assert is_destructive("vault_delete")
+        assert "vault_create_folder" in MUTATING_TOOLS
+
+
+@pytest.mark.contract
+class TestVaultWritesThroughExecute:
+    @pytest.mark.django_db
+    def test_a_folder_is_created(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "vault_create_folder",
+            {"project_id": str(project.id), "path": "/Specs"},
+        )
+        assert "error" not in result, result
+        assert ProjectVaultFolder.objects.filter(project=project, name="Specs", deleted_at__isnull=True).exists()
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_write(self, project, stranger):
+        result = execute_action(
+            stranger, project.workspace.slug, "vault_create_folder", {"project_id": str(project.id), "path": "/Specs"}
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestTemplateReads:
+    @pytest.mark.django_db
+    def test_list_templates(self, project, create_user, template):
+        result = run_read_tool(
+            create_user, project.workspace.slug, "list_templates", {"project_id": str(project.id)}
+        )
+        assert [t["name"] for t in result["templates"]] == ["Design doc"]
+        assert result["templates"][0]["section_count"] == 2
+
+    @pytest.mark.django_db
+    def test_get_template_returns_sections(self, project, create_user, template):
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "get_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        assert result["name"] == "Design doc"
+        assert {s["key"] for s in result["sections"]} == {"needs", "notes"}
+
+    @pytest.mark.django_db
+    def test_stranger_cannot_read(self, project, stranger):
+        result = run_read_tool(stranger, project.workspace.slug, "list_templates", {"project_id": str(project.id)})
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestCreateDocument:
+    @pytest.mark.django_db
+    def test_a_document_is_created_with_all_sections(self, project, create_user, template, monkeypatch):
+        _stub_model(
+            monkeypatch,
+            {
+                "Needs": '{"0": {"rows": [{"from": "Billing", "what": "invoices"}]}}',
+                "Notes": "Just notes.",
+            },
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {
+                "project_id": str(project.id),
+                "template_id": str(template.id),
+                "text": "Tenancy source.",
+                "name": "Tenancy design",
+            },
+        )
+        assert "error" not in result, result
+        assert result["document"] == "Tenancy design"
+        assert [s["heading"] for s in result["sections"]] == ["Needs", "Notes"]
+        assert result["generation_id"]
+
+        from plane.db.models import Issue
+
+        issue = Issue.issue_objects.get(pk=result["id"])
+        assert "data-template-section" in issue.description_html
+        assert "<h2>Needs</h2>" in issue.description_html
+        assert "<table>" in issue.description_html
+        assert "<h2>Notes</h2>" in issue.description_html
+
+    @pytest.mark.django_db
+    def test_a_missing_template_is_not_found(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": "nope", "text": "x"},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_source_is_required(self, project, create_user, template):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_create(self, project, stranger, template):
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": str(template.id), "text": "x"},
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestRegenerateAndEditAndFlags:
+    @pytest.mark.django_db
+    def test_flags_are_listed_and_never_dismissed(self, project, create_user, template, monkeypatch):
+        _stub_model(
+            monkeypatch,
+            {
+                "Needs": '{"0": {"rows": [{"from": "Billing", "what": "invoices"}]}}',
+                "Notes": "Just notes.",
+            },
+        )
+        created = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": str(template.id), "text": "Tenancy source."},
+        )
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_template_flags",
+            {"project_id": str(project.id), "generation_id": created["generation_id"]},
+        )
+        assert "flags" in result
+        assert "unchecked_rules" in result
+
+    @pytest.mark.django_db
+    def test_a_card_is_edited(self, project, create_user, template, monkeypatch):
+        ProjectTemplateSection.objects.create(
+            template=template, key="reqs", heading="Requests", prompt="One card per request.", order=2,
+            blocks=[{"type": "cards", "id_prefix": "R", "title_label": "Name",
+                     "fields": [{"key": "who", "label": "Who", "kind": "text"}]}],
+        )
+        _stub_model(
+            monkeypatch,
+            {
+                "Needs": '{"0": {"rows": []}}',
+                "Notes": "notes",
+                "Requests": '{"0": {"cards": [{"title": "Create", "who": "Admin"}]}}',
+            },
+        )
+        created = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": str(template.id), "text": "src"},
+        )
+        edited = execute_action(
+            create_user,
+            project.workspace.slug,
+            "edit_template_card",
+            {
+                "project_id": str(project.id),
+                "generation_id": created["generation_id"],
+                "section_key": "reqs",
+                "card_id": "R1",
+                "field": "who",
+                "value": "Manager",
+            },
+        )
+        assert "error" not in edited, edited
+        assert "Manager" in edited["html"]
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_regenerate(self, project, stranger, template, create_user, monkeypatch):
+        _stub_model(monkeypatch, {"Needs": '{"0": {"rows": []}}', "Notes": "notes"})
+        created = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_document_from_template",
+            {"project_id": str(project.id), "template_id": str(template.id), "text": "src"},
+        )
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "regenerate_template_section",
+            {"project_id": str(project.id), "generation_id": created["generation_id"], "section_key": "needs"},
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestVaultDeleteCardNamesEveryFile:
+    @pytest.mark.django_db
+    def test_the_red_card_lists_both_files(self, project, create_user):
+        specs = ProjectVaultFolder.objects.create(project=project, workspace=project.workspace, name="Specs")
+        from plane.db.models import FileAsset
+
+        for name in ("a.md", "b.md"):
+            asset = FileAsset.objects.create(
+                attributes={"name": name, "type": "text/markdown", "size": 1},
+                asset=f"tests/{name}", size=1, user=create_user, created_by=create_user,
+                entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT, project=project, workspace=project.workspace,
+                is_uploaded=True,
+            )
+            ProjectVaultFile.objects.create(
+                project=project, workspace=project.workspace, asset=asset, folder=specs, name=name
+            )
+
+        description = describe_action(
+            create_user, project.workspace.slug, "vault_delete", {"project_id": str(project.id), "path": "/Specs"}
+        )
+        assert "2 files" in description
+        assert "a.md" in description and "b.md" in description
