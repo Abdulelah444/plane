@@ -26,6 +26,7 @@ import type {
 import { MultipleSelectGroup } from "@/components/core/multiple-select";
 // hooks
 import { useIssueStoreType } from "@/hooks/use-issue-layout-store";
+import { useCopilotSelectionStore } from "@/hooks/store/use-copilot-selection";
 // plane web components
 import { IssueBulkOperationsRoot } from "@/components/issues/bulk-operations";
 // plane web hooks
@@ -33,6 +34,7 @@ import { useBulkOperationStatus } from "@/hooks/use-bulk-operation-status";
 // utils
 import type { GroupDropLocation } from "../utils";
 import { getGroupByColumns, isWorkspaceLevel, isSubGrouped } from "../utils";
+import { flattenScreenOrderIds } from "@/utils/copilot-list-summary";
 import { ListGroup } from "./list-group";
 import type { TRenderQuickActions } from "./list-view-types";
 
@@ -84,6 +86,8 @@ export const List = observer(function List(props: IList) {
   const storeType = useIssueStoreType();
   // plane web hooks
   const isBulkOperationsEnabled = useBulkOperationStatus();
+  // Register the screen order for the copilot's shift-click range selection.
+  const copilotSelection = useCopilotSelectionStore();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -107,11 +111,18 @@ export const List = observer(function List(props: IList) {
     );
   }, [containerRef]);
 
+  useEffect(() => {
+    copilotSelection.setScreenOrder(flattenScreenOrderIds(groupedIssueIds));
+    return () => {
+      copilotSelection.setScreenOrder([]);
+    };
+  }, [copilotSelection, groupedIssueIds]);
+
   if (!groups) return null;
 
   const getGroupIndex = (groupId: string | undefined) => groups.findIndex(({ id }) => id === groupId);
 
-  const is_list = group_by === null ? true : false;
+  const is_list = group_by === null;
 
   // create groupIds array and entities object for bulk ops
   const groupIds = groups.map((g) => g.id);

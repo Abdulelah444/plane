@@ -56,6 +56,8 @@
     <button data-testid="set-rows">3 rows selected</button>
     <button data-testid="set-selection">Paragraph selected</button>
     <button data-testid="set-other-item">Navigate to other item</button>
+    <button data-testid="set-board">Board list</button>
+    <button data-testid="set-module">Module + progress</button>
   </div>
 </header>
 <div class="panel">
@@ -79,7 +81,7 @@
   // at send time: screens register/remove layers, chips mirror the payload,
   // removal is one-shot per next message, pinning survives navigation.
 
-  const ORDER = { text_selection:0, selected_rows:1, work_item:2, page:3, module:4, view:5, vault_file:6, vault_folder:7, templates:8, sticky_board:9, notifications:10, project:11 };
+  const ORDER = { text_selection:0, selected_rows:1, work_item:2, page:3, module:4, view:5, list:6, vault_file:7, vault_folder:8, templates:9, sticky_board:10, notifications:11, project:12 };
 
   // The layer stacks for each screen scenario, most specific first.
   const SCREENS = {
@@ -103,6 +105,31 @@
     ],
     other: [
       { type:"work_item", id:"wi-2", title:"Add SSO", summary:{ identifier:"OWNIT-18", state:"backlog", priority:"medium" } },
+      { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
+    ],
+    board: [
+      { type:"list", id:"p-1", title:"Work items", summary:{
+          kind:"work_items", label:"work items of project Ownit", layout:"kanban",
+          group_by:"state", order_by:"-updated_at",
+          filters:{ state_group:["backlog"], priority:["high"] },
+          count:27, shown:2, counts:{ Backlog:25, Todo:2 },
+          items:[
+            { id:"i-1", identifier:"OWNIT-1", name:"Fix login", state:"Backlog", priority:"high", assignees:["Alice"], due_date:"2026-12-20" },
+            { id:"i-2", identifier:"OWNIT-2", name:"Triage comments", state:"Backlog", priority:"medium", assignees:[], due_date:null },
+          ],
+      } },
+      { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
+    ],
+    module: [
+      { type:"module", id:"m-1", title:"API", summary:{
+          name:"API", status:"in-progress", lead:"Alice", members:["Bob"], total_issues:6,
+          progress:{ total:6, completed:3, done_percent:50, backlog:2, started:1, unstarted:2, cancelled:1 },
+      } },
+      { type:"list", id:"m-1", title:"Module items", summary:{
+          kind:"module_items", label:"work items of module API", layout:"list", group_by:"state",
+          count:6, shown:1, counts:{ Backlog:2, "In Progress":1, Done:3 },
+          items:[ { id:"i-1", identifier:"OWNIT-1", name:"Auth middleware", state:"Done", priority:"high", assignees:["Alice"], due_date:null } ],
+      } },
       { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
     ],
   };
@@ -197,6 +224,8 @@
   document.querySelector('[data-testid="set-rows"]').onclick = () => setScreen("rows");
   document.querySelector('[data-testid="set-selection"]').onclick = () => setScreen("selection");
   document.querySelector('[data-testid="set-other-item"]').onclick = () => setScreen("other");
+  document.querySelector('[data-testid="set-board"]').onclick = () => setScreen("board");
+  document.querySelector('[data-testid="set-module"]').onclick = () => setScreen("module");
   document.querySelector('[data-testid="send"]').onclick = () => send(document.querySelector('[data-testid="input"]').value.trim() || "summarise this");
 
   // Start on the work item screen (or the screen named in ?screen=; ?prefill=1

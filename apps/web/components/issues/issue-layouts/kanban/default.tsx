@@ -5,6 +5,7 @@
  */
 
 import type { MutableRefObject } from "react";
+import { useEffect } from "react";
 import { observer } from "mobx-react";
 import type {
   GroupByColumnTypes,
@@ -27,12 +28,14 @@ import { KanbanColumnLoader } from "@/components/ui/loader/layouts/kanban-layout
 // hooks
 import { useKanbanView } from "@/hooks/store/use-kanban-view";
 import { useIssueStoreType } from "@/hooks/use-issue-layout-store";
+import { useCopilotSelectionStore } from "@/hooks/store/use-copilot-selection";
 // types
 // parent components
 import { useWorkFlowFDragNDrop } from "@/components/workflow";
 import type { TRenderQuickActions } from "../list/list-view-types";
 import type { GroupDropLocation } from "../utils";
 import { getGroupByColumns, isWorkspaceLevel, getApproximateCardHeight } from "../utils";
+import { flattenScreenOrderIds } from "@/utils/copilot-list-summary";
 // components
 import {
   KANBAN_COLLAPSED_COLUMN_WIDTH,
@@ -110,6 +113,14 @@ export const KanBan = observer(function KanBan(props: IKanBan) {
   // store hooks
   const storeType = useIssueStoreType();
   const issueKanBanView = useKanbanView();
+  const copilotSelection = useCopilotSelectionStore();
+
+  useEffect(() => {
+    copilotSelection.setScreenOrder(flattenScreenOrderIds(groupedIssueIds));
+    return () => {
+      copilotSelection.setScreenOrder([]);
+    };
+  }, [copilotSelection, groupedIssueIds]);
   // derived values
   const isDragDisabled = !issueKanBanView?.getCanUserDragDrop(group_by, sub_group_by);
 

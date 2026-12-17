@@ -186,11 +186,11 @@ can be driven end to end against a real stack; a scripted entry may carry
 The Copilot now knows what is on screen, not just which project. Screens
 register what they are showing through `useCopilotContext`, layered and most
 specific first (text selection > selected rows > work item > page > module >
-view > vault file/folder > templates > stickies > notifications > project). The
-panel shows each live layer as a removable chip above the input, a pin keeps one
-attached across navigation, and the exact payload is listed in an admin-only
-"Debug: what the copilot sees" view. Navigating between messages shows a "Now
-on: OWNIT-12" divider so the history stays readable.
+view > list > vault file/folder > templates > stickies > notifications >
+project). The panel shows each live layer as a removable chip above the input,
+a pin keeps one attached across navigation, and the exact payload is listed in
+an admin-only "Debug: what the copilot sees" view. Navigating between messages
+shows a "Now on: OWNIT-12" divider so the history stays readable.
 
 `copilot-context-harness.html` mounts the panel states (the work-item screen, a
 peek over a module, three selected rows, a selected paragraph, and navigation to
@@ -216,4 +216,36 @@ the screen list into the system prompt (with the pronoun-resolution hint) too:
 ```bash
 cd apps/web && pnpm exec vitest run store/copilot-context.store.test.ts components/copilot/__tests__/copilot-suggestions.test.ts
 cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_ai_copilot_screen_context.py
+```
+
+## Copilot list screen context (collections + module progress)
+
+Every screen that shows a collection now registers a `list` layer: how it is
+laid out / grouped / ordered, the active filters in the form the `list` tool
+accepts, the per-group counts, and the first rows in screen order. A board's
+"how many are in backlog?" answers from context, and "list all of them" re-runs
+the same query with one tool call. Modules also register their progress (done %,
+items per state group); pages, views and the project carry richer summaries.
+
+`copilot-context-harness.html` adds the board and module scenarios, driven by
+`copilot-list-context.spec.ts`:
+
+```bash
+npx playwright test docs/qa/copilot-list-context.spec.ts
+```
+
+Screenshots:
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/copilot-context-harness.html?screen=board&prefill=1" docs/qa/copilot-list-context-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/copilot-context-harness.html?screen=board&prefill=1" docs/qa/copilot-list-context-390.png
+```
+
+The list-summary builders (filter flattening, per-group counts, screen order)
+are unit tested where they live:
+
+```bash
+cd apps/web && pnpm exec vitest run store/copilot-list-summary.test.ts store/copilot-selection.store.test.ts
 ```

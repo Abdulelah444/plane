@@ -19,6 +19,7 @@ import { useProject } from "@/hooks/store/use-project";
 import { useAppRouter } from "@/hooks/use-app-router";
 import useLocalStorage from "@/hooks/use-local-storage";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useModuleScreenContext } from "@/hooks/copilot/use-module-screen-context";
 import type { Route } from "./+types/page";
 
 function ModuleIssuesPage({ params }: Route.ComponentProps) {
@@ -31,7 +32,7 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
   // const { issuesFilter } = useIssues(EIssuesStoreType.MODULE);
   // local storage
   const { setValue, storedValue } = useLocalStorage("module_sidebar_collapsed", "false");
-  const isSidebarCollapsed = storedValue ? (storedValue === "true" ? true : false) : false;
+  const isSidebarCollapsed = storedValue === "true";
   // fetching module details
   const { error } = useSWR(`CURRENT_MODULE_DETAILS_${moduleId}`, () =>
     fetchModuleDetails(workspaceSlug, projectId, moduleId)
@@ -41,18 +42,8 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
   const project = getProjectById(projectId);
   const pageTitle = project?.name && projectModule?.name ? `${project?.name} - ${projectModule?.name}` : undefined;
   // register the open module as a copilot screen-context layer.
-  useCopilotContext(
-    projectModule
-      ? {
-          type: "module",
-          id: projectModule.id,
-          title: projectModule.name,
-          name: projectModule.name,
-          status: projectModule.status,
-          total_issues: projectModule.total_issues,
-        }
-      : null
-  );
+  const moduleContext = useModuleScreenContext(projectModule);
+  useCopilotContext(moduleContext);
 
   const toggleSidebar = () => {
     setValue(`${!isSidebarCollapsed}`);

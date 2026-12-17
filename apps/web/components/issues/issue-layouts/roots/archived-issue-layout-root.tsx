@@ -17,6 +17,8 @@ import { ProjectLevelWorkItemFiltersHOC } from "@/components/work-item-filters/f
 import { WorkItemFiltersRow } from "@/components/work-item-filters/filters-row";
 import { useIssues } from "@/hooks/store/use-issues";
 import { IssuesStoreContext } from "@/hooks/use-issue-layout-store";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 // local imports
 import { IssuePeekOverview } from "../../peek-overview";
 import { ArchivedIssueListLayout } from "../list/roots/archived-issue-root";
@@ -30,6 +32,14 @@ export const ArchivedIssueLayoutRoot = observer(function ArchivedIssueLayoutRoot
   const { issuesFilter } = useIssues(EIssuesStoreType.ARCHIVED);
   // derived values
   const workItemFilters = projectId ? issuesFilter?.getIssueFilters(projectId) : undefined;
+  // register the archived collection as a copilot list layer.
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.ARCHIVED,
+    entityId: projectId,
+    kind: "archived_items",
+    label: "archived work items",
+  });
+  useCopilotContext(listContext);
 
   useSWR(
     workspaceSlug && projectId ? `ARCHIVED_ISSUES_${workspaceSlug.toString()}_${projectId.toString()}` : null,

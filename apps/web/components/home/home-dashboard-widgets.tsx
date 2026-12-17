@@ -13,6 +13,7 @@ import type { THomeWidgetKeys, THomeWidgetProps } from "@plane/types";
 // hooks
 import { useHome } from "@/hooks/store/use-home";
 import { useProject } from "@/hooks/store/use-project";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { StickiesWidget } from "../stickies/widget";
 import { HomeLoader, NoProjectsEmptyState, RecentActivityWidget } from "./widgets";
@@ -66,6 +67,19 @@ export const DashboardWidgets = observer(function DashboardWidgets() {
   const { t } = useTranslation();
   // derived values
   const isWikiApp = pathname.includes(`/${workspaceSlug.toString()}/pages`);
+  const enabledWidgets = orderedWidgets.filter((key) => widgetsMap[key]?.is_enabled);
+  // register the workspace home widgets as a copilot list layer.
+  useCopilotContext({
+    type: "list",
+    id: "home",
+    title: "Workspace home",
+    kind: "home",
+    label: "your workspace home widgets",
+    layout: "dashboard",
+    count: enabledWidgets.length,
+    shown: enabledWidgets.length,
+    items: enabledWidgets.map((key) => ({ id: key, name: key })),
+  });
   if (!workspaceSlug) return null;
   if (loading || loader !== "loaded") return <HomeLoader />;
 

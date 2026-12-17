@@ -25,6 +25,8 @@ import { useIssues } from "@/hooks/store/use-issues";
 import { useAppRouter } from "@/hooks/use-app-router";
 import { IssuesStoreContext } from "@/hooks/use-issue-layout-store";
 import { useWorkspaceIssueProperties } from "@/hooks/use-workspace-issue-properties";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 
 type Props = {
   isDefaultView: boolean;
@@ -70,6 +72,15 @@ export const AllIssueLayoutRoot = observer(function AllIssueLayoutRoot(props: Pr
 
   // Custom hooks
   useWorkspaceIssueProperties(workspaceSlug);
+
+  // register the workspace view's items as a copilot list layer.
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.GLOBAL,
+    entityId: globalViewId,
+    kind: "view_items",
+    label: viewDetails ? `work items of view ${viewDetails.name}` : "work items of this view",
+  });
+  useCopilotContext(listContext);
 
   // Route filters
   const routeFilters: { [key: string]: string } = {};

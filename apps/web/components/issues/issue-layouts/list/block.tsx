@@ -22,6 +22,7 @@ import { Spinner } from "@plane/blocks/spinner";
 import { cn, generateWorkItemLink } from "@plane/utils";
 // components
 import { MultipleSelectEntityAction } from "@/components/core/multiple-select";
+import { CopilotRowSelect } from "@/components/copilot/copilot-row-select";
 import { IssueProperties } from "@/components/issues/issue-layouts/properties";
 import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
@@ -215,6 +216,13 @@ export const IssueBlock = observer(function IssueBlock(props: IssueBlockProps) {
         <div className="flex w-full gap-2 truncate">
           <div className="flex flex-grow items-center gap-0.5 truncate">
             <div ref={leadingRef} className="flex items-center gap-1" style={isSubIssue ? { marginLeft } : {}}>
+              {/* copilot select checkbox (independent of bulk selection) */}
+              <div className="absolute left-0.5 grid w-4 flex-shrink-0 place-items-center">
+                <CopilotRowSelect
+                  issueId={issue.id}
+                  hoverClass="group-hover/list-block:pointer-events-auto group-hover/list-block:opacity-100"
+                />
+              </div>
               {/* select checkbox */}
               {projectId && canSelectIssues && !isEpic && (
                 <Tooltip

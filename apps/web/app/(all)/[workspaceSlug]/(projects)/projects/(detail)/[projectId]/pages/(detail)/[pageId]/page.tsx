@@ -29,6 +29,7 @@ import { useAppRouter } from "@/hooks/use-app-router";
 // plane web hooks
 import { EPageStoreType, usePage, usePageStore } from "@/hooks/store";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { usePageScreenContext } from "@/hooks/copilot/use-page-screen-context";
 // plane web services
 import { WorkspaceService } from "@/services/workspace.service";
 // services
@@ -62,11 +63,8 @@ function PageDetailsPage({ params }: Route.ComponentProps) {
   const { canCurrentUserAccessPage, id, name, updateDescription } = page ?? {};
   // register the open page as a copilot screen-context layer (only when the
   // signed-in user can access it — nothing beyond that ever reaches the model).
-  useCopilotContext(
-    page && id && canCurrentUserAccessPage
-      ? { type: "page", id, title: name ?? id, name: name ?? id, project_ids: page.project_ids }
-      : null
-  );
+  const pageContext = usePageScreenContext(page && id && canCurrentUserAccessPage ? page : null);
+  useCopilotContext(pageContext);
   // entity search handler
   const fetchEntityCallback = useCallback(
     async (payload: TSearchEntityRequestPayload) =>
@@ -92,20 +90,20 @@ function PageDetailsPage({ params }: Route.ComponentProps) {
   const pageRootHandlers: TPageRootHandlers = useMemo(
     () => ({
       create: createPage,
-      fetchAllVersions: async (pageId) =>
-        await projectPageVersionService.fetchAllVersions(workspaceSlug, projectId, pageId),
+      fetchAllVersions: async (pageIdArg) =>
+        await projectPageVersionService.fetchAllVersions(workspaceSlug, projectId, pageIdArg),
       fetchDescriptionBinary: async () => {
         if (!id) return;
         return await projectPageService.fetchDescriptionBinary(workspaceSlug, projectId, id);
       },
       fetchEntity: fetchEntityCallback,
-      fetchVersionDetails: async (pageId, versionId) =>
-        await projectPageVersionService.fetchVersionById(workspaceSlug, projectId, pageId, versionId),
-      restoreVersion: async (pageId, versionId) =>
-        await projectPageVersionService.restoreVersion(workspaceSlug, projectId, pageId, versionId),
-      getRedirectionLink: (pageId) => {
-        if (pageId) {
-          return `/${workspaceSlug}/projects/${projectId}/pages/${pageId}`;
+      fetchVersionDetails: async (pageIdArg, versionId) =>
+        await projectPageVersionService.fetchVersionById(workspaceSlug, projectId, pageIdArg, versionId),
+      restoreVersion: async (pageIdArg, versionId) =>
+        await projectPageVersionService.restoreVersion(workspaceSlug, projectId, pageIdArg, versionId),
+      getRedirectionLink: (pageIdArg) => {
+        if (pageIdArg) {
+          return `/${workspaceSlug}/projects/${projectId}/pages/${pageIdArg}`;
         } else {
           return `/${workspaceSlug}/projects/${projectId}/pages`;
         }

@@ -21,6 +21,8 @@ import { WorkItemFiltersRow } from "@/components/work-item-filters/filters-row";
 import { useCycle } from "@/hooks/store/use-cycle";
 import { useIssues } from "@/hooks/store/use-issues";
 import { IssuesStoreContext } from "@/hooks/use-issue-layout-store";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 // local imports
 import { IssuePeekOverview } from "../../peek-overview";
 import { CycleCalendarLayout } from "../calendar/roots/cycle-root";
@@ -63,6 +65,14 @@ export const CycleLayoutRoot = observer(function CycleLayoutRoot() {
   // derived values
   const workItemFilters = cycleId ? issuesFilter?.getIssueFilters(cycleId) : undefined;
   const activeLayout = workItemFilters?.displayFilters?.layout;
+  // register the cycle's items as a copilot list layer.
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.CYCLE,
+    entityId: cycleId,
+    kind: "work_items",
+    label: "work items of this cycle",
+  });
+  useCopilotContext(listContext);
 
   useSWR(
     workspaceSlug && projectId && cycleId ? `CYCLE_ISSUES_${workspaceSlug}_${projectId}_${cycleId}` : null,

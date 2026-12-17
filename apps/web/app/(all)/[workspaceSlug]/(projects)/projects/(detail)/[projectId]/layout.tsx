@@ -17,6 +17,7 @@ import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { useProjectNavigationPreferences } from "@/hooks/use-navigation-preferences";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import { useProject } from "@/hooks/store/use-project";
+import { useProjectScreenContext } from "@/hooks/copilot/use-project-screen-context";
 // layouts
 import { ProjectAuthWrapper } from "@/layouts/auth-layout/project-wrapper";
 // local imports
@@ -32,11 +33,8 @@ function ProjectLayout({ params }: Route.ComponentProps) {
   // register the open project as the least-specific copilot context layer.
   const { getProjectById } = useProject();
   const project = projectId ? getProjectById(projectId) : undefined;
-  useCopilotContext(
-    project
-      ? { type: "project", id: project.id, title: project.name, name: project.name, identifier: project.identifier }
-      : null
-  );
+  const projectContext = useProjectScreenContext(project);
+  useCopilotContext(projectContext);
 
   return (
     <>

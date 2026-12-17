@@ -23,6 +23,7 @@ import { useCommandPalette } from "@/hooks/store/use-command-palette";
 import { useModule } from "@/hooks/store/use-module";
 import { useModuleFilter } from "@/hooks/store/use-module-filter";
 import { useUserPermissions } from "@/hooks/store/user";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 
 export const ModulesListView = observer(function ModulesListView() {
   // router
@@ -33,7 +34,7 @@ export const ModulesListView = observer(function ModulesListView() {
   const { t } = useTranslation();
   // store hooks
   const { toggleCreateModuleModal } = useCommandPalette();
-  const { getProjectModuleIds, getFilteredModuleIds, loader } = useModule();
+  const { getProjectModuleIds, getFilteredModuleIds, getModuleById, loader } = useModule();
   const { currentProjectDisplayFilters: displayFilters } = useModuleFilter();
   const { allowPermissions } = useUserPermissions();
   // derived values
@@ -43,6 +44,24 @@ export const ModulesListView = observer(function ModulesListView() {
     [EUserProjectRoles.ADMIN, EUserProjectRoles.MEMBER],
     EUserPermissionsLevel.PROJECT
   );
+
+  // register the modules collection as a copilot list layer.
+  const moduleItems = (filteredModuleIds ?? []).slice(0, 30).map((moduleId) => {
+    const moduleDetails = getModuleById(moduleId);
+    return moduleDetails ? { id: moduleId, name: moduleDetails.name } : { id: moduleId, name: moduleId };
+  });
+  useCopilotContext({
+    type: "list",
+    id: "modules",
+    title: "Modules",
+    kind: "modules",
+    label: "modules of this project",
+    layout: displayFilters?.layout ?? "list",
+    order_by: displayFilters?.order_by ?? null,
+    count: projectModuleIds?.length ?? 0,
+    shown: moduleItems.length,
+    items: moduleItems,
+  });
 
   if (loader || !projectModuleIds || !filteredModuleIds)
     return (

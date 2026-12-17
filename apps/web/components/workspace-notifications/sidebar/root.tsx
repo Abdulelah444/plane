@@ -52,6 +52,18 @@ export const NotificationsSidebarRoot = observer(function NotificationsSidebarRo
     unread: unreadNotificationsCount?.total_unread_notifications_count ?? 0,
     selected_notification: currentSelectedNotificationId ?? null,
   });
+  // register the notifications collection as a copilot list layer.
+  useCopilotContext({
+    type: "list",
+    id: "notifications",
+    title: "Notifications",
+    kind: "notifications",
+    label: "your notifications",
+    layout: "list",
+    count: notificationIds?.length ?? 0,
+    shown: Math.min(notificationIds?.length ?? 0, 30),
+    items: (notificationIds ?? []).slice(0, 30).map((notificationId) => ({ id: notificationId })),
+  });
 
   const handleTabClick = useCallback(
     (tabValue: TNotificationTab | null) => {

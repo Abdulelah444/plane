@@ -242,6 +242,23 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return map;
   }, [folderList]);
 
+  // Register the current folder's contents as a copilot list layer.
+  const vaultItems = [
+    ...children.childFolders.slice(0, 30).map((folder) => ({ id: folder.id, name: folder.name, kind: "folder" })),
+    ...children.childFiles.slice(0, 30).map((file) => ({ id: file.id, name: file.name, kind: "file" })),
+  ].slice(0, 30);
+  useCopilotContext({
+    type: "list",
+    id: currentFolder?.id ?? "vault-root",
+    title: currentFolder?.name ?? "Vault",
+    kind: "vault",
+    label: currentFolder ? `contents of folder ${currentFolder.name}` : "contents of the vault",
+    layout: "list",
+    count: children.childFolders.length + children.childFiles.length,
+    shown: vaultItems.length,
+    items: vaultItems,
+  });
+
   const openFolder = useCallback(
     (id: string | null) => {
       setFullscreenPreview(false);

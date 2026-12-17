@@ -24,6 +24,7 @@ export type TCopilotContextType =
   | "page"
   | "module"
   | "view"
+  | "list"
   | "vault_file"
   | "vault_folder"
   | "templates"
@@ -42,16 +43,21 @@ export const COPILOT_CONTEXT_ORDER: Record<TCopilotContextType, number> = {
   page: 3,
   module: 4,
   view: 5,
-  vault_file: 6,
-  vault_folder: 7,
-  templates: 8,
-  sticky_board: 9,
-  notifications: 10,
-  project: 11,
+  list: 6,
+  vault_file: 7,
+  vault_folder: 8,
+  templates: 9,
+  sticky_board: 10,
+  notifications: 11,
+  project: 12,
 };
 
-/** Rough character budget for the whole context payload (about 400 tokens). */
-export const COPILOT_CONTEXT_CHAR_BUDGET = 1600;
+/**
+ * Rough character budget for the whole context payload. Large enough for a
+ * "list" layer to carry its counts, filters and up to 30 rows alongside the
+ * single-item layers; lists shed rows (never counts or filters) when it is not.
+ */
+export const COPILOT_CONTEXT_CHAR_BUDGET = 8000;
 
 /** The argument a screen passes to ``useCopilotContext``: identity plus a short summary. */
 export type TCopilotContextInput = {
@@ -104,8 +110,11 @@ export const orderItems = (items: TCopilotContextItem[]): TCopilotContextItem[] 
 
 /**
  * Drop the least specific items first, never the most specific. ``items`` must
- * already be ordered most-specific-first. If the single most-specific item
- * alone exceeds the budget, its summary is trimmed field by field until it fits.
+ * already be ordered most-specific-first. A "list" layer that would overflow is
+ * trimmed (rows first, then fields, never counts or filters) instead of dropped,
+ * so the model still knows what is on screen and how to page for the rest. If
+ * the single most-specific item alone exceeds the budget, its summary is
+ * trimmed until it fits.
  */
 export const applyBudget = (
   items: TCopilotContextItem[],
@@ -114,12 +123,24 @@ export const applyBudget = (
   const kept: TCopilotContextItem[] = [];
   let used = 0;
   for (const item of items) {
+    // The most specific layer is always kept; the others must fit in the rest.
+    if (kept.length === 0) {
+      kept.push(item);
+      used += encodeItem(item).length;
+      continue;
+    }
     const size = encodeItem(item).length;
-    if (kept.length === 0 || used + size <= budget) {
+    if (used + size <= budget) {
       kept.push(item);
       used += size;
-    } else {
-      break;
+      continue;
+    }
+    // A list can shrink to fit (rows first, never counts/filters); a non-list
+    // that does not fit means we have run out of room for any less-specific one.
+    if (item.type === "list" && budget - used > 0) {
+      const trimmed = trimToBudget(item, budget - used);
+      kept.push(trimmed);
+      used += encodeItem(trimmed).length;
     }
   }
   if (kept.length === 1 && encodeItem(kept[0]).length > budget) {
@@ -128,15 +149,53 @@ export const applyBudget = (
   return kept;
 };
 
-/** Trim one item's summary fields until its JSON encoding fits the budget. */
+/** List-summary fields the budget must never sacrifice: the counts and filters
+ * the model needs to re-run the query, plus the identifiers of the collection. */
+const LIST_PROTECTED_FIELDS = new Set([
+  "count",
+  "counts",
+  "filters",
+  "shown",
+  "total",
+  "kind",
+  "label",
+  "layout",
+  "group_by",
+  "sub_group_by",
+  "order_by",
+]);
+
+/** Trim one item's summary until its JSON encoding fits the budget. */
 const trimToBudget = (item: TCopilotContextItem, budget: number): TCopilotContextItem => {
   const base = { type: item.type, id: item.id, title: item.title };
   if (JSON.stringify(base).length >= budget) {
     return { ...item, summary: {} };
   }
+
+  // Lists shed their item rows first — from the tail, screen order preserved —
+  // before any field is dropped, so the counts and filters always survive.
+  if (item.type === "list" && Array.isArray(item.summary.items) && item.summary.items.length > 0) {
+    const summary: Record<string, unknown> = { ...item.summary };
+    let items = item.summary.items as unknown[];
+    while (items.length > 0) {
+      if (JSON.stringify({ ...base, ...summary, items }).length <= budget) break;
+      items = items.slice(0, -1);
+    }
+    summary.items = items;
+    summary.shown = items.length;
+    if (JSON.stringify({ ...base, ...summary }).length <= budget) {
+      return { ...item, summary };
+    }
+  }
+
   const summary: Record<string, unknown> = {};
   let used = JSON.stringify({ ...base, ...summary }).length;
   for (const [key, value] of Object.entries(item.summary)) {
+    // Counts and filters are never dropped, even if they overflow the budget.
+    if (LIST_PROTECTED_FIELDS.has(key)) {
+      summary[key] = value;
+      continue;
+    }
     const candidate = { ...base, ...summary, [key]: value };
     if (used + JSON.stringify({ [key]: value }).length <= budget) {
       summary[key] = value;

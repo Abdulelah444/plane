@@ -537,6 +537,100 @@ def _display(user) -> str:
     return getattr(user, "display_name", "") or getattr(user, "email", "") or str(user)
 
 
+def _as_list(value) -> list:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return [v for v in value if v is not None and v != ""]
+    return [value]
+
+
+def _is_uuid(value) -> bool:
+    import uuid as _uuid
+
+    try:
+        _uuid.UUID(str(value))
+        return True
+    except Exception:
+        return False
+
+
+def _state_filter(qs, values: list):
+    if not values:
+        return qs
+    if all(_is_uuid(v) for v in values):
+        return qs.filter(state_id__in=values)
+    return qs.filter(state__name__in=values)
+
+
+def _m2m_filter(qs, relation: str, values: list, name_field: str):
+    if not values:
+        return qs
+    if all(_is_uuid(v) for v in values):
+        return qs.filter(**{f"{relation}__in": values})
+    return qs.filter(**{f"{relation}__{name_field}__in": values})
+
+
+_ORDER_BY_MAP = {
+    "-updated_at": "-updated_at",
+    "updated_at": "updated_at",
+    "-created_at": "-created_at",
+    "created_at": "created_at",
+    "priority": "priority",
+    "-priority": "-priority",
+    "sort_order": "sort_order",
+    "-sort_order": "-sort_order",
+    "target_date": "target_date",
+    "-target_date": "-target_date",
+    "start_date": "start_date",
+    "-start_date": "-start_date",
+}
+
+
+def apply_issue_filters(qs, filters: Optional[dict]):
+    """Apply the work-item filters the Copilot's list layer captures (the same
+    flat form the frontend sends) to an ``Issue`` queryset."""
+    filters = filters or {}
+
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+
+    qs = _state_filter(qs, _as_list(filters.get("state")))
+
+    state_group = _as_list(filters.get("state_group"))
+    if state_group:
+        qs = qs.filter(state__group__in=state_group)
+
+    priority = _as_list(filters.get("priority"))
+    if priority:
+        qs = qs.filter(priority__in=priority)
+
+    labels = _as_list(filters.get("label")) + _as_list(filters.get("labels"))
+    qs = _m2m_filter(qs, "labels", labels, "name")
+
+    assignees = _as_list(filters.get("assignee")) + _as_list(filters.get("assignees"))
+    qs = _m2m_filter(qs, "assignees", assignees, "email")
+
+    created_by = _as_list(filters.get("created_by"))
+    if created_by:
+        qs = qs.filter(created_by_id__in=created_by)
+
+    cycle = _as_list(filters.get("cycle"))
+    if cycle:
+        qs = qs.filter(cycle__in=cycle)
+
+    module = _as_list(filters.get("module"))
+    if module:
+        qs = qs.filter(modules__overlap=module)
+
+    order_by = filters.get("order_by")
+    key = order_by if isinstance(order_by, str) and order_by in _ORDER_BY_MAP else "-updated_at"
+    qs = qs.order_by(_ORDER_BY_MAP[key])
+
+    return qs
+
+
 def _list_work_items(user, slug, filters, cursor):
     project = resolve_project(user, slug, filters.get("project_id"))
     qs = Issue.issue_objects.select_related("project", "state").filter(workspace__slug=slug)
@@ -544,14 +638,8 @@ def _list_work_items(user, slug, filters, cursor):
         qs = qs.filter(project_id=project.id)
     else:
         qs = qs.filter(project_id__in=accessible_projects(user, slug).values_list("id", flat=True))
-    query = (filters.get("query") or "").strip()
-    if query:
-        qs = qs.filter(name__icontains=query)
-    if filters.get("state"):
-        qs = qs.filter(state_id=filters["state"])
-    if filters.get("priority"):
-        qs = qs.filter(priority=filters["priority"])
-    qs = qs.prefetch_related("assignees", "labels").order_by("-updated_at")
+    qs = apply_issue_filters(qs, filters)
+    qs = qs.prefetch_related("assignees", "labels")
 
     rows = []
     for issue in qs[:500]:
@@ -566,10 +654,6 @@ def _list_work_items(user, slug, filters, cursor):
                 "labels": [lbl.name for lbl in issue.labels.all()],
             }
         )
-    if filters.get("assignee"):
-        rows = [r for r in rows if filters["assignee"] in r["assignees"]]
-    if filters.get("label"):
-        rows = [r for r in rows if filters["label"] in r["labels"]]
     page = page_list(rows, cursor)
     return {
         "work_items": page["page"],

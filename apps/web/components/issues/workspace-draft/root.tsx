@@ -11,7 +11,7 @@ import useSWR from "swr";
 import { EUserPermissionsLevel, EDraftIssuePaginationType } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { EmptyStateDetailed } from "@plane/blocks/empty-state";
-import { EUserWorkspaceRoles } from "@plane/types";
+import { EIssuesStoreType, EUserWorkspaceRoles } from "@plane/types";
 // components
 import { cn } from "@plane/utils";
 // hooks
@@ -20,6 +20,8 @@ import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useWorkspaceDraftIssues } from "@/hooks/store/workspace-draft";
 import { useWorkspaceIssueProperties } from "@/hooks/use-workspace-issue-properties";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 // components
 import { DraftIssueBlock } from "./draft-issue-block";
 import { WorkspaceDraftEmptyState } from "./empty-state";
@@ -53,6 +55,17 @@ export const WorkspaceDraftIssuesRoot = observer(function WorkspaceDraftIssuesRo
     workspaceSlug ? async () => await fetchIssues(workspaceSlug, "init-loader") : null,
     { revalidateOnFocus: false, revalidateIfStale: false }
   );
+
+  // register the drafts as a copilot list layer.
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.WORKSPACE_DRAFT,
+    entityId: workspaceSlug,
+    kind: "drafts",
+    label: "your draft work items",
+    orderedIds: issueIds,
+    count: paginationInfo?.total_count,
+  });
+  useCopilotContext(listContext);
 
   // handle nest issues
   const handleNextIssues = async () => {

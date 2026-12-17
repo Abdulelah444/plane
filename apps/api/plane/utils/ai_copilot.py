@@ -44,6 +44,7 @@ from plane.db.models import (
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.copilot_memory import render_memory
 from plane.utils.copilot_registry import (
+    apply_issue_filters,
     describe_entity,
     entity as registry_entity,
     entity_write_tools,
@@ -422,12 +423,25 @@ def _tool_schemas() -> list[dict]:
             "type": "function",
             "function": {
                 "name": "search_work_items",
-                "description": "Search work items in a project by text, or list recent ones.",
+                "description": (
+                    "Search work items in a project by text or filter, or list them. "
+                    "Results are paged: pass `cursor` (a `next_cursor` from a previous "
+                    "answer) to continue, and `truncated: true` means there is more."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "project_id": {"type": "string", "description": "Project id (UUID) or identifier, e.g. OWNIT"},
                         "query": {"type": "string", "description": "Optional text to match against titles"},
+                        "filters": {
+                            "type": "object",
+                            "description": (
+                                "Optional filters in the same flat form the on-screen list "
+                                "reports, e.g. {\"state_group\": [\"backlog\"], \"priority\": [\"high\"], "
+                                "\"assignees\": [\"<member-id>\"], \"labels\": [\"<label-id>\"]}."
+                            ),
+                        },
+                        "cursor": {"type": "string", "description": "A next_cursor from a previous answer"},
                     },
                     "required": ["project_id"],
                 },
@@ -3064,21 +3078,26 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         queryset = Issue.issue_objects.select_related("project", "state").filter(
             project_id=project.id, workspace__slug=slug
         )
-        query = (args.get("query") or "").strip()
-        if query:
-            queryset = queryset.filter(name__icontains=query)
-        items = queryset.order_by("-updated_at")[:MAX_CONTEXT_ITEMS]
+        filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
+        if args.get("query"):
+            filters = {**filters, "query": args.get("query")}
+        queryset = apply_issue_filters(queryset, filters)
+        rows = [
+            {
+                "id": str(issue.id),
+                "identifier": _issue_identifier(issue),
+                "name": issue.name,
+                "priority": issue.priority,
+                "state": issue.state.name if issue.state else None,
+            }
+            for issue in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
         return {
-            "work_items": [
-                {
-                    "id": str(issue.id),
-                    "identifier": _issue_identifier(issue),
-                    "name": issue.name,
-                    "priority": issue.priority,
-                    "state": issue.state.name if issue.state else None,
-                }
-                for issue in items
-            ]
+            "work_items": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
         }
 
     if name == "get_work_item":
@@ -4023,9 +4042,11 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
     """Render the app's on-screen context list (most specific first) for the model.
 
     The list arrives as ``context["screen"]`` — one compact entry per layer the
-    user's screen registered (work item, module, project, selected rows, text
-    selection …). It is rendered as a short numbered list with a pronoun hint, so
-    "this", "it", "here" and "these" resolve to the right layer.
+    user's screen registered (work item, module, view, list, project, selected
+    rows, text selection …). It is rendered as a short numbered list with a
+    pronoun hint, so "this", "it", "here" and "these" resolve to the right
+    layer, and a "list" entry carries its counts and first rows so a count
+    question answers without a tool call.
     """
     if not isinstance(context, dict):
         return None
@@ -4039,12 +4060,10 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
             continue
         type_ = str(entry.get("type") or "").replace("_", " ")
         title = str(entry.get("title") or entry.get("id") or "")
-        # Favour the human identifier (OWNIT-12) over the raw id when present.
-        identifier = None
         summary = entry.get("summary")
-        if isinstance(summary, dict) and isinstance(summary.get("identifier"), str):
-            identifier = summary["identifier"]
-        label = identifier or str(entry.get("id") or "")
+        summary = summary if isinstance(summary, dict) else {}
+        identifier = summary.get("identifier")
+        label = identifier if isinstance(identifier, str) else str(entry.get("id") or "")
 
         parts: list[str] = []
         for key in (
@@ -4063,13 +4082,34 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
             "total_issues",
             "count",
             "unread",
+            "lead",
+            "owner",
+            "access",
+            "updated_at",
+            "member_count",
+            "module_count",
+            "page_count",
+            "item_count",
         ):
-            value = summary.get(key) if isinstance(summary, dict) else None
+            value = summary.get(key)
             if value is None or value == "" or value == []:
                 continue
+            if isinstance(value, (dict, list)):
+                continue
             parts.append(f"{key.replace('_', ' ')}={value}")
+        # Scalar-friendly fields that carry a small list or dict worth one clause.
+        for key in ("members", "assignees", "links", "outline", "description_outline", "progress", "done_percent"):
+            value = summary.get(key)
+            if value is None or value == "" or value == []:
+                continue
+            parts.append(f"{key.replace('_', ' ')}={_compact_context_value(value)}")
         detail = f" ({'; '.join(parts)})" if parts else ""
         lines.append(f"{index}. {type_}: {title}" + (f" ({label})" if label else "") + detail)
+
+        if entry.get("type") == "list":
+            _append_list_detail(lines, index, summary)
+            _append_list_filters(lines, index, summary)
+            _append_list_items(lines, index, summary)
 
     if not lines:
         return None
@@ -4080,9 +4120,69 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
         '"here" or similar, resolve it to the most specific numbered layer that fits the request; '
         'when they say "these" (as in "set these to high priority"), act on the "selected rows" layer; '
         'when they say "rewrite this" after selecting text, act on the "text selection" layer. '
+        "A 'list' layer already carries how many items are in each group and up to the first rows in "
+        "screen order; if the user asks for more than what is shown (its 'shown' is less than its "
+        "'count'), list the rest with the `list` tool, passing the list's own filters and cursor. "
         "If two equally specific layers could both fit, ask one short question to pick."
     )
     return f"\n\nOn screen, most specific first:\n{body}\n\n{instruction}"
+
+
+def _compact_context_value(value) -> str:
+    """A tight one-line rendering of a nested context value (dict or list)."""
+    if isinstance(value, dict):
+        return ", ".join(f"{k}={_compact_context_value(v)}" for k, v in list(value.items())[:8])
+    if isinstance(value, list):
+        return ", ".join(_compact_context_value(v) for v in value[:8])
+    return str(value)
+
+
+def _append_list_detail(lines: list[str], index: int, summary: dict) -> None:
+    counts = summary.get("counts")
+    if isinstance(counts, dict) and counts:
+        items = ", ".join(f"{k} {v}" for k, v in list(counts.items())[:20])
+        shown = summary.get("shown")
+        total = summary.get("count")
+        if isinstance(shown, int) and isinstance(total, int):
+            items += f" (showing {shown} of {total})"
+        lines.append(f"  {index}.counts: {items}")
+    else:
+        shown = summary.get("shown")
+        total = summary.get("count")
+        if isinstance(shown, int) and isinstance(total, int):
+            lines.append(f"  {index}.showing: {shown} of {total}")
+
+
+def _append_list_filters(lines: list[str], index: int, summary: dict) -> None:
+    filters = summary.get("filters")
+    if not isinstance(filters, dict) or not filters:
+        return
+    plain = []
+    for key, value in filters.items():
+        if value is None or value == [] or value == "":
+            continue
+        plain.append(f"{key.replace('_', ' ')}={_compact_context_value(value)}")
+    if plain:
+        lines.append(f"  {index}.filters: {'; '.join(plain)[:400]}")
+
+
+def _append_list_items(lines: list[str], index: int, summary: dict) -> None:
+    items = summary.get("items")
+    if not isinstance(items, list) or not items:
+        return
+    for item in items[:30]:
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("identifier") or item.get("id") or "?"
+        name = str(item.get("name") or item.get("title") or "")
+        bits = []
+        for key in ("state", "priority", "assignees", "due_date", "due"):
+            value = item.get(key)
+            if value in (None, "", []):
+                continue
+            bits.append(f"{key.replace('_', ' ')}={_compact_context_value(value)}")
+        suffix = f" ({'; '.join(bits)})" if bits else ""
+        lines.append(f"  {index}.* {item_id} {name}".rstrip() + suffix)
 
 
 def _build_system_prompt(

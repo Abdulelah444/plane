@@ -17,6 +17,9 @@ import { ProjectLevelWorkItemFiltersHOC } from "@/components/work-item-filters/f
 import { WorkItemFiltersRow } from "@/components/work-item-filters/filters-row";
 import { useIssues } from "@/hooks/store/use-issues";
 import { IssuesStoreContext } from "@/hooks/use-issue-layout-store";
+import { useModule } from "@/hooks/store/use-module";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 // local imports
 import { IssuePeekOverview } from "../../peek-overview";
 import { ModuleCalendarLayout } from "../calendar/roots/module-root";
@@ -50,9 +53,19 @@ export const ModuleLayoutRoot = observer(function ModuleLayoutRoot() {
   const moduleId = routerModuleId ? routerModuleId.toString() : undefined;
   // hooks
   const { issuesFilter } = useIssues(EIssuesStoreType.MODULE);
+  const { getModuleById } = useModule();
   // derived values
   const workItemFilters = moduleId ? issuesFilter?.getIssueFilters(moduleId) : undefined;
   const activeLayout = workItemFilters?.displayFilters?.layout || undefined;
+  const moduleDetails = moduleId ? getModuleById(moduleId) : undefined;
+  // register the module's items as a copilot list layer.
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.MODULE,
+    entityId: moduleId,
+    kind: "module_items",
+    label: moduleDetails ? `work items of module ${moduleDetails.name}` : "work items of this module",
+  });
+  useCopilotContext(listContext);
 
   useSWR(
     workspaceSlug && projectId && moduleId

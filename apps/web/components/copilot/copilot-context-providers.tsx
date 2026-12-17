@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import { observer } from "mobx-react";
 // hooks
 import { useCopilotContext, useCopilotContextStore } from "@/hooks/store/use-copilot-context";
-import { useMultipleSelectStore } from "@/hooks/store/use-multiple-select-store";
+import { useCopilotSelectionStore } from "@/hooks/store/use-copilot-selection";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useProject } from "@/hooks/store/use-project";
 
@@ -18,19 +18,20 @@ import { useProject } from "@/hooks/store/use-project";
  * the user currently has selected on the page. Mounted once beside the panel.
  */
 export const CopilotContextProviders = observer(function CopilotContextProviders() {
-  const { selectedEntityIds, isSelectionActive } = useMultipleSelectStore();
+  const selection = useCopilotSelectionStore();
   const contextStore = useCopilotContextStore();
   const {
     issue: { getIssueById },
   } = useIssueDetail();
   const { getProjectIdentifierById } = useProject();
 
-  // Selected rows: any list/board feeds the shared MultipleSelectStore, so one
-  // registration covers them all. Summary carries the identifiers the model can
-  // act on directly ("set these to high priority" → one card with these items).
-  const selectedRows = isSelectionActive
+  // Selected rows: the lightweight copilot selection (checkbox on hover, shift-
+  // click range, long-press), independent of the bulk-select machinery. Summary
+  // carries the identifiers the model can act on directly ("set these to high
+  // priority" → one card with these items).
+  const selectedRows = selection.isSelectionActive
     ? (() => {
-        const entries = selectedEntityIds
+        const entries = selection.selectedIds
           .map((issueId) => {
             const issue = getIssueById(issueId);
             if (!issue) return null;
@@ -43,7 +44,7 @@ export const CopilotContextProviders = observer(function CopilotContextProviders
         return {
           type: "selected_rows" as const,
           id: "rows",
-          title: `${entries.length} selected work item${entries.length === 1 ? "" : "s"}`,
+          title: `${entries.length} selected`,
           identifiers: entries.map((entry) => entry.identifier),
           names: entries.map((entry) => entry.name),
           ids: entries.map((entry) => entry.id),

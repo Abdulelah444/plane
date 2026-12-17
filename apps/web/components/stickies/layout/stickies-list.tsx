@@ -63,6 +63,22 @@ export const StickiesList = observer(function StickiesList(props: TProps) {
       ? { type: "sticky_board", id: "board", title: "Stickies", sticky_count: workspaceStickyIds.length }
       : null
   );
+  // Register the stickies collection as a copilot list layer.
+  useCopilotContext(
+    isStickiesPage
+      ? {
+          type: "list",
+          id: "stickies",
+          title: "Stickies",
+          kind: "stickies",
+          label: "stickies in this workspace",
+          layout: "board",
+          count: workspaceStickyIds.length,
+          shown: Math.min(workspaceStickyIds.length, 30),
+          items: workspaceStickyIds.slice(0, 30).map((stickyId) => ({ id: stickyId })),
+        }
+      : null
+  );
   const hasGuestLevelPermissions = allowPermissions(
     [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER, EUserWorkspaceRoles.GUEST],
     EUserPermissionsLevel.WORKSPACE
@@ -171,6 +187,16 @@ export const StickiesList = observer(function StickiesList(props: TProps) {
   );
 });
 
+const getColumnCount = (width: number | null): number => {
+  if (width === null) return 4;
+
+  if (width < 640) return 2; // sm
+  if (width < 850) return 3; // md
+  if (width < 1024) return 4; // lg
+  if (width < 1280) return 5; // xl
+  return 6; // 2xl and above
+};
+
 export function StickiesLayout(props: TStickiesLayout) {
   // states
   const [containerWidth, setContainerWidth] = useState<number | null>(null);
@@ -192,15 +218,6 @@ export function StickiesLayout(props: TStickiesLayout) {
     return () => resizeObserver.disconnect();
   }, []);
 
-  const getColumnCount = (width: number | null): number => {
-    if (width === null) return 4;
-
-    if (width < 640) return 2; // sm
-    if (width < 850) return 3; // md
-    if (width < 1024) return 4; // lg
-    if (width < 1280) return 5; // xl
-    return 6; // 2xl and above
-  };
   const columnCount = getColumnCount(containerWidth);
 
   return (

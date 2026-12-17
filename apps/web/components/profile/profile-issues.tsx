@@ -20,6 +20,8 @@ import { WorkItemFiltersRow } from "@/components/work-item-filters/filters-row";
 // hooks
 import { useIssues } from "@/hooks/store/use-issues";
 import { IssuesStoreContext } from "@/hooks/use-issue-layout-store";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useIssueListScreenContext } from "@/hooks/copilot/use-list-screen-context";
 
 type Props = {
   type: "assigned" | "subscribed" | "created";
@@ -35,6 +37,15 @@ export const ProfileIssuesPage = observer(function ProfileIssuesPage(props: Prop
   } = useIssues(EIssuesStoreType.PROFILE);
   // derived values
   const activeLayout = issueFilters?.displayFilters?.layout || undefined;
+
+  // register "your work" as a copilot list layer (assigned / created / subscribed).
+  const listContext = useIssueListScreenContext({
+    storeType: EIssuesStoreType.PROFILE,
+    entityId: typeof userId === "string" ? userId : undefined,
+    kind: "your_work",
+    label: `work items ${type === "subscribed" ? "you are subscribed to" : type === "created" ? "created by you" : "assigned to you"}`,
+  });
+  useCopilotContext(listContext);
 
   useEffect(() => {
     if (setViewId) setViewId(type);

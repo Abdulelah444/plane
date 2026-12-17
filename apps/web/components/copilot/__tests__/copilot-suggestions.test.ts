@@ -29,8 +29,15 @@ describe("copilotSuggestions", () => {
 
   it("targets an open module by name", () => {
     const suggestions = copilotSuggestions({ screen: [screenItem("module", "Onboarding")] });
-    expect(suggestions).toHaveLength(4);
+    expect(suggestions).toHaveLength(5);
     expect(suggestions[0]).toContain("Onboarding");
+  });
+
+  it("follows a board list with board-specific prompts", () => {
+    const suggestions = copilotSuggestions({
+      screen: [{ type: "list" as never, id: "b", title: "Ownit", summary: { layout: "kanban" } }],
+    });
+    expect(suggestions[0]).toBe("What is overdue here?");
   });
 
   it("favours the work item over the page and module", () => {

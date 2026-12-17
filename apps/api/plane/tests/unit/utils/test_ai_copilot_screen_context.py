@@ -24,6 +24,36 @@ def _project_entry():
     return {"type": "project", "id": "p-1", "title": "Ownit", "summary": {"identifier": "OWNIT"}}
 
 
+def _list_entry():
+    return {
+        "type": "list",
+        "id": "p-1",
+        "title": "Work items",
+        "summary": {
+            "kind": "work_items",
+            "label": "work items of project Ownit",
+            "layout": "kanban",
+            "group_by": "state",
+            "filters": {"state_group": ["backlog"], "priority": ["high"]},
+            "count": 27,
+            "shown": 2,
+            "counts": {"Backlog": 25, "Todo": 2},
+            "items": [
+                {
+                    "id": "i-1",
+                    "identifier": "OWNIT-1",
+                    "name": "Fix login",
+                    "state": "Backlog",
+                    "priority": "high",
+                    "assignees": ["Alice"],
+                    "due_date": "2026-12-20",
+                }
+            ],
+        },
+    }
+
+
+
 @pytest.mark.unit
 class TestRenderScreenContext:
     def test_renders_an_ordered_list_with_identifier(self):
@@ -76,3 +106,21 @@ class TestScreenHas:
         assert ai_copilot._screen_has({"screen": [_work_item_entry(), _project_entry()]}, "project") is True
         assert ai_copilot._screen_has({"screen": [_work_item_entry()]}, "project") is False
         assert ai_copilot._screen_has(None, "project") is False
+
+
+@pytest.mark.unit
+class TestRenderListContext:
+    def test_renders_per_group_counts(self):
+        text = ai_copilot._render_screen_context({"screen": [_list_entry()]})
+        assert text is not None
+        assert "Backlog 25" in text
+        assert "Todo 2" in text
+
+    def test_renders_showing_total(self):
+        text = ai_copilot._render_screen_context({"screen": [_list_entry()]})
+        assert "showing 2 of 27" in text
+
+    def test_renders_rows_and_filters(self):
+        text = ai_copilot._render_screen_context({"screen": [_list_entry()]})
+        assert "OWNIT-1 Fix login" in text
+        assert "state group=backlog" in text

@@ -18,6 +18,7 @@ import { ViewListLoader } from "@/components/ui/loader/view-list-loader";
 import { useCommandPalette } from "@/hooks/store/use-command-palette";
 import { useProjectView } from "@/hooks/store/use-project-view";
 import { useUserPermissions } from "@/hooks/store/user";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { ProjectViewListItem } from "./view-list-item";
 
@@ -36,6 +37,20 @@ export const ProjectViewsList = observer(function ProjectViewsList() {
     [EUserProjectRoles.ADMIN, EUserProjectRoles.MEMBER, EUserProjectRoles.GUEST],
     EUserPermissionsLevel.PROJECT
   );
+
+  // register the views collection as a copilot list layer.
+  const viewItems = (filteredProjectViews ?? []).slice(0, 30).map((view) => ({ id: view.id, name: view.name }));
+  useCopilotContext({
+    type: "list",
+    id: "views",
+    title: "Views",
+    kind: "views",
+    label: "views of this project",
+    layout: "list",
+    count: projectViews?.length ?? 0,
+    shown: viewItems.length,
+    items: viewItems,
+  });
 
   if (loader || !projectViews || !filteredProjectViews) return <ViewListLoader />;
 
