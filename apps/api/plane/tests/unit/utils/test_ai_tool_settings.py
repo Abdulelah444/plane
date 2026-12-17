@@ -23,8 +23,16 @@ class _FakeWorkspace:
 
 @pytest.mark.unit
 class TestToolFiltering:
-    def test_all_tools_offered_by_default(self):
-        assert len(tool_schemas()) == len(ALL_TOOLS)
+    def test_general_tools_always_shipped_within_budget(self):
+        """The four general tools are always offered, and the whole budget
+        stays at or under 20 tools."""
+        from plane.utils.ai_copilot import GENERAL_TOOLS
+
+        schemas = tool_schemas()
+        names = {schema["function"]["name"] for schema in schemas}
+
+        assert GENERAL_TOOLS <= names
+        assert len(schemas) <= 20
 
     def test_disabled_tools_are_not_offered(self):
         schemas = tool_schemas({"create_work_item", "search_pages"})
@@ -32,8 +40,10 @@ class TestToolFiltering:
 
         assert "create_work_item" not in names
         assert "search_pages" not in names
-        # Everything else still works.
-        assert len(names) == len(ALL_TOOLS) - 2
+        # The general tools are never disabled, whatever a workspace switches off.
+        from plane.utils.ai_copilot import GENERAL_TOOLS
+
+        assert GENERAL_TOOLS <= names
 
     def test_default_settings_enable_everything_except_destruction(self):
         """A workspace that never touched these settings keeps every ordinary
@@ -71,9 +81,7 @@ class TestToolFiltering:
 @pytest.mark.contract
 class TestWorkspaceAISettingsEndpoint:
     @pytest.mark.django_db
-    def test_defaults_enable_every_ordinary_tool_but_not_destruction(
-        self, session_client, create_user, workspace
-    ):
+    def test_defaults_enable_every_ordinary_tool_but_not_destruction(self, session_client, create_user, workspace):
         from plane.utils.ai_copilot import DESTRUCTIVE_TOOLS
 
         session_client.force_authenticate(user=create_user)
@@ -188,9 +196,7 @@ class TestWorkspaceAISettingsEndpoint:
 @pytest.mark.contract
 class TestDisabledActionCannotExecute:
     @pytest.mark.django_db
-    def test_disabled_write_tool_is_refused_by_the_execute_endpoint(
-        self, session_client, create_user, workspace
-    ):
+    def test_disabled_write_tool_is_refused_by_the_execute_endpoint(self, session_client, create_user, workspace):
         """A proposal rendered before the tool was disabled must not run."""
         workspace.ai_settings = {"disabled_tools": ["create_work_item"]}
         workspace.save(update_fields=["ai_settings"])

@@ -71,6 +71,64 @@ class UserAIProvider(BaseModel):
         return f"{self.user_id} <{self.label}: {self.model}>"
 
 
+class CopilotAuditLog(BaseModel):
+    """An append-only record of every action the Copilot executed.
+
+    Reads run immediately during a turn; writes run only after a person
+    approves them. Both land here so a workspace can always answer "what did the
+    Copilot do, and as whom". Nothing references this table for behaviour — it
+    is a receipt, never a trigger — so a logging failure can never block a turn.
+    """
+
+    KIND_READ = "read"
+    KIND_WRITE = "write"
+    KIND_DESTRUCTIVE = "destructive"
+    KIND_CHOICES = (
+        (KIND_READ, "Read"),
+        (KIND_WRITE, "Write"),
+        (KIND_DESTRUCTIVE, "Destructive"),
+    )
+
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_audit_logs",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_audit_logs",
+    )
+    project = models.ForeignKey(
+        "db.Project",
+        on_delete=models.CASCADE,
+        related_name="copilot_audit_logs",
+        null=True,
+        blank=True,
+    )
+    # The general tool (describe/list/get/search) or area tool that ran.
+    tool = models.CharField(max_length=64)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_READ)
+    # The registry entity the action touched, when it maps to one.
+    entity = models.CharField(max_length=64, blank=True, default="")
+    entity_id = models.CharField(max_length=255, blank=True, default="")
+    arguments = models.JSONField(default=dict, blank=True)
+    result = models.JSONField(default=dict, blank=True, null=True)
+
+    class Meta:
+        verbose_name = "Copilot Audit Log"
+        verbose_name_plural = "Copilot Audit Logs"
+        db_table = "copilot_audit_logs"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "-created_at"], name="copilot_audit_ws_created_idx"),
+            models.Index(fields=["user", "-created_at"], name="copilot_audit_user_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.kind}:{self.tool}> by {self.user_id}"
+
+
 class CopilotSession(BaseModel):
     """A user's copilot conversation in a workspace.
 

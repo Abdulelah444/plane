@@ -1,0 +1,1191 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The Copilot's entity registry.
+
+One declarative table of everything the Copilot can reach, each entry mapped to
+Plane's existing model, view and serializer. The four general tools
+(``describe``, ``list``, ``get``, ``search``) are driven by this table instead
+of one bespoke tool per feature.
+
+Rules the registry embeds:
+
+- Reads always resolve against the signed-in user's own membership, so the
+  Copilot can see exactly what that person sees in the UI and no more.
+- Labels, states, estimates and members are readable only: they can be returned
+  and referenced (as ids) when creating or updating work items, but the Copilot
+  never creates or edits them. ``read_only`` is ``True`` for those entries.
+- Tool results are *data*: described fields come from the entity's serializer
+  where possible, and never carry instructions.
+
+The actual write capabilities live in ``ai_copilot`` (the "area" tools). This
+module only *reads*; writes stay behind the approval card there.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+# How many rows a single `list` page returns. The caller walks pages with the
+# cursor this returns; `MAX_CONTEXT_ITEMS` in ai_copilot is the older hard cap.
+LIST_PAGE_SIZE = 25
+
+
+@dataclass(frozen=True)
+class Entity:
+    """One reachable entity type and how it is read.
+
+    ``scope`` is ``project`` (needs a ``project_id``), ``workspace`` (spans the
+    workspace the user belongs to) or ``user`` (the acting user's own records).
+    ``read_only`` marks entities the Copilot may read but never create or edit.
+    """
+
+    key: str
+    label: str
+    scope: str
+    result_key: str
+    read_only: bool
+    filters: tuple[str, ...]
+    fields: tuple[str, ...]
+    search: tuple[str, ...]
+    description: str
+
+
+# The single source of truth. Ordered so the settings UI and describe() list
+# entities in a stable, human order.
+REGISTRY: dict[str, Entity] = {
+    ent.key: ent
+    for ent in [
+        Entity(
+            "work_item",
+            "Work item",
+            "project",
+            "work_items",
+            False,
+            ("project_id", "query", "state", "priority", "assignee", "label"),
+            (
+                "identifier",
+                "name",
+                "state",
+                "priority",
+                "assignees",
+                "labels",
+                "start_date",
+                "target_date",
+                "description",
+            ),
+            ("issue", "work_item"),
+            "An issue in a project: title, state, priority, assignees, labels, dates and a rich description.",
+        ),
+        Entity(
+            "comment",
+            "Comment",
+            "project",
+            "comments",
+            False,
+            ("project_id", "work_item", "query"),
+            ("id", "author", "work_item", "text", "created_at"),
+            ("comment",),
+            "A comment left on a work item.",
+        ),
+        Entity(
+            "module",
+            "Module",
+            "project",
+            "modules",
+            False,
+            ("project_id", "query", "status"),
+            ("id", "name", "lead", "members", "description", "status", "start_date", "target_date"),
+            ("module",),
+            "A group of work items in a project, with an optional lead and members.",
+        ),
+        Entity(
+            "view",
+            "View",
+            "project",
+            "views",
+            False,
+            ("project_id", "query"),
+            ("id", "name", "access", "owned_by", "query"),
+            ("issue_view", "view"),
+            "A saved filter (view) over a project's work items.",
+        ),
+        Entity(
+            "page",
+            "Page",
+            "project",
+            "pages",
+            False,
+            ("project_id", "query"),
+            ("id", "name", "owned_by", "description", "updated_at"),
+            ("page",),
+            "A document page in a project.",
+        ),
+        Entity(
+            "sticky",
+            "Sticky",
+            "user",
+            "stickies",
+            False,
+            ("query",),
+            ("id", "name", "description", "color", "background_color"),
+            ("sticky",),
+            "A personal sticky note owned by the acting user.",
+        ),
+        Entity(
+            "quick_link",
+            "Quick link",
+            "user",
+            "quick_links",
+            False,
+            ("query",),
+            ("id", "title", "url"),
+            ("quick_link",),
+            "A personal saved link owned by the acting user.",
+        ),
+        Entity(
+            "draft",
+            "Draft work item",
+            "user",
+            "drafts",
+            False,
+            ("query", "project_id"),
+            ("id", "name", "project", "state", "priority", "target_date"),
+            ("draft",),
+            "A draft work item the acting user has not yet promoted to a real issue.",
+        ),
+        Entity(
+            "notification",
+            "Notification",
+            "user",
+            "notifications",
+            False,
+            ("query", "read", "archived"),
+            ("id", "title", "entity_name", "read_at", "archived_at", "created_at"),
+            ("notification",),
+            "A notification addressed to the acting user.",
+        ),
+        Entity(
+            "project",
+            "Project",
+            "workspace",
+            "projects",
+            False,
+            ("query",),
+            ("id", "name", "identifier", "description"),
+            ("project",),
+            "A project in the workspace the acting user is a member of.",
+        ),
+        Entity(
+            "member",
+            "Member",
+            "workspace",
+            "members",
+            True,
+            ("query",),
+            ("id", "member_id", "display_name", "email", "role", "is_active"),
+            ("member", "user_mention"),
+            "A member of the workspace (readable only; referenced as an assignee on work items).",
+        ),
+        Entity(
+            "export",
+            "Export",
+            "user",
+            "exports",
+            False,
+            ("query",),
+            ("id", "name", "provider", "status", "url", "created_at"),
+            ("export",),
+            "A data export the acting user initiated.",
+        ),
+        Entity(
+            "webhook",
+            "Webhook",
+            "workspace",
+            "webhooks",
+            False,
+            ("query",),
+            ("id", "url", "is_active", "project", "issue", "module", "cycle", "issue_comment"),
+            ("webhook",),
+            "A workspace webhook subscription.",
+        ),
+        Entity(
+            "vault_file",
+            "Vault file",
+            "project",
+            "files",
+            False,
+            ("project_id", "path", "query"),
+            ("name", "path", "type", "size", "description"),
+            ("vault_file",),
+            "A file stored in a project's file vault.",
+        ),
+        Entity(
+            "template",
+            "Template",
+            "workspace",
+            "templates",
+            False,
+            ("project_id", "query"),
+            ("id", "name", "kind", "description", "icon"),
+            ("template",),
+            "A project template for creating tasks, epics or other work items.",
+        ),
+        # -------------------------------------------------------------
+        # Readable-only reference entities: returned so their ids can be set on
+        # work items, but never created, edited or deleted by the Copilot.
+        # -------------------------------------------------------------
+        Entity(
+            "label",
+            "Label",
+            "project",
+            "labels",
+            True,
+            ("project_id", "query"),
+            ("id", "name", "color", "description"),
+            ("label",),
+            "A label that can be attached to work items (readable only).",
+        ),
+        Entity(
+            "state",
+            "State",
+            "project",
+            "states",
+            True,
+            ("project_id", "query"),
+            ("id", "name", "group", "color", "default"),
+            ("state",),
+            "A work flow state in a project (readable only).",
+        ),
+        Entity(
+            "estimate",
+            "Estimate",
+            "project",
+            "estimates",
+            True,
+            ("project_id", "query"),
+            ("id", "name", "type", "description"),
+            ("estimate",),
+            "An estimate scale in a project (readable only).",
+        ),
+    ]
+}
+
+# A stable list, mirroring REGISTRY insertion order.
+ENTITY_KEYS = tuple(REGISTRY)
+
+
+def entity(key: str) -> Optional[Entity]:
+    """Resolve an entity key, ignoring case and a handful of aliases."""
+    key = (key or "").strip().lower()
+    aliases = {
+        "workitem": "work_item",
+        "issue": "work_item",
+        "quicklink": "quick_link",
+        "draft_issue": "draft",
+        "vault": "vault_file",
+        "vault_file": "vault_file",
+        "webhooks": "webhook",
+    }
+    key = aliases.get(key, key)
+    return REGISTRY.get(key)
+
+
+# ---------------------------------------------------------------------------
+# Shared scope helpers (mirrors ai_copilot's, but owned here so the registry
+# never imports the agent loop).
+# ---------------------------------------------------------------------------
+
+
+def accessible_projects(user, slug: str):
+    from plane.db.models import Project, ProjectMember
+
+    project_ids = ProjectMember.objects.filter(member=user, workspace__slug=slug, is_active=True).values_list(
+        "project_id", flat=True
+    )
+    return Project.objects.filter(workspace__slug=slug, pk__in=project_ids)
+
+
+def resolve_project(user, slug: str, project_ref: str):
+    """A project the user can access, by UUID or identifier, or None."""
+
+    if not project_ref:
+        return None
+    projects = accessible_projects(user, slug)
+    try:
+        project = projects.filter(pk=project_ref).first()
+    except Exception:
+        project = None
+    if project is None:
+        project = projects.filter(identifier__iexact=str(project_ref)).first()
+    return project
+
+
+def issue_identifier(issue) -> str:
+    return f"{issue.project.identifier}-{issue.sequence_id}"
+
+
+def resolve_issue(user, slug: str, project_ref: str, identifier: str):
+    from plane.db.models import Issue
+
+    project = resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+    queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
+    ref = str(identifier or "").strip()
+    if not ref:
+        return None
+    try:
+        issue = queryset.filter(pk=ref).first()
+        if issue is not None:
+            return issue
+    except Exception:
+        pass
+    prefix = project.identifier
+    if prefix and ref.upper().startswith(f"{prefix.upper()}-"):
+        ref = ref[len(prefix) + 1 :]
+    try:
+        sequence = int(ref)
+    except (ValueError, TypeError):
+        return None
+    return queryset.filter(sequence_id=sequence).first()
+
+
+# ---------------------------------------------------------------------------
+# List paging. A cursor is an opaque, url-safe encoding of the next offset.
+# ---------------------------------------------------------------------------
+
+
+def encode_cursor(offset: int) -> str:
+    data = json.dumps({"o": offset}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def decode_cursor(cursor: str) -> int:
+    if not cursor:
+        return 0
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
+        offset = data.get("o", 0)
+        return offset if isinstance(offset, int) and offset >= 0 else 0
+    except Exception:
+        return 0
+
+
+def page_list(items: list, cursor: Optional[str] = None, page_size: int = LIST_PAGE_SIZE) -> dict:
+    """Page a list of dicts into ``{<items>, next_cursor, count, truncated}``."""
+    offset = decode_cursor(cursor or "")
+    page = items[offset : offset + page_size]
+    next_offset = offset + len(page)
+    return {
+        "count": len(items),
+        "truncated": next_offset < len(items),
+        "next_cursor": encode_cursor(next_offset) if next_offset < len(items) else None,
+        "page": page,
+    }
+
+
+# ---------------------------------------------------------------------------
+# describe()
+# ---------------------------------------------------------------------------
+
+
+def describe_entity(spec: Entity) -> dict:
+    return {
+        "entity": spec.key,
+        "label": spec.label,
+        "scope": spec.scope,
+        "writable": not spec.read_only,
+        "read_only": spec.read_only,
+        "description": spec.description,
+        "filters": list(spec.filters),
+        "fields": list(spec.fields),
+        "list_result_key": spec.result_key,
+        "searchable_via": list(spec.search),
+    }
+
+
+# ---------------------------------------------------------------------------
+# list() / get() readers. Each returns a JSON-serialisable dict.
+# ---------------------------------------------------------------------------
+
+from plane.db.models import (  # noqa: E402
+    Issue,
+    Module,
+    State,
+    WorkspaceMember,
+)
+
+
+def _display(user) -> str:
+    return getattr(user, "display_name", "") or getattr(user, "email", "") or str(user)
+
+
+def _list_work_items(user, slug, filters, cursor):
+    project = resolve_project(user, slug, filters.get("project_id"))
+    qs = Issue.issue_objects.select_related("project", "state").filter(workspace__slug=slug)
+    if project is not None:
+        qs = qs.filter(project_id=project.id)
+    else:
+        qs = qs.filter(project_id__in=accessible_projects(user, slug).values_list("id", flat=True))
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    if filters.get("state"):
+        qs = qs.filter(state_id=filters["state"])
+    if filters.get("priority"):
+        qs = qs.filter(priority=filters["priority"])
+    qs = qs.prefetch_related("assignees", "labels").order_by("-updated_at")
+
+    rows = []
+    for issue in qs[:500]:
+        rows.append(
+            {
+                "id": str(issue.id),
+                "identifier": issue_identifier(issue),
+                "name": issue.name,
+                "state": issue.state.name if issue.state else None,
+                "priority": issue.priority,
+                "assignees": [_display(m.assignee) for m in issue.assignees.all()],
+                "labels": [lbl.name for lbl in issue.labels.all()],
+            }
+        )
+    if filters.get("assignee"):
+        rows = [r for r in rows if filters["assignee"] in r["assignees"]]
+    if filters.get("label"):
+        rows = [r for r in rows if filters["label"] in r["labels"]]
+    page = page_list(rows, cursor)
+    return {
+        "work_items": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_comments(user, slug, filters, cursor):
+    from plane.db.models import IssueComment
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to list comments"}
+    qs = IssueComment.objects.filter(workspace__slug=slug, project_id=project.id, deleted_at__isnull=True)
+    if filters.get("work_item"):
+        issue = resolve_issue(user, slug, project.id if project else None, filters["work_item"])
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        qs = qs.filter(issue_id=issue.id)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(comment_html__icontains=query)
+    qs = qs.select_related("actor", "issue").order_by("-created_at")
+    from plane.utils.copilot_work_item_reader import text_of as _text_of
+
+    rows = [
+        {
+            "id": str(c.id),
+            "author": c.actor.email if c.actor else None,
+            "work_item": issue_identifier(c.issue) if c.issue else None,
+            "text": _text_of(c.comment_html),
+            "created_at": c.created_at.isoformat(),
+        }
+        for c in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "comments": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _module_row(module) -> dict:
+    lead = module.lead
+    members = [_display(m.member) for m in module.members.all()] if hasattr(module, "members") else []
+    return {
+        "id": str(module.id),
+        "name": module.name,
+        "lead_id": str(lead.id) if lead else None,
+        "lead": _display(lead) if lead else None,
+        "members": members,
+        "description": module.description or "",
+        "status": module.status or None,
+        "start_date": module.start_date.isoformat() if module.start_date else None,
+        "target_date": module.target_date.isoformat() if module.target_date else None,
+    }
+
+
+def _list_modules(user, slug, filters, cursor):
+    project = resolve_project(user, slug, filters.get("project_id"))
+    qs = Module.objects.filter(workspace__slug=slug, archived_at__isnull=True)
+    if project is not None:
+        qs = qs.filter(project_id=project.id)
+    else:
+        qs = qs.filter(project_id__in=accessible_projects(user, slug).values_list("id", flat=True))
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    if filters.get("status"):
+        qs = qs.filter(status=filters["status"])
+    qs = qs.select_related("lead").prefetch_related("members").order_by("-created_at")
+    rows = [_module_row(m) for m in qs[:500]]
+    page = page_list(rows, cursor)
+    return {
+        "modules": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_views(user, slug, filters, cursor):
+    from plane.db.models import IssueView
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is not None:
+        qs = IssueView.objects.filter(project_id=project.id, deleted_at__isnull=True)
+    else:
+        qs = IssueView.objects.filter(
+            project_id__in=accessible_projects(user, slug).values_list("id", flat=True),
+            deleted_at__isnull=True,
+        )
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("-created_at")
+    rows = [
+        {
+            "id": str(v.id),
+            "name": v.name,
+            "access": v.access,
+            "owned_by": str(v.owned_by_id) if v.owned_by_id else None,
+            "query": v.query_data if hasattr(v, "query_data") else getattr(v, "query", None),
+        }
+        for v in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "views": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_pages(user, slug, filters, cursor):
+    from django.db.models import Q
+
+    from plane.db.models import Page, ProjectPage
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is not None:
+        page_ids = ProjectPage.objects.filter(project_id=project.id, deleted_at__isnull=True).values_list(
+            "page_id", flat=True
+        )
+        qs = Page.objects.filter(workspace__slug=slug, pk__in=page_ids, archived_at__isnull=True)
+    else:
+        page_ids = ProjectPage.objects.filter(
+            project_id__in=accessible_projects(user, slug).values_list("id", flat=True),
+            deleted_at__isnull=True,
+        ).values_list("page_id", flat=True)
+        qs = Page.objects.filter(workspace__slug=slug, pk__in=page_ids, archived_at__isnull=True)
+    qs = qs.filter(Q(owned_by=user) | Q(access=Page.PUBLIC_ACCESS))
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("-updated_at")
+    rows = [
+        {
+            "id": str(p.id),
+            "name": p.name,
+            "owned_by": _display(p.owned_by) if p.owned_by else None,
+            "updated_at": p.updated_at.isoformat(),
+        }
+        for p in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "pages": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_stickies(user, slug, filters, cursor):
+    from django.db.models import Q
+
+    from plane.db.models import Sticky
+
+    qs = Sticky.objects.filter(workspace__slug=slug, owner=user)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(Q(name__icontains=query) | Q(description_stripped__icontains=query))
+    qs = qs.order_by("-sort_order")
+    rows = [
+        {
+            "id": str(s.id),
+            "name": s.name or "",
+            "description": (s.description_stripped or ""),
+            "description_text": (s.description_stripped or ""),
+            "color": s.color,
+            "background_color": s.background_color,
+        }
+        for s in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "stickies": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_quick_links(user, slug, filters, cursor):
+    from plane.db.models import WorkspaceUserLink
+
+    qs = WorkspaceUserLink.objects.filter(workspace__slug=slug, owner=user)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(title__icontains=query)
+    qs = qs.order_by("-created_at")
+    rows = [{"id": str(link.id), "title": link.title, "url": link.url} for link in qs[:500]]
+    page = page_list(rows, cursor)
+    return {
+        "quick_links": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_drafts(user, slug, filters, cursor):
+    from plane.db.models import DraftIssue
+
+    qs = DraftIssue.objects.filter(workspace__slug=slug, created_by=user)
+    if filters.get("project_id"):
+        project = resolve_project(user, slug, filters.get("project_id"))
+        if project is not None:
+            qs = qs.filter(project_id=project.id)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.select_related("project", "state").order_by("-created_at")
+    rows = [
+        {
+            "id": str(d.id),
+            "name": d.name or "",
+            "project": d.project.identifier if d.project else None,
+            "state": d.state.name if d.state else None,
+            "priority": d.priority,
+            "target_date": d.target_date.isoformat() if d.target_date else None,
+        }
+        for d in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "drafts": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_notifications(user, slug, filters, cursor):
+    from plane.db.models import Notification
+
+    qs = Notification.objects.filter(workspace__slug=slug, receiver=user)
+    query = (filters.get("query") or "").strip()
+    if query:
+        from django.db.models import Q
+
+        qs = qs.filter(Q(title__icontains=query) | Q(message_html__icontains=query))
+    if filters.get("read") is not None:
+        qs = qs.filter(read_at__isnull=not filters["read"])
+    if filters.get("archived") is not None:
+        qs = qs.filter(archived_at__isnull=not filters["archived"])
+    qs = qs.order_by("-created_at")
+    rows = [
+        {
+            "id": str(n.id),
+            "title": n.title,
+            "entity_name": n.entity_name,
+            "read_at": n.read_at.isoformat() if n.read_at else None,
+            "archived_at": n.archived_at.isoformat() if n.archived_at else None,
+            "created_at": n.created_at.isoformat(),
+        }
+        for n in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "notifications": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_projects(user, slug, filters, cursor):
+    qs = accessible_projects(user, slug)
+    query = (filters.get("query") or "").strip()
+    if query:
+        from django.db.models import Q
+
+        qs = qs.filter(Q(name__icontains=query) | Q(identifier__icontains=query))
+    qs = qs.order_by("-created_at")
+    rows = [
+        {"id": str(p.id), "name": p.name, "identifier": p.identifier, "description": p.description or ""}
+        for p in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "projects": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_members(user, slug, filters, cursor):
+    from django.db.models import Q
+
+    qs = WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).select_related("member")
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(Q(member__display_name__icontains=query) | Q(member__email__icontains=query))
+    qs = qs.order_by("member__display_name")
+    rows = [
+        {
+            "id": str(m.id),
+            "member_id": str(m.member_id),
+            "display_name": _display(m.member),
+            "email": m.member.email,
+            "role": m.role,
+            "is_active": m.is_active,
+        }
+        for m in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "members": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_exports(user, slug, filters, cursor):
+    from plane.db.models import ExporterHistory
+
+    qs = ExporterHistory.objects.filter(workspace__slug=slug, initiated_by=user)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("-created_at")
+    rows = [
+        {
+            "id": str(e.id),
+            "name": e.name or "",
+            "provider": e.provider,
+            "status": e.status,
+            "url": e.url,
+            "created_at": e.created_at.isoformat(),
+        }
+        for e in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "exports": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_webhooks(user, slug, filters, cursor):
+    from plane.db.models import Webhook
+
+    qs = Webhook.objects.filter(workspace__slug=slug)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(url__icontains=query)
+    qs = qs.order_by("-created_at")
+    rows = [
+        {
+            "id": str(w.id),
+            "url": w.url,
+            "is_active": w.is_active,
+            "project": w.project,
+            "issue": w.issue,
+            "module": w.module,
+            "cycle": w.cycle,
+            "issue_comment": w.issue_comment,
+        }
+        for w in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "webhooks": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_vault_files(user, slug, filters, cursor):
+    from plane.utils import copilot_vault
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        # Search across every accessible project's vault, merged.
+        projects = accessible_projects(user, slug)
+        all_files = []
+        for p in projects[:20]:
+            listing = copilot_vault.vault_list(p, filters.get("path") or "")
+            if "error" in listing:
+                continue
+            for f in listing.get("files", []):
+                f["project_id"] = str(p.id)
+                f["project"] = p.identifier
+                all_files.append(f)
+        query = (filters.get("query") or "").strip().lower()
+        if query:
+            all_files = [f for f in all_files if query in (f.get("name") or "").lower()]
+        page = page_list(all_files, cursor)
+        return {
+            "files": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
+    listing = copilot_vault.vault_list(project, filters.get("path") or "")
+    if "error" in listing:
+        return listing
+    files = listing.get("files", []) + listing.get("folders", [])
+    query = (filters.get("query") or "").strip().lower()
+    if query:
+        files = [f for f in files if query in (f.get("name") or "").lower()]
+    page = page_list(files, cursor)
+    return {
+        "files": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_templates(user, slug, filters, cursor):
+    from plane.db.models import ProjectTemplate
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    qs = ProjectTemplate.objects.filter(workspace__slug=slug)
+    if project is not None:
+        qs = qs.filter(project_id=project.id)
+    elif filters.get("project_id"):
+        # A specific project was named but the user cannot reach it.
+        return {"error": "Project not found or access denied"}
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("sort_order", "name")
+    rows = [
+        {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
+        for t in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "templates": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_labels(user, slug, filters, cursor):
+    from plane.db.models import Label as LabelModel
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to list labels"}
+    qs = LabelModel.objects.filter(project_id=project.id)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("sort_order", "name")
+    rows = [
+        {"id": str(lbl.id), "name": lbl.name, "color": lbl.color, "description": lbl.description or ""}
+        for lbl in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "labels": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_states(user, slug, filters, cursor):
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to list states"}
+    qs = State.objects.filter(project_id=project.id)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("sequence", "name")
+    rows = [
+        {"id": str(s.id), "name": s.name, "group": s.group, "color": s.color, "default": s.default} for s in qs[:500]
+    ]
+    page = page_list(rows, cursor)
+    return {
+        "states": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+def _list_estimates(user, slug, filters, cursor):
+    from plane.db.models import Estimate
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to list estimates"}
+    qs = Estimate.objects.filter(project_id=project.id)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    qs = qs.order_by("name")
+    rows = [{"id": str(e.id), "name": e.name, "type": e.type, "description": e.description or ""} for e in qs[:500]]
+    page = page_list(rows, cursor)
+    return {
+        "estimates": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+
+
+LIST_READERS: dict[str, Callable] = {
+    "work_item": _list_work_items,
+    "comment": _list_comments,
+    "module": _list_modules,
+    "view": _list_views,
+    "page": _list_pages,
+    "sticky": _list_stickies,
+    "quick_link": _list_quick_links,
+    "draft": _list_drafts,
+    "notification": _list_notifications,
+    "project": _list_projects,
+    "member": _list_members,
+    "export": _list_exports,
+    "webhook": _list_webhooks,
+    "vault_file": _list_vault_files,
+    "template": _list_templates,
+    "label": _list_labels,
+    "state": _list_states,
+    "estimate": _list_estimates,
+}
+
+
+def list_entities(user, slug: str, key: str, filters: Optional[dict] = None, cursor: Optional[str] = None) -> dict:
+    spec = entity(key)
+    if spec is None:
+        return {"error": f"Unknown entity “{key}”. Known: {', '.join(ENTITY_KEYS)}."}
+    filters = dict(filters or {})
+    reader = LIST_READERS.get(spec.key)
+    if reader is None:
+        return {"error": f"Listing {spec.key} is not supported yet"}
+    return reader(user, slug, filters, cursor)
+
+
+# ---------------------------------------------------------------------------
+# get(): fetch one entity by id (UUID, human identifier, or vault path).
+# ---------------------------------------------------------------------------
+
+
+def _get_work_item(user, slug, filters, identifier):
+    project_ref = filters.get("project_id")
+    issue = None
+    if project_ref:
+        issue = resolve_issue(user, slug, project_ref, identifier)
+    if issue is None:
+        # Workspace-wide resolution by UUID, still scoped to the projects the
+        # caller is an active member of (never a stranger's private project).
+        accessible = accessible_projects(user, slug).values_list("id", flat=True)
+        try:
+            issue = Issue.issue_objects.filter(workspace__slug=slug, project_id__in=accessible, pk=identifier).first()
+        except Exception:
+            issue = None
+    if issue is None and identifier and "-" in identifier:
+        prefix, _, tail = identifier.partition("-")
+        for project in accessible_projects(user, slug).filter(identifier__iexact=prefix):
+            issue = resolve_issue(user, slug, str(project.id), tail)
+            if issue is not None:
+                break
+    if issue is None:
+        return {"error": "Work item not found or access denied"}
+
+    from plane.utils.copilot_text import current_result_cap, markdown_of_html, page_into
+
+    payload = {
+        "id": str(issue.id),
+        "identifier": issue_identifier(issue),
+        "name": issue.name,
+        "state": issue.state.name if issue.state else None,
+        "priority": issue.priority,
+        "assignees": [_display(m.assignee) for m in issue.assignees.all()],
+        "labels": [lbl.name for lbl in issue.labels.all()],
+        "start_date": issue.start_date.isoformat() if issue.start_date else None,
+        "target_date": issue.target_date.isoformat() if issue.target_date else None,
+    }
+    return page_into(
+        payload,
+        markdown_of_html(issue.description_html),
+        "description_text",
+        section=filters.get("section"),
+        cursor=filters.get("cursor"),
+        cap=current_result_cap(),
+    )
+
+
+def _get_module(user, slug, filters, identifier):
+    accessible = accessible_projects(user, slug).values_list("id", flat=True)
+    qs = Module.objects.filter(workspace__slug=slug, project_id__in=accessible, archived_at__isnull=True)
+    try:
+        module = qs.filter(pk=identifier).first()
+    except Exception:
+        module = None
+    if module is None:
+        module = qs.filter(name__iexact=identifier).first()
+    if module is None:
+        return {"error": "Module not found or access denied"}
+    return _module_row(module)
+
+
+def _get_generic(user, slug, spec, filters, identifier):
+    """A shared single-object fetcher for the simple entities."""
+    reader = LIST_READERS.get(spec.key)
+    # Find the row from the (unpaged) list by id.
+    result = reader(user, slug, {"project_id": filters.get("project_id")}, None)
+    rows = result.get(spec.result_key)
+    if not isinstance(rows, list):
+        return result
+    for row in rows:
+        if row.get("id") == identifier or row.get("name") == identifier or row.get("path") == identifier:
+            return row
+    return {"error": f"{spec.label} not found or access denied"}
+
+
+def _get_vault_file(user, slug, filters, identifier):
+    from plane.utils import copilot_vault
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "Project not found or access denied"}
+    path = identifier or filters.get("path") or ""
+    info = copilot_vault.vault_file_info(project, path)
+    if "error" in info and not info.get("name"):
+        return info
+    return {
+        "name": info.get("name"),
+        "path": info.get("path"),
+        "type": info.get("type"),
+        "size": info.get("size"),
+        "description": info.get("description"),
+    }
+
+
+def get_entity(user, slug: str, key: str, identifier: str, filters: Optional[dict] = None) -> dict:
+    spec = entity(key)
+    if spec is None:
+        return {"error": f"Unknown entity “{key}”. Known: {', '.join(ENTITY_KEYS)}."}
+    filters = dict(filters or {})
+    if not identifier:
+        return {"error": f"An id is required to get a {spec.key}"}
+    if spec.key == "work_item":
+        return _get_work_item(user, slug, filters, identifier)
+    if spec.key == "module":
+        return _get_module(user, slug, filters, identifier)
+    if spec.key == "vault_file":
+        return _get_vault_file(user, slug, filters, identifier)
+    return _get_generic(user, slug, spec, filters, identifier)
+
+
+# ---------------------------------------------------------------------------
+# search(): Plane's global search plus local scans for entities it misses.
+# ---------------------------------------------------------------------------
+
+
+def search_entities(user, slug: str, query: str, entities: Optional[list[str]] = None) -> dict:
+    """Search across the workspace.
+
+    Delegates to Plane's global search (``GlobalSearchEndpoint``) for the
+    entities it covers, then runs a local text scan for the rest. Returns a dict
+    keyed by entity result key (``work_items``, ``pages``, ``modules`` …).
+    """
+    query = (query or "").strip()
+    if not query:
+        return {"error": "A search query is required"}
+
+    requested = [entity(e).key for e in (entities or []) if entity(e) is not None]
+    if not requested:
+        # Default: every searchable entity.
+        requested = [e for e in ENTITY_KEYS if e != "estimate"]
+
+    global_keys = {"work_item": "issue", "project": "project", "module": "module", "view": "issue_view", "page": "page"}
+    results: dict = {}
+
+    global_entities = [e for e in requested if e in global_keys]
+    if global_entities:
+        from plane.app.views.search.base import GlobalSearchEndpoint
+
+        view = GlobalSearchEndpoint()
+        view.request = _FakeRequest(user)
+        mapper = {
+            "issue": view.filter_issues,
+            "project": view.filter_projects,
+            "module": view.filter_modules,
+            "issue_view": view.filter_views,
+            "page": view.filter_pages,
+        }
+        for key in global_entities:
+            fn = mapper[global_keys[key]]
+            try:
+                results[key] = list(fn(query, slug, None, True))
+            except Exception:
+                results[key] = []
+
+    for key in requested:
+        if key in global_keys:
+            continue
+        reader = LIST_READERS.get(key)
+        if reader is None:
+            continue
+        try:
+            outcome = reader(user, slug, {"query": query}, None)
+        except Exception:
+            outcome = {"error": "search failed"}
+        if "error" in outcome:
+            results[key] = []
+            continue
+        results[key] = outcome.get(REGISTRY[key].result_key, [])
+
+    return {"query": query, "results": results}
+
+
+class _FakeRequest:
+    """A request stub carrying only ``.user``, which the search views read."""
+
+    def __init__(self, user):
+        self.user = user

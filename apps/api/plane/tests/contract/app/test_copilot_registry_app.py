@@ -1,0 +1,177 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Contract tests for the Copilot entity registry's general tools.
+
+Covers the three acceptance questions — "what modules are here and who leads
+each", "show my stickies", and "find everything about tenancy" — plus the
+per-tool Matrix of allowed, permission-refused, not-found and paging.
+"""
+
+import pytest
+
+from plane.db.models import Issue, Module, Project, ProjectMember, Sticky, User
+from plane.utils.copilot_registry import get_entity, list_entities, search_entities
+
+
+@pytest.fixture
+def project(workspace, create_user):
+    project = Project.objects.create(name="Cap", identifier="CAP", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+@pytest.fixture
+def other_user(db):
+    return User.objects.create(email="other@example.com", username="other", display_name="Other Person")
+
+
+@pytest.mark.contract
+class TestModuleRegistry:
+    @pytest.mark.django_db
+    def test_lists_modules_with_their_lead(self, project, create_user):
+        Module.objects.create(project=project, workspace=project.workspace, name="API", lead=create_user)
+        Module.objects.create(project=project, workspace=project.workspace, name="Mobile")
+
+        result = list_entities(create_user, project.workspace.slug, "module", {"project_id": str(project.id)})
+
+        assert "error" not in result
+        by_name = {m["name"]: m for m in result["modules"]}
+        assert set(by_name) == {"API", "Mobile"}
+        # "who leads each": the lead of API is resolved to a name, Mobile has none.
+        assert by_name["API"]["lead"] in (create_user.email, create_user.display_name, "Test User")
+        assert by_name["Mobile"]["lead"] is None
+
+    @pytest.mark.django_db
+    def test_gets_a_module_by_id(self, project, create_user):
+        module = Module.objects.create(project=project, workspace=project.workspace, name="API", lead=create_user)
+
+        result = get_entity(create_user, project.workspace.slug, "module", str(module.id))
+
+        assert result["id"] == str(module.id)
+        assert result["name"] == "API"
+        assert result["lead"] is not None
+
+    @pytest.mark.django_db
+    def test_a_missing_module_is_an_error(self, project, create_user):
+        result = get_entity(create_user, project.workspace.slug, "module", "00000000-0000-0000-0000-000000000000")
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_non_member_cannot_see_the_module(self, project, other_user):
+        Module.objects.create(project=project, workspace=project.workspace, name="API")
+
+        listed = list_entities(other_user, project.workspace.slug, "module", {"project_id": str(project.id)})
+        got = get_entity(other_user, project.workspace.slug, "module", str(Module.objects.get(name="API").id))
+
+        assert listed["modules"] == []
+        assert "error" in got
+
+
+@pytest.mark.contract
+class TestStickyRegistry:
+    @pytest.mark.django_db
+    def test_show_my_stickies_is_owner_scoped(self, workspace, create_user, other_user):
+        Sticky.objects.create(workspace=workspace, owner=create_user, name="Mine one")
+        Sticky.objects.create(workspace=workspace, owner=create_user, name="Mine two")
+        # Someone else's sticky in the same workspace must not leak.
+        Sticky.objects.create(workspace=workspace, owner=other_user, name="Theirs")
+
+        result = list_entities(create_user, workspace.slug, "sticky")
+
+        names = [s["name"] for s in result["stickies"]]
+        assert set(names) == {"Mine one", "Mine two"}
+
+    @pytest.mark.django_db
+    def test_sticky_search_matches_name(self, workspace, create_user):
+        Sticky.objects.create(workspace=workspace, owner=create_user, name="Tenancy notes", description_stripped="")
+
+        result = list_entities(create_user, workspace.slug, "sticky", {"query": "tenancy"})
+
+        assert [s["name"] for s in result["stickies"]] == ["Tenancy notes"]
+
+
+@pytest.mark.contract
+class TestWorkItemRegistry:
+    @pytest.mark.django_db
+    def test_gets_by_identifier_and_uuid(self, project, create_user):
+        issue = Issue.objects.create(project=project, workspace=project.workspace, name="Plan", created_by=create_user)
+        issue.sequence_id = 12
+        issue.save(update_fields=["sequence_id"])
+
+        by_id = get_entity(
+            create_user, project.workspace.slug, "work_item", str(issue.id), {"project_id": str(project.id)}
+        )
+        by_ident = get_entity(create_user, project.workspace.slug, "work_item", "CAP-12")
+
+        assert by_id["identifier"] == "CAP-12"
+        assert by_ident["id"] == str(issue.id)
+
+    @pytest.mark.django_db
+    def test_not_found_is_an_error(self, project, create_user):
+        result = get_entity(create_user, project.workspace.slug, "work_item", "00000000-0000-0000-0000-000000000000")
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_non_member_cannot_read_the_item(self, project, create_user, other_user):
+        issue = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Secret", created_by=create_user
+        )
+
+        by_uuid = get_entity(other_user, project.workspace.slug, "work_item", str(issue.id))
+        by_ident = get_entity(other_user, project.workspace.slug, "work_item", "CAP-1", {"project_id": str(project.id)})
+
+        assert "error" in by_uuid
+        assert "error" in by_ident
+
+    @pytest.mark.django_db
+    def test_list_pages_with_a_cursor(self, project, create_user):
+        for index in range(30):
+            Issue.objects.create(
+                project=project, workspace=project.workspace, name=f"Task {index}", created_by=create_user
+            )
+
+        page1 = list_entities(create_user, project.workspace.slug, "work_item", {"project_id": str(project.id)})
+        assert len(page1["work_items"]) == 25
+        assert page1["count"] == 30
+        assert page1["truncated"] is True
+        assert page1["next_cursor"]
+
+        page2 = list_entities(
+            create_user,
+            project.workspace.slug,
+            "work_item",
+            {"project_id": str(project.id)},
+            page1["next_cursor"],
+        )
+        assert len(page2["work_items"]) == 5
+        assert page2["truncated"] is False
+
+
+@pytest.mark.contract
+class TestSearch:
+    @pytest.mark.django_db
+    def test_find_everything_about_tenancy(self, workspace, create_user):
+        project = Project.objects.create(name="Housing", identifier="HOU", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        Issue.objects.create(
+            project=project, workspace=workspace, name="Tenancy migration plan", created_by=create_user
+        )
+        Module.objects.create(project=project, workspace=workspace, name="Tenancy workstream")
+        Sticky.objects.create(workspace=workspace, owner=create_user, name="Tenancy brain dump")
+
+        result = search_entities(create_user, workspace.slug, "tenancy")
+
+        assert "error" not in result
+        results = result["results"]
+        # Work items come from Plane's global search.
+        assert any("tenancy" in (w.get("name") or "").lower() for w in results.get("work_item", []))
+        # Modules too.
+        assert any("tenancy" in (m.get("name") or "").lower() for m in results.get("module", []))
+        # Stickies come from the local scan.
+        assert any("tenancy" in (s.get("name") or "").lower() for s in results.get("sticky", []))
+
+    @pytest.mark.django_db
+    def test_search_requires_a_query(self, workspace, create_user):
+        assert "error" in search_entities(create_user, workspace.slug, "")

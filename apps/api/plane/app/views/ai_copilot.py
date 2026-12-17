@@ -11,7 +11,13 @@ from rest_framework.response import Response
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
 from plane.db.models import Project, Workspace
-from plane.utils.ai_copilot import disabled_tools_for, execute_action, propose_turn
+from plane.utils.ai_copilot import (
+    disabled_tools_for,
+    execute_action,
+    is_destructive,
+    log_copilot_action,
+    propose_turn,
+)
 from plane.utils.ai_provider import AIProviderError, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.exception_logger import log_exception
@@ -89,9 +95,7 @@ class CopilotStreamEndpoint(BaseAPIView):
 
         def event_stream():
             try:
-                for event in propose_turn(
-                    provider, user, slug, sanitized, context, disabled_tools, memory=memory
-                ):
+                for event in propose_turn(provider, user, slug, sanitized, context, disabled_tools, memory=memory):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
                 log_exception(e)
@@ -135,6 +139,16 @@ class CopilotActionEndpoint(BaseAPIView):
             )
 
         result = execute_action(request.user, slug, tool, args)
+        # The audit log records the action as the signed-in user, whether it
+        # succeeded or was refused: a receipt of what the Copilot was asked to do.
+        log_copilot_action(
+            request.user,
+            slug,
+            tool,
+            kind="destructive" if is_destructive(tool) else "write",
+            args=args,
+            result=result,
+        )
         if result.get("error"):
             return Response(result, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)

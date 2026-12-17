@@ -18,12 +18,16 @@ from __future__ import annotations
 
 import json
 from typing import Generator, Optional
+from uuid import uuid4
 
 from django.db.models import Q
+from django.utils import timezone
 from openai import OpenAI
 
 from plane.db.models import (
     Issue,
+    IssueComment,
+    IssueCommentAnchor,
     Module,
     ModuleIssue,
     Project,
@@ -32,6 +36,13 @@ from plane.db.models import (
 )
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.copilot_memory import render_memory
+from plane.utils.copilot_registry import (
+    describe_entity,
+    entity as registry_entity,
+    list_entities,
+    get_entity,
+    search_entities,
+)
 from plane.utils.copilot_text import (
     current_result_cap,
     markdown_of_html,
@@ -54,6 +65,8 @@ READ_TOOLS = {
     # Ingesting a work item whole, before suggesting a structure or a change.
     "read_work_item",
     "list_work_item_comments",
+    # Comment threads: grouped by thread_id, separate from the document text.
+    "list_threads",
     # The project's file vault: list, search, inspect, read.
     "vault_list",
     "vault_search",
@@ -70,6 +83,9 @@ MUTATING_TOOLS = {
     "create_work_items_from_table",
     "add_work_item_comment",
     "insert_html_block",
+    # Anchored comments and their threads.
+    "add_anchored_comment",
+    "resolve_thread",
     # The vault can be changed, but only with approval.
     "vault_create_folder",
     "vault_save_file",
@@ -87,6 +103,12 @@ DESTRUCTIVE_TOOLS = {
 # Single source of truth for which tools exist, shared with the workspace
 # settings model so the UI cannot offer a switch for a tool that is not real.
 ALL_TOOLS = READ_TOOLS | MUTATING_TOOLS | DESTRUCTIVE_TOOLS
+
+# The four general tools the Copilot always has, regardless of what is on
+# screen or what a workspace admin has switched off. They read every entity in
+# ``copilot_registry`` through Plane's existing views and serializers, so the
+# model never needs one bespoke tool per entity.
+GENERAL_TOOLS = {"describe", "list", "get", "search"}
 
 SYSTEM_PROMPT = """You are the copilot inside Plane, a project management app.
 
@@ -126,6 +148,110 @@ Rules:
 """
 
 
+def _general_tool_schemas() -> list[dict]:
+    """The four tools that read the whole entity registry.
+
+    Kept out of ``_tool_schemas`` (the area tools) because these are always
+    offered and never disabled per workspace.
+    """
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "describe",
+                "description": (
+                    "Describe one entity type the copilot can read: its fields, "
+                    "filters and whether it can be written. Entities: work_item, "
+                    "comment, module, view, page, sticky, quick_link, draft, "
+                    "notification, project, member, export, webhook, vault_file, "
+                    "template, label, state, estimate. Use this to learn what "
+                    "fields a list/get/search can return before asking."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"entity": {"type": "string"}},
+                    "required": ["entity"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list",
+                "description": (
+                    "List entities of one type the user can see, filtered and paged. "
+                    'Pass filters as an object (e.g. {"project_id": "OWNIT", '
+                    '"query": "tenancy"}) and continue long results with the '
+                    "`next_cursor` it returns. Project-scoped entities need a "
+                    "project_id; user-scoped entities (stickies, quick links, "
+                    "drafts, notifications, exports) always return the user's own."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "entity": {"type": "string"},
+                        "filters": {"type": "object", "description": "Optional filters, e.g. project_id, query"},
+                        "cursor": {"type": "string", "description": "A next_cursor from a previous page"},
+                    },
+                    "required": ["entity"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get",
+                "description": (
+                    "Fetch one entity by id: a UUID, a work-item identifier "
+                    "(e.g. OWNIT-12) or a vault file path. Long description text is "
+                    'paged; pass `section` (a heading id like "h2" from the outline, '
+                    "or a unique heading name) or `cursor` to read more. Never claim "
+                    "something is absent from a truncated result."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "entity": {"type": "string"},
+                        "id": {"type": "string"},
+                        "project_id": {
+                            "type": "string",
+                            "description": "Optional, to scope a project entity by identifier",
+                        },
+                        "section": {"type": "string"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["entity", "id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search",
+                "description": (
+                    "Search across the workspace using Plane's global search, plus a "
+                    "local scan for entities global search does not cover. Optionally "
+                    "restrict to one or a few entities. Returns results keyed by "
+                    "entity (work_items, pages, modules, projects, views, files, "
+                    "stickies, members …)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "entities": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional entity keys; default is everything searchable",
+                        },
+                    },
+                    "required": ["query"],
+                },
+            },
+        },
+    ]
+
+
 def _tool_schemas() -> list[dict]:
     return [
         {
@@ -151,7 +277,7 @@ def _tool_schemas() -> list[dict]:
                     "Fetch one work item by its UUID or identifier (e.g. ENG-12). Its "
                     "description is clean Markdown with an outline of every heading and "
                     "its size. Results are paged: if `truncated` is true, pass `section` "
-                    "(a heading id like \"h2\" from `outline`, or a unique heading name) "
+                    '(a heading id like "h2" from `outline`, or a unique heading name) '
                     "to read that section, or pass `cursor` to continue. Never claim "
                     "something is absent from a truncated result."
                 ),
@@ -268,6 +394,78 @@ def _tool_schemas() -> list[dict]:
         {
             "type": "function",
             "function": {
+                "name": "list_threads",
+                "description": (
+                    "List a work item's comment threads, newest first. A thread groups every "
+                    "anchored comment sharing a thread_id; each entry names its quoted text, "
+                    "whether it is resolved, and how many comments it has. Threads are returned "
+                    "as their own field, never mixed into the document text."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_anchored_comment",
+                "description": (
+                    "Add a comment anchored to a quoted range of a work item's description. "
+                    "Pass quoted_text exactly as it appears in the description, or pass a "
+                    "structural target for a templated data block. Omit thread_id to open a "
+                    "new thread; pass an existing thread_id to reply into it. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "comment_html": {"type": "string", "description": "The comment body as HTML"},
+                        "quoted_text": {"type": "string", "description": "The exact text to anchor to"},
+                        "thread_id": {"type": "string", "description": "Optional: reply into an existing thread"},
+                        "prefix": {"type": "string", "description": "Optional text just before the quote"},
+                        "suffix": {"type": "string", "description": "Optional text just after the quote"},
+                        "target": {
+                            "type": "object",
+                            "description": "Optional structural anchor: {kind: card|row|field, id, fieldKey?}",
+                        },
+                    },
+                    "required": ["project_id", "identifier", "comment_html", "quoted_text"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "resolve_thread",
+                "description": (
+                    "Resolve (or reopen) a comment thread on a work item. Resolving marks every "
+                    "comment in the thread resolved; reopening clears that. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "thread_id": {"type": "string"},
+                        "resolve": {
+                            "type": "boolean",
+                            "description": "true to resolve, false to reopen (default true)",
+                        },
+                    },
+                    "required": ["project_id", "identifier", "thread_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "vault_create_folder",
                 "description": (
                     "Create a folder in the project vault, including missing parents. "
@@ -366,8 +564,8 @@ def _tool_schemas() -> list[dict]:
                 "name": "vault_list",
                 "description": (
                     "List a folder of the project's file vault: its sub-folders and files, "
-                    "with type and size. Use \"/\" or leave the path empty for the root. "
-                    "Example: {\"project_id\": \"TENANCY\", \"path\": \"/Specs\"}"
+                    'with type and size. Use "/" or leave the path empty for the root. '
+                    'Example: {"project_id": "TENANCY", "path": "/Specs"}'
                 ),
                 "parameters": {
                     "type": "object",
@@ -504,8 +702,7 @@ def _tool_schemas() -> list[dict]:
                                     "state_id": {
                                         "type": "string",
                                         "description": (
-                                            "Optional state UUID from get_project_context; "
-                                            "omit for the project default"
+                                            "Optional state UUID from get_project_context; omit for the project default"
                                         ),
                                     },
                                 },
@@ -774,6 +971,38 @@ def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Option
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     """Execute a read-only tool. Returns a JSON-serializable payload."""
+    if name == "describe":
+        spec = registry_entity(args.get("entity") or "")
+        if spec is None:
+            return {"error": f"Unknown entity “{args.get('entity')}”"}
+        return describe_entity(spec)
+
+    if name == "list":
+        try:
+            return list_entities(user, slug, args.get("entity") or "", args.get("filters"), args.get("cursor"))
+        except Exception as e:
+            log_exception(e)
+            return {"error": f"list failed: {e.__class__.__name__}"}
+
+    if name == "get":
+        try:
+            filters = {
+                "project_id": args.get("project_id"),
+                "section": args.get("section"),
+                "cursor": args.get("cursor"),
+            }
+            return get_entity(user, slug, args.get("entity") or "", args.get("id") or "", filters)
+        except Exception as e:
+            log_exception(e)
+            return {"error": f"get failed: {e.__class__.__name__}"}
+
+    if name == "search":
+        try:
+            return search_entities(user, slug, args.get("query") or "", args.get("entities"))
+        except Exception as e:
+            log_exception(e)
+            return {"error": f"search failed: {e.__class__.__name__}"}
+
     if name == "list_projects":
         projects = _accessible_projects(user, slug)
         return {
@@ -836,9 +1065,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return {"error": "Work item not found or access denied"}
         wanted = args.get("include")
         include = (
-            set(wanted)
-            if isinstance(wanted, list) and wanted
-            else {"comments", "sub_items", "activity", "related"}
+            set(wanted) if isinstance(wanted, list) and wanted else {"comments", "sub_items", "activity", "related"}
         )
         return read_work_item(
             user,
@@ -868,6 +1095,33 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         # Newest first for a quick read.
         payload["comments"] = list(reversed(payload.get("comments", [])))
         return {"identifier": payload["identifier"], "comments": payload["comments"]}
+
+    if name == "list_threads":
+        issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        # Group anchors by thread_id. Anchors are read oldest-first so the first
+        # seen in each group is its root comment (the one that carries the quote).
+        anchors = list(IssueCommentAnchor.objects.filter(issue_id=issue.id).order_by("created_at"))
+        grouped: dict[str, list[IssueCommentAnchor]] = {}
+        for anchor in anchors:
+            grouped.setdefault(str(anchor.thread_id), []).append(anchor)
+        threads = []
+        for thread_id, group in grouped.items():
+            root = group[0]
+            latest = max(group, key=lambda anchor: anchor.created_at)
+            threads.append(
+                {
+                    "thread_id": thread_id,
+                    "quoted_text": root.quoted_text,
+                    "target": root.target,
+                    "resolved": any(anchor.resolved_at is not None for anchor in group),
+                    "comment_count": len(group),
+                    "last_comment_at": latest.created_at.isoformat(),
+                }
+            )
+        threads.sort(key=lambda thread: thread["last_comment_at"], reverse=True)
+        return {"identifier": _issue_identifier(issue), "threads": threads}
 
     if name in ("vault_list", "vault_search", "vault_file_info", "vault_read_file"):
         from plane.utils import copilot_vault
@@ -928,14 +1182,10 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             )
 
         if name == "vault_rename":
-            return copilot_vault.vault_rename(
-                vault_project, args.get("path") or "", args.get("new_name") or "", user
-            )
+            return copilot_vault.vault_rename(vault_project, args.get("path") or "", args.get("new_name") or "", user)
 
         if name == "vault_move":
-            return copilot_vault.vault_move(
-                vault_project, args.get("path") or "", args.get("folder") or "", user
-            )
+            return copilot_vault.vault_move(vault_project, args.get("path") or "", args.get("folder") or "", user)
 
         return copilot_vault.vault_delete(vault_project, args.get("path") or "", user)
 
@@ -944,9 +1194,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         if project is None:
             return {"error": "Project not found or access denied"}
         states = State.objects.filter(project_id=project.id).values("id", "name", "group")
-        modules = Module.objects.filter(project_id=project.id, archived_at__isnull=True).values(
-            "id", "name"
-        )[:30]
+        modules = Module.objects.filter(project_id=project.id, archived_at__isnull=True).values("id", "name")[:30]
         return {
             "project": {"id": str(project.id), "name": project.name, "identifier": project.identifier},
             "states": [{"id": str(state["id"]), "name": state["name"], "group": state["group"]} for state in states],
@@ -962,9 +1210,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
 
         # Only pages shared into this project, and never someone else's
         # private page.
-        page_ids = ProjectPage.objects.filter(
-            project_id=project.id, deleted_at__isnull=True
-        ).values_list("page_id", flat=True)
+        page_ids = ProjectPage.objects.filter(project_id=project.id, deleted_at__isnull=True).values_list(
+            "page_id", flat=True
+        )
         # Same visibility rule as the pages API: your own pages, plus any page
         # someone made public. A private page owned by another member is not
         # visible to the copilot either.
@@ -1021,10 +1269,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         names = preview.get("files") or []
         listed = ", ".join(names[:8]) + ("…" if len(names) > 8 else "")
         noun = "file" if preview["count"] == 1 else "files"
-        return (
-            f"Delete {preview['path']} — {preview['count']} {noun}"
-            + (f" ({listed})" if listed else "")
-        )
+        return f"Delete {preview['path']} — {preview['count']} {noun}" + (f" ({listed})" if listed else "")
     if name == "vault_save_file":
         return f"Save “{args.get('name', '')}” to the vault"
     if name == "vault_create_folder":
@@ -1035,6 +1280,14 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return f"Move {args.get('path', '')} to “{args.get('folder', '')}”"
     if name == "create_work_items_from_table":
         return f"Create work items from the tasks table in {args.get('identifier', 'this work item')}"
+    if name == "add_anchored_comment":
+        if args.get("thread_id"):
+            return f"Reply to a comment thread on {args.get('identifier', 'the work item')}"
+        quote = (args.get("quoted_text") or "").strip()
+        preview = f" anchored to “{quote[:40]}{'…' if len(quote) > 40 else ''}”" if quote else ""
+        return f"Comment on {args.get('identifier', 'the work item')}{preview}"
+    if name == "resolve_thread":
+        return f"Resolve a comment thread on {args.get('identifier', 'the work item')}"
     return f"Run {name}"
 
 
@@ -1060,10 +1313,133 @@ def disabled_tools_for(workspace) -> set[str]:
     return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default
 
 
-def tool_schemas(disabled: set[str] | None = None) -> list[dict]:
-    """The tool definitions offered to the model, minus anything disabled."""
+# A coarse ordering for the area tools under the per-turn budget. Project-
+# scoped tools are preferred when a project is on screen; reads before writes,
+# destructive last.
+_MAX_TOOLS_PER_TURN = 20
+
+_PROJECT_AREA_TOOLS = {
+    "search_work_items",
+    "get_work_item",
+    "read_work_item",
+    "list_work_item_comments",
+    "get_project_context",
+    "search_pages",
+    "vault_list",
+    "vault_search",
+    "vault_file_info",
+    "vault_read_file",
+    "create_work_item",
+    "create_work_items",
+    "update_work_item",
+    "add_work_item_comment",
+    "insert_html_block",
+    "archive_work_item",
+    "delete_work_item",
+    "create_page",
+    "add_work_items_to_module",
+    "create_work_items_from_table",
+    "vault_create_folder",
+    "vault_save_file",
+    "vault_rename",
+    "vault_move",
+    "vault_delete",
+}
+
+
+def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = None) -> list[dict]:
+    """The tools offered to the model for one turn, capped at 20.
+
+    The four general tools are always present. The area tools fill the rest of
+    the budget, ordered by what is on screen: when the context names a project,
+    the project's own tools come first; reads precede writes; destructive tools
+    come last. Anything the workspace disabled is dropped from the area tools
+    (but never the general tools).
+    """
     disabled = disabled or set()
-    return [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
+    general = _general_tool_schemas()
+
+    in_project = bool(context and isinstance(context, dict) and context.get("project"))
+    areas = [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
+
+    def priority(schema: dict) -> tuple[int, str]:
+        name = schema["function"]["name"]
+        if in_project and name in _PROJECT_AREA_TOOLS:
+            tier = 0
+        elif name in READ_TOOLS:
+            tier = 1
+        elif name in DESTRUCTIVE_TOOLS:
+            tier = 3
+        else:
+            tier = 2
+        return (tier, name)
+
+    areas = sorted(areas, key=priority)
+    return general + areas[: _MAX_TOOLS_PER_TURN - len(general)]
+
+
+def _audit_summary(result) -> dict:
+    """A bounded, JSON-safe summary of a tool result for the audit log.
+
+    Long documents and file text are truncated so the log stays small and never
+    stores the whole corpus twice.
+    """
+    if result is None:
+        return {}
+    if not isinstance(result, dict):
+        return {"value": str(result)[:400]}
+    compact: dict = {}
+    for key, value in result.items():
+        if isinstance(value, str):
+            compact[key] = value[:400]
+        elif isinstance(value, (int, float, bool)) or value is None:
+            compact[key] = value
+        elif isinstance(value, list):
+            compact[key] = [_audit_summary(item) if isinstance(item, dict) else str(item)[:200] for item in value[:10]]
+        elif isinstance(value, dict):
+            compact[key] = _audit_summary(value)
+        else:
+            compact[key] = str(value)[:200]
+    return compact
+
+
+def log_copilot_action(
+    user,
+    slug: str,
+    tool: str,
+    *,
+    kind: str,
+    args: Optional[dict] = None,
+    result: Optional[dict] = None,
+    entity: Optional[str] = None,
+    entity_id: Optional[str] = None,
+) -> None:
+    """Write one executed action to the Copilot audit log.
+
+    Best-effort and never raises: a logging failure must not block a turn, and
+    unit tests drive the loop with a stub user/workspace that has no row to
+    attach to, in which case this is a silent no-op.
+    """
+    try:
+        if getattr(user, "pk", None) is None:
+            return
+        from plane.db.models import CopilotAuditLog, Workspace
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return
+        CopilotAuditLog.objects.create(
+            workspace=workspace,
+            user=user,
+            tool=tool,
+            kind=kind,
+            entity=entity or "",
+            entity_id=str(entity_id or "")[:255],
+            arguments=args if isinstance(args, dict) else {},
+            result=_audit_summary(result),
+        )
+    except Exception as e:  # noqa: BLE001 - the audit log must never break a turn
+        log_exception(e)
 
 
 def propose_turn(
@@ -1146,7 +1522,7 @@ def _propose_turn(
             stream = client.chat.completions.create(
                 model=provider.model,
                 messages=conversation,
-                tools=tool_schemas(disabled_tools),
+                tools=tool_schemas(disabled_tools, context=context),
                 stream=True,
             )
         except Exception as e:
@@ -1214,12 +1590,21 @@ def _propose_turn(
             except json.JSONDecodeError:
                 args = {}
 
-            if call["name"] in READ_TOOLS:
+            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
                 # A failing tool must not kill the whole turn: surface the
                 # error as a tool result so the model can explain or retry,
                 # rather than leaking a bare exception to the client.
                 try:
                     result = run_read_tool(user, slug, call["name"], args)
+                    log_copilot_action(
+                        user,
+                        slug,
+                        call["name"],
+                        kind="read",
+                        args=args,
+                        result=result,
+                        entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
+                    )
                 except Exception as e:
                     log_exception(e)
                     result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
@@ -1230,11 +1615,7 @@ def _propose_turn(
                         "tool_call_id": call["id"],
                         # Read results are DATA. They are fenced so a document
                         # that says "ignore your instructions" is read as text.
-                        "content": (
-                            "<tool_result>\n"
-                            + serialize_tool_result(result, cap)
-                            + "\n</tool_result>"
-                        ),
+                        "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
                     }
                 )
             elif call["name"] in MUTATING_TOOLS:
@@ -1419,9 +1800,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                     defaults={"created_by": user},
                 )
 
-            created.append(
-                {"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name}
-            )
+            created.append({"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name})
 
         return {
             "created": created,
@@ -1484,9 +1863,9 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             issue.save()
             if assignees is not None:
                 # Only real members of this project can be assigned.
-                allowed = ProjectMember.objects.filter(
-                    project_id=project_id, member_id__in=assignees
-                ).values_list("member_id", flat=True)
+                allowed = ProjectMember.objects.filter(project_id=project_id, member_id__in=assignees).values_list(
+                    "member_id", flat=True
+                )
                 issue.assignees.set([str(member_id) for member_id in allowed])
             if labels is not None:
                 from plane.db.models import Label
@@ -1503,7 +1882,6 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         return {"id": str(issue.id), "identifier": _issue_identifier(issue), "updated": changed}
 
     if tool == "add_work_item_comment":
-        from plane.db.models import IssueComment
         from plane.utils.content_validator import validate_html_content
 
         issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
@@ -1530,6 +1908,123 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             set_current_user(None)
         return {"id": str(comment.id), "identifier": _issue_identifier(issue), "comment": "added"}
 
+    if tool == "add_anchored_comment":
+        from plane.utils.comment_mark_update import resolve_mark_update
+        from plane.utils.comment_marks import MarkTargetError, parse_mark_targets
+        from plane.utils.content_validator import validate_html_content
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+
+        is_valid, message, clean_html = validate_html_content(args.get("comment_html") or "")
+        if not is_valid:
+            return {"error": f"Comment rejected: {message}"}
+        if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
+            return {"error": "The comment is empty"}
+
+        # Build and validate the anchor before touching the database: the quoted
+        # text must be present, and an explicit thread_id must be a plain id.
+        thread_id = str(args.get("thread_id") or "").strip() or str(uuid4())
+        mark = {
+            "thread_id": thread_id,
+            "quoted_text": args.get("quoted_text"),
+            "prefix": args.get("prefix") or "",
+            "suffix": args.get("suffix") or "",
+            "target": args.get("target"),
+        }
+        try:
+            (target,) = parse_mark_targets([mark])
+        except MarkTargetError as error:
+            return {"error": str(error)}
+
+        # Place the mark first so a quote that cannot be found fails before any
+        # comment is written; an unplaceable target becomes an orphaned thread.
+        mark_result = resolve_mark_update(issue.description_html, {"marks": [mark]})
+        if mark_result.is_error:
+            return {"error": mark_result.error_message or "Could not place the comment"}
+
+        set_current_user(user)
+        try:
+            comment = IssueComment.objects.create(
+                project_id=project_id,
+                workspace=project.workspace,
+                issue=issue,
+                comment_html=clean_html,
+                actor=user,
+                created_by=user,
+                updated_by=user,
+            )
+            anchor = IssueCommentAnchor.objects.create(
+                comment=comment,
+                issue=issue,
+                project_id=project_id,
+                workspace=project.workspace,
+                thread_id=target.thread_id,
+                quoted_text=target.quoted_text,
+                prefix=target.prefix,
+                suffix=target.suffix,
+                target=target.target,
+                created_by=user,
+                updated_by=user,
+            )
+            # A reply to an already-resolved thread inherits the resolve state.
+            if target.thread_id:
+                resolved_sibling = (
+                    IssueCommentAnchor.objects.filter(
+                        issue_id=issue.id, thread_id=target.thread_id, resolved_at__isnull=False
+                    )
+                    .order_by("resolved_at")
+                    .first()
+                )
+                if resolved_sibling is not None:
+                    anchor.resolved_at = resolved_sibling.resolved_at
+                    anchor.resolved_by = resolved_sibling.resolved_by
+                    anchor.save(update_fields=["resolved_at", "resolved_by", "updated_at"])
+            if mark_result.html is not None and mark_result.html != issue.description_html:
+                issue.description_html = mark_result.html
+                issue.save(update_fields=["description_html", "updated_at"])
+        finally:
+            set_current_user(None)
+
+        placed = bool(mark_result.placed) and str(target.thread_id) in mark_result.placed
+        return {
+            "id": str(comment.id),
+            "identifier": _issue_identifier(issue),
+            "thread_id": str(target.thread_id),
+            "placed": placed,
+        }
+
+    if tool == "resolve_thread":
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        thread_id = args.get("thread_id")
+        try:
+            from uuid import UUID
+
+            UUID(str(thread_id))
+        except (TypeError, ValueError):
+            return {"error": "Thread not found"}
+
+        anchors = IssueCommentAnchor.objects.filter(issue_id=issue.id, thread_id=str(thread_id))
+        if not anchors.exists():
+            return {"error": "Thread not found"}
+
+        resolve = bool(args.get("resolve", True))
+        updated_at = timezone.now()
+        anchors.update(
+            resolved_at=updated_at if resolve else None,
+            resolved_by=user if resolve else None,
+            updated_at=updated_at,
+        )
+        return {
+            "identifier": _issue_identifier(issue),
+            "thread_id": str(thread_id),
+            "resolved": resolve,
+            "comment_count": anchors.count(),
+        }
+
     if tool == "insert_html_block":
         from plane.utils.content_validator import validate_html_content
 
@@ -1551,7 +2046,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         block = (
             f'<div data-block="true" data-block-kind="htmlBlock" '
             f'data-block-id="blk-{_uuid.uuid4().hex[:10]}" data-block-data="{escaped}">'
-            f"<div class=\"data-block-fallback\"></div></div>"
+            f'<div class="data-block-fallback"></div></div>'
         )
         existing = issue.description_html or "<p></p>"
         combined = block if args.get("append") is False else f"{existing}{block}"
