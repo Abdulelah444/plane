@@ -14,6 +14,7 @@ import type { TAICopilotCardStatus } from "@plane/types";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CARD_EXPIRY_MS } from "@/store/copilot.store";
+import { CopilotActionResultView } from "./copilot-result";
 
 type Action = TCopilotTurn["actions"][number];
 
@@ -188,10 +189,13 @@ function SettledActionCard(props: {
           >
             {actionStatusText(action)}
           </p>
-          {action.result && (
-            <pre className="mt-2 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
-              {JSON.stringify(action.result, null, 2)}
-            </pre>
+          {action.result && action.status === "approved" && (
+            <CopilotActionResultView
+              workspaceSlug={workspaceSlug}
+              tool={action.tool}
+              result={action.result}
+              arguments={action.arguments}
+            />
           )}
         </div>
       )}

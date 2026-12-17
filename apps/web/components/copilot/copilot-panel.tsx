@@ -22,6 +22,7 @@ import { useProject } from "@/hooks/store/use-project";
 import { useRouterParams } from "@/hooks/store/use-router-params";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
+import { CopilotReadResultChips } from "./copilot-result";
 
 type Props = {
   workspaceSlug: string;
@@ -289,6 +290,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                             <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
                               {summarizeResult(result.result)}
                             </span>
+                            <CopilotReadResultChips
+                              workspaceSlug={workspaceSlug}
+                              tool={result.tool}
+                              result={result.result}
+                              arguments={result.arguments}
+                            />
                           </li>
                         ))}
                       </ul>
