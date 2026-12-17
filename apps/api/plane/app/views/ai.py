@@ -442,7 +442,7 @@ class CopilotSessionEndpoint(BaseAPIView):
         """
         if not isinstance(raw, list):
             return []
-        valid_status = ("waiting", "approved", "rejected", "failed", "expired", "pending")
+        valid_status = ("waiting", "approved", "rejected", "failed", "expired", "pending", "skipped")
         cards = []
         for entry in raw[: self.MAX_CARDS_PER_MESSAGE]:
             if not isinstance(entry, dict):

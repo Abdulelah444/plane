@@ -4249,10 +4249,10 @@ def resume_turn(
 
     ``turn`` is the assistant turn the card belongs to: its accumulated text and
     the ordered tool calls (reads and the proposed writes) the model made.
-    ``decision`` carries the outcome — ``approved`` with each executed result, or
-    ``rejected`` with an optional note — which is appended as a ``tool`` message
-    so the model can finish the turn: a short final message, another read, or a
-    second card for a multi-step request.
+    ``decision`` carries ``outcomes`` — one ruling per proposed write, each
+    ``{id, approved, result}``, ``{id, rejected, note?}`` or ``{id, skipped}`` —
+    which is appended as a ``tool`` message so the model can finish the turn: a
+    short final message, another read, or a second card for a multi-step request.
 
     Yields the same event shapes as ``propose_turn``.
     """
@@ -4337,13 +4337,19 @@ def _resume_turn(
         call_id = entry.get("id")
         if not call_id:
             continue
+        outcome = _outcome_for(call_id, decision)
+        args_for_call = (
+            outcome.get("arguments")
+            if outcome and isinstance(outcome.get("arguments"), dict)
+            else entry.get("arguments")
+        )
         tool_calls.append(
             {
                 "id": str(call_id),
                 "type": "function",
                 "function": {
                     "name": entry.get("tool") or "",
-                    "arguments": json.dumps(entry.get("arguments") or {}, default=str),
+                    "arguments": json.dumps(args_for_call or {}, default=str),
                 },
             }
         )
@@ -4368,11 +4374,16 @@ def _resume_turn(
             )
     else:
         # No tool calls to reconstruct (a text-only turn): restore the assistant
-        # text, then surface a rejection note if one was given.
+        # text, then surface any rejection notes the decision carried.
         if (turn.get("content") or "").strip():
             conversation.append({"role": "assistant", "content": turn.get("content")})
-        if decision.get("kind") == "rejected" and decision.get("note"):
-            conversation.append({"role": "user", "content": f"The user rejected your proposal. {decision['note']}"})
+        notes = [
+            outcome.get("note")
+            for outcome in (decision.get("outcomes") or [])
+            if isinstance(outcome, dict) and outcome.get("rejected") and outcome.get("note")
+        ]
+        if notes:
+            conversation.append({"role": "user", "content": "The user rejected your proposal. " + " ".join(notes)})
 
     proposed: list[dict] = []
 
@@ -4494,38 +4505,35 @@ def _resume_turn(
     yield {"type": "done", "proposed": proposed}
 
 
+def _outcome_for(action_id, decision: dict) -> Optional[dict]:
+    """The user's ruling for one proposed write, matched by id."""
+    for outcome in decision.get("outcomes") or []:
+        if isinstance(outcome, dict) and str(outcome.get("id")) == str(action_id):
+            return outcome
+    return None
+
+
 def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
     """The tool-message content for one proposed write, reflecting its outcome.
 
-    Each write's own ``status`` (set by the client when the user acted) wins over
-    the coarse decision kind, so a mixed batch — some approved, some rejected —
-    reports each card truthfully.
+    ``decision["outcomes"]`` carries one ruling per proposed write:
+    ``{id, approved}`` (with the executed ``result`` attached by the endpoint),
+    ``{id, rejected, note?}`` or ``{id, skipped}``. A write with no outcome — or
+    one explicitly skipped — tells the model "Skipped by the user." so it never
+    mistakes an un-applied card for a failure it should retry.
     """
-    status = entry.get("status")
-    if status == "rejected":
-        note = decision.get("note") or ""
+    outcome = _outcome_for(entry.get("id"), decision)
+    if outcome is None or outcome.get("skipped"):
+        return {"content": "Skipped by the user."}
+    if outcome.get("rejected"):
+        note = outcome.get("note") or ""
         text = "The user rejected this change." + (f" Note: {note}" if note else "")
         return {"content": text}
-    if status == "expired":
-        return {"content": "This approval request expired before the user answered."}
-    if decision.get("kind") == "rejected" and status not in ("approved", "pending", "waiting"):
-        note = decision.get("note") or ""
-        text = "The user rejected this change." + (f" Note: {note}" if note else "")
-        return {"content": text}
-    if decision.get("kind") == "expired" and status not in ("approved", "pending", "waiting"):
-        return {"content": "This approval request expired before the user answered."}
-
-    # Approved: find this call's executed result.
-    for result in decision.get("results") or []:
-        if not isinstance(result, dict):
-            continue
-        if result.get("id") == entry.get("id") or result.get("tool") == entry.get("tool"):
-            payload = result.get("result") or {}
-            return {
-                "content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"
-            }
-    # Approved but no matching result (e.g. the batch skipped this one).
-    return {"content": "Skipped by the user."}
+    # Approved: hand the model the executed result, success or failure alike.
+    payload = outcome.get("result") or {}
+    return {
+        "content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"
+    }
 
 
 def execute_action(user, slug: str, tool: str, args: dict) -> dict:

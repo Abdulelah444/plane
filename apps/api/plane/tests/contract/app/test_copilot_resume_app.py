@@ -1,0 +1,234 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Copilot resume endpoint contract.
+
+The resume endpoint settles a whole turn in one request: ``decision.outcomes``
+says per card whether it was approved, rejected or skipped. The server executes
+only the approved subset (re-checking the workspace permission and writing the
+audit entry per action), streams a per-card ``card_status`` event before the
+model continuation, and hands the enriched decision to ``resume_turn``.
+"""
+
+import json
+
+import pytest
+from django.urls import reverse
+from rest_framework import status
+
+from plane.app.views import ai_copilot as view_module
+
+
+def _sse_events(response):
+    """Materialize a streaming SSE response into a list of parsed event dicts."""
+    chunks = []
+    for chunk in response.streaming_content:
+        chunks.append(chunk.encode() if isinstance(chunk, str) else chunk)
+    body = b"".join(chunks).decode()
+    events = []
+    for frame in body.split("\n\n"):
+        line = frame.strip()
+        if line.startswith("data:"):
+            events.append(json.loads(line[len("data:") :].strip()))
+    return events
+
+
+def _make_turn(actions):
+    return {"id": "assistant-1", "content": "Cards:", "actions": actions, "tool_results": []}
+
+
+# Three proposed writes: approve one, reject one, skip one.
+ACTIONS = [
+    {"id": "call_1", "tool": "create_module", "arguments": {"name": "A"}},
+    {"id": "call_2", "tool": "create_work_item", "arguments": {"name": "B"}},
+    {"id": "call_3", "tool": "create_page", "arguments": {"name": "C"}},
+]
+
+
+@pytest.mark.contract
+class TestCopilotResumeEndpoint:
+    def _patch(self, monkeypatch, *, execute_result=None, disabled_tools=None):
+        """Patch the view's collaborators; returns a call recorder dict."""
+        recorder = {"executed": [], "logged": [], "resume": {}}
+
+        monkeypatch.setattr(view_module, "resolve_provider", lambda user, task=None: object())
+
+        def fake_execute(user, slug, tool, args):
+            recorder["executed"].append((tool, args))
+            return execute_result if execute_result is not None else {"id": "created"}
+
+        monkeypatch.setattr(view_module, "execute_action", fake_execute)
+        monkeypatch.setattr(view_module, "is_destructive", lambda tool: False)
+        monkeypatch.setattr(view_module, "disabled_tools_for", lambda workspace: disabled_tools or set())
+
+        def fake_log(user, slug, tool, *, kind, args=None, result=None, entity=None, entity_id=None):
+            recorder["logged"].append((tool, kind, args, result))
+
+        monkeypatch.setattr(view_module, "log_copilot_action", fake_log)
+
+        def fake_resume_turn(
+            provider, user, slug, messages, *, context=None, disabled_tools=None, memory=None, turn=None, decision=None
+        ):
+            recorder["resume"] = {"turn": turn, "decision": decision, "disabled_tools": disabled_tools}
+            yield {"type": "text_delta", "text": "Done."}
+            yield {"type": "done", "proposed": []}
+
+        monkeypatch.setattr(view_module, "resume_turn", fake_resume_turn)
+        return recorder
+
+    def _post(self, session_client, workspace, actions, outcomes):
+        return session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {
+                "messages": [{"role": "user", "content": "do things"}],
+                "turn": _make_turn(actions),
+                "decision": {"outcomes": outcomes},
+            },
+            format="json",
+        )
+
+    @pytest.mark.django_db
+    def test_executes_only_the_approved_subset(self, session_client, create_user, workspace, monkeypatch):
+        """One request settles three cards; only the approved write executes."""
+        recorder = self._patch(monkeypatch)
+
+        response = self._post(
+            session_client,
+            workspace,
+            ACTIONS,
+            [
+                {"id": "call_1", "approved": True},
+                {"id": "call_2", "rejected": True, "note": "not needed"},
+                {"id": "call_3", "skipped": True},
+            ],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        events = _sse_events(response)
+
+        # The approved subset is exactly one execution, with its own arguments.
+        assert [(tool, args["name"]) for tool, args in recorder["executed"]] == [("create_module", "A")]
+
+        # A per-card status event streams for each *executed* write, ahead of text.
+        card_status = [e for e in events if e["type"] == "card_status"]
+        assert card_status == [
+            {"type": "card_status", "id": "call_1", "status": "applied", "result": {"id": "created"}}
+        ]
+        assert events[0]["type"] == "card_status"
+        assert [e["type"] for e in events] == ["card_status", "text_delta", "done"]
+
+        # The model-facing decision carries each outcome, with the result attached.
+        outcomes = recorder["resume"]["decision"]["outcomes"]
+        assert {(o["id"], "result" in o, o.get("approved")) for o in outcomes} == {
+            ("call_1", True, True),
+            ("call_2", False, None),
+            ("call_3", False, None),
+        }
+
+    @pytest.mark.django_db
+    def test_rejected_and_skipped_cards_never_execute(self, session_client, create_user, workspace, monkeypatch):
+        recorder = self._patch(monkeypatch)
+
+        response = self._post(
+            session_client,
+            workspace,
+            ACTIONS,
+            [
+                {"id": "call_1", "rejected": True, "note": "no"},
+                {"id": "call_2", "skipped": True},
+                {"id": "call_3", "rejected": True},
+            ],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        events = _sse_events(response)
+        # Nothing approved → no execution, no card_status events.
+        assert recorder["executed"] == []
+        assert [e for e in events if e["type"] == "card_status"] == []
+
+    @pytest.mark.django_db
+    def test_failed_write_streams_card_status_failed(self, session_client, create_user, workspace, monkeypatch):
+        self._patch(monkeypatch, execute_result={"error": "Project not found or access denied"})
+
+        response = self._post(
+            session_client,
+            workspace,
+            [ACTIONS[0]],
+            [{"id": "call_1", "approved": True}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        card_status = [e for e in _sse_events(response) if e["type"] == "card_status"]
+        assert card_status == [
+            {
+                "type": "card_status",
+                "id": "call_1",
+                "status": "failed",
+                "error": "Project not found or access denied",
+                "result": {"error": "Project not found or access denied"},
+            }
+        ]
+
+    @pytest.mark.django_db
+    def test_disabled_tool_is_not_executed_but_reported(self, session_client, create_user, workspace, monkeypatch):
+        recorder = self._patch(monkeypatch, disabled_tools={"create_module"})
+
+        response = self._post(
+            session_client,
+            workspace,
+            [ACTIONS[0]],
+            [{"id": "call_1", "approved": True}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert recorder["executed"] == []  # permission re-check refused it before execution
+        card_status = [e for e in _sse_events(response) if e["type"] == "card_status"]
+        assert card_status == [
+            {
+                "type": "card_status",
+                "id": "call_1",
+                "status": "failed",
+                "error": "This action is disabled in workspace settings.",
+                "result": {"error": "This action is disabled in workspace settings."},
+            }
+        ]
+
+    @pytest.mark.django_db
+    def test_executed_action_is_audited(self, session_client, create_user, workspace, monkeypatch):
+        recorder = self._patch(monkeypatch)
+
+        response = self._post(
+            session_client,
+            workspace,
+            [ACTIONS[0]],
+            [{"id": "call_1", "approved": True}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert [entry[:2] for entry in recorder["logged"]] == [("create_module", "write")]
+
+    @pytest.mark.django_db
+    def test_outcome_arguments_override_are_executed(self, session_client, create_user, workspace, monkeypatch):
+        """The decision's arguments win, so card edits execute, not the original proposal."""
+        recorder = self._patch(monkeypatch)
+
+        response = self._post(
+            session_client,
+            workspace,
+            [ACTIONS[2]],
+            [{"id": "call_3", "approved": True, "arguments": {"name": "Edited C"}}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert recorder["executed"] == [("create_page", {"name": "Edited C"})]
+
+    @pytest.mark.django_db
+    def test_requires_outcomes_list(self, session_client, workspace):
+        response = session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {"messages": [{"role": "user", "content": "hi"}], "turn": {}, "decision": {"kind": "approved"}},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "outcomes" in response.data.get("error", "")

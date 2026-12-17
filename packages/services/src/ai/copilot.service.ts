@@ -9,6 +9,7 @@ import { API_BASE_URL } from "@plane/constants";
 import type {
   TAIModelDiscovery,
   TAIProviderTestResult,
+  TAICopilotDecision,
   TAICopilotMessage,
   TAICopilotStreamEvent,
   TAIProvider,
@@ -248,7 +249,7 @@ export class AICopilotService extends APIService {
       context?: Record<string, unknown>;
       read_memory?: { tool: string; result: Record<string, unknown> }[];
       turn: Record<string, unknown>;
-      decision: Record<string, unknown>;
+      decision: TAICopilotDecision;
     },
     handlers: {
       onEvent: (event: TAICopilotStreamEvent) => void;

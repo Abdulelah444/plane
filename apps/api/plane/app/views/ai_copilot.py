@@ -54,6 +54,16 @@ def _sanitize_read_memory(raw) -> list[dict]:
     return trim_memory(records, DEFAULT_MEMORY_CHARS)
 
 
+def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=None) -> dict:
+    """Build one per-card ``card_status`` SSE event for the resume stream."""
+    event: dict = {"type": "card_status", "id": action_id, "status": applied_or_failed}
+    if result is not None:
+        event["result"] = result
+    if error is not None:
+        event["error"] = str(error)
+    return event
+
+
 class CopilotStreamEndpoint(BaseAPIView):
     """Stream one copilot turn as server-sent events.
 
@@ -121,12 +131,14 @@ class CopilotStreamEndpoint(BaseAPIView):
 
 
 class CopilotResumeEndpoint(BaseAPIView):
-    """Continue a turn after the user approved or rejected a card.
+    """Continue a turn after the user decided on its cards.
 
     Receives the full transcript, the assistant turn the card belongs to (its
-    tool calls and read results), and the decision the user made. Executes the
-    approved actions, then streams the continuation so the model can finish with
-    a short final message or propose a second card for a multi-step request.
+    tool calls and read results), and the whole decision: ``outcomes`` — one
+    entry per proposed write — either ``{id, approved, arguments?}``,
+    ``{id, rejected, note?}`` or ``{id, skipped}``. Executes only the approved
+    subset, streams a per-card ``card_status`` event first, then streams the
+    model continuation so it can finish with a short message or a second card.
     """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -147,8 +159,9 @@ class CopilotResumeEndpoint(BaseAPIView):
         decision = request.data.get("decision") if isinstance(request.data.get("decision"), dict) else None
         if not turn or decision is None:
             return Response({"error": "turn and decision are required"}, status=status.HTTP_400_BAD_REQUEST)
-        if decision.get("kind") not in ("approved", "rejected", "expired"):
-            return Response({"error": "Invalid decision"}, status=status.HTTP_400_BAD_REQUEST)
+        outcomes = decision.get("outcomes")
+        if not isinstance(outcomes, list):
+            return Response({"error": "decision.outcomes must be a list"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             provider = resolve_provider(request.user, task="chat")
@@ -161,30 +174,38 @@ class CopilotResumeEndpoint(BaseAPIView):
         disabled_tools = disabled_tools_for(workspace)
         memory = _sanitize_read_memory(request.data.get("read_memory"))
 
-        # Execute approved actions here (server-side, as the approving user) and
-        # attach each result to the decision so the continuation sees real data.
-        # Only actions the user actually approved run; rejected/expired ones are
-        # left for the continuation to hear about as a rejection/expiry note.
-        results = []
-        for action in (turn.get("actions") or []):
-            if not isinstance(action, dict):
+        # Index the proposed writes by id so an outcome can recover the action's
+        # tool and original arguments without trusting the decision to carry them.
+        actions_by_id: dict = {}
+        for action in turn.get("actions") or []:
+            if isinstance(action, dict) and action.get("id"):
+                actions_by_id[str(action["id"])] = action
+
+        # Execute only the approved subset — re-checking the workspace permission
+        # per action and writing the audit entry — then enrich each outcome with
+        # its result for the model and queue a per-card ``card_status`` event to
+        # stream ahead of the continuation.
+        card_status_events: list[dict] = []
+        for outcome in outcomes:
+            if not isinstance(outcome, dict) or not outcome.get("approved"):
                 continue
-            tool = action.get("tool")
-            args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
+            action_id = outcome.get("id")
+            action = actions_by_id.get(str(action_id)) if action_id else None
+            tool = action.get("tool") if action else None
+            args = (
+                outcome.get("arguments")
+                if isinstance(outcome.get("arguments"), dict)
+                else (action.get("arguments") if action and isinstance(action.get("arguments"), dict) else {})
+            )
             if not tool:
-                continue
-            card_status = action.get("status")
-            # A card approved in the UI is the only one executed here. A missing
-            # status (older client) is treated as approved.
-            if card_status not in ("approved", "pending", "waiting", None):
+                outcome["result"] = {"error": "Unknown action"}
+                card_status_events.append(_card_status_event(action_id, "failed", error="Unknown action"))
                 continue
             if tool in disabled_tools:
-                results.append(
-                    {
-                        "id": action.get("id"),
-                        "tool": tool,
-                        "result": {"error": "This action is disabled in workspace settings."},
-                    }
+                result = {"error": "This action is disabled in workspace settings."}
+                outcome["result"] = result
+                card_status_events.append(
+                    _card_status_event(action_id, "failed", error=result["error"], result=result)
                 )
                 continue
             result = execute_action(request.user, slug, tool, args)
@@ -196,11 +217,20 @@ class CopilotResumeEndpoint(BaseAPIView):
                 args=args,
                 result=result,
             )
-            results.append({"id": action.get("id"), "tool": tool, "result": result})
-        decision = {**decision, "results": results}
+            outcome["result"] = result
+            if result.get("error"):
+                card_status_events.append(
+                    _card_status_event(action_id, "failed", error=result["error"], result=result)
+                )
+            else:
+                card_status_events.append(_card_status_event(action_id, "applied", result=result))
 
         def event_stream():
             try:
+                # The real per-card outcome streams before the model speaks, so a
+                # failed write is visible on the card, not buried in the prose.
+                for event in card_status_events:
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
                 for event in resume_turn(
                     provider,
                     user,

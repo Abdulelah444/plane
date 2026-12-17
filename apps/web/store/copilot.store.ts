@@ -7,7 +7,13 @@
 import { action, makeObservable, observable, runInAction } from "mobx";
 // plane imports
 import { AICopilotService } from "@plane/services";
-import type { TAICopilotAction, TAICopilotCardStatus, TAICopilotMessage, TAICopilotToolResult } from "@plane/types";
+import type {
+  TAICopilotAction,
+  TAICopilotCardStatus,
+  TAICopilotDecisionOutcome,
+  TAICopilotMessage,
+  TAICopilotToolResult,
+} from "@plane/types";
 
 const copilotService = new AICopilotService();
 
@@ -25,6 +31,8 @@ export type TCopilotTurn = TAICopilotMessage & {
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & {
     status: TAICopilotCardStatus;
+    /** The user's note when the card was rejected, carried into the decision. */
+    note?: string;
     /** The backend's error message when a write failed, shown verbatim. */
     error?: string;
     /** The executed result, kept so a resolved card can show what ran. */
@@ -54,6 +62,8 @@ export interface ICopilotStore {
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
   reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
+  /** Mark a proposed write as passed over, so the model hears "skipped". */
+  skip: (workspaceSlug: string, actionId: string) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
 }
@@ -82,6 +92,7 @@ export class CopilotStore implements ICopilotStore {
       send: action,
       approve: action,
       reject: action,
+      skip: action,
       loadSession: action,
       newChat: action,
     });
@@ -149,6 +160,8 @@ export class CopilotStore implements ICopilotStore {
       id?: string;
       arguments?: Record<string, unknown>;
       message?: string;
+      status?: "applied" | "failed";
+      error?: string;
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
@@ -163,6 +176,21 @@ export class CopilotStore implements ICopilotStore {
         arguments: e.arguments ?? {},
       });
       this.pushStep(turn, "Looking something up");
+    } else if (e.type === "card_status" && e.id) {
+      // The resume endpoint reports each executed write's real outcome before
+      // the continuation, so a card that failed stops pretending it applied.
+      const card = turn.actions.find((candidate) => candidate.id === e.id);
+      if (card) {
+        if (e.status === "applied") {
+          card.status = "approved";
+          card.result = e.result;
+          card.error = undefined;
+        } else if (e.status === "failed") {
+          card.status = "failed";
+          card.error = e.error ?? "Could not apply. Check permissions or try again.";
+          card.result = e.result;
+        }
+      }
     } else if (e.type === "error" && e.message) {
       turn.state = "error";
       turn.content += `\n\n_${e.message}_`;
@@ -252,22 +280,25 @@ export class CopilotStore implements ICopilotStore {
 
   /**
    * Run the model continuation after all of a turn's cards are settled. Builds
-   * the turn payload the server needs to reconstruct the tool-call history,
-   * streams the continuation into the assistant turn, and refreshes the
-   * underlying list when done. Guarded so a batch approval (several cards
-   * settled in quick succession) triggers exactly one continuation.
+   * the turn payload the server needs to reconstruct the tool-call history and,
+   * crucially, a single ``decision.outcomes`` list describing every card's
+   * ruling — approved, rejected or skipped — so the server executes only what
+   * the user approved. Guarded so a batch approval (several cards settled in
+   * quick succession) triggers exactly one continuation and one resume request.
    */
-  private resumeAfterDecision = async (
-    workspaceSlug: string,
-    turn: TCopilotTurn,
-    decision: Record<string, unknown>
-  ) => {
+  private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn) => {
     if (this.isApplyingDecision) return; // One continuation at a time across the panel.
     this.isApplyingDecision = true;
-    this.pushStep(turn, decision.kind === "approved" ? "Applying your approval…" : "Noting your rejection…");
+    this.pushStep(turn, "Applying your decision…");
 
     const history = this.history();
     const read_memory = this.readMemory();
+
+    const outcomes: TAICopilotDecisionOutcome[] = turn.actions.map((a) => {
+      if (a.status === "approved") return { id: a.id, approved: true, arguments: a.arguments };
+      if (a.status === "rejected") return { id: a.id, rejected: true, note: a.note };
+      return { id: a.id, skipped: true };
+    });
 
     const controller = new AbortController();
     this.abortController = controller;
@@ -287,8 +318,6 @@ export class CopilotStore implements ICopilotStore {
               tool: a.tool,
               arguments: a.arguments,
               description: a.description,
-              status: a.status,
-              result: a.result,
             })),
             tool_results: turn.toolResults.map((t) => ({
               id: t.id,
@@ -297,7 +326,7 @@ export class CopilotStore implements ICopilotStore {
               result: t.result,
             })),
           },
-          decision,
+          decision: { outcomes },
         },
         {
           signal: controller.signal,
@@ -333,12 +362,12 @@ export class CopilotStore implements ICopilotStore {
   };
 
   /** One turn is settled once every card in it has a terminal status. */
-  private trySettleTurn = (workspaceSlug: string, turn: TCopilotTurn, decision: Record<string, unknown>) => {
+  private trySettleTurn = (workspaceSlug: string, turn: TCopilotTurn) => {
     const stillPending = turn.actions.some((a) => a.status === "waiting" || a.status === "pending");
     // A multi-step request may keep a card waiting (the user's next decision);
     // only continue once nothing is left to answer for this turn.
     if (stillPending || this.isApplyingDecision) return;
-    void this.resumeAfterDecision(workspaceSlug, turn, decision);
+    void this.resumeAfterDecision(workspaceSlug, turn);
   };
 
   approve = async (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => {
@@ -355,10 +384,9 @@ export class CopilotStore implements ICopilotStore {
     pendingAction.status = "approved";
     this.persist(workspaceSlug);
 
-    // The server executes the approved action and returns its result, then the
-    // continuation streams in. The decision carries nothing here — execution and
-    // result attachment happen server-side in the resume endpoint.
-    this.trySettleTurn(workspaceSlug, turn, { kind: "approved" });
+    // The outcome rides along in the single resume request; nothing executes
+    // until the whole turn is settled and the server runs the approved subset.
+    this.trySettleTurn(workspaceSlug, turn);
   };
 
   reject = async (workspaceSlug: string, actionId: string, note?: string) => {
@@ -369,11 +397,25 @@ export class CopilotStore implements ICopilotStore {
     if (!turn) return;
 
     pendingAction.status = "rejected";
+    pendingAction.note = note;
     this.persist(workspaceSlug);
 
-    // Rejection needs no execution; the decision carries the note so the model
-    // can adjust or stop. It never retries the identical action unasked.
-    this.trySettleTurn(workspaceSlug, turn, { kind: "rejected", note: note ?? "" });
+    // Rejection needs no execution; the note travels in this card's outcome so
+    // the model can adjust or stop. It never retries the identical action unasked.
+    this.trySettleTurn(workspaceSlug, turn);
+  };
+
+  skip = async (workspaceSlug: string, actionId: string) => {
+    const pendingAction = this.findAction(actionId);
+    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+
+    const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
+    if (!turn) return;
+
+    pendingAction.status = "skipped";
+    this.persist(workspaceSlug);
+
+    this.trySettleTurn(workspaceSlug, turn);
   };
 
   private persistable = (): (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[] =>
@@ -454,14 +496,25 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
-  /** Persist the current transcript (fire-and-forget). */
+  /**
+   * Persist the current transcript (fire-and-forget), serialized through one
+   * promise queue. Snapshotting the payload now and enqueueing it means two
+   * rapid saves write in the order they were requested instead of overlapping,
+   * so a slower earlier PUT cannot land after a later one and clobber it.
+   */
+  private persistQueue: Promise<unknown> = Promise.resolve();
   private persist = (workspaceSlug: string) => {
     const messages = this.persistable()
       .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0)
       .map(({ role, content, cards, tool_results }) => ({ role, content, cards, tool_results }));
-    void copilotService.saveCopilotSession(workspaceSlug, { messages }).catch(() => {
-      // Persistence is best-effort; a failed save must not disturb the chat.
-    });
+    // Deep-copy the snapshot so a queued save writes exactly what was current
+    // when it was requested, not whatever the card objects point to later.
+    const snapshot = JSON.parse(JSON.stringify(messages)) as typeof messages;
+    this.persistQueue = this.persistQueue
+      .then(() => copilotService.saveCopilotSession(workspaceSlug, { messages: snapshot }))
+      .catch(() => {
+        // Persistence is best-effort; a failed save must not disturb the chat.
+      });
   };
 
   newChat = async (workspaceSlug: string) => {

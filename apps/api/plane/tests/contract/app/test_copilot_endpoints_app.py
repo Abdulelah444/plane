@@ -137,9 +137,9 @@ class TestCopilotEndpointsAreWorkspaceScoped:
 
         response = session_client.post(
             reverse("copilot-resume", kwargs={"slug": workspace.slug}),
-            {"messages": [{"role": "user", "content": "hi"}], "turn": {}, "decision": {"kind": "bogus"}},
+            {"messages": [{"role": "user", "content": "hi"}], "turn": {}, "decision": {"outcomes": "not-a-list"}},
             format="json",
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Invalid decision" in response.data.get("error", "")
+        assert "outcomes" in response.data.get("error", "")

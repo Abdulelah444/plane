@@ -67,6 +67,7 @@ function actionStatusText(action: Action): string {
   if (action.status === "approved") return "Approved and applied.";
   if (action.status === "rejected") return "Rejected.";
   if (action.status === "expired") return "Expired — unanswered.";
+  if (action.status === "skipped") return "Skipped.";
   if (action.status === "failed") return action.error ?? "Could not apply. Check permissions or try again.";
   return "";
 }
@@ -78,11 +79,12 @@ const STATUS_LABEL: Record<TAICopilotCardStatus, string> = {
   rejected: "Rejected",
   failed: "Failed",
   expired: "Expired",
+  skipped: "Skipped",
 };
 
 export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
   const { workspaceSlug, actions } = props;
-  const { approve, reject } = useCopilot();
+  const { approve, reject, skip } = useCopilot();
 
   const pending = actions.filter((action) => action.status === "waiting" || action.status === "pending");
   const settled = actions.filter((action) => action.status !== "waiting" && action.status !== "pending");
@@ -106,7 +108,13 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
         ))}
 
       {pending.length > 1 && (
-        <BatchActionsCard workspaceSlug={workspaceSlug} actions={pending} onApprove={approve} onReject={reject} />
+        <BatchActionsCard
+          workspaceSlug={workspaceSlug}
+          actions={pending}
+          onApprove={approve}
+          onReject={reject}
+          onSkip={skip}
+        />
       )}
     </div>
   );
@@ -375,8 +383,9 @@ function BatchActionsCard(props: {
   actions: Action[];
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  onSkip: (workspaceSlug: string, actionId: string) => void;
 }) {
-  const { workspaceSlug, actions, onApprove, onReject } = props;
+  const { workspaceSlug, actions, onApprove, onReject, onSkip } = props;
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(actions.map((action) => [action.id, true]))
   );
@@ -384,14 +393,18 @@ function BatchActionsCard(props: {
   const toggle = (id: string, value: boolean) => setSelected((previous) => ({ ...previous, [id]: value }));
 
   const approveAll = () => {
+    // One decision for the whole set: checked cards are approved, unchecked are
+    // skipped — the store settles once and sends a single resume request.
     actions.forEach((action) => {
-      if (selected[action.id] !== false) void onApprove(workspaceSlug, action.id);
+      if (selected[action.id] === false) void onSkip(workspaceSlug, action.id);
+      else void onApprove(workspaceSlug, action.id);
     });
   };
 
   const rejectAll = (note?: string) => {
     actions.forEach((action) => {
-      if (selected[action.id] !== false) onReject(workspaceSlug, action.id, note);
+      if (selected[action.id] === false) onSkip(workspaceSlug, action.id);
+      else onReject(workspaceSlug, action.id, note);
     });
   };
 

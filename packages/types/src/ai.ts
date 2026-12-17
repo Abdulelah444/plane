@@ -168,7 +168,29 @@ export type TAICopilotAction = {
 };
 
 /** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
-export type TAICopilotCardStatus = "waiting" | "approved" | "rejected" | "failed" | "expired" | "pending";
+export type TAICopilotCardStatus = "waiting" | "approved" | "rejected" | "failed" | "expired" | "pending" | "skipped";
+
+/** One block of a resume decision: the user's ruling for a single proposed write. */
+export type TAICopilotDecisionOutcome =
+  | { id: string; approved: true; arguments?: Record<string, unknown> }
+  | { id: string; rejected: true; note?: string }
+  | { id: string; skipped: true };
+
+/** The whole decision for a turn — one request settles every card at once. */
+export type TAICopilotDecision = {
+  outcomes: TAICopilotDecisionOutcome[];
+};
+
+/** Per-card execution result streamed by the resume endpoint before the model continuation. */
+export type TAICopilotCardStatusEvent =
+  | { type: "card_status"; id: string; status: "applied"; result: Record<string, unknown> }
+  | {
+      type: "card_status";
+      id: string;
+      status: "failed";
+      error: string;
+      result?: Record<string, unknown>;
+    };
 
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }
@@ -180,6 +202,7 @@ export type TAICopilotStreamEvent =
       arguments: Record<string, unknown>;
     }
   | { type: "tool_call_proposed"; action: TAICopilotAction }
+  | TAICopilotCardStatusEvent
   | { type: "error"; message: string }
   | { type: "done"; proposed: TAICopilotAction[] };
 

@@ -511,11 +511,10 @@ class TestResumeTurn:
             "tool_results": [],
         }
         decision = {
-            "kind": "approved",
-            "results": [
+            "outcomes": [
                 {
                     "id": "call_1",
-                    "tool": "create_module",
+                    "approved": True,
                     "result": {"id": "mod-1", "name": "Test Module", "created_items": []},
                 }
             ],
@@ -541,7 +540,7 @@ class TestResumeTurn:
             ],
             "tool_results": [],
         }
-        decision = {"kind": "approved", "results": [{"id": "call_1", "tool": "create_module", "result": {"id": "m"}}]}
+        decision = {"outcomes": [{"id": "call_1", "approved": True, "result": {"id": "m"}}]}
 
         captured = {}
 
@@ -592,13 +591,147 @@ class TestResumeTurn:
             ],
             "tool_results": [],
         }
-        decision = {"kind": "rejected", "note": "too many items"}
+        decision = {"outcomes": [{"id": "call_1", "rejected": True, "note": "too many items"}]}
 
-        fake, events = self._run(monkeypatch, [chunks_final], turn, decision)
+        captured = {}
 
-        assert events[-1]["type"] == "done"
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+                return _FakeStream(chunks_final)
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "create a module"}],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        tool_msg = next(m for m in captured["messages"] if m["role"] == "tool")
+        assert "The user rejected this change." in tool_msg["content"]
+        assert "too many items" in tool_msg["content"]
+
+    def test_skipped_outcome_reaches_model_as_skipped_content(self, monkeypatch):
+        """An un-applied write becomes "Skipped by the user.", never a retried failure."""
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {"id": "call_1", "tool": "create_module", "arguments": {"name": "Keep"}},
+                {"id": "call_2", "tool": "create_work_item", "arguments": {"name": "Pass over"}},
+            ],
+            "tool_results": [],
+        }
+        decision = {
+            "outcomes": [
+                {"id": "call_1", "approved": True, "result": {"id": "mod-1"}},
+                {"id": "call_2", "skipped": True},
+            ]
+        }
+
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+
+                return _FakeStream(chunks_final)
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "create some things"}],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        tool_messages = [m for m in captured["messages"] if m["role"] == "tool"]
+        by_id = {m["tool_call_id"]: m["content"] for m in tool_messages}
+        assert "<tool_result>" in by_id["call_1"]
+        assert by_id["call_2"] == "Skipped by the user."
+
+    def test_outcome_arguments_override_are_what_the_model_sees(self, monkeypatch):
+        """The executed arguments ride in the outcome, faithfully reconstructed."""
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Created."))])]
+        send_arguments = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                send_arguments["messages"] = kwargs["messages"]
+
+                return _FakeStream(chunks_final)
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        turn = {
+            "content": "Card:",
+            "actions": [
+                {"id": "call_1", "tool": "create_work_items", "arguments": {"items": [{"name": "A"}]}}
+            ],
+            "tool_results": [],
+        }
+        decision = {
+            "outcomes": [
+                {
+                    "id": "call_1",
+                    "approved": True,
+                    "arguments": {"items": [{"name": "Edited title"}]},
+                    "result": {"created": [{"identifier": "OWNIT-1"}]},
+                }
+            ]
+        }
+        list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "make items"}],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        assistant = next(m for m in send_arguments["messages"] if m["role"] == "assistant" and m.get("tool_calls"))
+        call = assistant["tool_calls"][0]
+        assert "Edited title" in call["function"]["arguments"]
 
     def test_no_tool_calls_reconstructs_empty(self, monkeypatch):
         chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Okay."))])]
-        fake, events = self._run(monkeypatch, [chunks_final], {}, {"kind": "approved", "results": []})
+        fake, events = self._run(monkeypatch, [chunks_final], {}, {"outcomes": []})
         assert events[-1]["type"] == "done"
