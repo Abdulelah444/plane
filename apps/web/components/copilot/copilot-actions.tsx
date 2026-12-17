@@ -9,6 +9,7 @@ import { useState } from "react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
+import type { TAICopilotCardStatus } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 import type { TCopilotTurn } from "@/store/copilot.store";
@@ -65,16 +66,26 @@ function itemDrafts(action: Action): WorkItemDraft[] {
 function actionStatusText(action: Action): string {
   if (action.status === "approved") return "Approved and applied.";
   if (action.status === "rejected") return "Rejected.";
+  if (action.status === "expired") return "Expired — unanswered.";
   if (action.status === "failed") return action.error ?? "Could not apply. Check permissions or try again.";
   return "";
 }
+
+const STATUS_LABEL: Record<TAICopilotCardStatus, string> = {
+  waiting: "Waiting",
+  pending: "Waiting",
+  approved: "Approved",
+  rejected: "Rejected",
+  failed: "Failed",
+  expired: "Expired",
+};
 
 export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
   const { workspaceSlug, actions } = props;
   const { approve, reject } = useCopilot();
 
-  const pending = actions.filter((action) => action.status === "pending");
-  const settled = actions.filter((action) => action.status !== "pending");
+  const pending = actions.filter((action) => action.status === "waiting" || action.status === "pending");
+  const settled = actions.filter((action) => action.status !== "waiting" && action.status !== "pending");
 
   return (
     <div className="flex flex-col gap-2">
@@ -104,6 +115,7 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
 function SettledActionCard(props: { action: Action }) {
   const { action } = props;
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
+  const [expanded, setExpanded] = useState(false);
   return (
     <div
       className={cn(
@@ -111,15 +123,76 @@ function SettledActionCard(props: { action: Action }) {
         destructive ? "border-danger-strong bg-danger-subtle/50" : "border-subtle"
       )}
     >
-      <p className="text-body-sm-medium text-primary">{action.description}</p>
-      <p
-        className={cn(
-          "mt-1 text-caption-sm-regular",
-          action.status === "failed" ? "text-danger-primary" : "text-tertiary"
-        )}
+      <button
+        type="button"
+        onClick={() => setExpanded((value) => !value)}
+        className="flex w-full items-start justify-between gap-2 text-left"
       >
-        {actionStatusText(action)}
-      </p>
+        <span className="text-body-sm-medium text-primary">{action.description}</span>
+        <span
+          className={cn(
+            "shrink-0 rounded-full px-2 py-0.5 text-caption-sm-medium",
+            action.status === "approved" && "bg-accent-subtle text-primary",
+            action.status === "failed" && "bg-danger-subtle text-danger-primary",
+            action.status === "rejected" && "bg-layer-2 text-tertiary",
+            action.status === "expired" && "bg-layer-2 text-tertiary"
+          )}
+        >
+          {STATUS_LABEL[action.status]}
+        </span>
+      </button>
+      {expanded && (
+        <div className="mt-2">
+          <p
+            className={cn(
+              "text-caption-sm-regular",
+              action.status === "failed" ? "text-danger-primary" : "text-tertiary"
+            )}
+          >
+            {actionStatusText(action)}
+          </p>
+          {action.result && (
+            <pre className="mt-2 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
+              {JSON.stringify(action.result, null, 2)}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type RejectHandler = (workspaceSlug: string, actionId: string, note?: string) => void;
+
+/** Approve/Reject controls shared by the pending cards, with an optional note on reject. */
+function RejectControl(props: { onReject: (note?: string) => void }) {
+  const [askingNote, setAskingNote] = useState(false);
+  const [note, setNote] = useState("");
+  if (!askingNote) {
+    return <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => setAskingNote(true)} />;
+  }
+  return (
+    <div className="flex grow items-center gap-1">
+      <input
+        type="text"
+        value={note}
+        onChange={(event) => setNote(event.target.value)}
+        placeholder="Why? (optional)"
+        aria-label="Rejection note"
+        className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
+      />
+      <Button
+        variant="secondary"
+        size="md"
+        stretch="auto"
+        label="Confirm"
+        onClick={() => {
+          const value = note;
+          setNote("");
+          setAskingNote(false);
+          props.onReject(value.trim() || undefined);
+        }}
+      />
     </div>
   );
 }
@@ -128,7 +201,7 @@ function SimpleActionCard(props: {
   workspaceSlug: string;
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: (actionId: string) => void;
+  onReject: RejectHandler;
 }) {
   const { workspaceSlug, action, onApprove, onReject } = props;
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
@@ -154,7 +227,7 @@ function SimpleActionCard(props: {
           label={destructive ? "Approve anyway" : "Approve"}
           onClick={() => void onApprove(workspaceSlug, action.id)}
         />
-        <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => onReject(action.id)} />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
     </div>
   );
@@ -181,7 +254,7 @@ function CreateWorkItemsCard(props: {
   workspaceSlug: string;
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: (actionId: string) => void;
+  onReject: RejectHandler;
 }) {
   const { workspaceSlug, action, onApprove, onReject } = props;
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
@@ -290,7 +363,7 @@ function CreateWorkItemsCard(props: {
           disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
           onClick={approveAll}
         />
-        <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => onReject(action.id)} />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
     </div>
   );
@@ -301,7 +374,7 @@ function BatchActionsCard(props: {
   workspaceSlug: string;
   actions: Action[];
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: (actionId: string) => void;
+  onReject: RejectHandler;
 }) {
   const { workspaceSlug, actions, onApprove, onReject } = props;
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
@@ -316,8 +389,10 @@ function BatchActionsCard(props: {
     });
   };
 
-  const rejectAll = () => {
-    actions.forEach((action) => onReject(action.id));
+  const rejectAll = (note?: string) => {
+    actions.forEach((action) => {
+      if (selected[action.id] !== false) onReject(workspaceSlug, action.id, note);
+    });
   };
 
   return (
@@ -344,7 +419,7 @@ function BatchActionsCard(props: {
       </ul>
       <div className="mt-2 flex items-center gap-2">
         <Button variant="primary" size="md" stretch="auto" label="Approve all" onClick={approveAll} />
-        <Button variant="secondary" size="md" stretch="auto" label="Reject all" onClick={rejectAll} />
+        <RejectControl onReject={rejectAll} />
       </div>
     </div>
   );

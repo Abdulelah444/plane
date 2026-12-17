@@ -292,7 +292,24 @@ Rules:
 - To create work items from a document, propose them in one `create_work_items`
   call (one call for all of them, never one call per item). The user chooses on
   the card whether they become sub-items of the source or separate items.
+- When a change you proposed is approved and applied, end with ONE or TWO short
+  sentences naming what was created or changed, and link every item. Link a work
+  item as `[IDENTIFIER](/projects/{project_id}/issues/{id})`, a module as
+  `[name](/projects/{project_id}/modules/{id})`, a page as
+  `[name](/projects/{project_id}/pages/{id})`. Use the ids and identifiers from
+  the tool result exactly. If some actions failed, state plainly what worked and
+  what failed and why. Never restate the full plan or recap reads.
 """
+
+
+RESUME_INSTRUCTION = (
+    "\n\nThe user just acted on an approval card you proposed in the previous message. "
+    "Continue from there: if it was approved, the tool result appears after this; "
+    "summarize what changed in one or two short sentences with links to every item "
+    "created or changed. If it was rejected, heed the note and either adjust your plan "
+    "and propose a new change, or stop. Never re-propose the identical action that was "
+    "rejected, and never re-run a tool the user already saw run."
+)
 
 
 def _general_tool_schemas() -> list[dict]:
@@ -3990,6 +4007,47 @@ def log_copilot_action(
         log_exception(e)
 
 
+def _build_system_prompt(
+    disabled_tools: set[str],
+    context: Optional[dict] = None,
+    memory: Optional[list[dict]] = None,
+) -> str:
+    """Assemble the system prompt shared by ``propose_turn`` and ``resume_turn``."""
+    system = SYSTEM_PROMPT
+    # What the copilot already read in earlier turns, replayed so a follow-up
+    # question about the same item does not re-fetch it.
+    if memory:
+        system += "\n\n" + render_memory(memory)
+    if disabled_tools:
+        # Tell the model plainly, so it can explain itself instead of
+        # hallucinating an action or silently doing nothing.
+        system += (
+            "\n\nSome actions are switched off in this workspace: "
+            + ", ".join(sorted(disabled_tools))
+            + ". If a request needs one, say plainly that it is disabled in workspace settings."
+        )
+    if context:
+        project = context.get("project") if isinstance(context, dict) else None
+        if isinstance(project, dict):
+            name = project.get("name") or "this project"
+            identifier = project.get("identifier") or ""
+            project_id = project.get("id") or ""
+            system += (
+                f'\n\nThe user is currently inside the project "{name}"'
+                + (f" (identifier {identifier}" if identifier else "")
+                + (f", id {project_id}).\n" if project_id else ".\n")
+                + 'When they refer to "this project", "my items", "our work items", "the pages" or similar, '
+                "assume they mean this project unless they say otherwise. Prefer its own "
+                f"{'identifier' if identifier else 'id'} when calling a tool.\n"
+            )
+        else:
+            system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
+    # Append the resume instruction last so it is always the most recent
+    # guidance the model reads.
+    system += RESUME_INSTRUCTION
+    return system
+
+
 def propose_turn(
     provider: ResolvedAIProvider,
     user,
@@ -4032,36 +4090,7 @@ def _propose_turn(
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
     disabled_tools = disabled_tools or set()
-    system = SYSTEM_PROMPT
-    # What the copilot already read in earlier turns, replayed so a follow-up
-    # question about the same item does not re-fetch it.
-    if memory:
-        system += "\n\n" + render_memory(memory)
-    if disabled_tools:
-        # Tell the model plainly, so it can explain itself instead of
-        # hallucinating an action or silently doing nothing.
-        system += (
-            "\n\nSome actions are switched off in this workspace: "
-            + ", ".join(sorted(disabled_tools))
-            + ". If a request needs one, say plainly that it is disabled in workspace settings."
-        )
-    if context:
-        project = context.get("project") if isinstance(context, dict) else None
-        if isinstance(project, dict):
-            name = project.get("name") or "this project"
-            identifier = project.get("identifier") or ""
-            project_id = project.get("id") or ""
-            system += (
-                f'\n\nThe user is currently inside the project "{name}"'
-                + (f" (identifier {identifier}" if identifier else "")
-                + (f", id {project_id}).\n" if project_id else ".\n")
-                + 'When they refer to "this project", "my items", "our work items", "the pages" or similar, '
-                "assume they mean this project unless they say otherwise. Prefer its own "
-                f"{'identifier' if identifier else 'id'} when calling a tool.\n"
-            )
-        else:
-            system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
-
+    system = _build_system_prompt(disabled_tools, context, memory)
     conversation: list[dict] = [{"role": "system", "content": system}, *messages]
     proposed: list[dict] = []
 
@@ -4156,7 +4185,13 @@ def _propose_turn(
                 except Exception as e:
                     log_exception(e)
                     result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
-                yield {"type": "tool_result", "tool": call["name"], "result": result}
+                yield {
+                    "type": "tool_result",
+                    "tool": call["name"],
+                    "result": result,
+                    "id": call["id"],
+                    "arguments": args,
+                }
                 conversation.append(
                     {
                         "role": "tool",
@@ -4196,6 +4231,301 @@ def _propose_turn(
             break
 
     yield {"type": "done", "proposed": proposed}
+
+
+def resume_turn(
+    provider: ResolvedAIProvider,
+    user,
+    slug: str,
+    messages: list[dict],
+    *,
+    context: Optional[dict] = None,
+    disabled_tools: Optional[set[str]] = None,
+    memory: Optional[list[dict]] = None,
+    turn: Optional[dict] = None,
+    decision: Optional[dict] = None,
+) -> Generator[dict, None, None]:
+    """Continue a turn after the user acted on an approval card.
+
+    ``turn`` is the assistant turn the card belongs to: its accumulated text and
+    the ordered tool calls (reads and the proposed writes) the model made.
+    ``decision`` carries the outcome — ``approved`` with each executed result, or
+    ``rejected`` with an optional note — which is appended as a ``tool`` message
+    so the model can finish the turn: a short final message, another read, or a
+    second card for a multi-step request.
+
+    Yields the same event shapes as ``propose_turn``.
+    """
+    cap = current_result_cap(provider)
+    with result_cap(cap):
+        yield from _resume_turn(
+            provider,
+            user,
+            slug,
+            messages,
+            context=context,
+            disabled_tools=disabled_tools,
+            memory=memory,
+            turn=turn,
+            decision=decision,
+            cap=cap,
+        )
+
+
+def _resume_turn(
+    provider: ResolvedAIProvider,
+    user,
+    slug: str,
+    messages: list[dict],
+    *,
+    context: Optional[dict],
+    disabled_tools: Optional[set[str]],
+    memory: Optional[list[dict]],
+    turn: Optional[dict],
+    decision: Optional[dict],
+    cap: int,
+) -> Generator[dict, None, None]:
+    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
+    disabled_tools = disabled_tools or set()
+    system = _build_system_prompt(disabled_tools, context, memory)
+
+    # The last assistant message is the turn being continued: it arrives in
+    # ``messages`` as plain text, but is rebuilt below with its tool calls, so
+    # strip it here to avoid duplicating the text in the conversation.
+    prior = list(messages)
+    if prior and prior[-1].get("role") == "assistant":
+        prior = prior[:-1]
+
+    conversation: list[dict] = [{"role": "system", "content": system}, *prior]
+
+    # Rebuild the assistant's tool-call turn and the tool results for every call
+    # that has one. Reads carry their captured results; write calls that were
+    # approved carry the executed result; rejected or expired write calls carry
+    # the rejection note.
+    turn = turn or {}
+    tool_calls = []
+    results_by_id: dict[str, dict] = {}
+
+    # Read results captured during the turn (id/tool/arguments/result).
+    for entry in turn.get("tool_results") or []:
+        if not isinstance(entry, dict):
+            continue
+        call_id = entry.get("id")
+        if not call_id:
+            continue
+        tool_calls.append(
+            {
+                "id": str(call_id),
+                "type": "function",
+                "function": {
+                    "name": entry.get("tool") or "",
+                    "arguments": json.dumps(entry.get("arguments") or {}, default=str),
+                },
+            }
+        )
+        results_by_id[str(call_id)] = {
+            "content": "<tool_result>\n"
+            + serialize_tool_result(entry.get("result") or {}, cap)
+            + "\n</tool_result>"
+        }
+
+    # Proposed write calls, plus their outcome from the decision.
+    decision = decision or {}
+    for entry in turn.get("actions") or []:
+        if not isinstance(entry, dict):
+            continue
+        call_id = entry.get("id")
+        if not call_id:
+            continue
+        tool_calls.append(
+            {
+                "id": str(call_id),
+                "type": "function",
+                "function": {
+                    "name": entry.get("tool") or "",
+                    "arguments": json.dumps(entry.get("arguments") or {}, default=str),
+                },
+            }
+        )
+        if str(call_id) in results_by_id:
+            continue
+        results_by_id[str(call_id)] = _decision_tool_content(entry, decision, cap)
+
+    if tool_calls:
+        conversation.append(
+            {
+                "role": "assistant",
+                "content": turn.get("content") or "",
+                "tool_calls": tool_calls,
+            }
+        )
+        for call in tool_calls:
+            content = results_by_id.get(call["id"])
+            if content is None:
+                content = {"content": "No result."}
+            conversation.append(
+                {"role": "tool", "tool_call_id": call["id"], "content": content["content"]}
+            )
+    else:
+        # No tool calls to reconstruct (a text-only turn): restore the assistant
+        # text, then surface a rejection note if one was given.
+        if (turn.get("content") or "").strip():
+            conversation.append({"role": "assistant", "content": turn.get("content")})
+        if decision.get("kind") == "rejected" and decision.get("note"):
+            conversation.append({"role": "user", "content": f"The user rejected your proposal. {decision['note']}"})
+
+    proposed: list[dict] = []
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        try:
+            stream = client.chat.completions.create(
+                model=provider.model,
+                messages=conversation,
+                tools=tool_schemas(disabled_tools, context=context),
+                stream=True,
+            )
+        except Exception as e:
+            log_exception(e)
+            yield {"type": "error", "message": f"Provider error: {e.__class__.__name__}"}
+            return
+
+        assistant_text: list[str] = []
+        tool_calls_round: dict[int, dict] = {}
+
+        try:
+            for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    assistant_text.append(delta.content)
+                    yield {"type": "text_delta", "text": delta.content}
+                for call in delta.tool_calls or []:
+                    slot = tool_calls_round.setdefault(
+                        call.index,
+                        {"id": "", "name": "", "arguments": ""},
+                    )
+                    if call.id:
+                        slot["id"] = call.id
+                    if call.function and call.function.name:
+                        slot["name"] += call.function.name
+                    if call.function and call.function.arguments:
+                        slot["arguments"] += call.function.arguments
+        except Exception as e:
+            log_exception(e)
+            yield {"type": "error", "message": f"Stream interrupted: {e.__class__.__name__}"}
+            return
+
+        if not tool_calls_round:
+            break
+
+        for index, slot in tool_calls_round.items():
+            if not slot["id"]:
+                slot["id"] = f"call_{index}"
+
+        conversation.append(
+            {
+                "role": "assistant",
+                "content": "".join(assistant_text) or None,
+                "tool_calls": [
+                    {
+                        "id": call["id"],
+                        "type": "function",
+                        "function": {"name": call["name"], "arguments": call["arguments"]},
+                    }
+                    for call in tool_calls_round.values()
+                ],
+            }
+        )
+
+        for call in tool_calls_round.values():
+            try:
+                args = json.loads(call["arguments"] or "{}")
+            except json.JSONDecodeError:
+                args = {}
+
+            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
+                try:
+                    result = run_read_tool(user, slug, call["name"], args)
+                    log_copilot_action(
+                        user,
+                        slug,
+                        call["name"],
+                        kind="read",
+                        args=args,
+                        result=result,
+                        entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
+                    )
+                except Exception as e:
+                    log_exception(e)
+                    result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
+                yield {
+                    "type": "tool_result",
+                    "tool": call["name"],
+                    "result": result,
+                    "id": call["id"],
+                    "arguments": args,
+                }
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": "<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>",
+                    }
+                )
+            elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
+                action = {
+                    "id": call["id"],
+                    "tool": call["name"],
+                    "arguments": args,
+                    "description": describe_action(user, slug, call["name"], args),
+                }
+                proposed.append(action)
+                yield {"type": "tool_call_proposed", "action": action}
+                conversation.append(
+                    {"role": "tool", "tool_call_id": call["id"], "content": "Proposed to the user for approval."}
+                )
+            else:
+                conversation.append({"role": "tool", "tool_call_id": call["id"], "content": "Unknown tool."})
+
+        if proposed:
+            break
+
+    yield {"type": "done", "proposed": proposed}
+
+
+def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
+    """The tool-message content for one proposed write, reflecting its outcome.
+
+    Each write's own ``status`` (set by the client when the user acted) wins over
+    the coarse decision kind, so a mixed batch — some approved, some rejected —
+    reports each card truthfully.
+    """
+    status = entry.get("status")
+    if status == "rejected":
+        note = decision.get("note") or ""
+        text = "The user rejected this change." + (f" Note: {note}" if note else "")
+        return {"content": text}
+    if status == "expired":
+        return {"content": "This approval request expired before the user answered."}
+    if decision.get("kind") == "rejected" and status not in ("approved", "pending", "waiting"):
+        note = decision.get("note") or ""
+        text = "The user rejected this change." + (f" Note: {note}" if note else "")
+        return {"content": text}
+    if decision.get("kind") == "expired" and status not in ("approved", "pending", "waiting"):
+        return {"content": "This approval request expired before the user answered."}
+
+    # Approved: find this call's executed result.
+    for result in decision.get("results") or []:
+        if not isinstance(result, dict):
+            continue
+        if result.get("id") == entry.get("id") or result.get("tool") == entry.get("tool"):
+            payload = result.get("result") or {}
+            return {
+                "content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"
+            }
+    # Approved but no matching result (e.g. the batch skipped this one).
+    return {"content": "Skipped by the user."}
 
 
 def execute_action(user, slug: str, tool: str, args: dict) -> dict:

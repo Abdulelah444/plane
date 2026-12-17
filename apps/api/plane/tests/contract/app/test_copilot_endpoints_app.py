@@ -115,3 +115,31 @@ class TestCopilotEndpointsAreWorkspaceScoped:
         # a KeyError turned into an HTTP 400.
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert response.data.get("error") != "The required key does not exist."
+
+    @pytest.mark.django_db
+    def test_resume_endpoint_validates_payload(self, session_client, create_user, workspace):
+        """The new resume endpoint is workspace-scoped and validates its own payload."""
+        session_client.force_authenticate(user=create_user)
+
+        # Missing turn/decision reaches its own validation, not a KeyError.
+        response = session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {"messages": [{"role": "user", "content": "hi"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "turn and decision are required" in response.data.get("error", "")
+
+    @pytest.mark.django_db
+    def test_resume_endpoint_rejects_invalid_decision(self, session_client, create_user, workspace):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {"messages": [{"role": "user", "content": "hi"}], "turn": {}, "decision": {"kind": "bogus"}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid decision" in response.data.get("error", "")

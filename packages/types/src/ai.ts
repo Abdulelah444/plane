@@ -167,9 +167,18 @@ export type TAICopilotAction = {
   description: string;
 };
 
+/** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
+export type TAICopilotCardStatus = "waiting" | "approved" | "rejected" | "failed" | "expired" | "pending";
+
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }
-  | { type: "tool_result"; tool: string; result: Record<string, unknown> }
+  | {
+      type: "tool_result";
+      tool: string;
+      result: Record<string, unknown>;
+      id: string;
+      arguments: Record<string, unknown>;
+    }
   | { type: "tool_call_proposed"; action: TAICopilotAction }
   | { type: "error"; message: string }
   | { type: "done"; proposed: TAICopilotAction[] };
@@ -179,6 +188,7 @@ export type TAICopilotToolResult = {
   id: string;
   tool: string;
   result: Record<string, unknown>;
+  arguments: Record<string, unknown>;
 };
 
 /** One Copilot tool switch in the workspace settings payload. */

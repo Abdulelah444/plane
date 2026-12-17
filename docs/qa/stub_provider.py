@@ -101,6 +101,25 @@ class Handler(BaseHTTPRequestHandler):
             body = self.script.get(chosen) or self.script.get("default") or self.script
             # Support messages as str (older test idiom) or dict.
             resp = body.get("choices") or [{"message": {"content": body}} if isinstance(body, str) else body]
+            return self._send_chat(req, resp)
+
+        self._send({"error": {"message": "not found"}}, 404)
+
+    def _send_chat(self, req, resp):
+        """Answer a chat completion, streaming SSE chunks when `stream` is set.
+
+        The copilot agent loop (propose_turn/resume_turn) always streams, so this
+        supports the resume flow: the scripted entry may carry an optional
+        ``tool_calls`` list alongside ``content`` which is emitted as the
+        corresponding tool-call delta(s) before the text.
+        """
+        choice = resp[0] if resp else {"message": {"content": ""}}
+        message = choice.get("message") or {}
+        content = message.get("content") or ""
+        tool_calls = message.get("tool_calls") or []
+
+        stream_enabled = bool(req.get("stream"))
+        if not stream_enabled:
             return self._send(
                 {
                     "id": "chatcmpl-stub",
@@ -109,6 +128,48 @@ class Handler(BaseHTTPRequestHandler):
                     "choices": resp,
                 }
             )
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+
+        def emit(delta, finish=None):
+            chunk = {
+                "id": "chatcmpl-stub",
+                "object": "chat.completion.chunk",
+                "model": req.get("model", "stub-model"),
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+            }
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+
+        for tool_call in tool_calls:
+            emit(
+                {
+                    "tool_calls": [
+                        {
+                            "index": tool_call.get("index", 0),
+                            "id": tool_call.get("id", "call_stub"),
+                            "type": "function",
+                            "function": {
+                                "name": tool_call.get("name") or tool_call.get("function", {}).get("name", ""),
+                                "arguments": tool_call.get("arguments")
+                                or tool_call.get("function", {}).get("arguments", "{}"),
+                            },
+                        }
+                    ]
+                },
+                finish=None,
+            )
+
+        # Stream content one small run at a time so the client sees deltas.
+        step = 24
+        for i in range(0, max(len(content), 1), step):
+            emit({"content": content[i : i + step]}, finish=None)
+
+        emit({}, finish="stop")
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
 
         self._send({"error": {"message": "not found"}}, 404)
 

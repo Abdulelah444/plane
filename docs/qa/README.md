@@ -81,10 +81,10 @@ npx playwright test docs/qa/comment-thread.spec.ts docs/qa/comment-thread-manage
 `comment-thread-page-and-comment.spec.ts` covers the two surfaces added after
 the work item flow:
 
-* section 10 of the harness — a page keeps **both** anchors while the body is
+- section 10 of the harness — a page keeps **both** anchors while the body is
   edited (the marks are Yjs changes, so an edit merges instead of dropping
   them), and
-* section 11 — a comment's own text carries a mark that opens its thread. The
+- section 11 — a comment's own text carries a mark that opens its thread. The
   390 case enables touch, since a phone has no hover.
 
 ```bash
@@ -114,9 +114,9 @@ cd apps/live && pnpm exec vitest run tests/lib/comment-marks-in-document.test.ts
 surface can prove — anchored to a stable id (R3, T2, "R3 · Refused when"), the
 per-section and per-block open-thread count badge, and the regenerate rule:
 
-* **ids kept → anchors kept** — a regeneration that keeps the card id re-applies
+- **ids kept → anchors kept** — a regeneration that keeps the card id re-applies
   the highlight at that id; and
-* **ids gone → orphaned** — a regeneration that drops the id removes the
+- **ids gone → orphaned** — a regeneration that drops the id removes the
   highlight and greys the thread with the note.
 
 ```bash
@@ -139,3 +139,44 @@ helper are unit tested where they live:
 cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_comment_mark_placement.py
 cd apps/web && pnpm exec vitest run components/issues/issue-detail/comment-threads/wrap-quote.test.ts
 ```
+
+## Copilot approve → resume flow
+
+When the Copilot proposes a change, the card is the confirmation. Approving it
+executes the actions, feeds their results back to the model, and continues the
+same turn: the model streams a short final message with links to every item
+created or changed. Rejecting tells the model so — with the note if one was
+written — and it adjusts or stops once, never retrying the same action. Cards
+stay in the thread with their state (Waiting, Approved, Rejected, Failed,
+Expired), collapsed once resolved and expandable to see exactly what ran.
+
+`copilot-approval-harness.html` mounts the panel states (approve → final
+message with links, reject with a note → one reply, a partial failure named,
+and a card left Waiting), driven by `copilot-approval.spec.ts`:
+
+```bash
+npx playwright test docs/qa/copilot-approval.spec.ts
+```
+
+Screenshots (the harness mirrors the real 420px panel):
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/copilot-approval-harness.html" docs/qa/copilot-approval-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/copilot-approval-harness.html" docs/qa/copilot-approval-390.png
+```
+
+The resume logic itself (reconstructing the tool-call history, attaching the
+executed result, the rejection note, and not duplicating the continued assistant
+message) is unit tested where it lives, and the card persistence has contract
+tests:
+
+```bash
+cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_ai_copilot_stream.py
+cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_copilot_session_app.py
+```
+
+`stub_provider.py` streams SSE chunks (`stream: true`), so the resume endpoint
+can be driven end to end against a real stack; a scripted entry may carry
+`tool_calls` alongside `content`.

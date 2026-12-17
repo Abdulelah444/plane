@@ -24,6 +24,49 @@ def session_url(workspace):
 @pytest.mark.contract
 class TestCopilotSessionEndpoint:
     @pytest.mark.django_db
+    def test_cards_and_tool_results_round_trip(self, session_client, create_user, workspace, session_url):
+        """An assistant turn's cards survive a save/read round trip with their state."""
+        session_client.force_authenticate(user=create_user)
+        card = {
+            "id": "call_1",
+            "tool": "create_module",
+            "arguments": {"name": "Test Module", "items": []},
+            "description": "Create module Test Module",
+            "status": "approved",
+            "result": {"id": "mod-1", "name": "Test Module", "created_items": []},
+        }
+        messages = [
+            {"role": "user", "content": "create a module"},
+            {
+                "role": "assistant",
+                "content": "Card to approve:",
+                "cards": [card],
+                "tool_results": [
+                    {"id": "call_0", "tool": "get_project_context", "result": {"project": {"name": "QA"}}}
+                ],
+            },
+        ]
+
+        saved = session_client.put(session_url, {"messages": messages}, format="json")
+        assert saved.status_code == status.HTTP_200_OK
+        assert saved.data["messages"][1]["cards"] == [card]
+
+        read = session_client.get(session_url)
+        assert read.data["messages"][1]["cards"] == [card]
+        assert read.data["messages"][1]["tool_results"][0]["tool"] == "get_project_context"
+
+    @pytest.mark.django_db
+    def test_cards_round_trip_ignores_unknown_status(self, session_client, create_user, workspace, session_url):
+        """A stale status from an old client is clamped to 'pending'."""
+        session_client.force_authenticate(user=create_user)
+        messages = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "card", "cards": [{"id": "c1", "tool": "x", "status": "banana"}]},
+        ]
+        session_client.put(session_url, {"messages": messages}, format="json")
+        read = session_client.get(session_url)
+        assert read.data["messages"][1]["cards"][0]["status"] == "pending"
+    @pytest.mark.django_db
     def test_empty_session_returns_no_messages(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
 

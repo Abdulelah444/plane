@@ -22,9 +22,11 @@ import { DetailedEmptyState } from "@/components/empty-state/detailed-empty-stat
 import { ModuleAppliedFiltersList, ModulesListView } from "@/components/modules";
 // hooks
 import { useModuleFilter } from "@/hooks/store/use-module-filter";
+import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useAppRouter } from "@/hooks/use-app-router";
+import { useCopilotRefresh } from "@/hooks/use-copilot-refresh";
 import type { Route } from "./+types/page";
 
 function ProjectModulesPage({ params }: Route.ComponentProps) {
@@ -37,6 +39,13 @@ function ProjectModulesPage({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
   // store
   const { getProjectById, currentProjectDetails } = useProject();
+  const { fetchModules } = useModule();
+
+  // Refresh the list after the copilot applies actions, so new modules appear.
+  const refreshModules = useCallback(() => {
+    void fetchModules(workspaceSlug, projectId);
+  }, [fetchModules, workspaceSlug, projectId]);
+  useCopilotRefresh(refreshModules);
   const {
     currentProjectFilters = {},
     currentProjectDisplayFilters,

@@ -54,6 +54,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     toggle,
     turns,
     isStreaming,
+    isApplyingDecision,
     send,
     cancel,
     loadSession,
@@ -194,6 +195,19 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
                 )}
               >
+                {turn.role === "assistant" && turn.steps.length > 0 && (
+                  <ul className="mb-2 flex flex-col gap-0.5">
+                    {turn.steps.map((step) => (
+                      <li key={step.id} className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
+                        <span
+                          aria-hidden
+                          className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                        />
+                        {step.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {turn.role === "assistant" ? (
                   <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
                     <ReactMarkdown>{turn.content || (turn.state === "streaming" ? "…" : "")}</ReactMarkdown>
@@ -240,8 +254,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             }}
           />
           <div className="mt-2 flex items-center justify-between">
-            <span className="text-caption-sm-regular text-tertiary">Enter to send · Shift+Enter for a new line</span>
-            {isStreaming ? (
+            <span className="text-caption-sm-regular text-tertiary">
+              {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
+            </span>
+            {isStreaming || isApplyingDecision ? (
               <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
             ) : (
               <Button

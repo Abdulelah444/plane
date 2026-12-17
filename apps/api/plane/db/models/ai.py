@@ -183,6 +183,11 @@ class CopilotMessage(BaseModel):
     # Explicit ordering: a snapshot replace recreates every row in one pass, so
     # created_at timestamps alone would not reliably sort.
     sequence = models.PositiveIntegerField(default=0)
+    # An assistant turn's approval cards and read-tool lookups, preserved so a
+    # reload restores each card with its state. Kept off the plain transcript
+    # (content) because the model never sees them; only the panel renders them.
+    cards = models.JSONField(default=list, blank=True)
+    tool_results = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "Copilot Message"

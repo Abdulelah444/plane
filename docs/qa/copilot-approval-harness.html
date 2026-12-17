@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Copilot approval flow QA harness</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
+    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
+    --tertiary: #98a4b8; --secondary: #cdd5e1; --danger: #ff6b6b; --success: #3fb68b;
+    --accent-subtle: #18233d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; }
+
+  /* The copilot slide-over panel (mirrors the real 420px panel) */
+  .panel {
+    display: flex; flex-direction: column; height: calc(100vh - 53px);
+    width: min(420px, 100vw); margin-left: auto;
+    border-left: 1px solid var(--border); background: var(--bg);
+  }
+  .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+
+  .turn { display: flex; flex-direction: column; gap: 8px; }
+  .turn.user { align-items: flex-end; }
+  .bubble { max-width: 100%; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.5; }
+  .turn.user .bubble { background: var(--accent-subtle); color: var(--fg); }
+  .turn.assistant .bubble { background: var(--surface-1); border: 1px solid var(--border); }
+
+  /* Activity steps */
+  .steps { display: flex; flex-direction: column; gap: 3px; }
+  .step { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tertiary); }
+  .step .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+  /* Cards */
+  .card { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--surface-1); }
+  .card.danger { border-color: var(--danger); }
+  .card .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card .title { font-size: 13px; font-weight: 600; }
+  .badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; }
+  .badge.waiting { background: var(--accent-subtle); color: var(--fg); }
+  .badge.approved { background: rgba(63,182,139,.18); color: var(--success); }
+  .badge.rejected { background: var(--surface-2); color: var(--tertiary); }
+  .badge.failed { background: rgba(255,107,107,.18); color: var(--danger); }
+  .badge.expired { background: var(--surface-2); color: var(--tertiary); }
+  .card .status { font-size: 12px; color: var(--tertiary); margin-top: 6px; }
+  .card .status.failed { color: var(--danger); }
+  .card .detail { display: none; margin-top: 8px; }
+  .card.open .detail { display: block; }
+  .card pre { margin: 0; max-height: 120px; overflow: auto; font-size: 11px; background: var(--surface-2); border-radius: 6px; padding: 8px; color: var(--secondary); }
+  .card .actions { display: flex; gap: 6px; margin-top: 8px; }
+  button { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 6px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button:hover { background: var(--surface-2); }
+
+  .final { font-size: 13.5px; line-height: 1.5; }
+  .final a { color: var(--primary); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>Copilot — approve → resume flow</header>
+<div class="panel">
+  <div class="messages" id="messages">
+    <!-- populated by script -->
+  </div>
+  <div style="display:flex; align-items:center; justify-content:space-between; padding: 10px 16px; border-top: 1px solid var(--border);">
+    <span style="font-size:12px; color:var(--tertiary);" id="footer-label">Enter to send · Shift+Enter for a new line</span>
+    <button class="primary" id="stop-btn" hidden>Stop</button>
+  </div>
+</div>
+
+<script>
+  const messages = document.getElementById("messages");
+  const footerLabel = document.getElementById("footer-label");
+  const stopBtn = document.getElementById("stop-btn");
+  let scenarioCount = 0;
+
+  function scenario(role, text) {
+    scenarioCount += 1;
+    const user = addTurn(role, text);
+    user.setAttribute("data-testid", "scenario-" + scenarioCount);
+    return user;
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function badge(status) {
+    const label = { waiting: "Waiting", pending: "Waiting", approved: "Approved", rejected: "Rejected", failed: "Failed", expired: "Expired" };
+    return el("span", "badge " + status, label[status] || status);
+  }
+
+  function addStep(parent, text) {
+    const steps = parent.querySelector(".steps") || (() => { const s = el("div", "steps"); parent.prepend(s); return s; })();
+    const step = el("div", "step");
+    step.append(el("span", "dot"), el("span", "", text));
+    steps.append(step);
+    return step;
+  }
+
+  function addTurn(role, text) {
+    const turn = el("div", "turn " + role);
+    const bubble = el("div", "bubble", text);
+    turn.append(bubble);
+    messages.append(turn);
+    return turn;
+  }
+
+  function addCard(turn, opts) {
+    const card = el("div", "card" + (opts.danger ? " danger" : ""));
+    card.setAttribute("data-testid", "card");
+    if (opts.index !== undefined) card.setAttribute("data-card-index", String(opts.index));
+    const row = el("div", "row");
+    row.append(el("span", "title", opts.title), badge(opts.status));
+    card.append(row);
+    if (opts.statusText) {
+      const s = el("p", "status" + (opts.status === "failed" ? " failed" : ""), opts.statusText);
+      card.append(s);
+    }
+    if (opts.result) {
+      const detail = el("div", "detail");
+      const pre = el("pre");
+      pre.textContent = JSON.stringify(opts.result, null, 2);
+      detail.append(pre);
+      card.append(detail);
+      row.style.cursor = "pointer";
+      row.addEventListener("click", () => card.classList.toggle("open"));
+    }
+    turn.append(card);
+    return card;
+  }
+
+  // Scenario 1 — approve a create_module card → final message with links
+  function scenarioApproved() {
+    const user = scenario("user", "create a new module and a few work items inside it for testing");
+    const turn = addTurn("assistant", "");
+    turn.setAttribute("data-testid", "scenario-1-turn");
+    const steps = el("div", "steps");
+    turn.prepend(steps);
+    addStep(turn, "Looking up the project");
+    addStep(turn, "Proposing a change");
+    const bubble = turn.lastChild;
+    bubble.textContent = "Card to approve:";
+    addCard(turn, { title: "Create module \"Test Module\" with 4 work items", status: "waiting" });
+
+    const approveBtn = el("button", "primary", "Approve");
+    const rejectBtn = el("button", "", "Reject");
+    approveBtn.setAttribute("data-testid", "approve");
+    rejectBtn.setAttribute("data-testid", "reject");
+    const actions = el("div", "actions");
+    actions.append(approveBtn, rejectBtn);
+    turn.lastChild.append(actions);
+
+    approveBtn.addEventListener("click", () => {
+      actions.remove();
+      const card = turn.querySelector(".card");
+      card.classList.add("open");
+      card.querySelector(".badge").className = "badge approved";
+      card.querySelector(".badge").textContent = "Approved";
+      const status = card.querySelector(".status");
+      if (status) status.textContent = "Approved and applied.";
+      else card.append(el("p", "status", "Approved and applied."));
+      card.append(el("div", "detail").appendChild(el("pre")));
+      card.querySelector("pre").textContent = JSON.stringify({ id: "mod-1", name: "Test Module", created_items: [{ identifier: "OWNIT-17" }, { identifier: "OWNIT-18" }, { identifier: "OWNIT-19" }, { identifier: "OWNIT-20" }] }, null, 2);
+
+      stopBtn.hidden = false;
+      footerLabel.textContent = "Working…";
+      const final = addTurn("assistant", "");
+      addStep(final, "Applying your approval…");
+      setTimeout(() => {
+        footerLabel.textContent = "Enter to send · Shift+Enter for a new line";
+        stopBtn.hidden = true;
+        const link = (id) => '<a href="#' + id + '">' + id + "</a>";
+        final.querySelector(".bubble").innerHTML = "Created module <strong>Test Module</strong> with 4 work items: " + [link("OWNIT-17"), link("OWNIT-18"), link("OWNIT-19"), link("OWNIT-20")].join(", ") + ".";
+      }, 600);
+    });
+
+    rejectBtn.addEventListener("click", () => {
+      actions.remove();
+      const card = turn.querySelector(".card");
+      card.querySelector(".badge").className = "badge rejected";
+      card.querySelector(".badge").textContent = "Rejected";
+      card.querySelector("pre")?.remove();
+      const final = addTurn("assistant", "");
+      addStep(final, "Noting your rejection…");
+      setTimeout(() => {
+        final.querySelector(".bubble").textContent = "Okay, I'll hold off. Let me know what you'd like instead.";
+      }, 400);
+    });
+  }
+
+  // Scenario 2 — reject with a note → one reply, no retry
+  function scenarioRejectNote() {
+    const user = scenario("user", "archive the API module");
+    const turn = addTurn("assistant", "Card to approve:");
+    turn.setAttribute("data-testid", "scenario-2-turn");
+    addCard(turn, { title: "Archive module API", status: "waiting", danger: true });
+    const actions = el("div", "actions");
+    const rejectBtn = el("button", "", "Reject");
+    rejectBtn.setAttribute("data-testid", "reject");
+    actions.append(rejectBtn);
+    turn.lastChild.append(actions);
+    rejectBtn.addEventListener("click", () => {
+      actions.remove();
+      const card = turn.querySelector(".card");
+      card.querySelector(".badge").className = "badge rejected";
+      card.querySelector(".badge").textContent = "Rejected";
+      card.append(el("p", "status", "Rejected."));
+      const final = addTurn("assistant", "");
+      addStep(final, "Noting your rejection…");
+      setTimeout(() => {
+        final.querySelector(".bubble").textContent = "Understood — I won't archive the API module. Is there something else you'd like me to adjust?";
+      }, 400);
+    });
+  }
+
+  // Scenario 3 — one of three actions fails → partial failure named
+  function scenarioPartialFailure() {
+    const user = scenario("user", "create three work items");
+    const turn = addTurn("assistant", "Card to approve:");
+    turn.setAttribute("data-testid", "scenario-3-turn");
+    addCard(turn, { title: "Create work item OWNIT-21", status: "approved" });
+    addCard(turn, { title: "Create work item OWNIT-22", status: "failed", statusText: "Could not apply: state not found in this project." });
+    addCard(turn, { title: "Create work item OWNIT-23", status: "approved" });
+    const final = addTurn("assistant", "");
+    final.querySelector(".bubble").innerHTML = 'Created <a href="#OWNIT-21">OWNIT-21</a> and <a href="#OWNIT-23">OWNIT-23</a>, but <a href="#OWNIT-22">OWNIT-22</a> failed: the state it referenced no longer exists.';
+  }
+
+  // Scenario 4 — a card left Waiting shows its state (no silent timeout)
+  function scenarioWaiting() {
+    const user = scenario("user", "create a new module");
+    const turn = addTurn("assistant", "Card to approve:");
+    turn.setAttribute("data-testid", "scenario-4-turn");
+    addCard(turn, { title: "Create module \"Design\"", status: "waiting" });
+    const note = el("p", "status", "Waiting for your approval.");
+    turn.lastChild.append(note);
+  }
+
+  scenarioApproved();
+  scenarioRejectNote();
+  scenarioPartialFailure();
+  scenarioWaiting();
+</script>
+</body>
+</html>

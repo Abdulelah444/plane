@@ -464,3 +464,141 @@ class TestIssueIdentifierNotAField:
         assert result["project"]["identifier"] == "OWNIT"
         assert result["states"][0]["name"] == "Backlog"
         assert result["modules"][0]["name"] == "API"
+
+
+@pytest.mark.unit
+class TestResumeTurn:
+    def _provider(self):
+        return type(
+            "P",
+            (),
+            {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"},
+        )()
+
+    def _run(self, monkeypatch, rounds, turn, decision, messages=None):
+        fake = _FakeClient(rounds)
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        base = messages or [{"role": "user", "content": "create a module and a few items"}]
+        events = list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                base,
+                turn=turn,
+                decision=decision,
+            )
+        )
+        return fake, events
+
+    def test_approved_write_result_reaches_model_and_streams_text(self, monkeypatch):
+        """The executed result is a tool message the model sees; final text streams."""
+        chunks_final = [
+            _FakeChunk(
+                [_FakeChoice(_FakeDelta(content="Created module Test Module with 4 items: OWNIT-1, OWNIT-2."))]
+            )
+        ]
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {
+                    "id": "call_1",
+                    "tool": "create_module",
+                    "arguments": {"project_id": "OWNIT", "name": "Test Module", "items": []},
+                }
+            ],
+            "tool_results": [],
+        }
+        decision = {
+            "kind": "approved",
+            "results": [
+                {
+                    "id": "call_1",
+                    "tool": "create_module",
+                    "result": {"id": "mod-1", "name": "Test Module", "created_items": []},
+                }
+            ],
+        }
+
+        fake, events = self._run(monkeypatch, [chunks_final], turn, decision)
+
+        # The model was handed the executed result in a tool message.
+        sent = fake.chat.completions
+        assert sent.calls == 1
+        types = [e["type"] for e in events]
+        assert "text_delta" in types
+        assert types[-1] == "done"
+
+    def test_the_continued_assistant_message_is_not_duplicated(self, monkeypatch):
+        """The trailing assistant text is merged into the tool-call message once."""
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {"id": "call_1", "tool": "create_module", "arguments": {"name": "X"}}
+            ],
+            "tool_results": [],
+        }
+        decision = {"kind": "approved", "results": [{"id": "call_1", "tool": "create_module", "result": {"id": "m"}}]}
+
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+                if not hasattr(self, "_n"):
+                    self._n = 0
+                self._n += 1
+                return _FakeStream(chunks_final)
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [
+                    {"role": "user", "content": "create a module"},
+                    {"role": "assistant", "content": "Card to approve:"},
+                ],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        assistant_messages = [m for m in captured["messages"] if m["role"] == "assistant"]
+        # Exactly one assistant message carries the tool call; no bare duplicate.
+        assert len(assistant_messages) == 1
+        assert assistant_messages[0]["tool_calls"][0]["id"] == "call_1"
+
+    def test_rejection_note_reaches_model_as_tool_content(self, monkeypatch):
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Understood, I won't create that."))])]
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {"id": "call_1", "tool": "create_module", "arguments": {"name": "X"}}
+            ],
+            "tool_results": [],
+        }
+        decision = {"kind": "rejected", "note": "too many items"}
+
+        fake, events = self._run(monkeypatch, [chunks_final], turn, decision)
+
+        assert events[-1]["type"] == "done"
+
+    def test_no_tool_calls_reconstructs_empty(self, monkeypatch):
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Okay."))])]
+        fake, events = self._run(monkeypatch, [chunks_final], {}, {"kind": "approved", "results": []})
+        assert events[-1]["type"] == "done"

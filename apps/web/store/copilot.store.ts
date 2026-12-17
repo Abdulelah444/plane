@@ -7,28 +7,40 @@
 import { action, makeObservable, observable, runInAction } from "mobx";
 // plane imports
 import { AICopilotService } from "@plane/services";
-import type { TAICopilotAction, TAICopilotMessage, TAICopilotToolResult } from "@plane/types";
+import type { TAICopilotAction, TAICopilotCardStatus, TAICopilotMessage, TAICopilotToolResult } from "@plane/types";
 
 const copilotService = new AICopilotService();
 
 export type TCopilotMessageState = "complete" | "streaming" | "error";
+
+/** A visible line of activity: what the copilot is doing right now. */
+export type TCopilotStep = {
+  id: string;
+  text: string;
+};
 
 export type TCopilotTurn = TAICopilotMessage & {
   id: string;
   state: TCopilotMessageState;
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & {
-    status: "pending" | "approved" | "rejected" | "failed";
+    status: TAICopilotCardStatus;
     /** The backend's error message when a write failed, shown verbatim. */
     error?: string;
+    /** The executed result, kept so a resolved card can show what ran. */
+    result?: Record<string, unknown>;
   })[];
   /** Read-tool lookups the model made, shown for transparency. */
   toolResults: TAICopilotToolResult[];
+  /** Compact activity lines shown while the turn works. */
+  steps: TCopilotStep[];
 };
 
 export interface ICopilotStore {
   isOpen: boolean;
   isStreaming: boolean;
+  /** True while an approval/rejection decision is being applied and continued. */
+  isApplyingDecision: boolean;
   turns: TCopilotTurn[];
   abortController: AbortController | null;
   /** Which workspace the loaded/active conversation belongs to. */
@@ -41,7 +53,7 @@ export interface ICopilotStore {
   cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
-  reject: (actionId: string) => void;
+  reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
 }
@@ -49,6 +61,7 @@ export interface ICopilotStore {
 export class CopilotStore implements ICopilotStore {
   isOpen = false;
   isStreaming = false;
+  isApplyingDecision = false;
   turns: TCopilotTurn[] = [];
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
@@ -58,6 +71,7 @@ export class CopilotStore implements ICopilotStore {
     makeObservable(this, {
       isOpen: observable,
       isStreaming: observable,
+      isApplyingDecision: observable,
       turns: observable,
       abortController: observable.ref,
       workspaceSlug: observable,
@@ -82,6 +96,7 @@ export class CopilotStore implements ICopilotStore {
     this.abortController = null;
     this.turns = [];
     this.isStreaming = false;
+    this.isApplyingDecision = false;
   };
 
   cancel = () => {
@@ -95,6 +110,8 @@ export class CopilotStore implements ICopilotStore {
     }
     return undefined;
   };
+
+  private findTurn = (turnId: string) => this.turns.find((turn) => turn.id === turnId) ?? null;
 
   private history = (): TAICopilotMessage[] =>
     this.turns
@@ -114,6 +131,50 @@ export class CopilotStore implements ICopilotStore {
       .filter((turn) => turn.role === "assistant" && turn.state === "complete")
       .flatMap((turn) => turn.toolResults.map((entry) => ({ tool: entry.tool, result: entry.result })));
 
+  /** Compact activity lines shown while a turn works; no blank chat. */
+  private pushStep = (turn: TCopilotTurn, text: string) => {
+    const step: TCopilotStep = { id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text };
+    turn.steps = [...turn.steps, step].slice(-8);
+  };
+
+  private applyEventToNextTurn = (workspaceSlug: string, event: unknown, turnId: string) => {
+    const turn = this.findTurn(turnId);
+    if (!turn) return;
+    const e = event as {
+      type: string;
+      text?: string;
+      action?: TAICopilotAction;
+      tool?: string;
+      result?: Record<string, unknown>;
+      id?: string;
+      arguments?: Record<string, unknown>;
+      message?: string;
+    };
+    if (e.type === "text_delta" && e.text) {
+      turn.content += e.text;
+    } else if (e.type === "tool_call_proposed" && e.action) {
+      turn.actions.push({ ...e.action, status: "waiting" });
+      this.pushStep(turn, "Proposing a change");
+    } else if (e.type === "tool_result") {
+      turn.toolResults.push({
+        id: e.id ?? `${e.tool}-${Date.now()}`,
+        tool: e.tool ?? "",
+        result: e.result ?? {},
+        arguments: e.arguments ?? {},
+      });
+      this.pushStep(turn, "Looking something up");
+    } else if (e.type === "error" && e.message) {
+      turn.state = "error";
+      turn.content += `\n\n_${e.message}_`;
+    } else if (e.type === "done") {
+      turn.state = "complete";
+    }
+    // Persist the evolving transcript so a mid-turn reload keeps cards.
+    if (turn.state !== "streaming" || e.type === "done" || e.type === "tool_call_proposed") {
+      this.persist(workspaceSlug);
+    }
+  };
+
   send = async (workspaceSlug: string, content: string, context?: Record<string, unknown>) => {
     if (this.isStreaming || !content.trim()) return;
 
@@ -124,6 +185,7 @@ export class CopilotStore implements ICopilotStore {
       state: "complete",
       actions: [],
       toolResults: [],
+      steps: [],
     };
     const history = [...this.history(), { role: "user" as const, content: content.trim() }];
     const read_memory = this.readMemory();
@@ -135,10 +197,12 @@ export class CopilotStore implements ICopilotStore {
       state: "streaming",
       actions: [],
       toolResults: [],
+      steps: [],
     };
 
     this.turns = [...this.turns, userTurn, assistantTurn];
     this.isStreaming = true;
+    this.pushStep(assistantTurn, "Thinking…");
     const controller = new AbortController();
     this.abortController = controller;
 
@@ -148,35 +212,17 @@ export class CopilotStore implements ICopilotStore {
         { messages: history, context, read_memory },
         {
           signal: controller.signal,
-          onEvent: (event) => {
-            // Mutating a turn in place keeps object identity stable so the
-            // message list does not remount on every token.
-            const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
-            if (!turn) return;
-
-            if (event.type === "text_delta") {
-              turn.content += event.text;
-            } else if (event.type === "tool_call_proposed") {
-              turn.actions.push({ ...event.action, status: "pending" });
-            } else if (event.type === "tool_result") {
-              turn.toolResults.push({ id: `${event.tool}-${Date.now()}`, tool: event.tool, result: event.result });
-            } else if (event.type === "error") {
-              turn.state = "error";
-              turn.content += `\n\n_${event.message}_`;
-            } else if (event.type === "done") {
-              turn.state = "complete";
-            }
-          },
+          onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, assistantTurn.id),
         }
       );
       runInAction(() => {
-        const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
+        const turn = this.findTurn(assistantTurn.id);
         if (turn && turn.state === "streaming") turn.state = "complete";
       });
     } catch (caught) {
       const aborted = caught instanceof DOMException && caught.name === "AbortError";
       runInAction(() => {
-        const turn = this.turns.find((candidate) => candidate.id === assistantTurn.id);
+        const turn = this.findTurn(assistantTurn.id);
         if (turn) {
           if (aborted) {
             turn.state = "complete";
@@ -195,51 +241,163 @@ export class CopilotStore implements ICopilotStore {
         this.isStreaming = false;
         this.abortController = null;
       });
-      // Persist the full transcript once the turn settles, whatever the
-      // outcome, so a reload returns the user to where they were.
       this.persist(workspaceSlug);
     }
   };
 
+  private refreshPages = (workspaceSlug: string) => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(new CustomEvent("plane:copilot-refresh", { detail: { workspaceSlug } }));
+  };
+
+  /**
+   * Run the model continuation after all of a turn's cards are settled. Builds
+   * the turn payload the server needs to reconstruct the tool-call history,
+   * streams the continuation into the assistant turn, and refreshes the
+   * underlying list when done. Guarded so a batch approval (several cards
+   * settled in quick succession) triggers exactly one continuation.
+   */
+  private resumeAfterDecision = async (
+    workspaceSlug: string,
+    turn: TCopilotTurn,
+    decision: Record<string, unknown>
+  ) => {
+    if (this.isApplyingDecision) return; // One continuation at a time across the panel.
+    this.isApplyingDecision = true;
+    this.pushStep(turn, decision.kind === "approved" ? "Applying your approval…" : "Noting your rejection…");
+
+    const history = this.history();
+    const read_memory = this.readMemory();
+
+    const controller = new AbortController();
+    this.abortController = controller;
+    this.isStreaming = true;
+
+    try {
+      await copilotService.resumeCopilotTurn(
+        workspaceSlug,
+        {
+          messages: history,
+          read_memory,
+          turn: {
+            id: turn.id,
+            content: turn.content,
+            actions: turn.actions.map((a) => ({
+              id: a.id,
+              tool: a.tool,
+              arguments: a.arguments,
+              description: a.description,
+              status: a.status,
+              result: a.result,
+            })),
+            tool_results: turn.toolResults.map((t) => ({
+              id: t.id,
+              tool: t.tool,
+              arguments: t.arguments,
+              result: t.result,
+            })),
+          },
+          decision,
+        },
+        {
+          signal: controller.signal,
+          onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, turn.id),
+        }
+      );
+      runInAction(() => {
+        const current = this.findTurn(turn.id);
+        if (current && current.state === "streaming") current.state = "complete";
+      });
+    } catch (caught) {
+      const aborted = caught instanceof DOMException && caught.name === "AbortError";
+      runInAction(() => {
+        const current = this.findTurn(turn.id);
+        if (current && !aborted) {
+          current.state = "error";
+          const message =
+            typeof caught === "object" && caught && "error" in caught
+              ? String((caught as { error: unknown }).error)
+              : "The copilot could not continue.";
+          current.content += `\n\n_${message}_`;
+        }
+      });
+    } finally {
+      runInAction(() => {
+        this.isApplyingDecision = false;
+        this.isStreaming = false;
+        this.abortController = null;
+      });
+      this.persist(workspaceSlug);
+      this.refreshPages(workspaceSlug);
+    }
+  };
+
+  /** One turn is settled once every card in it has a terminal status. */
+  private trySettleTurn = (workspaceSlug: string, turn: TCopilotTurn, decision: Record<string, unknown>) => {
+    const stillPending = turn.actions.some((a) => a.status === "waiting" || a.status === "pending");
+    // A multi-step request may keep a card waiting (the user's next decision);
+    // only continue once nothing is left to answer for this turn.
+    if (stillPending || this.isApplyingDecision) return;
+    void this.resumeAfterDecision(workspaceSlug, turn, decision);
+  };
+
   approve = async (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => {
     const pendingAction = this.findAction(actionId);
-    if (!pendingAction || pendingAction.status !== "pending") return;
+    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+
+    const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
+    if (!turn) return;
 
     // The card may have edited the proposal (e.g. the sub-items/separate choice
     // or item titles); those edits ride along as the final arguments.
     if (argumentsOverride) pendingAction.arguments = argumentsOverride;
 
     pendingAction.status = "approved";
-    try {
-      const result = await copilotService.executeAction(workspaceSlug, {
-        tool: pendingAction.tool,
-        arguments: pendingAction.arguments,
-      });
-      runInAction(() => {
-        pendingAction.status = result.error ? "failed" : "approved";
-        pendingAction.error = typeof result.error === "string" ? result.error : undefined;
-      });
-    } catch (caught) {
-      runInAction(() => {
-        pendingAction.status = "failed";
-        const message =
-          typeof caught === "object" && caught && "error" in caught
-            ? String((caught as { error: unknown }).error)
-            : "The request failed.";
-        pendingAction.error = message;
-      });
-    }
+    this.persist(workspaceSlug);
+
+    // The server executes the approved action and returns its result, then the
+    // continuation streams in. The decision carries nothing here — execution and
+    // result attachment happen server-side in the resume endpoint.
+    this.trySettleTurn(workspaceSlug, turn, { kind: "approved" });
   };
 
-  reject = (actionId: string) => {
+  reject = async (workspaceSlug: string, actionId: string, note?: string) => {
     const pendingAction = this.findAction(actionId);
-    if (pendingAction && pendingAction.status === "pending") pendingAction.status = "rejected";
+    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+
+    const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
+    if (!turn) return;
+
+    pendingAction.status = "rejected";
+    this.persist(workspaceSlug);
+
+    // Rejection needs no execution; the decision carries the note so the model
+    // can adjust or stop. It never retries the identical action unasked.
+    this.trySettleTurn(workspaceSlug, turn, { kind: "rejected", note: note ?? "" });
   };
 
-  private persistable = (): TAICopilotMessage[] =>
+  private persistable = (): (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[] =>
     this.turns
-      .filter((turn) => turn.state === "complete" && turn.content.trim().length > 0)
-      .map((turn) => ({ role: turn.role, content: turn.content }));
+      .filter((turn) => turn.state !== "error")
+      .map((turn) => ({
+        role: turn.role,
+        content: turn.content,
+        cards: turn.actions.map((a) => ({
+          id: a.id,
+          tool: a.tool,
+          arguments: a.arguments,
+          description: a.description,
+          status: a.status,
+          error: a.error,
+          result: a.result,
+        })),
+        tool_results: turn.toolResults.map((t) => ({
+          id: t.id,
+          tool: t.tool,
+          arguments: t.arguments,
+          result: t.result,
+        })),
+      }));
 
   /**
    * Load the persisted conversation for a workspace. Switches the panel to
@@ -252,14 +410,37 @@ export class CopilotStore implements ICopilotStore {
     try {
       const session = await copilotService.getCopilotSession(workspaceSlug);
       runInAction(() => {
-        this.turns = session.messages.map((message, index) => ({
-          id: `loaded-${index}-${message.role}`,
-          role: message.role,
-          content: message.content,
-          state: "complete" as const,
-          actions: [],
-          toolResults: [] as TAICopilotToolResult[],
-        }));
+        this.turns = session.messages.map((message, index) => {
+          const raw = message as TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] };
+          return {
+            id: `loaded-${index}-${message.role}`,
+            role: message.role,
+            content: message.content,
+            state: "complete" as const,
+            actions: (raw.cards ?? []).map((card) => {
+              const c = card as Record<string, unknown>;
+              return {
+                id: String(c.id ?? ""),
+                tool: String(c.tool ?? ""),
+                arguments: (c.arguments as Record<string, unknown>) ?? {},
+                description: String(c.description ?? ""),
+                status: (c.status as TAICopilotCardStatus) ?? "waiting",
+                error: typeof c.error === "string" ? c.error : undefined,
+                result: c.result as Record<string, unknown> | undefined,
+              };
+            }),
+            toolResults: (raw.tool_results ?? []).map((entry: unknown) => {
+              const r = entry as Record<string, unknown>;
+              return {
+                id: String(r.id ?? ""),
+                tool: String(r.tool ?? ""),
+                result: (r.result as Record<string, unknown>) ?? {},
+                arguments: (r.arguments as Record<string, unknown>) ?? {},
+              };
+            }),
+            steps: [],
+          };
+        });
       });
     } catch {
       // A failed load must not block the chat; it just starts empty.
@@ -275,7 +456,9 @@ export class CopilotStore implements ICopilotStore {
 
   /** Persist the current transcript (fire-and-forget). */
   private persist = (workspaceSlug: string) => {
-    const messages = this.persistable();
+    const messages = this.persistable()
+      .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0)
+      .map(({ role, content, cards, tool_results }) => ({ role, content, cards, tool_results }));
     void copilotService.saveCopilotSession(workspaceSlug, { messages }).catch(() => {
       // Persistence is best-effort; a failed save must not disturb the chat.
     });
@@ -287,6 +470,7 @@ export class CopilotStore implements ICopilotStore {
     runInAction(() => {
       this.turns = [];
       this.isStreaming = false;
+      this.isApplyingDecision = false;
     });
   };
 }

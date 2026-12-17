@@ -191,9 +191,11 @@ export class AICopilotService extends APIService {
 
   // Copilot conversation persistence --------------------------------------
 
-  async getCopilotSession(
-    workspaceSlug: string
-  ): Promise<{ session_id: string | null; title: string; messages: TAICopilotMessage[] }> {
+  async getCopilotSession(workspaceSlug: string): Promise<{
+    session_id: string | null;
+    title: string;
+    messages: (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[];
+  }> {
     return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`)
       .then((response) => response?.data)
       .catch((error) => {
@@ -203,7 +205,9 @@ export class AICopilotService extends APIService {
 
   async saveCopilotSession(
     workspaceSlug: string,
-    data: { messages: TAICopilotMessage[] }
+    data: {
+      messages: (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[];
+    }
   ): Promise<{ session_id: string; title: string; messages: TAICopilotMessage[] }> {
     return this.put(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`, data)
       .then((response) => response?.data)
@@ -231,6 +235,67 @@ export class AICopilotService extends APIService {
       .catch((error) => {
         throw error?.response?.data;
       });
+  }
+
+  /**
+   * Continue a turn after the user approved or rejected a card. Streams the
+   * model's continuation with the same event shapes as ``streamCopilotTurn``.
+   */
+  async resumeCopilotTurn(
+    workspaceSlug: string,
+    data: {
+      messages: TAICopilotMessage[];
+      context?: Record<string, unknown>;
+      read_memory?: { tool: string; result: Record<string, unknown> }[];
+      turn: Record<string, unknown>;
+      decision: Record<string, unknown>;
+    },
+    handlers: {
+      onEvent: (event: TAICopilotStreamEvent) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<void> {
+    const response = await fetch(`${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/resume/`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal: handlers.signal,
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw payload?.error ? payload : { error: "The copilot could not continue." };
+    }
+
+    if (!response.body) throw { error: "Streaming is not supported by this browser." };
+    const body = response.body;
+
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      // Sequential by nature: each chunk must be decoded before the next read
+      // can be appended to the buffer, so this cannot be parallelised.
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+
+      for (const chunk of chunks) {
+        const line = chunk.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          handlers.onEvent(JSON.parse(line.slice(5).trim()) as TAICopilotStreamEvent);
+        } catch {
+          // A malformed event should not kill the stream.
+        }
+      }
+    }
   }
 
   /**

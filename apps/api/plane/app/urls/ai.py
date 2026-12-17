@@ -6,6 +6,7 @@ from django.urls import path
 
 from plane.app.views import (
     CopilotActionEndpoint,
+    CopilotResumeEndpoint,
     CopilotStreamEndpoint,
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
@@ -88,5 +89,10 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/execute/",
         CopilotActionEndpoint.as_view(),
         name="copilot-execute",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/resume/",
+        CopilotResumeEndpoint.as_view(),
+        name="copilot-resume",
     ),
 ]

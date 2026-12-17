@@ -4,6 +4,6 @@
 # A merge conflict here means another PR added a migration to the same app first:
 # merge preview, delete your migration, and run makemigrations again.
 
-db: 0149_comment_anchors_multiple
+db: 0150_copilot_message_cards
 
 license: 0006_instance_is_current_version_deprecated

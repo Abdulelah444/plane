@@ -428,6 +428,64 @@ class CopilotSessionEndpoint(BaseAPIView):
 
     MAX_MESSAGES = 200
     MAX_MESSAGE_LENGTH = 8000
+    # Card and read-result payloads are bounded so a huge or malformed replay
+    # from an old client cannot bloat the row.
+    MAX_CARDS_PER_MESSAGE = 20
+    MAX_TOOL_RESULTS_PER_MESSAGE = 40
+
+    def _sanitize_cards(self, raw) -> list[dict]:
+        """Keep only the card fields the panel renders, with a bounded state.
+
+        A card from an older client may have any shape; here every field is
+        preserved as-is except the status, which is clamped to the states the
+        panel understands so a stale status cannot render as nothing.
+        """
+        if not isinstance(raw, list):
+            return []
+        valid_status = ("waiting", "approved", "rejected", "failed", "expired", "pending")
+        cards = []
+        for entry in raw[: self.MAX_CARDS_PER_MESSAGE]:
+            if not isinstance(entry, dict):
+                continue
+            card = {
+                "id": entry.get("id"),
+                "tool": entry.get("tool"),
+                "arguments": entry.get("arguments") if isinstance(entry.get("arguments"), dict) else {},
+                "description": entry.get("description"),
+            }
+            status = entry.get("status")
+            if status not in valid_status:
+                status = "pending"
+            card["status"] = status
+            error = entry.get("error")
+            if isinstance(error, str) and error:
+                card["error"] = error
+            # The executed result, kept verbatim for the "see what ran" detail.
+            result = entry.get("result")
+            if isinstance(result, dict):
+                card["result"] = result
+            if card["id"]:
+                cards.append(card)
+        return cards
+
+    def _sanitize_tool_results(self, raw) -> list[dict]:
+        if not isinstance(raw, list):
+            return []
+        results = []
+        for entry in raw[: self.MAX_TOOL_RESULTS_PER_MESSAGE]:
+            if not isinstance(entry, dict):
+                continue
+            record = {
+                "id": entry.get("id"),
+                "tool": entry.get("tool"),
+                # Kept so a reloaded card can still reconstruct the read call
+                # faithfully when its approval resumes the turn.
+                "arguments": entry.get("arguments") if isinstance(entry.get("arguments"), dict) else {},
+                "result": entry.get("result") if isinstance(entry.get("result"), dict) else {},
+            }
+            if record["id"] and record["tool"]:
+                results.append(record)
+        return results
 
     def _session(self, slug):
         return CopilotSession.objects.filter(
@@ -443,7 +501,12 @@ class CopilotSessionEndpoint(BaseAPIView):
             return Response({"session_id": None, "title": "", "messages": []}, status=status.HTTP_200_OK)
 
         messages = [
-            {"role": message.role, "content": message.content}
+            {
+                "role": message.role,
+                "content": message.content,
+                "cards": self._sanitize_cards(message.cards),
+                "tool_results": self._sanitize_tool_results(message.tool_results),
+            }
             for message in session.messages.order_by("sequence", "created_at")
         ]
         return Response(
@@ -465,7 +528,14 @@ class CopilotSessionEndpoint(BaseAPIView):
                 return Response({"error": "Invalid message role"}, status=status.HTTP_400_BAD_REQUEST)
             if not isinstance(content, str):
                 return Response({"error": "Invalid message content"}, status=status.HTTP_400_BAD_REQUEST)
-            sanitized.append((role, content[: self.MAX_MESSAGE_LENGTH]))
+            sanitized.append(
+                (
+                    role,
+                    content[: self.MAX_MESSAGE_LENGTH],
+                    self._sanitize_cards(message.get("cards")),
+                    self._sanitize_tool_results(message.get("tool_results")),
+                )
+            )
 
         workspace = Workspace.objects.filter(slug=slug).first()
         if workspace is None:
@@ -487,8 +557,10 @@ class CopilotSessionEndpoint(BaseAPIView):
         CopilotMessage.objects.filter(session=session).delete()
         CopilotMessage.objects.bulk_create(
             [
-                CopilotMessage(session=session, role=role, content=content, sequence=index)
-                for index, (role, content) in enumerate(sanitized)
+                CopilotMessage(
+                    session=session, role=role, content=content, sequence=index, cards=cards, tool_results=tool_results
+                )
+                for index, (role, content, cards, tool_results) in enumerate(sanitized)
             ]
         )
         session.title = session.title or first_user[:120]
@@ -498,7 +570,10 @@ class CopilotSessionEndpoint(BaseAPIView):
             {
                 "session_id": str(session.id),
                 "title": session.title,
-                "messages": [{"role": role, "content": content} for role, content in sanitized],
+                "messages": [
+                    {"role": role, "content": content, "cards": cards, "tool_results": tool_results}
+                    for role, content, cards, tool_results in sanitized
+                ],
             },
             status=status.HTTP_200_OK,
         )

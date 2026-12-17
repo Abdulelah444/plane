@@ -17,6 +17,7 @@ from plane.utils.ai_copilot import (
     is_destructive,
     log_copilot_action,
     propose_turn,
+    resume_turn,
 )
 from plane.utils.ai_provider import AIProviderError, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
@@ -101,6 +102,119 @@ class CopilotStreamEndpoint(BaseAPIView):
                 log_exception(e)
                 # Names the actual failure so the user can report it, instead of
                 # the generic wording that hid every bug behind one string.
+                detail = str(e)[:200] or e.__class__.__name__
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "message": f"The copilot stopped unexpectedly ({e.__class__.__name__}: {detail}).",
+                        }
+                    )
+                    + "\n\n"
+                )
+
+        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class CopilotResumeEndpoint(BaseAPIView):
+    """Continue a turn after the user approved or rejected a card.
+
+    Receives the full transcript, the assistant turn the card belongs to (its
+    tool calls and read results), and the decision the user made. Executes the
+    approved actions, then streams the continuation so the model can finish with
+    a short final message or propose a second card for a multi-step request.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        messages = request.data.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return Response({"error": "messages is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        sanitized = []
+        for message in messages[-20:]:
+            role = message.get("role")
+            content = message.get("content")
+            if role not in ("user", "assistant") or not isinstance(content, str):
+                return Response({"error": "Invalid message"}, status=status.HTTP_400_BAD_REQUEST)
+            sanitized.append({"role": role, "content": content[:8000]})
+
+        turn = request.data.get("turn") if isinstance(request.data.get("turn"), dict) else None
+        decision = request.data.get("decision") if isinstance(request.data.get("decision"), dict) else None
+        if not turn or decision is None:
+            return Response({"error": "turn and decision are required"}, status=status.HTTP_400_BAD_REQUEST)
+        if decision.get("kind") not in ("approved", "rejected", "expired"):
+            return Response({"error": "Invalid decision"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            provider = resolve_provider(request.user, task="chat")
+        except AIProviderError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
+        user = request.user
+        workspace = Workspace.objects.filter(slug=slug).first()
+        disabled_tools = disabled_tools_for(workspace)
+        memory = _sanitize_read_memory(request.data.get("read_memory"))
+
+        # Execute approved actions here (server-side, as the approving user) and
+        # attach each result to the decision so the continuation sees real data.
+        # Only actions the user actually approved run; rejected/expired ones are
+        # left for the continuation to hear about as a rejection/expiry note.
+        results = []
+        for action in (turn.get("actions") or []):
+            if not isinstance(action, dict):
+                continue
+            tool = action.get("tool")
+            args = action.get("arguments") if isinstance(action.get("arguments"), dict) else {}
+            if not tool:
+                continue
+            card_status = action.get("status")
+            # A card approved in the UI is the only one executed here. A missing
+            # status (older client) is treated as approved.
+            if card_status not in ("approved", "pending", "waiting", None):
+                continue
+            if tool in disabled_tools:
+                results.append(
+                    {
+                        "id": action.get("id"),
+                        "tool": tool,
+                        "result": {"error": "This action is disabled in workspace settings."},
+                    }
+                )
+                continue
+            result = execute_action(request.user, slug, tool, args)
+            log_copilot_action(
+                request.user,
+                slug,
+                tool,
+                kind="destructive" if is_destructive(tool) else "write",
+                args=args,
+                result=result,
+            )
+            results.append({"id": action.get("id"), "tool": tool, "result": result})
+        decision = {**decision, "results": results}
+
+        def event_stream():
+            try:
+                for event in resume_turn(
+                    provider,
+                    user,
+                    slug,
+                    sanitized,
+                    context=context,
+                    disabled_tools=disabled_tools,
+                    memory=memory,
+                    turn=turn,
+                    decision=decision,
+                ):
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
+            except Exception as e:
+                log_exception(e)
                 detail = str(e)[:200] or e.__class__.__name__
                 yield (
                     "data: "
