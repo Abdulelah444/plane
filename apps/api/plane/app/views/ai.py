@@ -457,6 +457,11 @@ class CopilotSessionEndpoint(BaseAPIView):
             if status not in valid_status:
                 status = "pending"
             card["status"] = status
+            # The proposal timestamp drives the card's expiry countdown; kept so a
+            # reload restores the same deadline instead of restarting the clock.
+            proposed_at = entry.get("proposed_at")
+            if isinstance(proposed_at, str) and proposed_at:
+                card["proposed_at"] = proposed_at
             error = entry.get("error")
             if isinstance(error, str) and error:
                 card["error"] = error

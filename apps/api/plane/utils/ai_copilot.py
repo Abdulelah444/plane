@@ -4300,8 +4300,8 @@ def _resume_turn(
 
     # Rebuild the assistant's tool-call turn and the tool results for every call
     # that has one. Reads carry their captured results; write calls that were
-    # approved carry the executed result; rejected or expired write calls carry
-    # the rejection note.
+    # approved carry the executed result; rejected, skipped or expired write
+    # calls carry their respective outcome message.
     turn = turn or {}
     tool_calls = []
     results_by_id: dict[str, dict] = {}
@@ -4518,13 +4518,16 @@ def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
 
     ``decision["outcomes"]`` carries one ruling per proposed write:
     ``{id, approved}`` (with the executed ``result`` attached by the endpoint),
-    ``{id, rejected, note?}`` or ``{id, skipped}``. A write with no outcome — or
-    one explicitly skipped — tells the model "Skipped by the user." so it never
-    mistakes an un-applied card for a failure it should retry.
+    ``{id, rejected, note?}``, ``{id, skipped}`` or ``{id, expired}``. A write
+    with no outcome — or one explicitly skipped — tells the model "Skipped by
+    the user." so it never mistakes an un-applied card for a failure it should
+    retry. An expired card tells the model the user never answered in time.
     """
     outcome = _outcome_for(entry.get("id"), decision)
     if outcome is None or outcome.get("skipped"):
         return {"content": "Skipped by the user."}
+    if outcome.get("expired"):
+        return {"content": "This proposal expired before the user answered."}
     if outcome.get("rejected"):
         note = outcome.get("note") or ""
         text = "The user rejected this change." + (f" Note: {note}" if note else "")

@@ -678,6 +678,51 @@ class TestResumeTurn:
         assert "<tool_result>" in by_id["call_1"]
         assert by_id["call_2"] == "Skipped by the user."
 
+    def test_expired_outcome_reaches_model_as_expired_content(self, monkeypatch):
+        """A card that expired before the user answered is reported as expired, not skipped."""
+        chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {"id": "call_1", "tool": "create_module", "arguments": {"name": "Stale"}},
+            ],
+            "tool_results": [],
+        }
+        decision = {"outcomes": [{"id": "call_1", "expired": True}]}
+
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+
+                return _FakeStream(chunks_final)
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "create a module"}],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        tool_msg = next(m for m in captured["messages"] if m["role"] == "tool")
+        assert tool_msg["content"] == "This proposal expired before the user answered."
+
     def test_outcome_arguments_override_are_what_the_model_sees(self, monkeypatch):
         """The executed arguments ride in the outcome, faithfully reconstructed."""
         chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Created."))])]

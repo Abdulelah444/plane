@@ -165,6 +165,8 @@ export type TAICopilotAction = {
   tool: string;
   arguments: Record<string, unknown>;
   description: string;
+  /** When the proposal was made (ISO timestamp); drives the card's expiry countdown. */
+  proposed_at?: string;
 };
 
 /** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
@@ -174,7 +176,8 @@ export type TAICopilotCardStatus = "waiting" | "approved" | "rejected" | "failed
 export type TAICopilotDecisionOutcome =
   | { id: string; approved: true; arguments?: Record<string, unknown> }
   | { id: string; rejected: true; note?: string }
-  | { id: string; skipped: true };
+  | { id: string; skipped: true }
+  | { id: string; expired: true };
 
 /** The whole decision for a turn — one request settles every card at once. */
 export type TAICopilotDecision = {

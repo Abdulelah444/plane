@@ -66,6 +66,48 @@ class TestCopilotSessionEndpoint:
         session_client.put(session_url, {"messages": messages}, format="json")
         read = session_client.get(session_url)
         assert read.data["messages"][1]["cards"][0]["status"] == "pending"
+
+    @pytest.mark.django_db
+    def test_card_proposed_at_round_trips(self, session_client, create_user, workspace, session_url):
+        """A card's proposal timestamp survives a save/read round trip, so the expiry clock is not reset."""
+        session_client.force_authenticate(user=create_user)
+        proposed_at = "2026-12-17T10:00:00.000Z"
+        messages = [
+            {"role": "user", "content": "create a module"},
+            {
+                "role": "assistant",
+                "content": "Card:",
+                "cards": [
+                    {
+                        "id": "call_1",
+                        "tool": "create_module",
+                        "arguments": {"name": "X"},
+                        "description": "Create module X",
+                        "status": "waiting",
+                        "proposed_at": proposed_at,
+                    }
+                ],
+            },
+        ]
+        session_client.put(session_url, {"messages": messages}, format="json")
+        read = session_client.get(session_url)
+        assert read.data["messages"][1]["cards"][0]["proposed_at"] == proposed_at
+
+    @pytest.mark.django_db
+    def test_card_proposed_at_ignores_non_string(self, session_client, create_user, workspace, session_url):
+        """A malformed proposal timestamp is dropped rather than persisted."""
+        session_client.force_authenticate(user=create_user)
+        messages = [
+            {"role": "user", "content": "hi"},
+            {
+                "role": "assistant",
+                "content": "card",
+                "cards": [{"id": "c1", "tool": "x", "status": "waiting", "proposed_at": 12345}],
+            },
+        ]
+        session_client.put(session_url, {"messages": messages}, format="json")
+        read = session_client.get(session_url)
+        assert "proposed_at" not in read.data["messages"][1]["cards"][0]
     @pytest.mark.django_db
     def test_empty_session_returns_no_messages(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)

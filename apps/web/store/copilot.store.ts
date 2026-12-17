@@ -44,6 +44,9 @@ export type TCopilotTurn = TAICopilotMessage & {
   steps: TCopilotStep[];
 };
 
+/** How long a proposed card stays actionable before it expires. */
+export const CARD_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
 export interface ICopilotStore {
   isOpen: boolean;
   isStreaming: boolean;
@@ -64,6 +67,8 @@ export interface ICopilotStore {
   reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
   /** Mark a proposed write as passed over, so the model hears "skipped". */
   skip: (workspaceSlug: string, actionId: string) => Promise<void>;
+  /** Reset an expired card to pending with a fresh proposal timestamp. */
+  repropose: (workspaceSlug: string, actionId: string) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
 }
@@ -76,6 +81,7 @@ export class CopilotStore implements ICopilotStore {
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
+  private expiryTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
     makeObservable(this, {
@@ -93,10 +99,25 @@ export class CopilotStore implements ICopilotStore {
       approve: action,
       reject: action,
       skip: action,
+      repropose: action,
       loadSession: action,
       newChat: action,
     });
+    this.startExpiryTimer();
   }
+
+  /**
+   * A single interval flips overdue pending cards to ``expired``. It runs for
+   * the store's lifetime (the store is a singleton) and only touches the loaded
+   * workspace, so a card left open past its window expires without any user
+   * interaction and the change is persisted.
+   */
+  private startExpiryTimer = () => {
+    if (typeof window === "undefined" || this.expiryTimer) return;
+    this.expiryTimer = setInterval(() => {
+      if (this.workspaceSlug) this.expireOverdueCards(this.workspaceSlug);
+    }, 30_000);
+  };
 
   toggle = (value?: boolean) => {
     this.isOpen = value ?? !this.isOpen;
@@ -166,7 +187,7 @@ export class CopilotStore implements ICopilotStore {
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
     } else if (e.type === "tool_call_proposed" && e.action) {
-      turn.actions.push({ ...e.action, status: "waiting" });
+      turn.actions.push({ ...e.action, status: "waiting", proposed_at: new Date().toISOString() });
       this.pushStep(turn, "Proposing a change");
     } else if (e.type === "tool_result") {
       turn.toolResults.push({
@@ -297,6 +318,7 @@ export class CopilotStore implements ICopilotStore {
     const outcomes: TAICopilotDecisionOutcome[] = turn.actions.map((a) => {
       if (a.status === "approved") return { id: a.id, approved: true, arguments: a.arguments };
       if (a.status === "rejected") return { id: a.id, rejected: true, note: a.note };
+      if (a.status === "expired") return { id: a.id, expired: true };
       return { id: a.id, skipped: true };
     });
 
@@ -418,6 +440,42 @@ export class CopilotStore implements ICopilotStore {
     this.trySettleTurn(workspaceSlug, turn);
   };
 
+  repropose = async (workspaceSlug: string, actionId: string) => {
+    const expiredAction = this.findAction(actionId);
+    if (!expiredAction || expiredAction.status !== "expired") return;
+
+    // The intent did not expire, only the data did: put the card back in front
+    // of the user with a fresh proposal timestamp and a clean slate.
+    expiredAction.status = "waiting";
+    expiredAction.proposed_at = new Date().toISOString();
+    expiredAction.error = undefined;
+    expiredAction.result = undefined;
+    this.persist(workspaceSlug);
+  };
+
+  /**
+   * Flip any pending card whose proposal timestamp is past the expiry window to
+   * ``expired``. Runs on a timer and on session load, so a card that outlived
+   * its window while the panel was closed is expired the moment it is seen.
+   */
+  private expireOverdueCards = (workspaceSlug: string) => {
+    const now = Date.now();
+    let changed = false;
+    runInAction(() => {
+      for (const turn of this.turns) {
+        for (const card of turn.actions) {
+          if (card.status !== "waiting" && card.status !== "pending") continue;
+          if (!card.proposed_at) continue;
+          const proposedAt = Date.parse(card.proposed_at);
+          if (Number.isNaN(proposedAt) || now - proposedAt < CARD_EXPIRY_MS) continue;
+          card.status = "expired";
+          changed = true;
+        }
+      }
+    });
+    if (changed) this.persist(workspaceSlug);
+  };
+
   private persistable = (): (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[] =>
     this.turns
       .filter((turn) => turn.state !== "error")
@@ -430,6 +488,7 @@ export class CopilotStore implements ICopilotStore {
           arguments: a.arguments,
           description: a.description,
           status: a.status,
+          proposed_at: a.proposed_at,
           error: a.error,
           result: a.result,
         })),
@@ -467,6 +526,7 @@ export class CopilotStore implements ICopilotStore {
                 arguments: (c.arguments as Record<string, unknown>) ?? {},
                 description: String(c.description ?? ""),
                 status: (c.status as TAICopilotCardStatus) ?? "waiting",
+                proposed_at: typeof c.proposed_at === "string" ? c.proposed_at : undefined,
                 error: typeof c.error === "string" ? c.error : undefined,
                 result: c.result as Record<string, unknown> | undefined,
               };
@@ -493,6 +553,9 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.isLoadingSession = false;
       });
+      // A card that expired while the panel was closed flips the moment it is
+      // loaded, so Approve/Reject are already disabled on first render.
+      this.expireOverdueCards(workspaceSlug);
     }
   };
 

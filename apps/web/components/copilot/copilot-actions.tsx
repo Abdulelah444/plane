@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
@@ -13,6 +13,7 @@ import type { TAICopilotCardStatus } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 import type { TCopilotTurn } from "@/store/copilot.store";
+import { CARD_EXPIRY_MS } from "@/store/copilot.store";
 
 type Action = TCopilotTurn["actions"][number];
 
@@ -82,9 +83,33 @@ const STATUS_LABEL: Record<TAICopilotCardStatus, string> = {
   skipped: "Skipped",
 };
 
+/** Remaining time until a pending card expires, or null when already past. */
+function remainingMs(proposedAt: string | undefined, now: number): number | null {
+  if (!proposedAt) return null;
+  const parsed = Date.parse(proposedAt);
+  if (Number.isNaN(parsed)) return null;
+  return parsed + CARD_EXPIRY_MS - now;
+}
+
+/** "23h 59m" style countdown, ticking once a second while the card is pending. */
+function Countdown(props: { proposedAt?: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const remaining = remainingMs(props.proposedAt, now);
+  if (remaining === null || remaining <= 0) return null;
+  const totalMinutes = Math.floor(remaining / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const label = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  return <span className="text-caption-sm-regular text-tertiary">Expires in {label}</span>;
+}
+
 export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
   const { workspaceSlug, actions } = props;
-  const { approve, reject, skip } = useCopilot();
+  const { approve, reject, skip, repropose } = useCopilot();
 
   const pending = actions.filter((action) => action.status === "waiting" || action.status === "pending");
   const settled = actions.filter((action) => action.status !== "waiting" && action.status !== "pending");
@@ -92,7 +117,7 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
   return (
     <div className="flex flex-col gap-2">
       {settled.map((action) => (
-        <SettledActionCard key={action.id} action={action} />
+        <SettledActionCard key={action.id} workspaceSlug={workspaceSlug} action={action} onRepropose={repropose} />
       ))}
 
       {pending.length === 1 &&
@@ -120,8 +145,12 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
   );
 });
 
-function SettledActionCard(props: { action: Action }) {
-  const { action } = props;
+function SettledActionCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onRepropose: (workspaceSlug: string, actionId: string) => void;
+}) {
+  const { workspaceSlug, action, onRepropose } = props;
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
   const [expanded, setExpanded] = useState(false);
   return (
@@ -164,6 +193,17 @@ function SettledActionCard(props: { action: Action }) {
               {JSON.stringify(action.result, null, 2)}
             </pre>
           )}
+        </div>
+      )}
+      {action.status === "expired" && (
+        <div className="mt-2 flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="md"
+            stretch="auto"
+            label="Re-propose"
+            onClick={() => void onRepropose(workspaceSlug, action.id)}
+          />
         </div>
       )}
     </div>
@@ -236,6 +276,9 @@ function SimpleActionCard(props: {
           onClick={() => void onApprove(workspaceSlug, action.id)}
         />
         <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
       </div>
     </div>
   );
@@ -373,6 +416,9 @@ function CreateWorkItemsCard(props: {
         />
         <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
     </div>
   );
 }
@@ -433,6 +479,9 @@ function BatchActionsCard(props: {
       <div className="mt-2 flex items-center gap-2">
         <Button variant="primary" size="md" stretch="auto" label="Approve all" onClick={approveAll} />
         <RejectControl onReject={rejectAll} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={actions[0]?.proposed_at} />
       </div>
     </div>
   );
