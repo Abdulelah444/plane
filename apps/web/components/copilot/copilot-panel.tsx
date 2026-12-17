@@ -6,7 +6,7 @@
 
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
@@ -85,6 +85,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [view, setView] = useState<"chat" | "history">("chat");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Refs for the dialog itself and the floating trigger, so focus can move into
+  // the panel on open and back to the FAB on close.
+  const panelRef = useRef<HTMLElement>(null);
+  const fabRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   // Current project context: the panel is at the workspace layout, so read the
   // project from the route so the copilot knows where the user is looking.
@@ -156,6 +160,28 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     }
   }, [location.pathname, toggle]);
 
+  // The panel is a modal dialog: on open focus moves in (to the textarea when
+  // it is rendered, else the panel itself), and on close it returns to the FAB.
+  // Track the previous state so this never steals focus on first mount.
+  const wasOpen = useRef(isOpen);
+  useEffect(() => {
+    if (isOpen && !wasOpen.current) {
+      (inputRef.current ?? panelRef.current)?.focus();
+    } else if (!isOpen && wasOpen.current) {
+      fabRef.current?.focus();
+    }
+    wasOpen.current = isOpen;
+  }, [isOpen]);
+
+  // Esc closes the dialog; the handler lives on the panel so keys pressed in
+  // any of its controls bubble here.
+  const handlePanelKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      toggle(false);
+    }
+  };
+
   // Follow the stream unless the user has scrolled up to read something.
   useEffect(() => {
     const element = scrollRef.current;
@@ -218,6 +244,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
       {/* Floating trigger — hidden while the panel is open. */}
       <button
+        ref={fabRef}
         type="button"
         onClick={() => toggle(true)}
         aria-label="Open copilot"
@@ -230,9 +257,18 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         Copilot
       </button>
 
-      {/* Slide-over panel — full height, slides in from the right. */}
+      {/* Slide-over panel — full height, slides in from the right. Treat it as a
+          modal dialog: ``inert`` when closed so its hidden controls leave the
+          tab order, focus is managed on open/close, and Esc closes it. */}
       <aside
+        ref={panelRef}
+        role="dialog"
+        aria-modal={isOpen}
+        aria-label="Copilot"
         aria-hidden={!isOpen}
+        inert={!isOpen}
+        tabIndex={-1}
+        onKeyDown={handlePanelKeyDown}
         className={cn(
           "shadow-xl fixed top-0 right-0 z-50 flex h-full w-[min(420px,100vw)] flex-col border-l border-subtle bg-surface-1 transition-transform duration-200 ease-out",
           isOpen ? "translate-x-0" : "pointer-events-none translate-x-full"
