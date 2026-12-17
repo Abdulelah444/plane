@@ -188,6 +188,10 @@ class CopilotMessage(BaseModel):
     # (content) because the model never sees them; only the panel renders them.
     cards = models.JSONField(default=list, blank=True)
     tool_results = models.JSONField(default=list, blank=True)
+    # A failed turn's error message, kept so a reload still shows the failure and
+    # its retry affordance instead of silently dropping the failed turn. Kept off
+    # the content field because the model must never see it.
+    error = models.TextField(blank=True)
 
     class Meta:
         verbose_name = "Copilot Message"

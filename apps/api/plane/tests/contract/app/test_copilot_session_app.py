@@ -108,6 +108,25 @@ class TestCopilotSessionEndpoint:
         session_client.put(session_url, {"messages": messages}, format="json")
         read = session_client.get(session_url)
         assert "proposed_at" not in read.data["messages"][1]["cards"][0]
+
+    @pytest.mark.django_db
+    def test_error_round_trips_and_is_omitted_when_empty(self, session_client, create_user, workspace, session_url):
+        """A failed turn's error survives a save/read round trip; an unerrored turn carries no ``error`` key."""
+        session_client.force_authenticate(user=create_user)
+        messages = [
+            {"role": "user", "content": "do it"},
+            {"role": "assistant", "content": "Sure:", "error": "The copilot could not respond."},
+        ]
+
+        saved = session_client.put(session_url, {"messages": messages}, format="json")
+        assert saved.status_code == status.HTTP_200_OK
+        assert saved.data["messages"][1]["error"] == "The copilot could not respond."
+        assert "error" not in saved.data["messages"][0]
+
+        read = session_client.get(session_url)
+        assert read.data["messages"][1]["error"] == "The copilot could not respond."
+        assert "error" not in read.data["messages"][0]
+
     @pytest.mark.django_db
     def test_empty_session_returns_no_messages(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
@@ -150,9 +169,7 @@ class TestCopilotSessionEndpoint:
     def test_invalid_role_is_rejected(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
 
-        response = session_client.put(
-            session_url, {"messages": [{"role": "system", "content": "hi"}]}, format="json"
-        )
+        response = session_client.put(session_url, {"messages": [{"role": "system", "content": "hi"}]}, format="json")
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 

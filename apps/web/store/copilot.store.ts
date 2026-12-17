@@ -28,6 +28,8 @@ export type TCopilotStep = {
 export type TCopilotTurn = TAICopilotMessage & {
   id: string;
   state: TCopilotMessageState;
+  /** The failure message for an errored turn; render-only, never sent upstream. */
+  error?: string;
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & {
     status: TAICopilotCardStatus;
@@ -37,6 +39,8 @@ export type TCopilotTurn = TAICopilotMessage & {
     error?: string;
     /** The executed result, kept so a resolved card can show what ran. */
     result?: Record<string, unknown>;
+    /** True once the server reported this write executed, so a retry never runs it twice. */
+    applied?: boolean;
   })[];
   /** Read-tool lookups the model made, shown for transparency. */
   toolResults: TAICopilotToolResult[];
@@ -71,6 +75,8 @@ export interface ICopilotStore {
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
+  /** Re-run a failed assistant turn, replaying its user message or continuation. */
+  retry: (workspaceSlug: string, turnId: string) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
   reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
   /** Mark a proposed write as passed over, so the model hears "skipped". */
@@ -92,6 +98,8 @@ export class CopilotStore implements ICopilotStore {
   entityContext: Record<string, unknown> | undefined = undefined;
   suggestedPrompt: string | undefined = undefined;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
+  /** The context of the last sent turn, replayed so a retry sees the same entity. */
+  private lastContext: Record<string, unknown> | undefined = undefined;
 
   constructor() {
     makeObservable(this, {
@@ -109,6 +117,7 @@ export class CopilotStore implements ICopilotStore {
       reset: action,
       cancel: action,
       send: action,
+      retry: action,
       approve: action,
       reject: action,
       skip: action,
@@ -180,9 +189,9 @@ export class CopilotStore implements ICopilotStore {
 
   private history = (): TAICopilotMessage[] =>
     this.turns
-      // Only completed turns carry context worth replaying; a failed turn is
-      // dropped so it cannot poison later requests.
-      .filter((turn) => turn.state !== "error")
+      // A failed turn keeps its content so a follow-up or retry retains whatever
+      // the model already said; only its error message (held on ``turn.error``)
+      // is excluded, so a failure can never poison the conversation.
       .map((turn) => ({ role: turn.role, content: turn.content }))
       .filter((message) => message.content.trim().length > 0);
 
@@ -239,15 +248,17 @@ export class CopilotStore implements ICopilotStore {
           card.status = "approved";
           card.result = e.result;
           card.error = undefined;
+          card.applied = true;
         } else if (e.status === "failed") {
           card.status = "failed";
           card.error = e.error ?? "Could not apply. Check permissions or try again.";
           card.result = e.result;
+          card.applied = false;
         }
       }
     } else if (e.type === "error" && e.message) {
       turn.state = "error";
-      turn.content += `\n\n_${e.message}_`;
+      turn.error = e.message;
     } else if (e.type === "done") {
       turn.state = "complete";
     }
@@ -283,39 +294,63 @@ export class CopilotStore implements ICopilotStore {
     };
 
     this.turns = [...this.turns, userTurn, assistantTurn];
-    this.isStreaming = true;
     this.pushStep(assistantTurn, "Thinking…");
+    this.lastContext = context;
+
+    await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
+  };
+
+  /** A human-visible failure message from a thrown error, never sent upstream. */
+  private errorMessage = (caught: unknown, fallback: string): string =>
+    typeof caught === "object" && caught !== null && "error" in caught
+      ? String((caught as { error: unknown }).error)
+      : fallback;
+
+  /** The nearest user turn before ``turnId``; its message is what a retry resends. */
+  private precedingUserTurn = (turnId: string): TCopilotTurn | null => {
+    const index = this.turns.findIndex((turn) => turn.id === turnId);
+    for (let i = index - 1; i >= 0; i--) {
+      if (this.turns[i].role === "user") return this.turns[i];
+    }
+    return null;
+  };
+
+  /**
+   * Stream one assistant turn to completion, or mark it errored. Owns the abort
+   * controller and the streaming flag, and persists the transcript on the way out.
+   * Shared by ``send`` and ``retry`` so both treat a failed stream identically.
+   */
+  private streamAssistantTurn = async (
+    workspaceSlug: string,
+    turn: TCopilotTurn,
+    messages: TAICopilotMessage[],
+    read_memory: { tool: string; result: Record<string, unknown> }[],
+    context?: Record<string, unknown>
+  ) => {
     const controller = new AbortController();
     this.abortController = controller;
+    this.isStreaming = true;
 
     try {
       await copilotService.streamCopilotTurn(
         workspaceSlug,
-        { messages: history, context, read_memory },
-        {
-          signal: controller.signal,
-          onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, assistantTurn.id),
-        }
+        { messages, context, read_memory },
+        { signal: controller.signal, onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, turn.id) }
       );
       runInAction(() => {
-        const turn = this.findTurn(assistantTurn.id);
-        if (turn && turn.state === "streaming") turn.state = "complete";
+        const current = this.findTurn(turn.id);
+        if (current && current.state === "streaming") current.state = "complete";
       });
     } catch (caught) {
       const aborted = caught instanceof DOMException && caught.name === "AbortError";
       runInAction(() => {
-        const turn = this.findTurn(assistantTurn.id);
-        if (turn) {
-          if (aborted) {
-            turn.state = "complete";
-          } else {
-            turn.state = "error";
-            const message =
-              typeof caught === "object" && caught && "error" in caught
-                ? String((caught as { error: unknown }).error)
-                : "The copilot could not respond.";
-            turn.content += `\n\n_${message}_`;
-          }
+        const current = this.findTurn(turn.id);
+        if (!current) return;
+        if (aborted) {
+          current.state = "complete";
+        } else {
+          current.state = "error";
+          current.error = this.errorMessage(caught, "The copilot could not respond.");
         }
       });
     } finally {
@@ -325,6 +360,46 @@ export class CopilotStore implements ICopilotStore {
       });
       this.persist(workspaceSlug);
     }
+  };
+
+  /**
+   * Re-run a failed assistant turn. A failure during the initial send has only
+   * waiting cards (or none) and is retried by replaying the user message into a
+   * fresh stream; a failure during the post-decision continuation has settled
+   * cards and is retried by re-running that continuation without re-executing
+   * writes the server already applied.
+   */
+  retry = async (workspaceSlug: string, turnId: string) => {
+    if (this.isStreaming || this.isApplyingDecision) return;
+    const turn = this.findTurn(turnId);
+    if (!turn || turn.role !== "assistant" || turn.state !== "error") return;
+
+    const settled = turn.actions.filter((a) => a.status !== "waiting" && a.status !== "pending");
+    if (settled.length > 0) {
+      runInAction(() => {
+        turn.state = "streaming";
+        turn.error = undefined;
+      });
+      await this.resumeAfterDecision(workspaceSlug, turn, true);
+      return;
+    }
+
+    const userTurn = this.precedingUserTurn(turnId);
+    if (!userTurn) return;
+
+    runInAction(() => {
+      turn.state = "streaming";
+      turn.error = undefined;
+      turn.content = "";
+      turn.actions = [];
+      turn.toolResults = [];
+      turn.steps = [];
+    });
+    this.pushStep(turn, "Thinking…");
+
+    const history = this.history();
+    const read_memory = this.readMemory();
+    await this.streamAssistantTurn(workspaceSlug, turn, history, read_memory, this.lastContext);
   };
 
   private refreshPages = (workspaceSlug: string) => {
@@ -340,7 +415,7 @@ export class CopilotStore implements ICopilotStore {
    * the user approved. Guarded so a batch approval (several cards settled in
    * quick succession) triggers exactly one continuation and one resume request.
    */
-  private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn) => {
+  private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn, retrying = false) => {
     if (this.isApplyingDecision) return; // One continuation at a time across the panel.
     this.isApplyingDecision = true;
     this.pushStep(turn, "Applying your decision…");
@@ -349,7 +424,11 @@ export class CopilotStore implements ICopilotStore {
     const read_memory = this.readMemory();
 
     const outcomes: TAICopilotDecisionOutcome[] = turn.actions.map((a) => {
-      if (a.status === "approved") return { id: a.id, approved: true, arguments: a.arguments };
+      if (a.status === "approved") {
+        // On a retry, a write the server already applied must not execute twice.
+        if (retrying && a.applied) return { id: a.id, skipped: true };
+        return { id: a.id, approved: true, arguments: a.arguments };
+      }
       if (a.status === "rejected") return { id: a.id, rejected: true, note: a.note };
       if (a.status === "expired") return { id: a.id, expired: true };
       return { id: a.id, skipped: true };
@@ -398,11 +477,7 @@ export class CopilotStore implements ICopilotStore {
         const current = this.findTurn(turn.id);
         if (current && !aborted) {
           current.state = "error";
-          const message =
-            typeof caught === "object" && caught && "error" in caught
-              ? String((caught as { error: unknown }).error)
-              : "The copilot could not continue.";
-          current.content += `\n\n_${message}_`;
+          current.error = this.errorMessage(caught, "The copilot could not continue.");
         }
       });
     } finally {
@@ -509,29 +584,29 @@ export class CopilotStore implements ICopilotStore {
     if (changed) this.persist(workspaceSlug);
   };
 
-  private persistable = (): (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[] =>
-    this.turns
-      .filter((turn) => turn.state !== "error")
-      .map((turn) => ({
-        role: turn.role,
-        content: turn.content,
-        cards: turn.actions.map((a) => ({
-          id: a.id,
-          tool: a.tool,
-          arguments: a.arguments,
-          description: a.description,
-          status: a.status,
-          proposed_at: a.proposed_at,
-          error: a.error,
-          result: a.result,
-        })),
-        tool_results: turn.toolResults.map((t) => ({
-          id: t.id,
-          tool: t.tool,
-          arguments: t.arguments,
-          result: t.result,
-        })),
-      }));
+  private persistable = (): (TAICopilotMessage & { error?: string; cards?: unknown[]; tool_results?: unknown[] })[] =>
+    this.turns.map((turn) => ({
+      role: turn.role,
+      content: turn.content,
+      error: turn.error,
+      cards: turn.actions.map((a) => ({
+        id: a.id,
+        tool: a.tool,
+        arguments: a.arguments,
+        description: a.description,
+        status: a.status,
+        proposed_at: a.proposed_at,
+        error: a.error,
+        result: a.result,
+        applied: a.applied,
+      })),
+      tool_results: turn.toolResults.map((t) => ({
+        id: t.id,
+        tool: t.tool,
+        arguments: t.arguments,
+        result: t.result,
+      })),
+    }));
 
   /**
    * Load the persisted conversation for a workspace. Switches the panel to
@@ -545,12 +620,15 @@ export class CopilotStore implements ICopilotStore {
       const session = await copilotService.getCopilotSession(workspaceSlug);
       runInAction(() => {
         this.turns = session.messages.map((message, index) => {
-          const raw = message as TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] };
+          const raw = message as TAICopilotMessage & { error?: string; cards?: unknown[]; tool_results?: unknown[] };
           return {
             id: `loaded-${index}-${message.role}`,
             role: message.role,
             content: message.content,
-            state: "complete" as const,
+            // A persisted failure reloads as an errored turn so its Retry action
+            // is still available instead of silently vanishing.
+            state: (raw.error ? "error" : "complete") as TCopilotMessageState,
+            error: typeof raw.error === "string" ? raw.error : undefined,
             actions: (raw.cards ?? []).map((card) => {
               const c = card as Record<string, unknown>;
               return {
@@ -562,6 +640,7 @@ export class CopilotStore implements ICopilotStore {
                 proposed_at: typeof c.proposed_at === "string" ? c.proposed_at : undefined,
                 error: typeof c.error === "string" ? c.error : undefined,
                 result: c.result as Record<string, unknown> | undefined,
+                applied: c.applied === true,
               };
             }),
             toolResults: (raw.tool_results ?? []).map((entry: unknown) => {
@@ -601,8 +680,8 @@ export class CopilotStore implements ICopilotStore {
   private persistQueue: Promise<unknown> = Promise.resolve();
   private persist = (workspaceSlug: string) => {
     const messages = this.persistable()
-      .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0)
-      .map(({ role, content, cards, tool_results }) => ({ role, content, cards, tool_results }));
+      .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0 || Boolean(m.error))
+      .map(({ role, content, error, cards, tool_results }) => ({ role, content, error, cards, tool_results }));
     // Deep-copy the snapshot so a queued save writes exactly what was current
     // when it was requested, not whatever the card objects point to later.
     const snapshot = JSON.parse(JSON.stringify(messages)) as typeof messages;

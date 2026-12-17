@@ -63,6 +63,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     isApplyingDecision,
     send,
     cancel,
+    retry,
     loadSession,
     newChat,
     entityContext,
@@ -309,6 +310,22 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       <span className="whitespace-pre-wrap">{turn.content}</span>
                     )}
                   </div>
+
+                  {turn.role === "assistant" && turn.state === "error" && (
+                    <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">
+                      <p className="grow text-caption-sm-regular text-danger-primary">
+                        {turn.error ?? "The copilot could not respond."}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label="Retry"
+                        onClick={() => void retry(workspaceSlug, turn.id)}
+                        disabled={isStreaming || isApplyingDecision}
+                      />
+                    </div>
+                  )}
 
                   {turn.toolResults.length > 0 && (
                     <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">

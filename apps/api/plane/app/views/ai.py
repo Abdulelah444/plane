@@ -508,15 +508,19 @@ class CopilotSessionEndpoint(BaseAPIView):
         if session is None:
             return Response({"session_id": None, "title": "", "messages": []}, status=status.HTTP_200_OK)
 
-        messages = [
-            {
+        messages = []
+        for message in session.messages.order_by("sequence", "created_at"):
+            entry = {
                 "role": message.role,
                 "content": message.content,
                 "cards": self._sanitize_cards(message.cards),
                 "tool_results": self._sanitize_tool_results(message.tool_results),
             }
-            for message in session.messages.order_by("sequence", "created_at")
-        ]
+            # Only a non-empty failure is serialised, so messages never carry an
+            # ``error`` key unless the turn actually failed.
+            if message.error:
+                entry["error"] = message.error
+            messages.append(entry)
         return Response(
             {"session_id": str(session.id), "title": session.title, "messages": messages},
             status=status.HTTP_200_OK,
@@ -536,12 +540,14 @@ class CopilotSessionEndpoint(BaseAPIView):
                 return Response({"error": "Invalid message role"}, status=status.HTTP_400_BAD_REQUEST)
             if not isinstance(content, str):
                 return Response({"error": "Invalid message content"}, status=status.HTTP_400_BAD_REQUEST)
+            error = message.get("error") if isinstance(message, dict) else None
             sanitized.append(
                 (
                     role,
                     content[: self.MAX_MESSAGE_LENGTH],
                     self._sanitize_cards(message.get("cards")),
                     self._sanitize_tool_results(message.get("tool_results")),
+                    error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
                 )
             )
 
@@ -555,7 +561,7 @@ class CopilotSessionEndpoint(BaseAPIView):
 
         # Title from the first non-empty user message.
         first_user = next(
-            (content for role, content in sanitized if role == CopilotMessage.ROLE_USER and content.strip()),
+            (content for role, content, *_ in sanitized if role == CopilotMessage.ROLE_USER and content.strip()),
             "",
         )
         if first_user and not session.title:
@@ -566,9 +572,15 @@ class CopilotSessionEndpoint(BaseAPIView):
         CopilotMessage.objects.bulk_create(
             [
                 CopilotMessage(
-                    session=session, role=role, content=content, sequence=index, cards=cards, tool_results=tool_results
+                    session=session,
+                    role=role,
+                    content=content,
+                    sequence=index,
+                    cards=cards,
+                    tool_results=tool_results,
+                    error=error,
                 )
-                for index, (role, content, cards, tool_results) in enumerate(sanitized)
+                for index, (role, content, cards, tool_results, error) in enumerate(sanitized)
             ]
         )
         session.title = session.title or first_user[:120]
@@ -579,8 +591,12 @@ class CopilotSessionEndpoint(BaseAPIView):
                 "session_id": str(session.id),
                 "title": session.title,
                 "messages": [
-                    {"role": role, "content": content, "cards": cards, "tool_results": tool_results}
-                    for role, content, cards, tool_results in sanitized
+                    (
+                        {"role": role, "content": content, "cards": cards, "tool_results": tool_results, "error": error}
+                        if error
+                        else {"role": role, "content": content, "cards": cards, "tool_results": tool_results}
+                    )
+                    for role, content, cards, tool_results, error in sanitized
                 ],
             },
             status=status.HTTP_200_OK,
