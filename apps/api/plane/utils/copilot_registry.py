@@ -278,6 +278,116 @@ REGISTRY: dict[str, Entity] = {
 # A stable list, mirroring REGISTRY insertion order.
 ENTITY_KEYS = tuple(REGISTRY)
 
+# Entities that may be written, in stable order (read_only entities are never
+# writable, whatever a workspace settings screen offers).
+WRITABLE_ENTITY_KEYS = tuple(key for key, ent in REGISTRY.items() if not ent.read_only)
+
+# The Copilot's write tools, grouped by the entity they mutate. This is the
+# entity-level switch: disabling writes to an entity folds its tools into the
+# disabled set (see ``disabled_tools_for`` in ai_copilot), on top of the
+# per-tool switches. Every mutating/destructive tool belongs to exactly one
+# entity, so an admin can reason at either granularity.
+ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
+    "work_item": frozenset(
+        {
+            "create_work_item",
+            "create_work_items",
+            "create_work_items_from_table",
+            "update_work_item",
+            "update_work_items",
+            "add_work_item_relation",
+            "remove_work_item_relation",
+            "add_work_item_link",
+            "add_work_item_attachment",
+            "add_work_item_reaction",
+            "remove_work_item_reaction",
+            "add_work_item_subscribers",
+            "remove_work_item_subscribers",
+            "insert_html_block",
+            "restore_work_item",
+            "archive_work_item",
+            "delete_work_item",
+        }
+    ),
+    "comment": frozenset({"add_work_item_comment", "add_anchored_comment", "resolve_thread"}),
+    "module": frozenset(
+        {
+            "create_module",
+            "update_module",
+            "add_module_link",
+            "remove_module_link",
+            "add_work_items_to_module",
+            "remove_work_items_from_module",
+            "restore_module",
+            "archive_module",
+            "delete_module",
+        }
+    ),
+    "view": frozenset({"create_view", "update_view", "delete_view"}),
+    "page": frozenset(
+        {
+            "create_page",
+            "update_page",
+            "append_page_section",
+            "duplicate_page",
+            "set_page_lock",
+            "set_page_access",
+            "restore_page_version",
+            "archive_page",
+            "delete_page",
+        }
+    ),
+    "sticky": frozenset({"create_sticky", "update_sticky", "sticky_to_work_item", "delete_sticky"}),
+    "quick_link": frozenset({"create_quick_link", "update_quick_link", "delete_quick_link"}),
+    "draft": frozenset({"create_draft", "update_draft", "draft_to_work_item", "delete_draft"}),
+    "notification": frozenset({"mark_notification_read", "mark_all_notifications_read"}),
+    "project": frozenset(
+        {
+            "create_project",
+            "update_project",
+            "restore_project",
+            "archive_project",
+            "add_project_members",
+            "remove_project_members",
+            "change_project_member_role",
+        }
+    ),
+    "export": frozenset({"export_work_items"}),
+    "webhook": frozenset({"create_webhook", "update_webhook", "delete_webhook", "enable_webhook", "disable_webhook"}),
+    "vault_file": frozenset({"vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"}),
+    "template": frozenset(
+        {"create_document_from_template", "regenerate_template_section", "edit_template_card", "edit_template_row"}
+    ),
+}
+
+
+def entity_write_tools(key: str) -> frozenset[str]:
+    """The write tools that mutate ``key``, or an empty set."""
+    return ENTITY_WRITE_TOOLS.get(key, frozenset())
+
+
+def read_disabled_entities(workspace) -> set[str]:
+    """Entities the workspace has switched off for reading.
+
+    Mirrors the ``disabled_tools`` idiom: the workspace stores the *disabled*
+    set, so an entity added to the registry in a later release stays readable
+    in old workspaces. Unknown/removed keys are ignored so a stale setting
+    cannot break a turn.
+    """
+    raw = (getattr(workspace, "ai_settings", None) or {}).get("disabled_read_entities") or []
+    if not isinstance(raw, list):
+        raw = []
+    return {key for key in raw if key in REGISTRY}
+
+
+def write_disabled_entities(workspace) -> set[str]:
+    """Entities the workspace has switched off for writing (writable ones only)."""
+    raw = (getattr(workspace, "ai_settings", None) or {}).get("disabled_write_entities") or []
+    if not isinstance(raw, list):
+        raw = []
+    writable = set(WRITABLE_ENTITY_KEYS)
+    return {key for key in raw if key in writable}
+
 
 def entity(key: str) -> Optional[Entity]:
     """Resolve an entity key, ignoring case and a handful of aliases."""
@@ -1127,12 +1237,16 @@ def get_entity(user, slug: str, key: str, identifier: str, filters: Optional[dic
 # ---------------------------------------------------------------------------
 
 
-def search_entities(user, slug: str, query: str, entities: Optional[list[str]] = None) -> dict:
+def search_entities(
+    user, slug: str, query: str, entities: Optional[list[str]] = None, disabled: Optional[set[str]] = None
+) -> dict:
     """Search across the workspace.
 
     Delegates to Plane's global search (``GlobalSearchEndpoint``) for the
     entities it covers, then runs a local text scan for the rest. Returns a dict
     keyed by entity result key (``work_items``, ``pages``, ``modules`` …).
+    ``disabled`` are entity keys the workspace has switched off for reading;
+    they are left out of the results.
     """
     query = (query or "").strip()
     if not query:
@@ -1142,6 +1256,9 @@ def search_entities(user, slug: str, query: str, entities: Optional[list[str]] =
     if not requested:
         # Default: every searchable entity.
         requested = [e for e in ENTITY_KEYS if e != "estimate"]
+    requested = [e for e in requested if e not in (disabled or set())]
+    if not requested:
+        return {"query": query, "results": {}}
 
     global_keys = {"work_item": "issue", "project": "project", "module": "module", "view": "issue_view", "page": "page"}
     results: dict = {}

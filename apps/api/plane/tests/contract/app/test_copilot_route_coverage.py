@@ -1,0 +1,115 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""K2 route-coverage guarantee.
+
+Every route in ``plane.app.urls`` must be covered by the Copilot's coverage
+tables: it either backs something the Copilot can reach (``REGISTERED_ROUTES``)
+or is excluded with a written reason (``EXCLUDED_ROUTES``). A new route added
+without touching ``copilot_route_coverage`` fails this test — that is the whole
+point.
+
+The test also guards against drift in the other direction: a coverage key that
+no longer names a real route, or an ``entity:`` value that no longer names a
+registry entity, fails too, so a route or entity removed elsewhere cannot leave
+a stale row behind.
+"""
+
+import pytest
+from django.urls import URLPattern, URLResolver
+
+from plane.app.urls import urlpatterns
+from plane.utils.copilot_registry import entity as registry_entity
+from plane.utils.copilot_route_coverage import (
+    EXCLUDED_ROUTES,
+    MANDATED_EXCLUSION_KEYWORDS,
+    REGISTERED_ROUTES,
+)
+
+
+def _flatten(patterns):
+    """Yield every named route, descending through any nested ``include``."""
+    for pattern in patterns:
+        if isinstance(pattern, URLResolver):
+            yield from _flatten(pattern.url_patterns)
+        elif isinstance(pattern, URLPattern):
+            yield pattern
+        else:  # pragma: no cover - the app urls are all path()/include() today
+            yield pattern
+
+
+def _route_names():
+    names = []
+    for pattern in _flatten(urlpatterns):
+        name = getattr(pattern, "name", None)
+        assert name, f"A route has no name and so cannot be accounted for: {pattern.pattern}"
+        names.append(name)
+    return names
+
+
+@pytest.fixture(scope="module")
+def routed_names():
+    return set(_route_names())
+
+
+@pytest.mark.contract
+class TestEveryRouteIsAccountedFor:
+    def test_no_route_is_uncovered(self, routed_names):
+        """Adding a route without registering or excluding it fails here."""
+        uncovered = sorted(
+            name for name in routed_names if name not in REGISTERED_ROUTES and name not in EXCLUDED_ROUTES
+        )
+        assert not uncovered, (
+            "These routes are neither registered nor excluded. Add each to "
+            "copilot_route_coverage.py (REGISTERED_ROUTES or EXCLUDED_ROUTES). "
+            f"Uncovered: {uncovered}"
+        )
+
+    def test_no_route_is_registered_and_excluded_at_once(self, routed_names):
+        both = [name for name in routed_names if name in REGISTERED_ROUTES and name in EXCLUDED_ROUTES]
+        assert not both, f"Routes must be registered or excluded, never both: {both}"
+
+
+@pytest.mark.contract
+class TestNoStaleEntries:
+    def test_registered_entries_are_real_routes(self, routed_names):
+        stale = sorted(set(REGISTERED_ROUTES) - routed_names)
+        assert not stale, f"Registered routes that no longer exist (rename or delete them): {stale}"
+
+    def test_excluded_entries_are_real_routes(self, routed_names):
+        stale = sorted(set(EXCLUDED_ROUTES) - routed_names)
+        assert not stale, f"Excluded routes that no longer exist (rename or delete them): {stale}"
+
+
+@pytest.mark.contract
+class TestRegisteredValuesAreValid:
+    def test_entity_values_resolve_to_real_entities(self):
+        for name, value in REGISTERED_ROUTES.items():
+            if value.startswith("entity:"):
+                key = value.split(":", 1)[1]
+                assert registry_entity(key) is not None, (
+                    f"{name} maps to unknown entity '{key}'. Use a key from copilot_registry.REGISTRY."
+                )
+
+    def test_values_are_either_copilot_or_entity(self):
+        for name, value in REGISTERED_ROUTES.items():
+            assert value == "copilot" or value.startswith("entity:"), (
+                f"{name} has an unrecognised coverage value '{value}'."
+            )
+
+    def test_every_registered_entity_is_reachable_by_the_copilot(self):
+        """The entities the coverage tables claim are the registry's entities."""
+        claimed = {v.split(":", 1)[1] for v in REGISTERED_ROUTES.values() if v.startswith("entity:")}
+        from plane.utils.copilot_registry import REGISTRY
+
+        assert claimed <= set(REGISTRY), f"Claimed entities outside the registry: {claimed - set(REGISTRY)}"
+
+
+@pytest.mark.contract
+class TestMandatedExclusionsPresent:
+    def test_mandated_exclusion_categories_are_written(self):
+        """The spec lists categories the exclusion list must start with."""
+        reasons = " ".join(EXCLUDED_ROUTES.values()).lower()
+        for keyword in MANDATED_EXCLUSION_KEYWORDS:
+            assert keyword in reasons, f"The exclusion list must state a reason that mentions '{keyword}'."

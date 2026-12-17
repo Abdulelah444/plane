@@ -181,6 +181,40 @@ export type TAICopilotToolResult = {
   result: Record<string, unknown>;
 };
 
+/** One Copilot tool switch in the workspace settings payload. */
+export type TWorkspaceAITool = {
+  key: string;
+  label: string;
+  kind: "read" | "write" | "destructive";
+  enabled: boolean;
+  requires_opt_in?: boolean;
+};
+
+/** One registry entity row in the workspace settings payload. */
+export type TWorkspaceAIEntity = {
+  key: string;
+  label: string;
+  scope: "project" | "workspace" | "user";
+  writable: boolean;
+  read_enabled: boolean;
+  write_enabled: boolean;
+  write_tools: string[];
+};
+
+/** The workspace Copilot settings payload (tools + per-entity switches). */
+export type TWorkspaceAISettings = {
+  tools: TWorkspaceAITool[];
+  entities: TWorkspaceAIEntity[];
+};
+
+/** What the settings screen sends back: the enabled tool set, plus optional
+ * entity-level switches (the server stores the *disabled* set either way). */
+export type TWorkspaceAISettingsUpdate = {
+  enabled_tools: string[];
+  read_entities?: string[];
+  write_entities?: string[];
+};
+
 // ---------------------------------------------------------------------------
 // Project file vault
 // ---------------------------------------------------------------------------

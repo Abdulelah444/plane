@@ -15,6 +15,8 @@ import type {
   TAIProviderInput,
   TAISectionGenerationResult,
   TProjectAISettings,
+  TWorkspaceAISettings,
+  TWorkspaceAISettingsUpdate,
 } from "@plane/types";
 // services
 import { APIService } from "../api.service";
@@ -116,9 +118,7 @@ export class AICopilotService extends APIService {
 
   // Workspace copilot tool permissions ------------------------------------
 
-  async getWorkspaceAISettings(
-    workspaceSlug: string
-  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write" | "destructive"; enabled: boolean }[] }> {
+  async getWorkspaceAISettings(workspaceSlug: string): Promise<TWorkspaceAISettings> {
     return this.get(`/api/workspaces/${workspaceSlug}/ai/settings/`)
       .then((response) => response?.data)
       .catch((error) => {
@@ -128,8 +128,8 @@ export class AICopilotService extends APIService {
 
   async updateWorkspaceAISettings(
     workspaceSlug: string,
-    data: { enabled_tools: string[] }
-  ): Promise<{ tools: { key: string; label: string; kind: "read" | "write" | "destructive"; enabled: boolean }[] }> {
+    data: TWorkspaceAISettingsUpdate
+  ): Promise<TWorkspaceAISettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/ai/settings/`, data)
       .then((response) => response?.data)
       .catch((error) => {

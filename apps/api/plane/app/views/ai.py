@@ -310,11 +310,19 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
 
     def _payload(self, workspace):
         from plane.utils.ai_copilot import disabled_tools_for
+        from plane.utils.copilot_registry import (
+            REGISTRY,
+            entity_write_tools,
+            read_disabled_entities,
+            write_disabled_entities,
+        )
 
         settings = workspace.ai_settings or {}
         # One source of truth for "may this run": the same function the agent
         # uses, so the screen can never claim a tool is on while it is off.
         off = disabled_tools_for(workspace)
+        read_off = read_disabled_entities(workspace)
+        write_off = write_disabled_entities(workspace)
         return {
             "tools": [
                 {
@@ -325,6 +333,20 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                     and key not in (settings.get("enabled_destructive_tools") or []),
                 }
                 for key, meta in COPILOT_TOOL_CATALOGUE.items()
+            ],
+            # One row per registry entity, with the read switch (and, for
+            # writable entities, the write switch) the Copilot is allowed today.
+            "entities": [
+                {
+                    "key": spec.key,
+                    "label": spec.label,
+                    "scope": spec.scope,
+                    "writable": not spec.read_only,
+                    "read_enabled": spec.key not in read_off,
+                    "write_enabled": not spec.read_only and spec.key not in write_off,
+                    "write_tools": sorted(entity_write_tools(spec.key)),
+                }
+                for spec in REGISTRY.values()
             ],
         }
 
@@ -337,6 +359,8 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
 
     @allow_permission([ROLE.ADMIN], level="WORKSPACE")
     def patch(self, request, slug):
+        from plane.utils.copilot_registry import REGISTRY, WRITABLE_ENTITY_KEYS
+
         workspace = Workspace.objects.filter(slug=slug).first()
         if not workspace:
             return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
@@ -352,16 +376,45 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Store the disabled set, not the enabled one: a tool added later stays
-        # on for this workspace instead of silently defaulting off. Destructive
-        # tools are the exception, so their opt-in is recorded explicitly.
-        workspace.ai_settings = {
+        next_settings = {
             **(workspace.ai_settings or {}),
+            # Store the disabled set, not the enabled one: a tool added later
+            # stays on for this workspace instead of silently defaulting off.
+            # Destructive tools are the exception, so their opt-in is recorded
+            # explicitly.
             "disabled_tools": sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled)),
             "enabled_destructive_tools": sorted(
                 tool for tool in enabled if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
             ),
         }
+
+        # Entity-level switches are optional so the original tool-only payload
+        # keeps working. Both store the disabled set, mirroring enabled_tools.
+        read_entities = request.data.get("read_entities")
+        if read_entities is not None:
+            if not isinstance(read_entities, list):
+                return Response({"error": "read_entities must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+            unknown_entities = [key for key in read_entities if key not in REGISTRY]
+            if unknown_entities:
+                return Response(
+                    {"error": f"Unknown entity or entities: {', '.join(unknown_entities)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            next_settings["disabled_read_entities"] = sorted(set(REGISTRY) - set(read_entities))
+
+        write_entities = request.data.get("write_entities")
+        if write_entities is not None:
+            if not isinstance(write_entities, list):
+                return Response({"error": "write_entities must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+            unknown_entities = [key for key in write_entities if key not in WRITABLE_ENTITY_KEYS]
+            if unknown_entities:
+                return Response(
+                    {"error": f"Unknown or read-only entity in write_entities: {', '.join(unknown_entities)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            next_settings["disabled_write_entities"] = sorted(set(WRITABLE_ENTITY_KEYS) - set(write_entities))
+
+        workspace.ai_settings = next_settings
         workspace.save(update_fields=["ai_settings", "updated_at"])
         return Response(self._payload(workspace), status=status.HTTP_200_OK)
 

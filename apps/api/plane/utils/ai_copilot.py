@@ -46,10 +46,13 @@ from plane.utils.copilot_memory import render_memory
 from plane.utils.copilot_registry import (
     describe_entity,
     entity as registry_entity,
+    entity_write_tools,
     list_entities,
     get_entity,
     page_list,
+    read_disabled_entities,
     search_entities,
+    write_disabled_entities,
 )
 from plane.utils.copilot_text import (
     current_result_cap,
@@ -2979,34 +2982,51 @@ def _view_filter_payload(filters) -> tuple[dict, dict]:
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     """Execute a read-only tool. Returns a JSON-serializable payload."""
+    if name in GENERAL_TOOLS:
+        entity_key = (args.get("entity") or "").strip()
+        # Entities the workspace has switched off for reading. The general
+        # tools are the read side of the entity registry, so this is where an
+        # entity-level read switch is enforced. Best-effort: without a database
+        # (as in the pure unit tests) there is nothing to disable.
+        try:
+            disabled_read = read_disabled_entities(_resolve_workspace(slug))
+        except Exception:  # noqa: BLE001 - a missing database must not block a read
+            disabled_read = set()
+
     if name == "describe":
-        spec = registry_entity(args.get("entity") or "")
+        spec = registry_entity(entity_key)
         if spec is None:
             return {"error": f"Unknown entity “{args.get('entity')}”"}
+        if entity_key in disabled_read:
+            return {"error": f"Reading “{entity_key}” is disabled in workspace settings."}
         return describe_entity(spec)
 
     if name == "list":
+        if entity_key in disabled_read:
+            return {"error": f"Reading “{entity_key}” is disabled in workspace settings."}
         try:
-            return list_entities(user, slug, args.get("entity") or "", args.get("filters"), args.get("cursor"))
+            return list_entities(user, slug, entity_key, args.get("filters"), args.get("cursor"))
         except Exception as e:
             log_exception(e)
             return {"error": f"list failed: {e.__class__.__name__}"}
 
     if name == "get":
+        if entity_key in disabled_read:
+            return {"error": f"Reading “{entity_key}” is disabled in workspace settings."}
         try:
             filters = {
                 "project_id": args.get("project_id"),
                 "section": args.get("section"),
                 "cursor": args.get("cursor"),
             }
-            return get_entity(user, slug, args.get("entity") or "", args.get("id") or "", filters)
+            return get_entity(user, slug, entity_key, args.get("id") or "", filters)
         except Exception as e:
             log_exception(e)
             return {"error": f"get failed: {e.__class__.__name__}"}
 
     if name == "search":
         try:
-            return search_entities(user, slug, args.get("query") or "", args.get("entities"))
+            return search_entities(user, slug, args.get("query") or "", args.get("entities"), disabled=disabled_read)
         except Exception as e:
             log_exception(e)
             return {"error": f"search failed: {e.__class__.__name__}"}
@@ -3786,8 +3806,16 @@ def disabled_tools_for(workspace) -> set[str]:
     # accident. `enabled_tools` is only written when someone opts in.
     explicitly_enabled = set(settings.get("enabled_destructive_tools") or [])
     off_by_default = {tool for tool in DESTRUCTIVE_TOOLS if tool not in explicitly_enabled}
+    # Entity-level write switches fold their tools in: disabling writes to an
+    # entity also disables every tool that mutates it.
+    entity_write_disabled = {
+        tool
+        for key in write_disabled_entities(workspace)
+        for tool in entity_write_tools(key)
+        if tool in ALL_TOOLS
+    }
     # Ignore unknown keys so a stale setting cannot break a turn.
-    return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default
+    return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default | entity_write_disabled
 
 
 # A coarse ordering for the area tools under the per-turn budget. Project-

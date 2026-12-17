@@ -11,27 +11,33 @@ import useSWR from "swr";
 import { Button } from "@makeplane/propel/components/button";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
+import type { TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
 import { cn } from "@plane/utils";
 
 const copilotService = new AICopilotService();
-
-type TTool = {
-  key: string;
-  label: string;
-  kind: "read" | "write" | "destructive";
-  enabled: boolean;
-};
 
 type Props = {
   workspaceSlug: string;
   isAdmin: boolean;
 };
 
+// Draft keys: a bare tool key for the tool switches, and `entity:read:<key>` /
+// `entity:write:<key>` for the per-entity switches.
+const readKey = (key: string) => `entity:read:${key}`;
+const writeKey = (key: string) => `entity:write:${key}`;
+
 /**
- * Workspace-level copilot tool permissions.
+ * Workspace-level copilot permissions.
  *
- * A disabled tool is removed from the tool list the model is given, so the
- * copilot does not attempt it at all — rather than failing after the fact.
+ * Two dimensions, both stored server-side as a *disabled* set:
+ *
+ * - Copilot tools — one switch per action (read / write / destructive). A tool
+ *   that is switched off is removed from the model's tool list, so the copilot
+ *   never attempts it.
+ * - Entities — one switch per registry entity. The read switch controls whether
+ *   the general tools (list / get / search / describe) may return that entity;
+ *   the write switch folds every write tool that mutates the entity into the
+ *   disabled set.
  */
 export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm(props: Props) {
   const { workspaceSlug, isAdmin } = props;
@@ -42,11 +48,20 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
   const [isSaving, setIsSaving] = useState(false);
 
   const tools = useMemo(() => data?.tools ?? [], [data]);
+  const entities = useMemo(() => data?.entities ?? [], [data]);
+
+  const baseMap = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const tool of tools) map[tool.key] = tool.enabled;
+    for (const entity of entities) {
+      map[readKey(entity.key)] = entity.read_enabled;
+      if (entity.writable) map[writeKey(entity.key)] = entity.write_enabled;
+    }
+    return map;
+  }, [tools, entities]);
+
   // Edits are local until saved, so toggling off and on again is free.
-  const enabledMap = useMemo(() => {
-    if (draft) return draft;
-    return Object.fromEntries(tools.map((tool) => [tool.key, tool.enabled]));
-  }, [draft, tools]);
+  const enabledMap = useMemo(() => draft ?? baseMap, [draft, baseMap]);
 
   const grouped = useMemo(
     () => ({
@@ -61,7 +76,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
 
   const toggle = (key: string) => {
     setDraft((previous) => {
-      const base = previous ?? Object.fromEntries(tools.map((tool) => [tool.key, tool.enabled]));
+      const base = previous ?? baseMap;
       return { ...base, [key]: !base[key] };
     });
   };
@@ -70,20 +85,29 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
     setIsSaving(true);
     try {
       const enabledTools = Object.entries(enabledMap)
-        .filter(([, enabled]) => enabled)
+        .filter(([key, enabled]) => !key.startsWith("entity:") && enabled)
         .map(([key]) => key);
-      const result = await copilotService.updateWorkspaceAISettings(workspaceSlug, { enabled_tools: enabledTools });
+      const readEntities = entities.filter((entity) => enabledMap[readKey(entity.key)]).map((entity) => entity.key);
+      const writeEntities = entities
+        .filter((entity) => entity.writable && enabledMap[writeKey(entity.key)])
+        .map((entity) => entity.key);
+
+      const result = await copilotService.updateWorkspaceAISettings(workspaceSlug, {
+        enabled_tools: enabledTools,
+        read_entities: readEntities,
+        write_entities: writeEntities,
+      });
       await mutate(result, { revalidate: false });
       setDraft(null);
-      setToast({ type: "success", title: "Saved", message: "Copilot tools updated." });
+      setToast({ type: "success", title: "Saved", message: "Copilot settings updated." });
     } catch {
-      setToast({ type: "error", title: "Error", message: "Could not save the tool settings." });
+      setToast({ type: "error", title: "Error", message: "Could not save the copilot settings." });
     } finally {
       setIsSaving(false);
     }
   };
 
-  const renderGroup = (title: string, description: string, items: TTool[]) => {
+  const renderGroup = (title: string, description: string, items: TWorkspaceAITool[]) => {
     if (items.length === 0) return null;
     return (
       <div className="flex flex-col gap-2">
@@ -118,6 +142,63 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
     );
   };
 
+  const renderEntity = (entity: TWorkspaceAIEntity) => {
+    const readEnabled = enabledMap[readKey(entity.key)] ?? false;
+    return (
+      <div
+        key={entity.key}
+        className={cn(
+          "flex items-center justify-between gap-4 px-4 py-3",
+          isAdmin ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+        )}
+      >
+        <div className="flex flex-col">
+          <span className="flex items-center gap-2 text-body-sm-regular text-primary">
+            {entity.label}
+            {!entity.writable && (
+              <span className="bg-subtle rounded px-1.5 py-0.5 text-caption-xs-regular text-tertiary">Read only</span>
+            )}
+          </span>
+          {entity.writable && entity.write_tools.length > 0 && (
+            <span className="text-caption-sm-regular text-tertiary">
+              {entity.write_tools.length} write action{entity.write_tools.length === 1 ? "" : "s"}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-4">
+          <label
+            className={cn("flex items-center gap-2", isAdmin ? "cursor-pointer" : "cursor-not-allowed")}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="text-caption-sm-regular text-tertiary">Read</span>
+            <input
+              type="checkbox"
+              className="size-4"
+              checked={readEnabled}
+              disabled={!isAdmin}
+              onChange={() => toggle(readKey(entity.key))}
+            />
+          </label>
+          {entity.writable && (
+            <label
+              className={cn("flex items-center gap-2", isAdmin ? "cursor-pointer" : "cursor-not-allowed")}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <span className="text-caption-sm-regular text-tertiary">Write</span>
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={enabledMap[writeKey(entity.key)] ?? false}
+                disabled={!isAdmin}
+                onChange={() => toggle(writeKey(entity.key))}
+              />
+            </label>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   if (isLoading) return <div className="py-6 text-body-sm-regular text-tertiary">Loading copilot settings…</div>;
 
   return (
@@ -137,6 +218,20 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
         "Off until you turn them on. Archive is reversible; delete is not. Both get a separate red approval card.",
         grouped.destructive
       )}
+
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
+          <h3 className="text-h6-medium text-primary">Entities</h3>
+          <p className="text-body-sm-regular text-tertiary">
+            Choose which kinds of data the copilot may read and, for each, whether it may act on it. Turning read off
+            for an entity stops the general look-up tools from returning it; turning write off disables every action
+            that changes it. Labels, states, estimates and members are always read-only.
+          </p>
+        </div>
+        <div className="flex flex-col divide-y divide-subtle rounded-md border border-subtle">
+          {entities.map(renderEntity)}
+        </div>
+      </div>
 
       {isAdmin ? (
         isDirty && (
