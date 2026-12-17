@@ -17,6 +17,7 @@ import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { useCopilot } from "@/hooks/store/use-copilot";
+import { useCopilotEntityContext } from "@/hooks/store/use-copilot-entity-context";
 import { useProject } from "@/hooks/store/use-project";
 import { useRouterParams } from "@/hooks/store/use-router-params";
 import { useUserPermissions } from "@/hooks/store/user";
@@ -62,6 +63,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     cancel,
     loadSession,
     newChat,
+    entityContext,
+    suggestedPrompt,
     workspaceSlug: loadedFor,
   } = useCopilot();
   const [input, setInput] = useState("");
@@ -71,6 +74,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   // project from the route so the copilot knows where the user is looking.
   const { projectId } = useRouterParams();
   const { getProjectById } = useProject();
+  // The open entity (work item / page / module) derived from the route, so the
+  // copilot knows what the user is looking at and not just which project.
+  const routeEntityContext = useCopilotEntityContext();
 
   // Guests (workspace viewers) must never see the copilot: every copilot
   // endpoint requires ADMIN/MEMBER, so the button is hidden entirely rather
@@ -92,7 +98,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     if (!project) return { project_id: projectId };
     return { project: { id: project.id, name: project.name, identifier: project.identifier } };
   }, [projectId, getProjectById]);
-  const effectiveContext = useMemo(() => ({ ...context, ...projectContext }), [context, projectContext]);
+  // The context merges, later sources winning on key collisions: the layout's
+  // ``context`` prop, then the open entity derived from the route, then the
+  // explicit "Ask copilot about this" focus, then the project (always present,
+  // distinct keys).
+  const effectiveContext = useMemo(
+    () => ({ ...context, ...routeEntityContext, ...entityContext, ...projectContext }),
+    [context, routeEntityContext, entityContext, projectContext]
+  );
 
   // Persisted history is per-workspace; load it when the panel opens for a
   // workspace it has not yet loaded (and reload if the workspace changes).
@@ -101,6 +114,15 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
       void loadSession(workspaceSlug);
     }
   }, [isOpen, loadedFor, workspaceSlug, loadSession]);
+
+  // A "Ask copilot about this" entry point injects a ready-made prompt; pick it
+  // up into the input when the panel opens and drop it so it does not resurface
+  // on later opens.
+  useEffect(() => {
+    if (suggestedPrompt) {
+      setInput(suggestedPrompt);
+    }
+  }, [suggestedPrompt]);
 
   // The panel is fixed-positioned, so it survives navigation. On mobile that
   // means pressing back leaves it covering the new screen. Collapse it

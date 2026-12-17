@@ -19,6 +19,7 @@ export interface IRouterStore {
   projectId: string | undefined;
   cycleId: string | undefined;
   moduleId: string | undefined;
+  pageId: string | undefined;
   viewId: string | undefined;
   globalViewId: string | undefined;
   profileViewId: TProfileViews | undefined;
@@ -46,6 +47,7 @@ export class RouterStore implements IRouterStore {
       projectId: computed,
       cycleId: computed,
       moduleId: computed,
+      pageId: computed,
       viewId: computed,
       globalViewId: computed,
       profileViewId: computed,
@@ -106,6 +108,14 @@ export class RouterStore implements IRouterStore {
    */
   get cycleId() {
     return this.query?.cycleId?.toString();
+  }
+
+  /**
+   * Returns the page id from the query
+   * @returns string|undefined
+   */
+  get pageId() {
+    return this.query?.pageId?.toString();
   }
 
   /**

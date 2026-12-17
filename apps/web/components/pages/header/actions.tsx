@@ -5,6 +5,8 @@
  */
 
 import { observer } from "mobx-react";
+// components
+import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
 // plane web hooks
 import type { EPageStoreType } from "@/hooks/store";
 // store
@@ -25,11 +27,16 @@ type Props = {
 export const PageHeaderActions = observer(function PageHeaderActions(props: Props) {
   const { page, storeType } = props;
 
+  const copilotContext = {
+    page: { id: page.id, name: page.name, project_ids: page.project_ids },
+  };
+
   return (
     <div className="flex items-center gap-1">
       <PageArchivedBadge page={page} />
       <PageOfflineBadge page={page} />
       <PageLockControl page={page} />
+      <AskCopilotButton context={copilotContext} suggestedPrompt={`Summarize this page (${page.name}).`} />
       <PageCopyLinkControl page={page} />
       <PageFavoriteControl page={page} />
       <PageOptionsDropdown page={page} storeType={storeType} />

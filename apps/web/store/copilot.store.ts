@@ -57,8 +57,16 @@ export interface ICopilotStore {
   /** Which workspace the loaded/active conversation belongs to. */
   workspaceSlug: string | null;
   isLoadingSession: boolean;
+  /** The open entity the copilot is looking at (work item / page / module),
+   * injected from the entity's "Ask copilot about this" entry point. */
+  entityContext: Record<string, unknown> | undefined;
+  /** A ready-made prompt injected by the entry point, picked up by the panel. */
+  suggestedPrompt: string | undefined;
 
   toggle: (value?: boolean) => void;
+  /** Focus the copilot on an entity: open the panel, carry its context, and
+   * (optionally) pre-fill a suggested prompt. */
+  focusEntity: (context: Record<string, unknown>, suggestedPrompt?: string) => void;
   reset: () => void;
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
@@ -81,6 +89,8 @@ export class CopilotStore implements ICopilotStore {
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
+  entityContext: Record<string, unknown> | undefined = undefined;
+  suggestedPrompt: string | undefined = undefined;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
@@ -92,7 +102,10 @@ export class CopilotStore implements ICopilotStore {
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
+      entityContext: observable.ref,
+      suggestedPrompt: observable.ref,
       toggle: action,
+      focusEntity: action,
       reset: action,
       cancel: action,
       send: action,
@@ -121,6 +134,24 @@ export class CopilotStore implements ICopilotStore {
 
   toggle = (value?: boolean) => {
     this.isOpen = value ?? !this.isOpen;
+    // Closing the panel drops any lingering entity focus so a later open does
+    // not resurrect an old "Ask about this" prompt.
+    if (this.isOpen === false) {
+      this.entityContext = undefined;
+      this.suggestedPrompt = undefined;
+    }
+  };
+
+  /**
+   * Focus the copilot on an entity: open the panel, carry the entity's context
+   * into the next turns, and (optionally) pre-fill a suggested prompt. The
+   * prompt stays until the panel closes (``toggle(false)``) or is reset, so the
+   * input keeps it across an open/close cycle; a fresh ask always re-sets it.
+   */
+  focusEntity = (context: Record<string, unknown>, suggestedPrompt?: string) => {
+    this.entityContext = context;
+    this.suggestedPrompt = suggestedPrompt;
+    this.isOpen = true;
   };
 
   reset = () => {
@@ -129,6 +160,8 @@ export class CopilotStore implements ICopilotStore {
     this.turns = [];
     this.isStreaming = false;
     this.isApplyingDecision = false;
+    this.entityContext = undefined;
+    this.suggestedPrompt = undefined;
   };
 
   cancel = () => {
