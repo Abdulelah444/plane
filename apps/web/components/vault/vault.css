@@ -1,7 +1,6 @@
 /*
- * Vault preview offset for the global Copilot floating button. When a preview
- * panel is open the button is pushed left of the panel so it never overlaps it.
+ * Vault preview offset for the global Copilot launcher. The launcher reads
+ * `--vault-preview-width` (set on :root by the vault while a preview is open)
+ * and re-constrains itself left of the preview, so it never overlaps the
+ * preview toolbar. No rule is needed here; the variable is the contract.
  */
-body[data-vault-preview-open="true"] .copilot-fab {
-  right: calc(var(--vault-preview-width, 45%) + 1.5rem);
-}

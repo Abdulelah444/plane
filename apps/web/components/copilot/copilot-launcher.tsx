@@ -108,7 +108,9 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     }
   };
 
-  // Keep it on-screen if the browser is resized or rotated.
+  // Keep it on-screen if the browser is resized or rotated, and clear of the
+  // vault preview panel when one is open (the vault sets --vault-preview-width
+  // on :root while its preview is shown).
   useEffect(() => {
     if (typeof window === "undefined") return;
     const constrain = () =>
@@ -116,8 +118,13 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         if (!previous) return previous;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
+        const previewWidth = Number.parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue("--vault-preview-width") || "0"
+        );
+        // The preview sits on the right; keep the launcher left of it.
+        const maxX = Number.isFinite(previewWidth) && previewWidth > 0 ? vw - previewWidth - 24 : vw - 20;
         return {
-          x: Math.min(Math.max(previous.x, 20), vw - 20),
+          x: Math.min(Math.max(previous.x, 20), Math.max(20, maxX)),
           y: Math.min(Math.max(previous.y, 20), vh - 20),
         };
       });

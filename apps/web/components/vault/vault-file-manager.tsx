@@ -26,6 +26,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/comp
 import {
   BracesOutline,
   ChevronDownOutline,
+  ChevronLeftOutline,
   ChevronRightOutline,
   CloseOutline,
   CopyOutline,
@@ -63,9 +64,38 @@ import "./vault.css";
 
 const vaultService = new VaultService();
 
-const PREVIEW_WIDTH_KEY = "plane-vault-preview-width";
-const MIN_PREVIEW_WIDTH = 360;
-const DEFAULT_PREVIEW_WIDTH = "45%";
+// Persisted pane widths. The three panes each keep a minimum so a header or a
+// row's name is never cut off; below the sum of those minimums the tree folds
+// into a rail, and below that the preview takes the whole area.
+const LAYOUT_KEY = "plane-vault-layout";
+const TREE_MIN = 180;
+const TREE_DEFAULT = 224;
+const TREE_MAX = 360;
+const LIST_MIN = 280;
+const PREVIEW_MIN = 320;
+const PREVIEW_DEFAULT = 480;
+const TREE_RAIL_WIDTH = 44;
+
+type TLayout = { treeWidth: number; previewWidth: number | null };
+
+const readLayout = (): TLayout => {
+  if (typeof window === "undefined") return { treeWidth: TREE_DEFAULT, previewWidth: null };
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return { treeWidth: TREE_DEFAULT, previewWidth: null };
+    const parsed = JSON.parse(raw) as Partial<TLayout>;
+    return {
+      treeWidth:
+        typeof parsed.treeWidth === "number" && parsed.treeWidth >= TREE_MIN
+          ? Math.min(parsed.treeWidth, TREE_MAX)
+          : TREE_DEFAULT,
+      previewWidth:
+        typeof parsed.previewWidth === "number" && parsed.previewWidth >= PREVIEW_MIN ? parsed.previewWidth : null,
+    };
+  } catch {
+    return { treeWidth: TREE_DEFAULT, previewWidth: null };
+  }
+};
 
 type Props = {
   workspaceSlug: string;
@@ -119,23 +149,31 @@ const selectionRefs = (selection: Selection): TVaultItemRef[] => [
   ...Array.from(selection.files).map((id) => ({ type: "file" as const, id })),
 ];
 
-/** MIME type for the HTML5 drag payload carrying the items being dragged. */
+/** MIME for the HTML5 drag payload carrying the vault items being dragged. */
 const DRAG_MIME = "application/x-vault-items";
 
-const setDragData = (event: React.DragEvent, refs: TVaultItemRef[]) => {
-  event.dataTransfer.setData(DRAG_MIME, JSON.stringify(refs));
-  event.dataTransfer.effectAllowed = "move";
+/** Whether a drag payload is a reorder (rearranging) or a move (into a folder). */
+type TDragIntent = "move" | "reorder";
+
+const setDragData = (event: React.DragEvent, refs: TVaultItemRef[], intent: TDragIntent) => {
+  event.dataTransfer.setData(DRAG_MIME, JSON.stringify({ refs, intent }));
+  event.dataTransfer.effectAllowed = intent === "move" ? "move" : "copyMove";
 };
 
-const readDragData = (event: React.DragEvent): TVaultItemRef[] | null => {
+const readDragData = (event: React.DragEvent): { refs: TVaultItemRef[]; intent: TDragIntent } | null => {
   const raw = event.dataTransfer.getData(DRAG_MIME);
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as TVaultItemRef[];
+    const parsed = JSON.parse(raw) as { refs: TVaultItemRef[]; intent?: TDragIntent };
+    if (!Array.isArray(parsed.refs)) return null;
+    return { refs: parsed.refs, intent: parsed.intent === "reorder" ? "reorder" : "move" };
   } catch {
     return null;
   }
 };
+
+/** Long-press duration (ms) that starts selection mode on a touch device. */
+const LONG_PRESS_MS = 500;
 
 export const VaultFileManager = observer(function VaultFileManager(props: Props) {
   const { workspaceSlug, projectId, canEdit } = props;
@@ -197,16 +235,14 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       : null
   );
 
-  const [fullscreenPreview, setFullscreenPreview] = useState(false);
   const [query, setQuery] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TVaultItemRef[] | null>(null);
-  const [treeOpen, setTreeOpen] = useState(false);
-  const [isNarrow, setIsNarrow] = useState(false);
-  const [view, setView] = useState<"files" | "trash" | "activity">("files");
-  const [sort, setSort] = useState<TVaultSort>("name");
+  const [view, setView] = useState<"files" | "trash">("files");
+  const [sort, setSort] = useState<TVaultSort>("my_order");
   const [mixFolders, setMixFolders] = useState(false);
   const [selection, setSelection] = useState<Selection>(emptySelection());
+  const [selectionMode, setSelectionMode] = useState(false);
   const [editing, setEditing] = useState<TVaultItemRef | null>(null);
   const [clashDialog, setClashDialog] = useState<{
     name: string;
@@ -214,33 +250,107 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     onResolve: (choice: TVaultClash) => void;
   } | null>(null);
   const [lastAnchor, setLastAnchor] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mediaQuery = window.matchMedia("(max-width: 899.98px)");
-    const update = () => setIsNarrow(mediaQuery.matches);
-    update();
-    mediaQuery.addEventListener("change", update);
-    return () => mediaQuery.removeEventListener("change", update);
-  }, []);
+  const [fullscreenPreview, setFullscreenPreview] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [treeRail, setTreeRail] = useState(false);
+  const [askSwitchToMyOrder, setAskSwitchToMyOrder] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const writeParams = useCallback(
-    (patch: (params: URLSearchParams) => void) => {
-      const next = new URLSearchParams(searchParams);
-      patch(next);
-      setSearchParams(next, { preventScrollReset: true });
-    },
-    [searchParams, setSearchParams]
+  // Layout widths, persisted per browser.
+  const [layout, setLayout] = useState<TLayout>(readLayout);
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window === "undefined" ? 0 : window.innerWidth
   );
 
-  const [previewWidth, setPreviewWidth] = useState<number>(() => {
-    if (typeof window === "undefined") return 0;
-    const stored = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY));
-    return Number.isFinite(stored) && stored >= MIN_PREVIEW_WIDTH ? stored : 0;
-  });
+  // Widths of the three panes. The preview is only present when a file is open.
+  const previewOpen = !!selectedFile && !fullscreenPreview;
+  const treeWidth = treeRail ? TREE_RAIL_WIDTH : layout.treeWidth;
+  const previewWidth = previewOpen
+    ? layout.previewWidth !== null
+      ? layout.previewWidth
+      : Math.min(PREVIEW_DEFAULT, Math.max(PREVIEW_MIN, Math.round(containerWidth * 0.4)))
+    : 0;
+  // The list gets whatever is left. Column dropping keys off this, so a narrow
+  // list drops the date column before the size column, and keeps the name.
+  const listWidth = Math.max(0, containerWidth - treeWidth - previewWidth - (previewOpen ? 6 : 0));
 
-  // Derived: children of the current folder, sorted.
+  // Persist layout changes.
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    } catch {
+      // Storage may be unavailable; widths still apply for this session.
+    }
+  }, [layout]);
+
+  // Track the container width so the panes can adapt.
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const measure = () => {
+      const width = containerRef.current?.clientWidth ?? window.innerWidth;
+      setContainerWidth(width);
+      // Fold the tree into a rail when all three panes cannot meet their minimums.
+      const needed = TREE_MIN + LIST_MIN + (previewOpen ? PREVIEW_MIN : 0);
+      setTreeRail(width < needed && !isNarrowViewport());
+    };
+    measure();
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (containerRef.current) resizeObserver?.observe(containerRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [previewOpen]);
+
+  /** Enter selection mode and select an item. */
+  const startSelection = useCallback((ref: TVaultItemRef, additive: boolean) => {
+    setSelectionMode(true);
+    setSelection((prev) => {
+      const next: Selection = additive
+        ? { files: new Set(prev.files), folders: new Set(prev.folders) }
+        : emptySelection();
+      const set = ref.type === "file" ? next.files : next.folders;
+      if (set.has(ref.id)) set.delete(ref.id);
+      else set.add(ref.id);
+      return next;
+    });
+  }, []);
+
+  // Leave selection mode a moment after the last item is deselected, so the
+  // action bar cannot flash away mid-interaction.
+  useEffect(() => {
+    if (!selectionMode) return;
+    if (selectionSize(selection) === 0) {
+      const timer = window.setTimeout(() => {
+        setSelectionMode(false);
+        setSelection(emptySelection());
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    return () => undefined;
+  }, [selection, selectionMode]);
+
+  const clearSelection = useCallback(() => {
+    setSelection(emptySelection());
+    setSelectionMode(false);
+  }, []);
+
+  const toggleSelect = useCallback((ref: TVaultItemRef, additive: boolean) => {
+    setSelection((prev) => {
+      const next: Selection = additive
+        ? { files: new Set(prev.files), folders: new Set(prev.folders) }
+        : emptySelection();
+      const set = ref.type === "file" ? next.files : next.folders;
+      if (set.has(ref.id)) set.delete(ref.id);
+      else set.add(ref.id);
+      return next;
+    });
+  }, []);
+
+  // --- Derived: children of the current folder, sorted. --------------------
+
   const children = useMemo(() => {
     const q = query.trim().toLowerCase();
     const childFolders = folderList.filter((folder) => {
@@ -256,13 +366,17 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       const copy = [...list];
       switch (sort) {
         case "name":
-          return copy.toSorted((a, b) => a.name.localeCompare(b.name));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.name.localeCompare(b.name));
         case "date_added":
-          return copy.toSorted((a, b) => a.created_at.localeCompare(b.created_at));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.created_at.localeCompare(b.created_at));
         case "date_changed":
-          return copy.toSorted((a, b) => a.updated_at.localeCompare(b.updated_at));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.updated_at.localeCompare(b.updated_at));
         case "my_order":
-          return copy.toSorted((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
         default:
           return copy;
       }
@@ -271,17 +385,23 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       const copy = [...list];
       switch (sort) {
         case "name":
-          return copy.toSorted((a, b) => a.name.localeCompare(b.name));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.name.localeCompare(b.name));
         case "date_added":
-          return copy.toSorted((a, b) => a.created_at.localeCompare(b.created_at));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.created_at.localeCompare(b.created_at));
         case "date_changed":
-          return copy.toSorted((a, b) => a.updated_at.localeCompare(b.updated_at));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.updated_at.localeCompare(b.updated_at));
         case "size":
-          return copy.toSorted((a, b) => a.size - b.size);
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.size - b.size);
         case "type":
-          return copy.toSorted((a, b) => fileExtension(a.name).localeCompare(fileExtension(b.name)));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => fileExtension(a.name).localeCompare(fileExtension(b.name)));
         case "my_order":
-          return copy.toSorted((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+          // oxlint-disable-next-line unicorn/no-array-sort -- copy is a fresh array
+          return copy.sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
         default:
           return copy;
       }
@@ -324,75 +444,6 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return map;
   }, [folderList]);
 
-  const vaultItems = [
-    ...children.childFolders.slice(0, 30).map((folder) => ({ id: folder.id, name: folder.name, kind: "folder" })),
-    ...children.childFiles.slice(0, 30).map((file) => ({ id: file.id, name: file.name, kind: "file" })),
-  ].slice(0, 30);
-  useCopilotContext({
-    type: "list",
-    id: currentFolder?.id ?? "vault-root",
-    title: currentFolder?.name ?? "Vault",
-    kind: "vault",
-    label: currentFolder ? `contents of folder ${currentFolder.name}` : "contents of the vault",
-    layout: "list",
-    count: children.childFolders.length + children.childFiles.length,
-    shown: vaultItems.length,
-    items: vaultItems,
-  });
-
-  const openFolder = useCallback(
-    (id: string | null) => {
-      setFullscreenPreview(false);
-      setTreeOpen(false);
-      setView("files");
-      setSelection(emptySelection());
-      writeParams((params) => {
-        if (id) params.set("folder", id);
-        else params.delete("folder");
-        params.delete("file");
-      });
-    },
-    [writeParams]
-  );
-
-  const openFile = useCallback(
-    (id: string | null) => {
-      writeParams((params) => {
-        if (id) params.set("file", id);
-        else params.delete("file");
-      });
-    },
-    [writeParams]
-  );
-
-  const refresh = useCallback(() => {
-    void mutateFolders();
-    void mutateFiles();
-  }, [mutateFolders, mutateFiles]);
-
-  // Undo toast: 10s after any move/rename/delete.
-  const showUndo = useCallback((message: string, undo: () => void) => {
-    setToast({
-      type: "success",
-      title: message,
-      actionItems: [{ label: "Undo", onClick: undo }],
-    });
-  }, []);
-
-  // --- Selection helpers ---------------------------------------------------
-
-  const toggleSelect = useCallback((ref: TVaultItemRef, additive: boolean) => {
-    setSelection((prev) => {
-      const next: Selection = additive
-        ? { files: new Set(prev.files), folders: new Set(prev.folders) }
-        : emptySelection();
-      const set = ref.type === "file" ? next.files : next.folders;
-      if (set.has(ref.id)) set.delete(ref.id);
-      else set.add(ref.id);
-      return next;
-    });
-  }, []);
-
   const selectRange = useCallback(
     (ref: TVaultItemRef) => {
       // Shift-click: select everything between the anchor and this item.
@@ -421,7 +472,91 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     [children, lastAnchor]
   );
 
-  const clearSelection = useCallback(() => setSelection(emptySelection()), []);
+  const vaultItems = [
+    ...children.childFolders.slice(0, 30).map((folder) => ({ id: folder.id, name: folder.name, kind: "folder" })),
+    ...children.childFiles.slice(0, 30).map((file) => ({ id: file.id, name: file.name, kind: "file" })),
+  ].slice(0, 30);
+  useCopilotContext({
+    type: "list",
+    id: currentFolder?.id ?? "vault-root",
+    title: currentFolder?.name ?? "Vault",
+    kind: "vault",
+    label: currentFolder ? `contents of folder ${currentFolder.name}` : "contents of the vault",
+    layout: "list",
+    count: children.childFolders.length + children.childFiles.length,
+    shown: vaultItems.length,
+    items: vaultItems,
+  });
+
+  // Keep the Copilot launcher clear of the preview: push it left of the preview
+  // whenever the preview panel is open. Written to a CSS var the launcher reads,
+  // and a resize event nudges the launcher to re-constrain itself.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (previewOpen) {
+      root.style.setProperty("--vault-preview-width", `${previewWidth}px`);
+      document.body.dataset.vaultPreviewOpen = "true";
+    } else {
+      root.style.removeProperty("--vault-preview-width");
+      delete document.body.dataset.vaultPreviewOpen;
+    }
+    // Let the launcher re-constrain against the new preview width.
+    window.dispatchEvent(new Event("resize"));
+    return () => {
+      root.style.removeProperty("--vault-preview-width");
+      delete document.body.dataset.vaultPreviewOpen;
+    };
+  }, [previewOpen, previewWidth]);
+
+  // --- URL-backed navigation ----------------------------------------------
+
+  const writeParams = useCallback(
+    (patch: (params: URLSearchParams) => void) => {
+      const next = new URLSearchParams(searchParams);
+      patch(next);
+      setSearchParams(next, { preventScrollReset: true });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const openFolder = useCallback(
+    (id: string | null) => {
+      setFullscreenPreview(false);
+      setTreeOpen(false);
+      setView("files");
+      clearSelection();
+      writeParams((params) => {
+        if (id) params.set("folder", id);
+        else params.delete("folder");
+        params.delete("file");
+      });
+    },
+    [clearSelection, writeParams]
+  );
+
+  const openFile = useCallback(
+    (id: string | null) => {
+      writeParams((params) => {
+        if (id) params.set("file", id);
+        else params.delete("file");
+      });
+    },
+    [writeParams]
+  );
+
+  const refresh = useCallback(() => {
+    void mutateFolders();
+    void mutateFiles();
+  }, [mutateFolders, mutateFiles]);
+
+  // Undo toast: 10s after any move/rename/delete.
+  const showUndo = useCallback((message: string, undo: () => void) => {
+    setToast({
+      type: "success",
+      title: message,
+      actionItems: [{ label: "Undo", onClick: undo }],
+    });
+  }, []);
 
   // --- Actions -------------------------------------------------------------
 
@@ -500,64 +635,88 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     }
   };
 
-  const deleteItems = async (refs: TVaultItemRef[]) => {
-    if (refs.length === 0) return;
-    // Confirm: a folder with content shows the count.
-    const folderWithContent = refs.find((ref) => ref.type === "folder" && (itemCounts.get(ref.id) ?? 0) > 0);
-    if (folderWithContent) {
-      const count = itemCounts.get(folderWithContent.id) ?? 0;
-      if (!window.confirm(`Delete this folder and its ${count} item${count === 1 ? "" : "s"}?`)) return;
-    } else if (!window.confirm(`Delete ${refs.length} item${refs.length === 1 ? "" : "s"}?`)) return;
+  const deleteItems = useCallback(
+    async (refs: TVaultItemRef[]) => {
+      if (refs.length === 0) return;
+      // Confirm: a folder with content shows the count.
+      const folderWithContent = refs.find((ref) => ref.type === "folder" && (itemCounts.get(ref.id) ?? 0) > 0);
+      if (folderWithContent) {
+        const count = itemCounts.get(folderWithContent.id) ?? 0;
+        if (!window.confirm(`Delete this folder and its ${count} item${count === 1 ? "" : "s"}?`)) return;
+      } else if (!window.confirm(`Delete ${refs.length} item${refs.length === 1 ? "" : "s"}?`)) return;
 
-    try {
-      await vaultService.batch(
-        workspaceSlug,
-        projectId,
-        refs.map((ref) => ({ action: "delete", ...ref }))
-      );
-      refresh();
-      clearSelection();
-      showUndo(`Deleted ${refs.length} item${refs.length === 1 ? "" : "s"}`, () => {
-        // Undo: restore from trash.
-        void vaultService.restoreItems(workspaceSlug, projectId, refs).then(() => refresh());
-      });
-    } catch (caught) {
-      const error = caught as { error?: string };
-      setToast({ type: "error", title: "Delete failed", message: error?.error ?? "Could not delete." });
-    }
-  };
-
-  const moveItems = async (refs: TVaultItemRef[], targetFolderId: string | null, onClash: TVaultClash = "error") => {
-    try {
-      await vaultService.batch(
-        workspaceSlug,
-        projectId,
-        refs.map((ref) => ({ action: "move", ...ref, folder_id: targetFolderId })),
-        onClash
-      );
-      refresh();
-      clearSelection();
-      setMoveTarget(null);
-      showUndo(`Moved ${refs.length} item${refs.length === 1 ? "" : "s"}`, () => {
-        // Undo: move back. We don't track the origin here, so a simple refresh is the honest fallback.
+      try {
+        await vaultService.batch(
+          workspaceSlug,
+          projectId,
+          refs.map((ref) => ({ action: "delete", ...ref }))
+        );
         refresh();
-      });
-    } catch (caught) {
-      const error = caught as { error?: string; field?: string };
-      if (error?.field === "name") {
-        setClashDialog({
-          name: "",
-          kind: "file",
-          onResolve: (choice) => {
-            setClashDialog(null);
-            void moveItems(refs, targetFolderId, choice);
-          },
+        clearSelection();
+        showUndo(`Deleted ${refs.length} item${refs.length === 1 ? "" : "s"}`, () => {
+          // Undo: restore from trash.
+          void vaultService.restoreItems(workspaceSlug, projectId, refs).then(() => refresh());
         });
-        return;
+      } catch (caught) {
+        const error = caught as { error?: string };
+        setToast({ type: "error", title: "Delete failed", message: error?.error ?? "Could not delete." });
       }
-      setToast({ type: "error", title: "Move failed", message: error?.error ?? "Could not move." });
-    }
-  };
+    },
+    [clearSelection, itemCounts, projectId, refresh, showUndo, workspaceSlug]
+  );
+
+  /**
+   * Move items into a folder.
+   *
+   * A move only reports success — and only shows the "Moved" toast — when the
+   * server confirms, and only when at least one item's folder genuinely
+   * changed. A move into the folder an item already lives in is a silent no-op.
+   */
+  const moveItems = useCallback(
+    async (refs: TVaultItemRef[], targetFolderId: string | null, onClash: TVaultClash = "error") => {
+      const target = targetFolderId ?? null;
+      // Nothing would move: every item is already in the target folder.
+      const currentParent = (ref: TVaultItemRef): string | null =>
+        ref.type === "folder"
+          ? (folderList.find((folder) => folder.id === ref.id)?.parent_id ?? null)
+          : (fileList.find((file) => file.id === ref.id)?.folder_id ?? null);
+      const moving = refs.filter((ref) => currentParent(ref) !== target);
+      if (moving.length === 0) return;
+
+      try {
+        const result = await vaultService.batch(
+          workspaceSlug,
+          projectId,
+          moving.map((ref) => ({ action: "move", ...ref, folder_id: target })),
+          onClash
+        );
+        const moved = result?.moved ?? moving.length;
+        if (moved === 0) return; // nothing actually changed
+        refresh();
+        clearSelection();
+        setMoveTarget(null);
+        showUndo(`Moved ${moved} item${moved === 1 ? "" : "s"}`, () => {
+          // Undo: re-fetch so the moved items reappear at the origin.
+          refresh();
+        });
+      } catch (caught) {
+        const error = caught as { error?: string; field?: string };
+        if (error?.field === "name") {
+          setClashDialog({
+            name: "",
+            kind: "file",
+            onResolve: (choice) => {
+              setClashDialog(null);
+              void moveItems(refs, targetFolderId, choice);
+            },
+          });
+          return;
+        }
+        setToast({ type: "error", title: "Move failed", message: error?.error ?? "Could not move." });
+      }
+    },
+    [clearSelection, fileList, folderList, projectId, refresh, showUndo, workspaceSlug]
+  );
 
   const duplicateItem = async (ref: TVaultItemRef) => {
     try {
@@ -598,14 +757,68 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     await moveItems(moveTarget, targetFolderId);
   };
 
-  const handleWidthChange = useCallback((w: number) => {
-    setPreviewWidth(w);
-    try {
-      window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(w));
-    } catch {
-      // Storage may be unavailable; the width still applies for this session.
-    }
-  }, []);
+  /** Persist "My order" for the current folder, moving one item to a new slot. */
+  const reorderInto = useCallback(
+    async (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => {
+      const folderIds = children.childFolders.map((folder) => folder.id);
+      const fileIds = children.childFiles.map((file) => file.id);
+      const order = kind === "folder" ? folderIds : fileIds;
+      const from = order.indexOf(ref.id);
+      if (from === -1) return;
+      const next = [...order];
+      next.splice(from, 1);
+      const to = before ? next.indexOf(before) : next.length;
+      next.splice(to < 0 ? next.length : to, 0, ref.id);
+      try {
+        await vaultService.reorder(
+          workspaceSlug,
+          projectId,
+          currentFolderId,
+          kind === "folder" ? next : folderIds,
+          kind === "file" ? next : fileIds
+        );
+        refresh();
+      } catch (caught) {
+        const error = caught as { error?: string };
+        setToast({ type: "error", title: "Reorder failed", message: error?.error ?? "Could not save the order." });
+      }
+    },
+    [children, currentFolderId, projectId, refresh, workspaceSlug]
+  );
+
+  // --- Drag sources / targets ---------------------------------------------
+
+  // Drag source: drag the current selection when the dragged item is in it,
+  // otherwise just the item itself. "My order" drags are reorders.
+  const startItemDrag = useCallback(
+    (event: React.DragEvent, ref: TVaultItemRef) => {
+      const inSelection = ref.type === "file" ? selection.files.has(ref.id) : selection.folders.has(ref.id);
+      const refs = inSelection && selectionSize(selection) > 0 ? selectionRefs(selection) : [ref];
+      setDragData(event, refs, sort === "my_order" ? "reorder" : "move");
+    },
+    [selection, sort]
+  );
+
+  // Dropping onto a folder (list card, tree node, breadcrumb) moves the items
+  // there. Dropping while another sort is active asks once to switch.
+  const dropIntoFolder = useCallback(
+    (refs: TVaultItemRef[], folderId: string | null) => {
+      void moveItems(refs, folderId);
+    },
+    [moveItems]
+  );
+
+  // Dropping onto a row (file or folder card) in "My order" reorders.
+  const dropReorder = useCallback(
+    (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => {
+      if (sort === "my_order") {
+        void reorderInto(ref, kind, before);
+      } else {
+        setAskSwitchToMyOrder(true);
+      }
+    },
+    [reorderInto, sort]
+  );
 
   const visibleFiles = children.childFiles;
   const navigateFile = useCallback(
@@ -630,32 +843,26 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     return () => window.removeEventListener("keydown", onKey);
   }, [fullscreenPreview, navigateFile]);
 
+  // Escape leaves selection mode; Delete deletes the selection.
   useEffect(() => {
-    const open = !!selectedFile && !fullscreenPreview;
-    if (open) {
-      document.body.dataset.vaultPreviewOpen = "true";
-      document.body.style.setProperty(
-        "--vault-preview-width",
-        previewWidth > 0 ? `${previewWidth}px` : DEFAULT_PREVIEW_WIDTH
-      );
-    } else {
-      delete document.body.dataset.vaultPreviewOpen;
-      document.body.style.removeProperty("--vault-preview-width");
-    }
-  }, [selectedFile, fullscreenPreview, previewWidth]);
+    if (!selectionMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        clearSelection();
+      } else if (event.key === "Delete" || event.key === "Backspace") {
+        const refs = selectionRefs(selection);
+        if (refs.length > 0) {
+          event.preventDefault();
+          void deleteItems(refs);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [clearSelection, deleteItems, selection, selectionMode]);
 
   const downloadUrl = (file: TVaultFile) => vaultService.downloadUrl(workspaceSlug, projectId, file.asset_uuid);
-
-  // Drag source: drag the current selection when the dragged item is in it,
-  // otherwise just the item itself.
-  const startItemDrag = useCallback(
-    (event: React.DragEvent, ref: TVaultItemRef) => {
-      const inSelection = ref.type === "file" ? selection.files.has(ref.id) : selection.folders.has(ref.id);
-      const refs = inSelection && selectionSize(selection) > 0 ? selectionRefs(selection) : [ref];
-      setDragData(event, refs);
-    },
-    [selection]
-  );
 
   const buildFileItems = (file: TVaultFile): TContextMenuItem[] => [
     {
@@ -663,6 +870,12 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
       title: "Download",
       icon: DownloadOutline,
       action: () => window.open(downloadUrl(file), "_blank"),
+    },
+    {
+      key: "select",
+      title: "Select",
+      icon: MenuOutline,
+      action: () => startSelection({ type: "file", id: file.id }, false),
     },
     { key: "rename", title: "Rename", icon: EditOutline, action: () => setEditing({ type: "file", id: file.id }) },
     {
@@ -687,6 +900,12 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   ];
 
   const buildFolderItems = (folder: TVaultFolder): TContextMenuItem[] => [
+    {
+      key: "select",
+      title: "Select",
+      icon: MenuOutline,
+      action: () => startSelection({ type: "folder", id: folder.id }, false),
+    },
     { key: "rename", title: "Rename", icon: EditOutline, action: () => setEditing({ type: "folder", id: folder.id }) },
     {
       key: "duplicate",
@@ -710,23 +929,11 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     },
   ];
 
-  const tree = (
-    <VaultTree
-      folders={folderList}
-      childrenOf={childrenOf}
-      currentFolderId={currentFolderId}
-      onOpen={openFolder}
-      canEdit={canEdit}
-      onDrop={moveItems}
-      onDragStart={startItemDrag}
-      buildItems={buildFolderItems}
-    />
-  );
-
   const selectedCount = selectionSize(selection);
+  const showCheckboxes = selectionMode;
 
   return (
-    <div className="relative flex h-full min-h-0 overflow-hidden">
+    <div ref={containerRef} className="relative flex h-full min-h-0 w-full overflow-hidden" data-testid="vault-root">
       {treeOpen && (
         <button
           type="button"
@@ -736,33 +943,94 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         />
       )}
 
-      {/* Desktop tree */}
-      <aside className="hidden w-56 shrink-0 flex-col overflow-y-auto border-r border-subtle p-2 md:flex">{tree}</aside>
-
       {/* Mobile tree drawer */}
-      {treeOpen && (
-        <aside className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-y-auto border-r border-subtle bg-surface-1 p-2 md:hidden">
-          {tree}
+      {treeOpen && isNarrowViewport() && (
+        <aside className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-y-auto border-r border-subtle bg-surface-1 p-2">
+          <VaultTree
+            folders={folderList}
+            childrenOf={childrenOf}
+            currentFolderId={currentFolderId}
+            onOpen={openFolder}
+            canEdit={canEdit}
+            onDropItems={dropIntoFolder}
+            onDragStart={startItemDrag}
+            buildItems={buildFolderItems}
+          />
         </aside>
       )}
 
-      {/* Main */}
-      <div className="flex min-w-0 grow flex-col">
-        <div className="flex items-center gap-2 border-b border-subtle px-4 py-2">
+      {/* Tree pane — full or a narrow rail. */}
+      <aside
+        className={cn("flex shrink-0 flex-col border-r border-subtle", treeRail ? "items-center px-1 py-2" : "p-2")}
+        style={{ width: treeWidth }}
+        data-testid="vault-tree-pane"
+      >
+        {treeRail ? (
           <button
             type="button"
-            className="rounded-md p-1.5 text-tertiary hover:bg-layer-1 md:hidden"
-            onClick={() => setTreeOpen((v) => !v)}
-            aria-label="Folders"
+            aria-label="Expand folders"
+            className="rounded-md p-2 text-tertiary hover:bg-layer-1 hover:text-primary"
+            onClick={() => setTreeRail(false)}
           >
             <MenuOutline className="size-4" />
           </button>
+        ) : (
+          <VaultTree
+            folders={folderList}
+            childrenOf={childrenOf}
+            currentFolderId={currentFolderId}
+            onOpen={openFolder}
+            canEdit={canEdit}
+            onDropItems={dropIntoFolder}
+            onDragStart={startItemDrag}
+            buildItems={buildFolderItems}
+            onCollapse={() => setTreeRail(true)}
+            onReorder={dropReorder}
+            sort={sort}
+          />
+        )}
+      </aside>
 
+      {!treeRail && (
+        <PaneDivider
+          onChange={(delta) =>
+            setLayout((prev) => ({
+              ...prev,
+              treeWidth: Math.min(TREE_MAX, Math.max(TREE_MIN, prev.treeWidth + delta)),
+            }))
+          }
+          onReset={() => setLayout((prev) => ({ ...prev, treeWidth: TREE_DEFAULT }))}
+        />
+      )}
+
+      {/* List pane — its own header row. */}
+      <div
+        className="flex min-w-0 flex-col"
+        style={{ width: previewOpen ? undefined : "auto", flex: previewOpen ? "none" : 1 }}
+        data-testid="vault-list-pane"
+      >
+        <div className="flex items-center gap-2 border-b border-subtle px-4 py-2">
+          {canEdit && !treeRail && (
+            <button
+              type="button"
+              className="rounded-md p-1.5 text-tertiary hover:bg-layer-1 lg:hidden"
+              onClick={() => setTreeOpen((v) => !v)}
+              aria-label="Folders"
+            >
+              <MenuOutline className="size-4" />
+            </button>
+          )}
           <div className="flex min-w-0 flex-1 items-center gap-0.5 text-body-sm-regular">
             <button
               type="button"
               className="shrink-0 rounded-sm px-1 py-0.5 text-secondary hover:bg-layer-1"
               onClick={() => openFolder(null)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const payload = readDragData(e);
+                if (payload && payload.intent === "move") dropIntoFolder(payload.refs, null);
+              }}
             >
               Vault
             </button>
@@ -773,75 +1041,80 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                   type="button"
                   className="min-w-0 truncate rounded-sm px-1 py-0.5 text-secondary hover:bg-layer-1"
                   onClick={() => openFolder(folder.id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const payload = readDragData(e);
+                    if (payload && payload.intent === "move") dropIntoFolder(payload.refs, folder.id);
+                  }}
                 >
                   {folder.name}
                 </button>
               </span>
             ))}
           </div>
+        </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-md border border-subtle bg-layer-1 px-2 py-1.5 sm:w-52">
-              <SearchOutline className="size-3.5 shrink-0 text-tertiary" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search"
-                className="w-full bg-transparent text-body-sm-regular text-primary outline-none placeholder:text-tertiary"
-              />
-            </div>
-            <SortMenu
-              sort={sort}
-              onSort={setSort}
-              mixFolders={mixFolders}
-              onToggleMix={() => setMixFolders((v) => !v)}
+        {/* List toolbar: search, sort, new folder, upload, selection. */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-subtle px-4 py-2">
+          <div className="flex min-w-[140px] items-center gap-1.5 rounded-md border border-subtle bg-layer-1 px-2 py-1.5">
+            <SearchOutline className="size-3.5 shrink-0 text-tertiary" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search"
+              className="w-full min-w-0 bg-transparent text-body-sm-regular text-primary outline-none placeholder:text-tertiary"
             />
-            <button
-              type="button"
-              className="rounded-md px-2 py-1.5 text-caption-sm-regular text-secondary hover:bg-layer-1"
-              onClick={() => setView(view === "trash" ? "files" : "trash")}
-            >
-              {view === "trash" ? "Files" : "Trash"}
-            </button>
-            {canEdit && (
-              <>
-                <Button
-                  variant="secondary"
-                  size="md"
-                  stretch="auto"
-                  label="Upload"
-                  onClick={() => fileInputRef.current?.click()}
-                  loading={isUploading}
-                />
-                <Button
-                  variant="primary"
-                  size="md"
-                  stretch="auto"
-                  label="New folder"
-                  onClick={() => void createFolder()}
-                />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    const picked = Array.from(e.target.files ?? []);
-                    void Promise.all(picked.map((file) => uploadFile(file))).then(() => {
-                      e.target.value = "";
-                      return undefined;
-                    });
-                  }}
-                />
-              </>
-            )}
           </div>
+          <SortMenu
+            sort={sort}
+            onSort={setSort}
+            mixFolders={mixFolders}
+            onToggleMix={() => setMixFolders((v) => !v)}
+            selectionMode={selectionMode}
+            onSelectMode={() => {
+              setSelectionMode(true);
+              setSelection(emptySelection());
+            }}
+          />
+          {canEdit && (
+            <>
+              <Button
+                variant="secondary"
+                size="md"
+                stretch="auto"
+                label="Upload"
+                onClick={() => fileInputRef.current?.click()}
+                loading={isUploading}
+              />
+              <Button
+                variant="primary"
+                size="md"
+                stretch="auto"
+                label="New folder"
+                onClick={() => void createFolder()}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  void Promise.all(picked.map((file) => uploadFile(file))).then(() => {
+                    e.target.value = "";
+                    return undefined;
+                  });
+                }}
+              />
+            </>
+          )}
         </div>
 
         {/* Selection action bar */}
-        {selectedCount > 0 && (
+        {selectionMode && (
           <div
-            className="flex items-center gap-2 border-b border-subtle bg-accent-subtle px-4 py-2"
+            className="flex flex-wrap items-center gap-2 border-b border-subtle bg-accent-subtle px-4 py-2"
             data-testid="selection-bar"
           >
             <span className="text-body-sm-medium text-primary">{selectedCount} selected</span>
@@ -853,6 +1126,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                   size="sm"
                   stretch="auto"
                   label="Move"
+                  disabled={selectedCount === 0}
                   onClick={() => setMoveTarget(selectionRefs(selection))}
                 />
                 <Button
@@ -860,6 +1134,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                   size="sm"
                   stretch="auto"
                   label="Download as zip"
+                  disabled={selection.files.size === 0}
                   onClick={() => void downloadZip(selectionRefs(selection))}
                 />
                 <Button
@@ -867,17 +1142,12 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                   size="sm"
                   stretch="auto"
                   label="Delete"
+                  disabled={selectedCount === 0}
                   onClick={() => void deleteItems(selectionRefs(selection))}
                 />
               </>
             )}
-            <IconButton
-              variant="ghost"
-              size="sm"
-              aria-label="Clear selection"
-              icon={<Icon icon={CloseOutline} />}
-              onClick={clearSelection}
-            />
+            <Button variant="secondary" size="sm" stretch="auto" label="Done" onClick={clearSelection} />
           </div>
         )}
 
@@ -899,19 +1169,29 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                         itemCount={itemCounts.get(folder.id) ?? 0}
                         canEdit={canEdit}
                         selected={selection.folders.has(folder.id)}
+                        showCheckbox={showCheckboxes}
+                        selectionMode={selectionMode}
                         onOpen={() => openFolder(folder.id)}
-                        onSelect={(additive) => {
+                        onStartSelection={() => startSelection({ type: "folder", id: folder.id }, true)}
+                        onToggleSelect={(additive) => {
                           setLastAnchor(folder.id);
-                          toggleSelect({ type: "folder", id: folder.id }, additive);
+                          if (!selectionMode) startSelection({ type: "folder", id: folder.id }, additive);
+                          else toggleSelect({ type: "folder", id: folder.id }, additive);
                         }}
                         onShiftSelect={() => {
+                          if (!selectionMode) {
+                            setSelectionMode(true);
+                            setLastAnchor(folder.id);
+                          }
                           selectRange({ type: "folder", id: folder.id });
                         }}
                         onRename={() => setEditing({ type: "folder", id: folder.id })}
                         onDelete={() => void deleteItems([{ type: "folder", id: folder.id }])}
-                        onDrop={(refs) => void moveItems(refs, folder.id)}
+                        onDropItems={(refs) => dropIntoFolder(refs, folder.id)}
+                        onReorder={(before) => dropReorder({ type: "folder", id: folder.id }, "folder", before)}
                         onDragStart={startItemDrag}
                         buildItems={buildFolderItems(folder)}
+                        listWidth={listWidth}
                       />
                     ))}
                   </div>
@@ -925,25 +1205,34 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                     No files here. Upload to add one to this folder.
                   </p>
                 ) : (
-                  <div className="flex flex-col rounded-lg border border-subtle">
+                  <div className="flex flex-col rounded-lg border border-subtle" data-testid="vault-file-list">
                     {children.childFiles.map((file) => (
                       <FileRow
                         key={file.id}
                         file={file}
                         selected={selectedFile?.id === file.id}
                         checked={selection.files.has(file.id)}
+                        selectionMode={selectionMode}
                         canEdit={canEdit}
+                        listWidth={listWidth}
                         onOpen={() => openFile(selectedFile?.id === file.id ? null : file.id)}
                         onFullscreen={() => {
                           openFile(file.id);
                           setFullscreenPreview(true);
                         }}
-                        onSelect={(additive) => {
+                        onToggleSelect={(additive) => {
                           setLastAnchor(file.id);
-                          toggleSelect({ type: "file", id: file.id }, additive);
+                          if (!selectionMode) startSelection({ type: "file", id: file.id }, additive);
+                          else toggleSelect({ type: "file", id: file.id }, additive);
                         }}
-                        onShiftSelect={() => selectRange({ type: "file", id: file.id })}
-                        onDrop={(refs) => void moveItems(refs, currentFolderId)}
+                        onShiftSelect={() => {
+                          if (!selectionMode) {
+                            setSelectionMode(true);
+                            setLastAnchor(file.id);
+                          }
+                          selectRange({ type: "file", id: file.id });
+                        }}
+                        onReorder={(before) => dropReorder({ type: "file", id: file.id }, "file", before)}
                         onDragStart={startItemDrag}
                         items={buildFileItems(file)}
                       />
@@ -956,34 +1245,54 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         </div>
       </div>
 
-      {/* Preview — resizable side panel (desktop) or full overlay (mobile / fullscreen). */}
-      {selectedFile && !fullscreenPreview && !isNarrow && (
-        <PreviewPanel
+      {/* List | preview divider. */}
+      {previewOpen && (
+        <PaneDivider
+          onChange={(delta) =>
+            setLayout((prev) => ({
+              ...prev,
+              previewWidth: Math.max(
+                PREVIEW_MIN,
+                Math.min(containerWidth - TREE_MIN - LIST_MIN, (prev.previewWidth ?? PREVIEW_DEFAULT) - delta)
+              ),
+            }))
+          }
+          onReset={() => setLayout((prev) => ({ ...prev, previewWidth: PREVIEW_DEFAULT }))}
+        />
+      )}
+
+      {/* Preview pane — its own header row. */}
+      {previewOpen && selectedFile && (
+        <PreviewPane
           file={selectedFile}
           workspaceSlug={workspaceSlug}
           projectId={projectId}
-          fullscreen={false}
           width={previewWidth}
-          onWidthChange={handleWidthChange}
           onClose={() => openFile(null)}
           onToggleFullscreen={() => setFullscreenPreview(true)}
         />
       )}
 
-      {selectedFile && (fullscreenPreview || isNarrow) && (
-        <PreviewPanel
-          file={selectedFile}
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          fullscreen
-          width={previewWidth}
-          onWidthChange={handleWidthChange}
-          onClose={() => {
-            openFile(null);
-            setFullscreenPreview(false);
-          }}
-          onToggleFullscreen={() => setFullscreenPreview(false)}
-        />
+      {/* Fullscreen preview. */}
+      {selectedFile && fullscreenPreview && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-surface-1">
+          <PreviewToolbar
+            file={selectedFile}
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            fullscreen
+            onClose={() => {
+              openFile(null);
+              setFullscreenPreview(false);
+            }}
+            onToggleFullscreen={() => setFullscreenPreview(false)}
+          />
+          <div className="min-h-0 grow">
+            <Suspense fallback={<PreviewSkeleton />}>
+              <FilePreview file={selectedFile} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen />
+            </Suspense>
+          </div>
+        </div>
       )}
 
       {/* Move-to dialog */}
@@ -1051,17 +1360,100 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
           onResolve={clashDialog.onResolve}
         />
       )}
+
+      {/* "Switch to My order?" prompt, shown once when a reorder drag starts in another sort. */}
+      <Dialog open={askSwitchToMyOrder} onOpenChange={(open) => !open && setAskSwitchToMyOrder(false)}>
+        <DialogContent size="sm">
+          <DialogMain>
+            <DialogHeader>
+              <DialogHeading>
+                <DialogTitle>Switch this folder to “My order”?</DialogTitle>
+              </DialogHeading>
+            </DialogHeader>
+            <div className="flex flex-col gap-2 px-4 pb-4">
+              <p className="text-body-sm-regular text-secondary">
+                Dragging to arrange only works in “My order”. Switching changes this folder&apos;s sort for everyone.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Cancel"
+                  onClick={() => setAskSwitchToMyOrder(false)}
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  stretch="auto"
+                  label="Switch"
+                  onClick={() => {
+                    setSort("my_order");
+                    setAskSwitchToMyOrder(false);
+                  }}
+                />
+              </div>
+            </div>
+          </DialogMain>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 });
+
+/** Narrow viewport (phone) — the tree drawer and full-area preview apply. */
+function isNarrowViewport(): boolean {
+  return typeof window !== "undefined" && window.innerWidth < 900;
+}
+
+/** A draggable divider between two panes. Double-click resets the width. */
+function PaneDivider(props: { onChange: (delta: number) => void; onReset: () => void }) {
+  const { onChange, onReset } = props;
+  const startX = useRef<number | null>(null);
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      tabIndex={0}
+      data-testid="pane-divider"
+      className="hover:bg-accent-strong active:bg-accent-strong w-1.5 shrink-0 cursor-col-resize"
+      style={{ touchAction: "none" }}
+      onDoubleClick={onReset}
+      onPointerDown={(startEvent) => {
+        startX.current = startEvent.clientX;
+        (startEvent.currentTarget as HTMLElement).setPointerCapture(startEvent.pointerId);
+      }}
+      onPointerMove={(moveEvent) => {
+        if (startX.current === null) return;
+        const delta = moveEvent.clientX - startX.current;
+        if (Math.abs(delta) < 1) return;
+        onChange(delta);
+        startX.current = moveEvent.clientX;
+      }}
+      onPointerUp={() => {
+        startX.current = null;
+      }}
+      onPointerCancel={() => {
+        startX.current = null;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft") onChange(-16);
+        else if (e.key === "ArrowRight") onChange(16);
+      }}
+    />
+  );
+}
 
 function SortMenu(props: {
   sort: TVaultSort;
   onSort: (sort: TVaultSort) => void;
   mixFolders: boolean;
   onToggleMix: () => void;
+  selectionMode: boolean;
+  onSelectMode: () => void;
 }) {
-  const { onSort, mixFolders, onToggleMix } = props;
+  const { sort, onSort, mixFolders, onToggleMix, selectionMode, onSelectMode } = props;
   const options: { value: TVaultSort; label: string }[] = [
     { value: "name", label: "Name" },
     { value: "date_added", label: "Date added" },
@@ -1071,22 +1463,52 @@ function SortMenu(props: {
     { value: "my_order", label: "My order" },
   ];
   return (
-    <Menu>
-      <MenuTrigger
-        render={<IconButton variant="ghost" size="sm" aria-label="Sort" icon={<Icon icon={SortAscendingOutline} />} />}
-      />
-      <MenuContent side="bottom" align="end">
-        {options.map((option) => (
-          <MenuItem key={option.value} label={option.label} onClick={() => onSort(option.value)} closeOnClick />
-        ))}
-        <MenuItem
-          label={mixFolders ? "Group folders above files" : "Mix folders and files"}
-          onClick={onToggleMix}
-          closeOnClick
+    <div className="flex items-center gap-1">
+      <Menu>
+        <MenuTrigger
+          render={
+            <IconButton variant="ghost" size="sm" aria-label="Sort" icon={<Icon icon={SortAscendingOutline} />} />
+          }
         />
-      </MenuContent>
-    </Menu>
+        <MenuContent side="bottom" align="end">
+          {options.map((option) => (
+            <MenuItem
+              key={option.value}
+              label={option.value === sort ? `${option.label} ✓` : option.label}
+              onClick={() => onSort(option.value)}
+              closeOnClick
+            />
+          ))}
+          <MenuItem
+            label={mixFolders ? "Group folders above files" : "Mix folders and files"}
+            onClick={onToggleMix}
+            closeOnClick
+          />
+        </MenuContent>
+      </Menu>
+      {!selectionMode && <Button variant="secondary" size="sm" stretch="auto" label="Select" onClick={onSelectMode} />}
+    </div>
   );
+}
+
+/** Long press on a touch device starts selection mode. */
+function useLongPress(onLongPress: () => void) {
+  const timer = useRef<number | null>(null);
+  const start = useCallback(() => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      onLongPress();
+    }, LONG_PRESS_MS);
+  }, [onLongPress]);
+  const cancel = useCallback(() => {
+    if (timer.current !== null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+  }, []);
+  useEffect(() => () => cancel(), [cancel]);
+  return { start, cancel };
 }
 
 function FolderCard(props: {
@@ -1094,31 +1516,44 @@ function FolderCard(props: {
   itemCount: number;
   canEdit: boolean;
   selected: boolean;
+  showCheckbox: boolean;
+  selectionMode: boolean;
   onOpen: () => void;
-  onSelect: (additive: boolean) => void;
+  onStartSelection: () => void;
+  onToggleSelect: (additive: boolean) => void;
   onShiftSelect: () => void;
   onRename: () => void;
   onDelete: () => void;
-  onDrop: (refs: TVaultItemRef[]) => void;
+  onDropItems: (refs: TVaultItemRef[]) => void;
+  onReorder: (before: string | null) => void;
   onDragStart: (event: React.DragEvent, ref: TVaultItemRef) => void;
   buildItems: TContextMenuItem[];
+  listWidth: number;
 }) {
   const {
     folder,
     itemCount,
     canEdit,
     selected,
+    showCheckbox,
+    selectionMode,
     onOpen,
-    onSelect,
+    onStartSelection,
+    onToggleSelect,
     onShiftSelect,
     onRename,
     onDelete,
-    onDrop,
+    onDropItems,
+    onReorder,
     onDragStart,
     buildItems,
+    listWidth,
   } = props;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const longPress = useLongPress(onStartSelection);
+  // Reordering drops a line at the card's top or bottom edge.
+  const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
 
   return (
     <div
@@ -1127,14 +1562,22 @@ function FolderCard(props: {
       aria-selected={selected}
       tabIndex={0}
       draggable={canEdit}
+      data-testid="vault-folder-card"
       className={cn(
         "group relative rounded-lg border border-subtle bg-surface-2 p-3 hover:border-accent-strong hover:bg-layer-1",
         selected && "border-accent-strong bg-accent-subtle",
         dragOver && "border-accent-strong ring-2 ring-accent-strong"
       )}
       onClick={(e) => {
+        // In selection mode a plain click toggles; otherwise a plain click opens.
+        if (selectionMode) {
+          e.preventDefault();
+          onToggleSelect(e.ctrlKey || e.metaKey);
+          return;
+        }
         if (e.shiftKey) onShiftSelect();
-        else onSelect(e.ctrlKey || e.metaKey);
+        else if (e.ctrlKey || e.metaKey) onToggleSelect(true);
+        else onOpen();
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -1142,33 +1585,65 @@ function FolderCard(props: {
           onOpen();
         }
       }}
+      onPointerDown={longPress.start}
+      onPointerUp={longPress.cancel}
+      onPointerLeave={longPress.cancel}
       onDragStart={(e) => onDragStart(e, { type: "folder", id: folder.id })}
       onDragOver={(e) => {
+        const payload = readDragData(e);
+        if (!payload) return;
         e.preventDefault();
-        setDragOver(true);
+        if (payload.intent === "reorder") {
+          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          const middle = rect.top + rect.height / 2;
+          setDropEdge(e.clientY < middle ? "before" : "after");
+        } else {
+          setDragOver(true);
+        }
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={() => {
+        setDragOver(false);
+        setDropEdge(null);
+      }}
       onDrop={(e) => {
         e.preventDefault();
+        const payload = readDragData(e);
         setDragOver(false);
-        const refs = readDragData(e);
-        if (refs) onDrop(refs);
+        const edge = dropEdge;
+        setDropEdge(null);
+        if (!payload) return;
+        if (payload.intent === "reorder") {
+          onReorder(edge === "after" ? null : folder.id);
+        } else {
+          onDropItems(payload.refs);
+        }
       }}
     >
-      {canEdit && (
+      {dropEdge && (
+        <span
+          aria-hidden
+          className={cn(
+            "bg-accent-strong pointer-events-none absolute inset-x-1 h-0.5 rounded-full",
+            dropEdge === "before" ? "-top-0.5" : "-bottom-0.5"
+          )}
+        />
+      )}
+      {canEdit && showCheckbox && (
         <span className="absolute top-2 left-2">
           <Checkbox
             checked={selected}
             aria-label="Select folder"
             onClick={(e) => e.stopPropagation()}
-            onCheckedChange={() => onSelect(true)}
+            onCheckedChange={() => onToggleSelect(true)}
           />
         </span>
       )}
       <button type="button" className="flex w-full flex-col gap-2 text-left" onClick={onOpen}>
         <FolderFilled className="size-5 text-accent-primary" />
-        <span className="truncate text-body-sm-medium text-primary">{folder.name}</span>
-        <span className="text-caption-sm-regular text-tertiary">{itemCount} items</span>
+        <span className="truncate text-body-sm-medium text-primary" title={folder.name}>
+          {folder.name}
+        </span>
+        {listWidth >= 320 && <span className="text-caption-sm-regular text-tertiary">{itemCount} items</span>}
       </button>
       {canEdit && (
         <span className="absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-surface-2/90 opacity-0 transition-opacity group-hover:opacity-100">
@@ -1197,12 +1672,14 @@ function FileRow(props: {
   file: TVaultFile;
   selected: boolean;
   checked: boolean;
+  selectionMode: boolean;
   canEdit: boolean;
+  listWidth: number;
   onOpen: () => void;
   onFullscreen: () => void;
-  onSelect: (additive: boolean) => void;
+  onToggleSelect: (additive: boolean) => void;
   onShiftSelect: () => void;
-  onDrop: (refs: TVaultItemRef[]) => void;
+  onReorder: (before: string | null) => void;
   onDragStart: (event: React.DragEvent, ref: TVaultItemRef) => void;
   items: TContextMenuItem[];
 }) {
@@ -1210,17 +1687,22 @@ function FileRow(props: {
     file,
     selected,
     checked,
+    selectionMode,
     canEdit,
+    listWidth,
     onOpen,
     onFullscreen,
-    onSelect,
+    onToggleSelect,
     onShiftSelect,
-    onDrop,
+    onReorder,
     onDragStart,
     items,
   } = props;
   const rowRef = useRef<HTMLDivElement | null>(null);
-  const [dragOver, setDragOver] = useState(false);
+  const [dropEdge, setDropEdge] = useState<"before" | "after" | null>(null);
+  // Columns drop by width: first the date, then the size. The name never goes.
+  const showDate = listWidth >= 520;
+  const showSize = listWidth >= 380;
 
   return (
     <div
@@ -1229,10 +1711,16 @@ function FileRow(props: {
       aria-selected={selected}
       tabIndex={0}
       draggable={canEdit}
+      data-testid="vault-file-row"
       onDoubleClick={onFullscreen}
       onClick={(e) => {
+        if (selectionMode) {
+          e.preventDefault();
+          onToggleSelect(e.ctrlKey || e.metaKey);
+          return;
+        }
         if (e.shiftKey) onShiftSelect();
-        else onSelect(e.ctrlKey || e.metaKey);
+        else onToggleSelect(e.ctrlKey || e.metaKey);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -1242,24 +1730,41 @@ function FileRow(props: {
       }}
       onDragStart={(e) => onDragStart(e, { type: "file", id: file.id })}
       onDragOver={(e) => {
+        const payload = readDragData(e);
+        if (!payload || payload.intent !== "reorder") return;
         e.preventDefault();
-        setDragOver(true);
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const middle = rect.top + rect.height / 2;
+        setDropEdge(e.clientY < middle ? "before" : "after");
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={() => setDropEdge(null)}
       onDrop={(e) => {
         e.preventDefault();
-        setDragOver(false);
-        const refs = readDragData(e);
-        if (refs) onDrop(refs);
+        const payload = readDragData(e);
+        const edge = dropEdge;
+        setDropEdge(null);
+        // A file is never a move target: dropping a move payload on a file does
+        // nothing. Only a reorder payload rearranges the list.
+        if (!payload || payload.intent !== "reorder") return;
+        onReorder(edge === "after" ? null : file.id);
       }}
       className={cn(
-        "group flex cursor-default items-center gap-2 border-b border-subtle px-3 py-2 last:border-b-0",
+        "group relative flex cursor-default items-center gap-2 border-b border-subtle px-3 py-2 last:border-b-0",
         selected ? "bg-accent-subtle" : "hover:bg-layer-1",
-        dragOver && "bg-accent-subtle"
+        dropEdge !== null && "bg-accent-subtle/60"
       )}
     >
-      {canEdit && (
-        <Checkbox checked={checked} onClick={(e) => e.stopPropagation()} onCheckedChange={() => onSelect(true)} />
+      {dropEdge && (
+        <span
+          aria-hidden
+          className={cn(
+            "bg-accent-strong pointer-events-none absolute inset-x-1 h-0.5 rounded-full",
+            dropEdge === "before" ? "top-0" : "bottom-0"
+          )}
+        />
+      )}
+      {canEdit && selectionMode && (
+        <Checkbox checked={checked} onClick={(e) => e.stopPropagation()} onCheckedChange={() => onToggleSelect(true)} />
       )}
       <button
         type="button"
@@ -1268,14 +1773,18 @@ function FileRow(props: {
         onDoubleClick={(e) => e.stopPropagation()}
       >
         {fileIcon(file)}
-        <span className="min-w-0 flex-1 truncate text-body-sm-regular text-primary">{file.name}</span>
+        <span className="min-w-0 flex-1 truncate text-body-sm-regular text-primary" title={file.name}>
+          {file.name}
+        </span>
       </button>
-      <span className="hidden w-20 shrink-0 text-right text-caption-sm-regular text-tertiary sm:block">
-        {formatSize(file.size)}
-      </span>
-      <span className="hidden w-16 shrink-0 text-right text-caption-sm-regular text-tertiary md:block">
-        {formatDate(file.created_at)}
-      </span>
+      {showSize && (
+        <span className="w-20 shrink-0 text-right text-caption-sm-regular text-tertiary">{formatSize(file.size)}</span>
+      )}
+      {showDate && (
+        <span className="w-16 shrink-0 text-right text-caption-sm-regular text-tertiary">
+          {formatDate(file.created_at)}
+        </span>
+      )}
 
       {canEdit && (
         <Menu>
@@ -1513,84 +2022,38 @@ function TrashScreen(props: { workspaceSlug: string; projectId: string; canEdit:
   );
 }
 
-function PreviewPanel(props: {
+/** The preview pane. Its header is its own row: name + controls that wrap. */
+function PreviewPane(props: {
   file: TVaultFile;
   workspaceSlug: string;
   projectId: string;
-  fullscreen: boolean;
   width: number;
-  onWidthChange: (w: number) => void;
   onClose: () => void;
   onToggleFullscreen: () => void;
 }) {
-  const { file, workspaceSlug, projectId, fullscreen, width, onWidthChange, onClose, onToggleFullscreen } = props;
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  const startDrag = (event: React.PointerEvent) => {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = panelRef.current?.getBoundingClientRect().width ?? MIN_PREVIEW_WIDTH;
-
-    const move = (ev: PointerEvent) => {
-      const delta = startX - ev.clientX;
-      const next = Math.max(MIN_PREVIEW_WIDTH, Math.min(startWidth + delta, window.innerWidth - 420));
-      onWidthChange(Math.round(next));
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  if (fullscreen) {
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col bg-surface-1">
-        <PreviewToolbar
-          file={file}
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          fullscreen
-          onClose={onClose}
-          onToggleFullscreen={onToggleFullscreen}
-        />
-        <div className="min-h-0 grow">
-          <Suspense fallback={<PreviewSkeleton />}>
-            <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen />
-          </Suspense>
-        </div>
-      </div>
-    );
-  }
+  const { file, workspaceSlug, projectId, width, onClose, onToggleFullscreen } = props;
+  const [zoom, setZoom] = useState(1);
 
   return (
     <aside
-      ref={panelRef}
-      className="flex shrink-0 border-l border-subtle bg-surface-1"
-      style={width > 0 ? { width } : { width: DEFAULT_PREVIEW_WIDTH, minWidth: MIN_PREVIEW_WIDTH, maxWidth: "70%" }}
+      className="flex shrink-0 flex-col border-l border-subtle bg-surface-1"
+      style={{ width, minWidth: PREVIEW_MIN }}
+      data-testid="vault-preview-pane"
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        className="hover:bg-accent-strong active:bg-accent-strong w-1.5 shrink-0 cursor-col-resize"
-        style={{ touchAction: "none" }}
-        onPointerDown={startDrag}
+      <PreviewToolbar
+        file={file}
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        fullscreen={false}
+        zoom={zoom}
+        onZoomChange={setZoom}
+        onClose={onClose}
+        onToggleFullscreen={onToggleFullscreen}
       />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <PreviewToolbar
-          file={file}
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          fullscreen={false}
-          onClose={onClose}
-          onToggleFullscreen={onToggleFullscreen}
-        />
-        <div className="min-h-0 grow">
-          <Suspense fallback={<PreviewSkeleton />}>
-            <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen={false} />
-          </Suspense>
-        </div>
+      <div className="min-h-0 grow overflow-auto">
+        <Suspense fallback={<PreviewSkeleton />}>
+          <FilePreview file={file} workspaceSlug={workspaceSlug} projectId={projectId} fullscreen={false} />
+        </Suspense>
       </div>
     </aside>
   );
@@ -1605,19 +2068,62 @@ function PreviewSkeleton() {
   );
 }
 
+/**
+ * The preview header: file name (truncated, full name on hover) then fit/zoom,
+ * full screen, download and close. Controls wrap onto a second line when the
+ * pane is too narrow; anything that would overflow moves into a "..." menu.
+ */
 function PreviewToolbar(props: {
   file: TVaultFile;
   workspaceSlug: string;
   projectId: string;
   fullscreen: boolean;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
   onClose: () => void;
   onToggleFullscreen: () => void;
 }) {
-  const { file, workspaceSlug, projectId, fullscreen, onClose, onToggleFullscreen } = props;
+  const { file, workspaceSlug, projectId, fullscreen, zoom = 1, onZoomChange, onClose, onToggleFullscreen } = props;
 
   return (
-    <div className="flex shrink-0 items-center gap-1 border-b border-subtle px-2 py-1.5">
-      <span className="min-w-0 flex-1 truncate px-1 text-body-sm-medium text-primary">{file.name}</span>
+    <div
+      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-subtle px-2 py-1.5"
+      data-testid="vault-preview-header"
+    >
+      <span className="min-w-0 flex-1 truncate px-1 text-body-sm-medium text-primary" title={file.name}>
+        {file.name}
+      </span>
+      {onZoomChange && (
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+            aria-label="Fit"
+            title="Fit"
+            onClick={() => onZoomChange(1)}
+          >
+            <span className="text-caption-xs-regular font-medium">Fit</span>
+          </button>
+          <button
+            type="button"
+            className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => onZoomChange(Math.max(0.5, Math.round((zoom - 0.1) * 10) / 10))}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => onZoomChange(Math.min(3, Math.round((zoom + 0.1) * 10) / 10))}
+          >
+            +
+          </button>
+        </div>
+      )}
       <button
         type="button"
         className="rounded-sm p-1.5 text-tertiary hover:bg-layer-1 hover:text-primary"
@@ -1652,13 +2158,29 @@ function VaultTree(props: {
   currentFolderId: string | null;
   onOpen: (id: string | null) => void;
   canEdit: boolean;
-  onDrop: (refs: TVaultItemRef[], targetFolderId: string | null) => void;
+  onDropItems: (refs: TVaultItemRef[], targetFolderId: string | null) => void;
   onDragStart: (event: React.DragEvent, ref: TVaultItemRef) => void;
   buildItems: (folder: TVaultFolder) => TContextMenuItem[];
+  onCollapse?: () => void;
+  onReorder?: (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => void;
+  sort?: TVaultSort;
 }) {
-  const { folders, childrenOf, currentFolderId, onOpen, canEdit, onDrop, onDragStart, buildItems } = props;
+  const {
+    folders,
+    childrenOf,
+    currentFolderId,
+    onOpen,
+    canEdit,
+    onDropItems,
+    onDragStart,
+    buildItems,
+    onCollapse,
+    onReorder,
+    sort,
+  } = props;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dragOver, setDragOver] = useState<string | null>(null);
+  const [reorderBefore, setReorderBefore] = useState<string | null>(null);
 
   const toggle = (id: string) =>
     setCollapsed((prev) => {
@@ -1675,21 +2197,42 @@ function VaultTree(props: {
       <div key={folder.id}>
         <div
           draggable={canEdit}
-          className={cn("flex items-center", dragOver === folder.id && "bg-accent-subtle")}
+          className={cn("relative flex items-center", dragOver === folder.id && "bg-accent-subtle")}
           style={{ paddingLeft: `${depth * 14 + 8}px` }}
           onDragStart={(e) => onDragStart(e, { type: "folder", id: folder.id })}
           onDragOver={(e) => {
+            const payload = readDragData(e);
+            if (!payload) return;
             e.preventDefault();
-            setDragOver(folder.id);
+            if (payload.intent === "reorder" && onReorder) {
+              setReorderBefore(folder.id);
+            } else {
+              setDragOver(folder.id);
+            }
           }}
-          onDragLeave={() => setDragOver((v) => (v === folder.id ? null : v))}
+          onDragLeave={() => {
+            setDragOver((v) => (v === folder.id ? null : v));
+            setReorderBefore((v) => (v === folder.id ? null : v));
+          }}
           onDrop={(e) => {
             e.preventDefault();
+            const payload = readDragData(e);
             setDragOver(null);
-            const refs = readDragData(e);
-            if (refs) onDrop(refs, folder.id);
+            setReorderBefore(null);
+            if (!payload) return;
+            if (payload.intent === "reorder" && onReorder) {
+              onReorder({ type: "folder", id: folder.id }, "folder", folder.id);
+            } else {
+              onDropItems(payload.refs, folder.id);
+            }
           }}
         >
+          {reorderBefore === folder.id && (
+            <span
+              aria-hidden
+              className="bg-accent-strong pointer-events-none absolute inset-x-1 top-0 h-0.5 rounded-full"
+            />
+          )}
           {kids.length > 0 ? (
             <button
               type="button"
@@ -1715,7 +2258,9 @@ function VaultTree(props: {
             ) : (
               <FolderOutline className="size-4 shrink-0" />
             )}
-            <span className="min-w-0 truncate">{folder.name}</span>
+            <span className="min-w-0 truncate" title={folder.name}>
+              {folder.name}
+            </span>
           </button>
           {canEdit && (
             <Menu>
@@ -1758,6 +2303,19 @@ function VaultTree(props: {
 
   return (
     <>
+      <div className="flex items-center justify-between gap-1 px-1 pb-1">
+        <span className="text-caption-sm-regular text-tertiary">Folders</span>
+        {onCollapse && (
+          <button
+            type="button"
+            className="rounded-sm p-1 text-tertiary hover:bg-layer-1 hover:text-primary"
+            aria-label="Collapse folders"
+            onClick={onCollapse}
+          >
+            <ChevronLeftOutline className="size-3.5" />
+          </button>
+        )}
+      </div>
       <button
         type="button"
         className={cn(
@@ -1772,15 +2330,18 @@ function VaultTree(props: {
         onDragLeave={() => setDragOver((v) => (v === "root" ? null : v))}
         onDrop={(e) => {
           e.preventDefault();
+          const payload = readDragData(e);
           setDragOver(null);
-          const refs = readDragData(e);
-          if (refs) onDrop(refs, null);
+          if (payload && payload.intent === "move") onDropItems(payload.refs, null);
         }}
       >
         <FolderOpenFilled className={cn("size-4 shrink-0", currentFolderId === null ? "text-accent-primary" : "")} />
         <span>Vault root</span>
       </button>
       {folders.filter((folder) => folder.parent_id === null).map((folder) => renderFolder(folder, 0))}
+      {sort && <span className="hidden">{sort}</span>}
     </>
   );
 }
+
+export default VaultFileManager;

@@ -307,3 +307,31 @@ npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
 npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
   "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-390.png
 ```
+
+## Vault layout, selection mode, reorder and the false-"moved" fix
+
+The three-pane layout (tree / list / preview) no longer overlaps: each pane has
+its own header row and a minimum width, the list drops the date then the size
+column before the name, the tree folds into a rail below the minimums, and the
+preview takes the full area on a phone. Selection is opt-in (no checkboxes by
+default; enter via Select / right-click / ctrl+shift-click / long-press), "My
+order" reorders with a drop line, and a file is never a move target (dropping a
+file on a file is a no-op — no false "Moved" toast).
+
+`vault-housekeeping-harness.html` mounts these states and `vault-housekeeping.spec.ts`
+drives them, including an automated overlap check (the toolbar, preview header
+and launcher bounding boxes must not intersect):
+
+```bash
+npx playwright test docs/qa/vault-housekeeping.spec.ts
+```
+
+Screenshots at every width (1890, 1440, 1280, 1024, 820, 390):
+
+```bash
+for w in 1890 1440 1280 1024 820 390; do
+  h=900; [ "$w" = "390" ] && h=844
+  npx --yes playwright@1.49.1 screenshot --viewport-size=${w},${h} \
+    "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-${w}.png
+done
+```
