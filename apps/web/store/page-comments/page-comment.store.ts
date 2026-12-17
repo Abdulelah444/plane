@@ -62,7 +62,7 @@ export class PageCommentStore {
     workspaceSlug: string,
     projectId: string,
     pageId: string,
-    data: { comment_html: string; anchor?: TPageCommentMark | null }
+    data: { comment_html: string; anchors?: TPageCommentMark[] }
   ): Promise<TPageComment> => {
     const comment = await this.service.createComment(workspaceSlug, projectId, pageId, data);
     runInAction(() => {
@@ -87,7 +87,12 @@ export class PageCommentStore {
     });
   };
 
-  removeComment = async (workspaceSlug: string, projectId: string, pageId: string, commentId: string): Promise<void> => {
+  removeComment = async (
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string
+  ): Promise<void> => {
     await this.service.deleteComment(workspaceSlug, projectId, pageId, commentId);
     runInAction(() => {
       delete this.comments[commentId];

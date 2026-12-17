@@ -98,6 +98,11 @@ class PageComment(BaseModel):
     quoted_text = models.TextField(blank=True, default="")
     anchor_prefix = models.TextField(blank=True, default="")
     anchor_suffix = models.TextField(blank=True, default="")
+    # Additional anchors beyond the first (a page comment can quote several
+    # ranges). Each entry is {"thread_id", "quoted_text", "prefix", "suffix",
+    # "resolved_at", "resolved_by"}; the first anchor lives in the flat fields
+    # above so the single-anchor fast path stays unchanged.
+    extra_anchors = models.JSONField(default=list, blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

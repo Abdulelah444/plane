@@ -122,8 +122,29 @@ class TestAnchoredCommentCreate:
         assert anchor.prefix == "Hello "
         assert anchor.suffix == " from Plane"
         assert anchor.issue_id == issue.id
-        assert response.data["anchor"]["thread_id"] == thread_id
-        assert response.data["anchor"]["quoted_text"] == "world"
+        assert response.data["anchors"][0]["thread_id"] == thread_id
+        assert response.data["anchors"][0]["quoted_text"] == "world"
+
+    def test_comment_create_stores_multiple_anchors(self, admin_client, workspace, project, issue):
+        thread_a = str(uuid4())
+        thread_b = str(uuid4())
+        response = admin_client.post(
+            comments_url(workspace.slug, project.id, issue.id),
+            {
+                "comment_html": "<p>Two quotes</p>",
+                "anchors": [
+                    {"thread_id": thread_a, "quoted_text": "world"},
+                    {"thread_id": thread_b, "quoted_text": "Plane"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        anchors = IssueCommentAnchor.objects.filter(comment_id=response.data["id"])
+        assert anchors.count() == 2
+        assert sorted(str(anchor.thread_id) for anchor in anchors) == sorted([thread_a, thread_b])
+        assert sorted(anchor["thread_id"] for anchor in response.data["anchors"]) == sorted([thread_a, thread_b])
 
     def test_plain_comment_still_works_without_anchor(self, admin_client, workspace, project, issue):
         response = admin_client.post(
@@ -134,7 +155,7 @@ class TestAnchoredCommentCreate:
 
         assert response.status_code == status.HTTP_201_CREATED
         assert not IssueCommentAnchor.objects.filter(comment_id=response.data["id"]).exists()
-        assert response.data["anchor"] is None
+        assert response.data["anchors"] == []
 
     def test_invalid_anchor_is_rejected_without_creating_comment(self, admin_client, workspace, project, issue):
         response = admin_client.post(

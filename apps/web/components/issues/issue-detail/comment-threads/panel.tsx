@@ -12,6 +12,7 @@ import { useTranslation } from "@plane/i18n";
 import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { CommentCard } from "@/components/comments/card/root";
 import { CommentCreate } from "@/components/comments/comment-create";
+import type { TCommentQuote } from "@/components/comments/comment-create";
 import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
 import { useUser } from "@/hooks/store/user";
@@ -62,6 +63,7 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
     reopenThread,
     revealThread,
     submitAnchoredComment,
+    getThreadAnchor,
     getThreadQuotedText,
   } = useCommentThreadsPanel();
   const windowSize = useSize();
@@ -119,15 +121,17 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
       onResolve={() => resolveThread(activeThreadId)}
       onReopen={() => reopenThread(activeThreadId)}
       onReveal={() => revealThread(activeThreadId)}
-      onSubmitQuote={async (data, quotePayload) =>
+      onSubmitQuote={async (data, quotes) =>
         (
-          await submitAnchoredComment(data, {
-            thread_id: activeThreadId,
-            quoted_text: quotePayload.text,
-            prefix: getCommentsForThread(activeThreadId)[0]?.anchor?.prefix ?? "",
-            suffix: getCommentsForThread(activeThreadId)[0]?.anchor?.suffix ?? "",
-            target: getCommentsForThread(activeThreadId)[0]?.anchor?.target ?? undefined,
-          })
+          await submitAnchoredComment(data, [
+            {
+              thread_id: activeThreadId,
+              quoted_text: quotes[0]?.text ?? "",
+              prefix: getThreadAnchor(activeThreadId)?.prefix ?? "",
+              suffix: getThreadAnchor(activeThreadId)?.suffix ?? "",
+              target: getThreadAnchor(activeThreadId)?.target ?? undefined,
+            },
+          ])
         )?.id as string | undefined
       }
     />
@@ -201,8 +205,8 @@ function ThreadDetail(props: {
   onReopen: () => void;
   onReveal: () => void;
   onSubmitQuote: (
-    data: Partial<Omit<TIssueComment, "anchor">>,
-    quote: { threadId: string; text: string }
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    quotes: TCommentQuote[]
   ) => Promise<string | undefined>;
 }) {
   const { t } = useTranslation();
@@ -222,7 +226,7 @@ function ThreadDetail(props: {
     onReveal,
     onSubmitQuote,
   } = props;
-  const anchor = comments[0]?.anchor;
+  const anchor = comments[0]?.anchors?.find((entry) => entry.thread_id === threadId);
   const quotedForComposer = anchor
     ? { text: anchor.quoted_text, prefix: anchor.prefix, suffix: anchor.suffix }
     : undefined;
@@ -296,7 +300,7 @@ function ThreadDetail(props: {
             entityId={issueId}
             activityOperations={activityOperations}
             projectId={projectId}
-            quote={quotedForComposer ? { threadId, text: quotedForComposer.text } : undefined}
+            quotes={quotedForComposer ? [{ threadId, text: quotedForComposer.text }] : []}
             onSubmitQuote={onSubmitQuote}
           />
         </div>
@@ -394,7 +398,13 @@ function ThreadList(props: {
 /** Small adapter so the panel reads the shared context and normalizes helpers. */
 function useCommentThreadsPanel() {
   const context = useCommentThreads();
+  // The anchor that names a thread, across whichever comment carries it.
+  const getThreadAnchor = (threadId: string) =>
+    context
+      .getCommentsForThread(threadId)
+      .flatMap((comment) => comment.anchors)
+      .find((anchor) => anchor.thread_id === threadId);
   // `getThreadQuotedText` falls back to the anchor of the first comment.
-  const getThreadQuotedText = (threadId: string) => context.getCommentsForThread(threadId)[0]?.anchor?.quoted_text;
-  return { ...context, getThreadQuotedText };
+  const getThreadQuotedText = (threadId: string) => getThreadAnchor(threadId)?.quoted_text;
+  return { ...context, getThreadAnchor, getThreadQuotedText };
 }

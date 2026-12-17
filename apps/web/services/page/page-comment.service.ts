@@ -13,7 +13,7 @@ import { APIService } from "@/services/api.service";
 /** A page comment as the create endpoint expects it. */
 export type TPageCommentCreate = {
   comment_html: string;
-  anchor?: TPageCommentMark | null;
+  anchors?: TPageCommentMark[];
 };
 
 /**

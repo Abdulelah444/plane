@@ -9,6 +9,8 @@ import { useImperativeHandle, useEffect } from "react";
 import type { MarkdownStorage } from "tiptap-markdown";
 // extensions
 import { CoreEditorExtensions } from "@/extensions";
+// constants
+import { CORE_EDITOR_META } from "@/constants/meta";
 // helpers
 import { getEditorRefHelpers } from "@/helpers/editor-ref";
 // props
@@ -91,6 +93,10 @@ export const useEditor = (props: TEditorHookProps) => {
         onTransaction?.();
       },
       onUpdate: ({ editor: updatedEditor, transaction }) => {
+        // Comment-mark transactions are applied/removed immediately for the
+        // visual highlight; they are persisted by the comment path, not by the
+        // debounced body save, so they must not emit a document change.
+        if (transaction?.getMeta(CORE_EDITOR_META.SKIP_ON_CHANGE)) return;
         // Check if this update is only due to migration update
         const isMigrationUpdate = transaction?.getMeta("uniqueIdOnlyChange") === true;
         onChange?.(updatedEditor.getJSON(), updatedEditor.getHTML(), { isMigrationUpdate });

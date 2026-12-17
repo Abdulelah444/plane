@@ -351,7 +351,7 @@ def notifications(
 
                     # If activity is of issue comment fetch the comment
                     issue_comment = (
-                        IssueComment.objects.select_related("anchor")
+                        IssueComment.objects.prefetch_related("anchors")
                         .filter(
                             id=issue_activity.get("issue_comment"),
                             issue_id=issue_id,
@@ -363,9 +363,11 @@ def notifications(
                         else None
                     )
 
-                    # The quoted range an anchored comment is attached to, carried along
-                    # so the notification can show the quote the reply is about.
-                    anchor = getattr(issue_comment, "anchor", None) if issue_comment is not None else None
+                    # The quoted range an anchored comment is attached to, carried
+                    # along so the notification can show the quote the reply is
+                    # about. A comment with several highlights carries the first.
+                    anchors = list(issue_comment.anchors.all()) if issue_comment is not None else []
+                    anchor = anchors[0] if anchors else None
                     quoted_text = anchor.quoted_text if anchor is not None else None
                     comment_thread = str(anchor.thread_id) if anchor is not None else None
                     anchor_target = anchor.target if anchor is not None else None

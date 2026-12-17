@@ -208,7 +208,7 @@ class PageCommentSerializer(BaseSerializer):
     """
 
     actor_detail = UserLiteSerializer(read_only=True, source="actor")
-    anchor = serializers.SerializerMethodField()
+    anchors = serializers.SerializerMethodField()
 
     class Meta:
         model = PageComment
@@ -219,7 +219,7 @@ class PageCommentSerializer(BaseSerializer):
             "actor_detail",
             "comment_html",
             "comment_stripped",
-            "anchor",
+            "anchors",
             "resolved_at",
             "resolved_by",
             "created_at",
@@ -236,17 +236,35 @@ class PageCommentSerializer(BaseSerializer):
             "updated_at",
         ]
 
-    def get_anchor(self, obj):
-        if not obj.thread_id:
-            return None
-        return {
-            "thread_id": obj.thread_id,
-            "quoted_text": obj.quoted_text,
-            "prefix": obj.anchor_prefix,
-            "suffix": obj.anchor_suffix,
-            "resolved_at": obj.resolved_at,
-            "resolved_by": obj.resolved_by_id,
-        }
+    def get_anchors(self, obj):
+        # The first anchor is the flat row (the single-anchor fast path); any
+        # further anchors live in the `extra_anchors` JSON list.
+        anchors = []
+        if obj.thread_id:
+            anchors.append(
+                {
+                    "thread_id": obj.thread_id,
+                    "quoted_text": obj.quoted_text,
+                    "prefix": obj.anchor_prefix,
+                    "suffix": obj.anchor_suffix,
+                    "resolved_at": obj.resolved_at,
+                    "resolved_by": obj.resolved_by_id,
+                }
+            )
+        for extra in obj.extra_anchors or []:
+            if not isinstance(extra, dict) or not extra.get("thread_id"):
+                continue
+            anchors.append(
+                {
+                    "thread_id": extra.get("thread_id"),
+                    "quoted_text": extra.get("quoted_text", ""),
+                    "prefix": extra.get("prefix", ""),
+                    "suffix": extra.get("suffix", ""),
+                    "resolved_at": extra.get("resolved_at"),
+                    "resolved_by": extra.get("resolved_by"),
+                }
+            )
+        return anchors
 
     def validate_comment_html(self, value):
         is_valid, error_msg, sanitized_html = validate_html_content(value or "")

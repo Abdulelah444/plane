@@ -7,6 +7,7 @@
 import type { Editor } from "@tiptap/react";
 import type { TCommentAnchorTarget } from "@plane/types";
 // local imports
+import { CORE_EDITOR_META } from "@/constants/meta";
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 
 /**
@@ -160,10 +161,17 @@ export function getCommentThreadLocations(editor: Editor): TCommentThreadLocatio
   return Array.from(byThread.values());
 }
 
-/** Apply one thread's comment mark to the current selection. */
+/**
+ * Apply one thread's comment mark to the current selection.
+ *
+ * The transaction is tagged with {@link CORE_EDITOR_META.SKIP_ON_CHANGE} so
+ * applying the highlight does not trigger the document's `onChange` (which would
+ * persist the mark through the debounced body save before a comment exists). The
+ * mark is committed by the comment path instead.
+ */
 export function setCommentThreadOnSelection(editor: Editor, threadId: string): boolean {
   if (!threadId) return false;
-  return editor.chain().focus().setCommentMark(threadId).run();
+  return editor.chain().setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true).focus().setCommentMark(threadId).run();
 }
 
 /** Remove one thread's comment mark from the whole document. */
@@ -173,6 +181,7 @@ export function removeCommentThread(editor: Editor, threadId: string): boolean {
   if (!markType) return false;
   const mark = markType.create({ threadId });
   const tr = editor.state.tr.removeMark(0, editor.state.doc.content.size, mark);
+  tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
   editor.view.dispatch(tr);
   return true;
 }

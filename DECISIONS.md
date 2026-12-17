@@ -2,6 +2,41 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Multiple quotes into one comment — several highlights, one composer (Task 8)
+
+The pending quote was a single object, so selecting a second passage replaced the
+first. It is now a list: every selection becomes its own `<mark>` (its own
+thread id) and its own chip in the composer, each chip closed on its own, and
+posting writes **one comment carrying several anchors**.
+
+- **One anchor table row per quote, many per comment.** `IssueCommentAnchor.comment`
+  is now a `ForeignKey` (`related_name="anchors"`, migration `0149`) instead of a
+  `OneToOneField`. A _thread_ stays "anchors that share a `thread_id`", so a
+  multi-quote comment participates in several threads at once; each thread keeps
+  its own quoted text, target and resolved state on its anchor row. Resolve/reopen
+  is unchanged — it already updates every anchor of a single `thread_id`.
+- **The write shape is `anchors` (a list), not `anchor`.** The comment-create view
+  accepts an `anchors` list and still accepts the old single `anchor` for replies,
+  which reuse one thread id. The read serializer returns `anchors` (many). The
+  frontend `TIssueComment.anchors` / `TCreateCommentData.anchors` mirror it.
+- **Selection is additive and cancellable per quote.** `startCommentOnQuote`
+  appends with a fresh thread id and applies the mark immediately; `removePendingQuote`
+  drops one quote and its not-yet-committed mark; `clearPendingQuotes` drops them
+  all. The composer renders one `QuoteChip` per pending quote, each with its own
+  close button.
+- **Thread grouping reads across anchors.** `getThreads`/`getCommentsForThread`/
+  resolution now scan `comment.anchors` for the anchor naming a thread, so a
+  comment anchored in two places lists under both and each highlights separately.
+- **Pages match, with extra anchors held as JSON.** A page comment's first anchor
+  stays in the flat columns (single-anchor fast path and the existing resolve
+  filter); any further anchors live in a new `PageComment.extra_anchors` JSON list
+  (migration `0149`). The page serializer returns `anchors`; page resolve
+  updates the matching anchor, flat or JSON.
+- **The page composer opens on the quote.** A page has no always-on comment box
+  (its comments live in the side panel), so `startCommentOnQuote` opens the panel
+  and the panel shows the same chip-per-quote `CommentCreate` above the thread
+  list when quotes are pending.
+
 ## Comment anchors on data blocks — by id, counted, and regenerate-stable (Task 7)
 
 Anchors can now point at a templated data block by its **stable id** — a card
@@ -127,15 +162,19 @@ Task 3 of the work-item anchoring cards. The text-selection → anchored-comment
 builds on task 2's groundwork (the `IssueCommentAnchor` model, `comment-marks`
 endpoint, and the `CommentMark` TipTap mark). New decisions made here:
 
-- **Highlight mark is `<mark data-comment-thread-id="…">`**, applied to the
-  description _after_ the comment posts. The client generates the thread id
-  (`crypto.randomUUID`) so the comment anchor and the description mark share one id.
+- **Highlight mark is `<mark data-comment-thread-id="…">`**. The client generates the
+  thread id (`crypto.randomUUID`) so the comment anchor and the description mark share
+  one id. The range is highlighted immediately when Comment is clicked (the mark is
+  applied to the live selection, tagged to skip the debounced body save), and the
+  submit path then persists that mark through the `comment-marks` endpoint.
 - **Quote is wrapped in the HTML by text**, not by editor selection positions: the
-  selection is gone once the composer opens, so the submit path re-finds the quoted
-  range in the current `description_html` (prefix/suffix disambiguate repeats) and
-  wraps each overlapping text run in its own `<mark>`. This never changes document
-  text, so the server-side `comment-marks` endpoint (which rejects content changes)
-  accepts it. Pure helper in `apps/web/.../comment-threads/wrap-quote.ts`, unit-tested.
+  immediate highlight is a live editor mark, but the submit path still re-finds the
+  quoted range in the current `description_html` (prefix/suffix disambiguate repeats)
+  when the mark was not applied up front (e.g. a structural data-block target, where
+  the whole card/row/field is highlighted on submit) and wraps each overlapping text
+  run in its own `<mark>`. This never changes document text, so the server-side
+  `comment-marks` endpoint (which rejects content changes) accepts it. Pure helper in
+  `apps/web/.../comment-threads/wrap-quote.ts`, unit-tested.
 - **Comment composer shows the quote as a chip above the editor**; posting an anchored
   comment sends `anchor` (`thread_id, quoted_text, prefix, suffix`) with the comment.
 - **Highlight click → thread side panel** on desktop, **bottom sheet** on `<768px`

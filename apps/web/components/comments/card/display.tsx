@@ -172,13 +172,16 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
       footer={!isEditing && reactions ? (renderFooter ? renderFooter(reactions) : reactions) : undefined}
     >
       <div id={commentBlockId}>
-        {comment.anchor?.quoted_text && !isEditing && (
-          <div className="pb-1.5" data-testid="comment-anchor-quote">
-            <QuoteChip
-              text={comment.anchor.quoted_text}
-              target={comment.anchor.target ?? undefined}
-              onClick={commentThreads ? () => commentThreads.revealThread(comment.anchor!.thread_id) : undefined}
-            />
+        {comment.anchors?.length > 0 && !isEditing && (
+          <div className="flex flex-col gap-1 pb-1.5" data-testid="comment-anchor-quote">
+            {comment.anchors.map((anchor) => (
+              <QuoteChip
+                key={anchor.thread_id}
+                text={anchor.quoted_text}
+                target={anchor.target ?? undefined}
+                onClick={commentThreads ? () => commentThreads.revealThread(anchor.thread_id) : undefined}
+              />
+            ))}
           </div>
         )}
         {isEditing && setIsEditing ? (

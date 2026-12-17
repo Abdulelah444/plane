@@ -90,17 +90,20 @@ export type TIssueComment = {
   external_id: string | undefined;
   external_source: string | undefined;
   access: EIssueCommentAccessSpecifier;
-  /** Present when the comment is anchored to a quoted range in the description. */
-  anchor?: TIssueCommentAnchor | null;
+  /**
+   * The quoted ranges this comment is anchored to in the description. A comment
+   * can carry several anchors (several highlights picked into one comment).
+   */
+  anchors: TIssueCommentAnchor[];
 };
 
 /**
- * A description that is about to be saved with one comment thread applied to a
- * quoted range. Sent alongside the anchored comment so the highlight and the
- * thread id are committed together.
+ * A description that is about to be saved with one or more comment threads
+ * applied to quoted ranges. Sent alongside the anchored comment so the
+ * highlights and their thread ids are committed together.
  */
 export type TAnchoredCommentDraft = {
-  anchor: TCreateCommentAnchor;
+  anchors: TCreateCommentAnchor[];
   description_html: string;
 };
 
@@ -135,10 +138,10 @@ export type TIssueCommentIdMap = {
 
 /**
  * The payload accepted by the comment-create path: comment fields plus an
- * optional create-shape anchor (no server-assigned id/timestamps yet).
+ * optional list of create-shape anchors (no server-assigned id/timestamps yet).
  */
-export type TCreateCommentData = Partial<Omit<TIssueComment, "anchor">> & {
-  anchor?: TCreateCommentAnchor;
+export type TCreateCommentData = Partial<Omit<TIssueComment, "anchors">> & {
+  anchors?: TCreateCommentAnchor[];
 };
 
 export interface ActorDetail {

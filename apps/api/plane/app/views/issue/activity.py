@@ -76,6 +76,7 @@ class IssueActivityEndpoint(BaseAPIView):
                     queryset=CommentReaction.objects.select_related("actor"),
                 )
             )
+            .prefetch_related("anchors")
         )
 
         if request.GET.get("activity_type", None) == "issue-property":

@@ -129,9 +129,29 @@ class TestPageCommentAnchor:
         comment = PageComment.objects.get(id=response.data["id"])
         assert comment.thread_id == thread_id
         assert comment.quoted_text == "Friday at noon"
-        assert response.data["anchor"]["thread_id"] == thread_id
-        assert response.data["anchor"]["prefix"] == "ships every "
-        assert response.data["anchor"]["resolved_at"] is None
+        assert response.data["anchors"][0]["thread_id"] == thread_id
+        assert response.data["anchors"][0]["prefix"] == "ships every "
+        assert response.data["anchors"][0]["resolved_at"] is None
+
+    def test_comment_stores_multiple_anchors(self, client, workspace, project, page):
+        thread_a = str(uuid.uuid4())
+        thread_b = str(uuid.uuid4())
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {
+                "comment_html": "<p>Two quotes</p>",
+                "anchors": [
+                    {"thread_id": thread_a, "quoted_text": "Friday at noon"},
+                    {"thread_id": thread_b, "quoted_text": "canary first"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        comment = PageComment.objects.get(id=response.data["id"])
+        assert comment.thread_id == thread_a
+        assert {a["thread_id"] for a in response.data["anchors"]} == {thread_a, thread_b}
 
     def test_plain_page_comment_has_no_anchor(self, client, workspace, project, page):
         response = client.post(
@@ -141,7 +161,7 @@ class TestPageCommentAnchor:
         )
 
         assert response.status_code == status.HTTP_201_CREATED
-        assert response.data["anchor"] is None
+        assert response.data["anchors"] == []
 
     def test_comment_body_keeps_its_own_comment_marks(self, client, workspace, project, page):
         # A comment can itself be quoted, so its body keeps the same marks a
@@ -179,7 +199,7 @@ class TestPageCommentAnchor:
 
         assert response.status_code == status.HTTP_200_OK
         assert [c["comment_html"] for c in response.data] == ["<p>first</p>", "<p>second</p>"]
-        assert {c["anchor"]["thread_id"] for c in response.data} == {thread_id}
+        assert {c["anchors"][0]["thread_id"] for c in response.data} == {thread_id}
 
     def test_private_page_of_another_user_is_invisible(self, workspace, project):
         owner = _make_user("owner")
@@ -247,7 +267,7 @@ class TestPageCommentThreads:
         response = client.post(thread_url(workspace.slug, project.id, page.id, thread_id, "resolve"))
 
         assert response.status_code == status.HTTP_200_OK
-        assert all(comment["anchor"]["resolved_at"] for comment in response.data)
+        assert all(comment["anchors"][0]["resolved_at"] for comment in response.data)
         assert PageComment.objects.filter(page=page, thread_id=thread_id, resolved_at__isnull=False).count() == 2
 
     def test_reopen_clears_the_state(self, client, workspace, project, page):
@@ -258,7 +278,7 @@ class TestPageCommentThreads:
         response = client.post(thread_url(workspace.slug, project.id, page.id, thread_id, "reopen"))
 
         assert response.status_code == status.HTTP_200_OK
-        assert all(comment["anchor"]["resolved_at"] is None for comment in response.data)
+        assert all(comment["anchors"][0]["resolved_at"] is None for comment in response.data)
 
     def test_reply_after_resolve_stays_resolved(self, client, workspace, project, page):
         self._thread(client, workspace, project, page)
@@ -272,7 +292,7 @@ class TestPageCommentThreads:
         )
 
         assert response.status_code == status.HTTP_201_CREATED
-        assert response.data["anchor"]["resolved_at"] is not None
+        assert response.data["anchors"][0]["resolved_at"] is not None
 
     def test_unknown_thread_is_404(self, client, workspace, project, page):
         response = client.post(thread_url(workspace.slug, project.id, page.id, "nope", "resolve"))

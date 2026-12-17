@@ -11,7 +11,7 @@ import { setToast } from "@plane/blocks/toast";
 import { requestPageCommentMark, waitForPageCommentMark } from "@plane/editor";
 import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TIssueComment, TPageComment } from "@plane/types";
+import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
 // hooks
 import { usePageCommentStore } from "@/store/page-comments";
 // local imports
@@ -31,9 +31,10 @@ export type TPagePendingQuote = {
 };
 
 type TPageCommentThreadsContext = {
-  pendingQuote: TPagePendingQuote | null;
+  pendingQuotes: TPagePendingQuote[];
   startCommentOnQuote: (quote: Omit<TPagePendingQuote, "threadId">) => void;
-  clearPendingQuote: () => void;
+  removePendingQuote: (threadId: string) => void;
+  clearPendingQuotes: () => void;
   activeThreadId: string | null;
   isPanelOpen: boolean;
   openThread: (threadId: string) => void;
@@ -53,8 +54,8 @@ type TPageCommentThreadsContext = {
    * so it is visible a moment later rather than immediately.
    */
   submitAnchoredComment: (
-    data: Partial<Omit<TIssueComment, "anchor">>,
-    anchor: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    anchors: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }[]
   ) => Promise<TPageComment | undefined>;
   /** Delete one comment (its author, the page owner or an admin). */
   destroyComment: (commentId: string) => Promise<void>;
@@ -84,7 +85,7 @@ type Props = {
 export const PageCommentThreadsProvider = observer(function PageCommentThreadsProvider(props: Props) {
   const { workspaceSlug, projectId, pageId, enabled = true, children } = props;
   // state
-  const [pendingQuote, setPendingQuote] = useState<TPagePendingQuote | null>(null);
+  const [pendingQuotes, setPendingQuotes] = useState<TPagePendingQuote[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   // refs
@@ -134,41 +135,55 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   }, []);
 
   const startCommentOnQuote = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
-    setPendingQuote({ threadId: generateThreadId(), ...quote });
+    // Each selection is a distinct quote with its own thread id; a second
+    // selection must not replace the first. Open the panel so the composer (with
+    // a chip per quote) is where the reader types.
+    setPendingQuotes((current) => [...current, { threadId: generateThreadId(), ...quote }]);
     setActiveThreadId(null);
-    setIsPanelOpen(false);
+    setIsPanelOpen(true);
   }, []);
 
-  const clearPendingQuote = useCallback(() => setPendingQuote(null), []);
+  const removePendingQuote = useCallback((threadId: string) => {
+    setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
+  }, []);
+
+  const clearPendingQuotes = useCallback(() => setPendingQuotes([]), []);
 
   const getCommentsForThread = useCallback(
     (threadId: string): TPageComment[] =>
-      (commentStore?.getComments() ?? []).filter((comment) => comment.anchor?.thread_id === threadId),
+      (commentStore?.getComments() ?? []).filter((comment) =>
+        comment.anchors?.some((anchor) => anchor.thread_id === threadId)
+      ),
     [commentStore]
   );
 
   const getThreads = useCallback((): TCommentThreadSummary[] => {
-    const byThread = new Map<string, TPageComment[]>();
+    const byThread = new Map<string, Array<{ comment: TPageComment; anchor: TPageCommentAnchor }>>();
     for (const comment of commentStore?.getComments() ?? []) {
-      const threadId = comment.anchor?.thread_id;
-      if (!threadId) continue;
-      byThread.set(threadId, [...(byThread.get(threadId) ?? []), comment]);
+      for (const anchor of comment.anchors ?? []) {
+        const threadId = anchor.thread_id;
+        if (!threadId) continue;
+        byThread.set(threadId, [...(byThread.get(threadId) ?? []), { comment, anchor }]);
+      }
     }
-    return Array.from(byThread.entries()).map(([threadId, comments]) => {
-      const root = comments[0];
+    return Array.from(byThread.entries()).map(([threadId, entries]) => {
+      const root = entries[0];
       return {
         threadId,
         quotedText: root?.anchor?.quoted_text ?? "",
-        authorId: root?.actor ?? "",
-        commentCount: comments.length,
-        resolved: comments.some((comment) => Boolean(comment.anchor?.resolved_at)),
+        authorId: root?.comment?.actor ?? "",
+        commentCount: entries.length,
+        resolved: entries.some((entry) => Boolean(entry.anchor.resolved_at)),
         orphaned: false,
       };
     });
   }, [commentStore]);
 
   const isThreadResolved = useCallback(
-    (threadId: string) => getCommentsForThread(threadId).some((comment) => Boolean(comment.anchor?.resolved_at)),
+    (threadId: string) =>
+      getCommentsForThread(threadId).some((comment) =>
+        comment.anchors.some((anchor) => anchor.thread_id === threadId && Boolean(anchor.resolved_at))
+      ),
     [getCommentsForThread]
   );
 
@@ -195,7 +210,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const resolvedThreadIds = useMemo(() => {
     const ids = new Set<string>();
     for (const comment of commentStore?.getComments() ?? []) {
-      if (comment.anchor?.thread_id && comment.anchor.resolved_at) ids.add(comment.anchor.thread_id);
+      for (const anchor of comment.anchors ?? []) {
+        if (anchor.thread_id && anchor.resolved_at) ids.add(anchor.thread_id);
+      }
     }
     return Array.from(ids);
   }, [commentStore]);
@@ -224,41 +241,45 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const submitAnchoredComment = useCallback(
     async (
-      data: Partial<Omit<TIssueComment, "anchor">>,
-      anchor: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }
+      data: Partial<Omit<TIssueComment, "anchors">>,
+      anchors: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }[]
     ) => {
       if (!commentStore) return undefined;
       const comment = await commentStore.createComment(workspaceSlug, projectId, pageId, {
         comment_html: data.comment_html ?? "<p></p>",
-        anchor,
+        anchors,
       });
       // The body belongs to the live server, and its Yjs document is the only
-      // copy that survives the next save. Ask it to place the mark in that
-      // document; every editor then receives it through normal document sync,
-      // so a concurrent edit merges instead of overwriting the highlight.
-      const requested = requestPageCommentMark(
-        getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined,
-        {
+      // copy that survives the next save. Ask it to place each mark in that
+      // document; every editor then receives them through normal document sync,
+      // so a concurrent edit merges instead of overwriting the highlights.
+      const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
+      const allRequested = anchors.every((anchor) =>
+        requestPageCommentMark(emit, {
           thread_id: anchor.thread_id,
           quoted_text: anchor.quoted_text,
           prefix: anchor.prefix ?? "",
           suffix: anchor.suffix ?? "",
-        }
+        })
       );
-      if (!requested) {
+      if (!allRequested) {
         setToast({ title: t("common.error.label"), type: "error", message: t("issue.comments.thread.resolve.error") });
       } else {
-        // The highlight lands through the collaboration connection, a moment
-        // after the request. Waiting for it means the reader finds out here
-        // rather than noticing later that the quote was never highlighted.
-        const placed = await waitForPageCommentMark(
-          () => Boolean(getEditor()?.hasCommentThread(anchor.thread_id))
+        // The highlights land through the collaboration connection, a moment
+        // after the request. Waiting for them means the reader finds out here
+        // rather than noticing later that a quote was never highlighted.
+        const placed = await waitForPageCommentMark(() =>
+          anchors.every((anchor) => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)))
         );
         if (!placed) {
-          setToast({ title: t("common.error.label"), type: "warning", message: t("issue.comments.thread.panel.orphaned") });
+          setToast({
+            title: t("common.error.label"),
+            type: "warning",
+            message: t("issue.comments.thread.panel.orphaned"),
+          });
         }
       }
-      setPendingQuote(null);
+      setPendingQuotes([]);
       return comment;
     },
     [commentStore, workspaceSlug, projectId, pageId, t]
@@ -286,9 +307,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const value = useMemo<TPageCommentThreadsContext>(
     () => ({
-      pendingQuote,
+      pendingQuotes,
       startCommentOnQuote,
-      clearPendingQuote,
+      removePendingQuote,
+      clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
       openThread,
@@ -308,9 +330,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       destroyComment,
     }),
     [
-      pendingQuote,
+      pendingQuotes,
       startCommentOnQuote,
-      clearPendingQuote,
+      removePendingQuote,
+      clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
       openThread,

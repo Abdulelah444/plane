@@ -105,24 +105,50 @@ class PageCommentViewSet(BaseViewSet):
         if locked is not None:
             return locked
 
-        anchor = request.data.get("anchor")
-        thread_id = quoted_text = prefix = suffix = None
-        if anchor is not None:
-            if not isinstance(anchor, dict):
+        # A page comment may quote several ranges; accept a list, and the legacy
+        # single `anchor` shape as a one-entry list.
+        anchor_payloads = request.data.get("anchors")
+        if anchor_payloads is None and request.data.get("anchor") is not None:
+            anchor_payloads = [request.data.get("anchor")]
+        if anchor_payloads is None:
+            anchor_payloads = []
+        if not isinstance(anchor_payloads, list):
+            return Response(
+                {"anchors": ["Expected a list of {thread_id, quoted_text} objects."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        targets = []
+        for payload in anchor_payloads:
+            if not isinstance(payload, dict):
                 return Response(
-                    {"anchor": ["Expected an object with thread_id and quoted_text."]},
+                    {"anchors": ["Expected each anchor to be an object with thread_id and quoted_text."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:
-                target = parse_mark_targets([anchor])[0]
+                (target,) = parse_mark_targets([payload])
             except MarkTargetError as error:
-                return Response({"anchor": [str(error)]}, status=status.HTTP_400_BAD_REQUEST)
-            thread_id, quoted_text, prefix, suffix = (
-                target.thread_id,
-                target.quoted_text,
-                target.prefix,
-                target.suffix,
-            )
+                return Response({"anchors": [str(error)]}, status=status.HTTP_400_BAD_REQUEST)
+            targets.append(target)
+
+        # The first anchor lives in the flat fields (single-anchor fast path);
+        # any further anchors go in `extra_anchors`.
+        first = targets[0] if targets else None
+        thread_id = first.thread_id if first else None
+        quoted_text = first.quoted_text if first else None
+        prefix = first.prefix if first else ""
+        suffix = first.suffix if first else ""
+        extra_anchors = [
+            {
+                "thread_id": target.thread_id,
+                "quoted_text": target.quoted_text,
+                "prefix": target.prefix,
+                "suffix": target.suffix,
+                "resolved_at": None,
+                "resolved_by": None,
+            }
+            for target in targets[1:]
+        ]
 
         serializer = PageCommentSerializer(
             data={"comment_html": request.data.get("comment_html", ""), "page": page.id, "actor": request.user.id}
@@ -140,6 +166,7 @@ class PageCommentViewSet(BaseViewSet):
                 quoted_text=quoted_text or "",
                 anchor_prefix=prefix or "",
                 anchor_suffix=suffix or "",
+                extra_anchors=extra_anchors,
             )
             # A reply to an already-resolved thread inherits the resolve state,
             # so a late reply never silently reopens the thread.
@@ -170,20 +197,43 @@ class PageCommentThreadResolveEndpoint(BaseAPIView):
         if locked is not None:
             return locked
 
-        comments = PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
-        if not comments.exists():
+        comments = list(PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True))
+        updated_at = timezone.now()
+        resolved_by_id = request.user.id if (resolved and request.user.is_authenticated) else None
+
+        matching = []
+        for comment in comments:
+            is_primary = bool(comment.thread_id) and comment.thread_id == thread_id
+            extra_index = None
+            if not is_primary:
+                for index, extra in enumerate(comment.extra_anchors or []):
+                    if isinstance(extra, dict) and extra.get("thread_id") == thread_id:
+                        extra_index = index
+                        break
+            if not is_primary and extra_index is None:
+                continue
+
+            if is_primary:
+                comment.resolved_at = updated_at if resolved else None
+                comment.resolved_by_id = resolved_by_id
+                comment.updated_at = updated_at
+                comment.save(update_fields=["resolved_at", "resolved_by", "updated_at"])
+            else:
+                extras = list(comment.extra_anchors or [])
+                extras[extra_index] = {
+                    **extras[extra_index],
+                    "resolved_at": updated_at.isoformat() if resolved else None,
+                    "resolved_by": str(resolved_by_id) if resolved_by_id else None,
+                }
+                comment.extra_anchors = extras
+                comment.updated_at = updated_at
+                comment.save(update_fields=["extra_anchors", "updated_at"])
+            matching.append(comment)
+
+        if not matching:
             return Response({"error": "Thread not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        updated_at = timezone.now()
-        comments.update(
-            resolved_at=updated_at if resolved else None,
-            resolved_by=request.user if (resolved and request.user.is_authenticated) else None,
-            updated_at=updated_at,
-        )
-        comments = PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True).order_by(
-            "created_at"
-        )
-        return Response(PageCommentSerializer(comments, many=True).data, status=status.HTTP_200_OK)
+        return Response(PageCommentSerializer(matching, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request, slug, project_id, page_id, thread_id, action=None):
         # `action` is "resolve" or "reopen"; anything but an explicit reopen resolves.

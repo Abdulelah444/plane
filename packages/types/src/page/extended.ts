@@ -31,7 +31,8 @@ export type TPageComment = {
   actor_detail?: IUserLite;
   comment_html: string;
   comment_stripped: string | null;
-  anchor: TPageCommentAnchor | null;
+  /** The quoted ranges this comment is anchored to (several highlights, one comment). */
+  anchors: TPageCommentAnchor[];
   resolved_at: string | null;
   resolved_by: string | null;
   created_at: string;

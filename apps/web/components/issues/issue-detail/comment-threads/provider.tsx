@@ -10,7 +10,13 @@ import { observer } from "mobx-react";
 import { setToast } from "@plane/blocks/toast";
 import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TCommentsOperations, TCommentAnchorTarget, TCreateCommentAnchor, TIssueComment } from "@plane/types";
+import type {
+  TCommentsOperations,
+  TCommentAnchorTarget,
+  TCreateCommentAnchor,
+  TIssueComment,
+  TIssueCommentAnchor,
+} from "@plane/types";
 import { copyUrlToClipboard, generateWorkItemLink } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -51,12 +57,14 @@ export type TCommentThreadSummary = {
 export type TCommentThreadFilter = "all" | "open" | "mine" | "resolved";
 
 type TCommentThreadsContext = {
-  /** The quote awaiting a comment, or null. */
-  pendingQuote: TPendingCommentQuote | null;
-  /** Begin a comment on a quote; opens the composer with the quote chip. */
+  /** The quotes awaiting a comment — one highlight (and one chip) each. */
+  pendingQuotes: TPendingCommentQuote[];
+  /** Add a quote to the pending list; opens the composer with a chip per quote. */
   startCommentOnQuote: (quote: Omit<TPendingCommentQuote, "threadId">) => void;
-  /** Dismiss the pending quote (the composer's chip close button). */
-  clearPendingQuote: () => void;
+  /** Dismiss one pending quote (a chip's close button), dropping its highlight. */
+  removePendingQuote: (threadId: string) => void;
+  /** Dismiss every pending quote (and every not-yet-committed highlight). */
+  clearPendingQuotes: () => void;
   /** The thread open in the side panel / bottom sheet, or null. */
   activeThreadId: string | null;
   /** Whether the thread panel (list or detail) is shown. */
@@ -88,12 +96,12 @@ type TCommentThreadsContext = {
   /** Reopen a resolved thread (restores its highlight). */
   reopenThread: (threadId: string) => Promise<void>;
   /**
-   * Persist an anchored comment: create the comment with its anchor and write the
-   * thread mark into the description so the quote is highlighted.
+   * Persist an anchored comment: create one comment with all its anchors and
+   * write the thread marks into the description so each quote is highlighted.
    */
   submitAnchoredComment: (
-    data: Partial<Omit<TIssueComment, "anchor">>,
-    anchor: TCreateCommentAnchor
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    anchors: TCreateCommentAnchor[]
   ) => Promise<Partial<TIssueComment> | undefined>;
   /** The value to hand to the description editor's `selectionActions`. */
   selectionActions: TEditorSelectionActions;
@@ -125,7 +133,7 @@ type Props = {
 export const CommentThreadsProvider = observer(function CommentThreadsProvider(props: Props) {
   const { workspaceSlug, projectId, issueId, activityOperations, enabled = true, children } = props;
   // states
-  const [pendingQuote, setPendingQuote] = useState<TPendingCommentQuote | null>(null);
+  const [pendingQuotes, setPendingQuotes] = useState<TPendingCommentQuote[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   // refs
@@ -196,12 +204,35 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
 
   const startCommentOnQuote = useCallback((quote: Omit<TPendingCommentQuote, "threadId">) => {
     const threadId = generateThreadId();
-    setPendingQuote({ threadId, ...quote });
+    // Highlight the range in the document right away so it is obvious which text
+    // was added to the comment box. The mark is visual only at this point: it is
+    // tagged to skip the debounced body save and committed by the submit path.
+    // A structural (data-block) target is skipped here because its whole card /
+    // row / field is highlighted on submit instead of only the selected text.
+    if (!quote.target) getEditor()?.setCommentThreadOnSelection(threadId);
+    // Each selection is a distinct quote with its own mark; the second selection
+    // must not replace the first.
+    setPendingQuotes((current) => [...current, { threadId, ...quote }]);
     setActiveThreadId(null);
     setIsPanelOpen(false);
   }, []);
 
-  const clearPendingQuote = useCallback(() => setPendingQuote(null), []);
+  const removePendingQuote = useCallback((threadId: string) => {
+    // Dropping one pending quote also drops its (not yet committed) highlight.
+    setPendingQuotes((current) => {
+      const removed = current.find((quote) => quote.threadId === threadId);
+      if (removed) getEditor()?.removeCommentThread(removed.threadId);
+      return current.filter((quote) => quote.threadId !== threadId);
+    });
+  }, []);
+
+  const clearPendingQuotes = useCallback(() => {
+    // Dropping every pending quote also drops its (not yet committed) highlight.
+    setPendingQuotes((current) => {
+      for (const quote of current) getEditor()?.removeCommentThread(quote.threadId);
+      return [];
+    });
+  }, []);
 
   const copyThreadLink = useCallback(
     (threadId: string) => {
@@ -224,23 +255,19 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       return ids
         .map((id) => commentMap[id])
         .filter((comment): comment is TIssueComment =>
-          Boolean(comment?.anchor && comment.anchor.thread_id === threadId)
+          Boolean(comment?.anchors?.some((anchor) => anchor.thread_id === threadId))
         );
     },
     [commentMap, getCommentsByIssueId, issueId]
   );
 
-  /** The id of the thread a comment belongs to, or null for a plain comment. */
-  const threadIdOf = useCallback((comment: TIssueComment | undefined): string | null => {
-    if (!comment?.anchor?.thread_id) return null;
-    return comment.anchor.thread_id;
-  }, []);
-
-  /** Whether a thread is resolved, read from any of its comments' anchors. */
+  /** Whether a thread is resolved, read from the anchor that names it. */
   const isThreadResolved = useCallback(
     (threadId: string): boolean => {
       const comments = getCommentsForThread(threadId);
-      return comments.some((comment) => Boolean(comment.anchor?.resolved_at));
+      return comments.some((comment) =>
+        comment.anchors.some((anchor) => anchor.thread_id === threadId && Boolean(anchor.resolved_at))
+      );
     },
     [getCommentsForThread]
   );
@@ -255,66 +282,72 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
    */
   const isThreadOrphaned = useCallback(
     (threadId: string): boolean => {
-      const comments = getCommentsForThread(threadId);
-      if (comments.length === 0) return false;
-      const quotedText = comments[0].anchor?.quoted_text ?? "";
+      // The anchor that names the thread, from whichever comment carries it.
+      const anchor = getCommentsForThread(threadId)
+        .flatMap((comment) => comment.anchors)
+        .find((entry) => entry.thread_id === threadId);
+      if (!anchor) return false;
+      const quotedText = anchor.quoted_text ?? "";
       if (!quotedText) return false;
       const editorDoc = getEditor();
       const text = editorDoc?.getDocumentText() ?? issueDetails?.description_html ?? "";
       // An id-anchored thread is orphaned exactly when its card/row/field id is
       // gone (regenerated away), not when its text merely changed.
-      const target = comments[0].anchor?.target;
+      const target = anchor.target;
       if (target) return !targetPresent(text, target);
       return !quotedTextPresent(text, quotedText);
     },
     [getCommentsForThread, issueDetails?.description_html]
   );
 
-  /** Group every anchored comment into its thread, newest activity first. */
+  /** Group every anchor into its thread, newest activity first. */
   const getThreads = useCallback((): TCommentThreadSummary[] => {
     const ids = getCommentsByIssueId(issueId) ?? [];
-    const byThread = new Map<string, TIssueComment[]>();
+    // A comment may carry several anchors (one thread per anchor), so group each
+    // (comment, anchor) pair by the anchor's thread id.
+    const byThread = new Map<string, Array<{ comment: TIssueComment; anchor: TIssueCommentAnchor }>>();
     for (const id of ids) {
       const comment = commentMap[id];
-      const threadId = threadIdOf(comment);
-      if (!threadId) continue;
-      const list = byThread.get(threadId) ?? [];
-      list.push(comment);
-      byThread.set(threadId, list);
+      for (const anchor of comment?.anchors ?? []) {
+        const threadId = anchor.thread_id;
+        if (!threadId) continue;
+        const list = byThread.get(threadId) ?? [];
+        list.push({ comment, anchor });
+        byThread.set(threadId, list);
+      }
     }
 
     const documentText = getEditor()?.getDocumentText() ?? issueDetails?.description_html ?? "";
-    const summaries = Array.from(byThread.entries()).map(([threadId, comments]) => {
-      // The list is ordered newest-first, so the thread's first (root) comment is
-      // its earliest `created_at`.
-      const root = comments.reduce((oldest, comment) =>
-        new Date(comment.created_at).getTime() < new Date(oldest.created_at).getTime() ? comment : oldest
+    const summaries = Array.from(byThread.entries()).map(([threadId, entries]) => {
+      // The thread's first (root) comment is its entry with the earliest `created_at`.
+      const root = entries.reduce((oldest, entry) =>
+        new Date(entry.comment.created_at).getTime() < new Date(oldest.comment.created_at).getTime() ? entry : oldest
       );
-      const target = root?.anchor?.target ?? undefined;
+      const rootAnchor = root.anchor;
+      const target = rootAnchor.target ?? undefined;
       const orphaned = target
         ? !targetPresent(documentText, target)
-        : !quotedTextPresent(documentText, root?.anchor?.quoted_text ?? "");
+        : !quotedTextPresent(documentText, rootAnchor.quoted_text ?? "");
       const location = getThreadLocations().find((entry) => entry.threadId === threadId);
       return {
         threadId,
-        quotedText: root?.anchor?.quoted_text ?? "",
+        quotedText: rootAnchor.quoted_text ?? "",
         target,
         sectionId: location?.sectionId,
-        authorId: root?.actor ?? "",
-        commentCount: comments.length,
-        resolved: comments.some((comment) => Boolean(comment.anchor?.resolved_at)),
+        authorId: root.comment.actor ?? "",
+        commentCount: entries.length,
+        resolved: entries.some((entry) => Boolean(entry.anchor.resolved_at)),
         orphaned,
       };
     });
 
     // Newest activity first: order threads by their most recent comment.
     const newest = new Map<string, number>();
-    for (const id of ids) {
-      const comment = commentMap[id];
-      const threadId = threadIdOf(comment);
-      if (!threadId) continue;
-      const time = new Date(comment.created_at).getTime();
-      if (!(threadId in newest) || time > (newest.get(threadId) ?? 0)) newest.set(threadId, time);
+    for (const [threadId, entries] of byThread) {
+      for (const { comment } of entries) {
+        const time = new Date(comment.created_at).getTime();
+        if (!(threadId in newest) || time > (newest.get(threadId) ?? 0)) newest.set(threadId, time);
+      }
     }
     return summaries.reduce<TCommentThreadSummary[]>((acc, summary) => {
       const time = newest.get(summary.threadId) ?? 0;
@@ -323,7 +356,7 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       else acc.splice(insertAt, 0, summary);
       return acc;
     }, []);
-  }, [commentMap, getCommentsByIssueId, issueId, threadIdOf, issueDetails?.description_html, getThreadLocations]);
+  }, [commentMap, getCommentsByIssueId, issueId, issueDetails?.description_html, getThreadLocations]);
 
   const resolveThread = useCallback(
     async (threadId: string) => {
@@ -374,7 +407,9 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
     const ids = new Set<string>();
     for (const id of getCommentsByIssueId(issueId) ?? []) {
       const comment = commentMap[id];
-      if (comment?.anchor?.thread_id && comment.anchor.resolved_at) ids.add(comment.anchor.thread_id);
+      for (const anchor of comment?.anchors ?? []) {
+        if (anchor.thread_id && anchor.resolved_at) ids.add(anchor.thread_id);
+      }
     }
     return Array.from(ids);
   }, [commentMap, getCommentsByIssueId, issueId]);
@@ -384,23 +419,31 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
   }, [resolvedThreadIds, issueDetails?.description_html]);
 
   const submitAnchoredComment = useCallback(
-    async (data: Partial<Omit<TIssueComment, "anchor">>, anchor: TCreateCommentAnchor) => {
-      const comment = await activityOperations.createComment({ ...data, anchor });
+    async (data: Partial<Omit<TIssueComment, "anchors">>, anchors: TCreateCommentAnchor[]) => {
+      const comment = await activityOperations.createComment({ ...data, anchors });
       if (!comment?.id) return comment;
-      // Write the thread mark into the description so the quote is highlighted.
-      // The current editor HTML is the source of truth; wrap the quoted range
-      // so the mark ends up in the stored description.
+      // Write the thread marks into the description so each quote is highlighted.
+      // The current editor HTML is the source of truth; wrap any quoted range
+      // whose mark was not already applied at selection time (a structural
+      // data-block target) so every mark ends up in the stored description.
+      // Ranges already carrying their mark are persisted as-is (never wrapped twice).
       const currentHtml = getEditor()?.getDocument().html;
       if (currentHtml) {
-        const markedHtml = wrapQuotedRange(
-          currentHtml,
-          anchor.quoted_text,
-          anchor.thread_id,
-          anchor.prefix,
-          anchor.suffix,
-          anchor.target
-        );
-        if (markedHtml && markedHtml !== currentHtml) {
+        let markedHtml = currentHtml;
+        for (const anchor of anchors) {
+          const alreadyMarked = getEditor()?.hasCommentThread(anchor.thread_id) ?? false;
+          if (alreadyMarked) continue;
+          const wrapped = wrapQuotedRange(
+            markedHtml,
+            anchor.quoted_text,
+            anchor.thread_id,
+            anchor.prefix,
+            anchor.suffix,
+            anchor.target
+          );
+          if (wrapped && wrapped !== markedHtml) markedHtml = wrapped;
+        }
+        if (markedHtml !== currentHtml) {
           try {
             const saved = await issueCommentService.updateDescriptionCommentMarks(
               workspaceSlug,
@@ -416,7 +459,7 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
           }
         }
       }
-      setPendingQuote(null);
+      setPendingQuotes([]);
       return comment;
     },
     [activityOperations, issueCommentService, issueId, projectId, workspaceSlug]
@@ -437,9 +480,10 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
 
   const value = useMemo<TCommentThreadsContext>(
     () => ({
-      pendingQuote,
+      pendingQuotes,
       startCommentOnQuote,
-      clearPendingQuote,
+      removePendingQuote,
+      clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
       openThread,
@@ -460,9 +504,10 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       setEditorRef,
     }),
     [
-      pendingQuote,
+      pendingQuotes,
       startCommentOnQuote,
-      clearPendingQuote,
+      removePendingQuote,
+      clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
       openThread,

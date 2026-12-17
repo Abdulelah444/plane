@@ -8,4 +8,10 @@ export enum CORE_EDITOR_META {
   SKIP_FILE_DELETION = "skipFileDeletion",
   INTENTIONAL_DELETION = "intentionalDeletion",
   ADD_TO_HISTORY = "addToHistory",
+  /**
+   * The transaction only moves comment marks around, so the doc-change callback
+   * (`onChange`) must not fire: the mark is persisted by the comment path, not
+   * the debounced body save.
+   */
+  SKIP_ON_CHANGE = "skipOnChange",
 }

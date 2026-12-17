@@ -17,7 +17,10 @@ import { useTranslation } from "@plane/i18n";
 import type { TFileSignedURLResponse, TIssueComment } from "@plane/types";
 // components
 import { CommentCreate } from "@/components/comments/comment-create";
-import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
+import {
+  useOptionalCommentThreads,
+  type TPendingCommentQuote,
+} from "@/components/issues/issue-detail/comment-threads/provider";
 // hooks
 import { useProject } from "@/hooks/store/use-project";
 // local imports
@@ -49,6 +52,9 @@ const ACTIVITY_TAB_FILTERS: Record<TActivityTabKey, TActivityFilters[]> = {
 
 const isActivityTabKey = (key: string | null | undefined): key is TActivityTabKey =>
   !!key && Object.prototype.hasOwnProperty.call(ACTIVITY_TAB_FILTERS, key);
+
+/** Stable fallback so the composer memo doesn't rebuild when there are no pending quotes. */
+const EMPTY_PENDING_QUOTES: TPendingCommentQuote[] = [];
 
 export type TActivityOperations = {
   createComment: (data: Partial<TIssueComment>) => Promise<TIssueComment>;
@@ -107,7 +113,7 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
   // helper hooks
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   const commentThreads = useOptionalCommentThreads();
-  const pendingQuote = commentThreads?.pendingQuote ?? null;
+  const pendingQuotes = commentThreads?.pendingQuotes ?? EMPTY_PENDING_QUOTES;
   const threadCount = commentThreads?.getThreads().length ?? 0;
 
   const project = getProjectById(projectId);
@@ -118,26 +124,32 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
         entityId={issueId}
         activityOperations={activityOperations}
         projectId={projectId}
-        quote={
-          pendingQuote
-            ? { threadId: pendingQuote.threadId, text: pendingQuote.text, target: pendingQuote.target }
-            : null
-        }
-        onClearQuote={commentThreads?.clearPendingQuote}
-        onSubmitQuote={async (data, quotePayload) => {
-          if (!commentThreads || !pendingQuote) return undefined;
-          const comment = await commentThreads.submitAnchoredComment(data, {
-            thread_id: pendingQuote.threadId,
-            quoted_text: quotePayload.text,
-            prefix: pendingQuote.prefix,
-            suffix: pendingQuote.suffix,
-            target: pendingQuote.target,
+        quotes={pendingQuotes.map((quote) => ({
+          threadId: quote.threadId,
+          text: quote.text,
+          target: quote.target,
+        }))}
+        onClearQuote={commentThreads ? (threadId) => commentThreads.removePendingQuote(threadId) : undefined}
+        onSubmitQuote={async (data, quotes) => {
+          if (!commentThreads) return undefined;
+          // Rebuild each anchor from the quote it names: the composer only hands
+          // back text/target, so prefix and suffix come from the pending quote.
+          const anchors = quotes.map((quote) => {
+            const pending = pendingQuotes.find((item) => item.threadId === quote.threadId);
+            return {
+              thread_id: quote.threadId,
+              quoted_text: quote.text,
+              prefix: pending?.prefix ?? "",
+              suffix: pending?.suffix ?? "",
+              target: quote.target,
+            };
           });
+          const comment = await commentThreads.submitAnchoredComment(data, anchors);
           return comment?.id as string | undefined;
         }}
       />
     ),
-    [workspaceSlug, issueId, activityOperations, projectId, pendingQuote, commentThreads]
+    [workspaceSlug, issueId, activityOperations, projectId, pendingQuotes, commentThreads]
   );
   if (!project) return <></>;
 

@@ -117,9 +117,9 @@ export class IssueCommentStore implements IIssueCommentStore {
 
     const commentIds = comments.map((comment) => comment.id);
     runInAction(() => {
-      update(this.comments, issueId, (_commentIds) => {
-        if (!_commentIds) return commentIds;
-        return uniq(concat(_commentIds, commentIds));
+      update(this.comments, issueId, (existingIds) => {
+        if (!existingIds) return commentIds;
+        return uniq(concat(existingIds, commentIds));
       });
       comments.forEach((comment) => {
         this.rootIssueDetail.commentReaction.applyCommentReactions(comment.id, comment?.comment_reactions || []);
@@ -208,9 +208,11 @@ export class IssueCommentStore implements IIssueCommentStore {
     // Reflect the server's resolved state on every local comment in the thread.
     runInAction(() => {
       Object.values(this.commentMap).forEach((comment) => {
-        if (comment?.anchor?.thread_id === threadId) {
-          set(this.commentMap, [comment.id, "anchor", "resolved_at"], response?.[0]?.resolved_at ?? null);
-        }
+        const anchors = comment?.anchors;
+        if (!anchors) return;
+        const index = anchors.findIndex((anchor) => anchor.thread_id === threadId);
+        if (index === -1) return;
+        set(this.commentMap, [comment.id, "anchors", index, "resolved_at"], response?.[0]?.resolved_at ?? null);
       });
     });
 

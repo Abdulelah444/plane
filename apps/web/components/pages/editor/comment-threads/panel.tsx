@@ -14,6 +14,7 @@ import type { TIssueComment, TPageComment } from "@plane/types";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
 // components
 import { CommentCreate } from "@/components/comments/comment-create";
+import type { TCommentQuote } from "@/components/comments/comment-create";
 import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
@@ -46,6 +47,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     closeThread,
     openThread,
     openThreads,
+    pendingQuotes,
+    removePendingQuote,
     getCommentsForThread,
     getThreads,
     isThreadResolved,
@@ -82,7 +85,9 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
             <ArrowLeftOutline className="size-4" />
           </button>
         )}
-        <span>{activeThreadId ? t("issue.comments.thread.panel.title") : t("issue.comments.thread.panel.list_title")}</span>
+        <span>
+          {activeThreadId ? t("issue.comments.thread.panel.title") : t("issue.comments.thread.panel.list_title")}
+        </span>
       </div>
       <button
         type="button"
@@ -115,18 +120,49 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       onResolve={() => resolveThread(threadId)}
       onReopen={() => reopenThread(threadId)}
       onReveal={() => revealThread(threadId)}
-      onSubmitQuote={async (data, quote) => {
-        const comment = await submitAnchoredComment(data, {
-          thread_id: threadId,
-          quoted_text: quote.text,
-          prefix: getCommentsForThread(threadId)[0]?.anchor?.prefix ?? "",
-          suffix: getCommentsForThread(threadId)[0]?.anchor?.suffix ?? "",
-        });
+      onSubmitQuote={async (data, quotes) => {
+        const anchor = getCommentsForThread(threadId)
+          .flatMap((comment) => comment.anchors)
+          .find((entry) => entry.thread_id === threadId);
+        const comment = await submitAnchoredComment(data, [
+          {
+            thread_id: threadId,
+            quoted_text: quotes[0]?.text ?? "",
+            prefix: anchor?.prefix ?? "",
+            suffix: anchor?.suffix ?? "",
+          },
+        ]);
         return comment?.id;
       }}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col">
+      {!disabled && pendingQuotes.length > 0 && (
+        <div className="border-b border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+          <CommentCreate
+            workspaceSlug={workspaceSlug}
+            entityId={pageId}
+            projectId={projectId}
+            quotes={pendingQuotes.map((quote) => ({ threadId: quote.threadId, text: quote.text }))}
+            onClearQuote={(id) => removePendingQuote(id)}
+            onSubmitQuote={async (data, quotes) => {
+              // Rebuild each anchor from the quote it names; prefix/suffix come
+              // from the pending quote the composer only hands back text.
+              const anchors = quotes.map((quote) => {
+                const pending = pendingQuotes.find((item) => item.threadId === quote.threadId);
+                return {
+                  thread_id: quote.threadId,
+                  quoted_text: quote.text,
+                  prefix: pending?.prefix ?? "",
+                  suffix: pending?.suffix ?? "",
+                };
+              });
+              const comment = await submitAnchoredComment(data, anchors);
+              return comment?.id;
+            }}
+          />
+        </div>
+      )}
       <div className="flex gap-1 overflow-x-auto border-b border-subtle px-3 py-2" role="tablist">
         {(["all", "open", "resolved"] as const).map((key) => (
           <button
@@ -232,8 +268,8 @@ function PageThreadDetail(props: {
   onReveal: () => void;
   /** The composer hands only the body; the thread supplies the anchor. */
   onSubmitQuote: (
-    data: Partial<Omit<TIssueComment, "anchor">>,
-    quote: { threadId: string; text: string }
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    quotes: TCommentQuote[]
   ) => Promise<string | undefined>;
 }) {
   const {
@@ -253,7 +289,7 @@ function PageThreadDetail(props: {
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
-  const anchor = comments[0]?.anchor;
+  const anchor = comments[0]?.anchors?.find((entry) => entry.thread_id === threadId);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -296,7 +332,12 @@ function PageThreadDetail(props: {
           const name = member?.display_name ?? comment.actor_detail?.display_name ?? "";
           return (
             <div key={comment.id} className="flex gap-2 py-2" data-testid="page-thread-comment">
-              <Avatar alt={name} fallback={name?.[0]?.toUpperCase()} size="2xs" src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined} />
+              <Avatar
+                alt={name}
+                fallback={name?.[0]?.toUpperCase()}
+                size="2xs"
+                src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined}
+              />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
                   <span className="text-body-xs-medium text-primary">{name}</span>
@@ -330,7 +371,7 @@ function PageThreadDetail(props: {
             workspaceSlug={workspaceSlug}
             entityId={pageId}
             projectId={projectId}
-            quote={{ threadId, text: anchor.quoted_text }}
+            quotes={[{ threadId, text: anchor.quoted_text }]}
             onSubmitQuote={onSubmitQuote}
           />
         </div>

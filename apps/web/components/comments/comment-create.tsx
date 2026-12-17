@@ -35,14 +35,18 @@ type TCommentCreate = {
   projectId?: string;
   onSubmitCallback?: (elementId: string) => void;
   /**
-   * When set, the composer shows a quote chip on top and submits an anchored
-   * comment through `onSubmitQuote` instead of the plain create path.
+   * When set, the composer shows a quote chip per entry on top and submits a
+   * single anchored comment for all of them through `onSubmitQuote` instead of
+   * the plain create path.
    */
-  quote?: TCommentQuote | null;
-  /** Submit the comment attached to `quote`; returns the new comment id on success. */
-  onSubmitQuote?: (data: Partial<Omit<TIssueComment, "anchor">>, quote: TCommentQuote) => Promise<string | undefined>;
-  /** Dismiss the quote chip without submitting. */
-  onClearQuote?: () => void;
+  quotes?: TCommentQuote[];
+  /** Submit the comment attached to `quotes`; returns the new comment id on success. */
+  onSubmitQuote?: (
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    quotes: TCommentQuote[]
+  ) => Promise<string | undefined>;
+  /** Dismiss one quote chip (by its thread id) without submitting. */
+  onClearQuote?: (threadId: string) => void;
 };
 
 /** The quote chip shown above the composer. */
@@ -63,7 +67,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     activityOperations,
     projectId,
     onSubmitCallback,
-    quote,
+    quotes,
     onSubmitQuote,
     onClearQuote,
   } = props;
@@ -85,17 +89,17 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     watch,
     formState: { isSubmitting },
     reset,
-  } = useForm<Partial<Omit<TIssueComment, "anchor">>>({
+  } = useForm<Partial<Omit<TIssueComment, "anchors">>>({
     defaultValues: {
       comment_html: "<p></p>",
     },
   });
 
-  const onSubmit = async (formData: Partial<Omit<TIssueComment, "anchor">>) => {
+  const onSubmit = async (formData: Partial<Omit<TIssueComment, "anchors">>) => {
     try {
       let comment: Partial<TIssueComment> | undefined;
-      if (quote && onSubmitQuote) {
-        const id = await onSubmitQuote(formData, quote);
+      if (quotes && quotes.length > 0 && onSubmitQuote) {
+        const id = await onSubmitQuote(formData, quotes);
         comment = id ? ({ id } as Partial<TIssueComment>) : undefined;
       } else if (activityOperations) {
         comment = await activityOperations.createComment(formData);
@@ -128,6 +132,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   const canSubmit = !isEmpty && isEditorReady && !!editorRef.current?.isEditorReadyToDiscard();
 
   return (
+    // oxlint-disable-next-line jsx_a11y/no-static-element-interactions -- the wrapper catches Enter to submit the comment
     <div
       className="sticky bottom-0 z-[4] bg-surface-1 sm:static"
       onKeyDown={(e) => {
@@ -143,27 +148,31 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
           handleSubmit(onSubmit)(e);
       }}
     >
-      {quote && (
-        <div className="px-1 pb-1" data-testid="comment-quote-chip-container">
-          <QuoteChip
-            text={quote.text}
-            target={quote.target}
-            trailing={
-              onClearQuote ? (
-                <button
-                  type="button"
-                  aria-label={t("issue.comments.thread.quote.remove")}
-                  className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onClearQuote();
-                  }}
-                >
-                  <CloseOutline className="size-3.5" />
-                </button>
-              ) : undefined
-            }
-          />
+      {quotes && quotes.length > 0 && (
+        <div className="flex flex-col gap-1 px-1 pb-1" data-testid="comment-quote-chip-container">
+          {quotes.map((quote) => (
+            <QuoteChip
+              key={quote.threadId}
+              text={quote.text}
+              target={quote.target}
+              trailing={
+                onClearQuote ? (
+                  <button
+                    type="button"
+                    aria-label={t("issue.comments.thread.quote.remove")}
+                    data-testid="quote-remove"
+                    className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onClearQuote(quote.threadId);
+                    }}
+                  >
+                    <CloseOutline className="size-3.5" />
+                  </button>
+                ) : undefined
+              }
+            />
+          ))}
         </div>
       )}
       <Controller

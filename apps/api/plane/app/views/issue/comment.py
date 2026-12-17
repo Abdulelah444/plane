@@ -56,7 +56,8 @@ class IssueCommentViewSet(BaseViewSet):
             )
             .select_related("project")
             .select_related("workspace")
-            .select_related("issue", "anchor")
+            .select_related("issue")
+            .prefetch_related("anchors")
             .annotate(
                 is_member=Exists(
                     ProjectMember.objects.filter(
@@ -122,23 +123,35 @@ class IssueCommentViewSet(BaseViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         data = {key: request.data[key] for key in COMMENT_WRITABLE_FIELDS if key in request.data}
-        anchor_data = request.data.get("anchor")
-        anchor_serializer = None
-        if anchor_data is not None:
+        # A comment may carry several anchors (`anchors`), each its own highlight.
+        # The legacy single `anchor` shape is accepted and treated as one entry.
+        anchor_payloads = request.data.get("anchors")
+        if anchor_payloads is None and request.data.get("anchor") is not None:
+            anchor_payloads = [request.data.get("anchor")]
+        if anchor_payloads is None:
+            anchor_payloads = []
+        if not isinstance(anchor_payloads, list):
+            return Response(
+                {"anchors": ["Expected a list of {thread_id, quoted_text} objects."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        anchor_serializers = []
+        for anchor_data in anchor_payloads:
             if not isinstance(anchor_data, dict):
                 return Response(
-                    {"anchor": ["Expected an object with thread_id and quoted_text."]},
+                    {"anchors": ["Expected each anchor to be an object with thread_id and quoted_text."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             anchor_serializer = IssueCommentAnchorSerializer(data=anchor_data)
             if not anchor_serializer.is_valid():
-                return Response({"anchor": anchor_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"anchors": anchor_serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            anchor_serializers.append(anchor_serializer)
         serializer = IssueCommentSerializer(data=data)
         if serializer.is_valid():
             try:
                 with transaction.atomic():
                     comment = serializer.save(project_id=project_id, issue_id=issue_id, actor=request.user)
-                    if anchor_serializer is not None:
+                    for anchor_serializer in anchor_serializers:
                         anchor = anchor_serializer.save(
                             comment=comment,
                             issue=issue,
@@ -162,7 +175,7 @@ class IssueCommentViewSet(BaseViewSet):
                                 anchor.save(update_fields=["resolved_at", "resolved_by"])
             except IntegrityError:
                 return Response(
-                    {"anchor": ["This thread id is already in use."]},
+                    {"anchors": ["This thread id is already in use."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             issue_activity.delay(
