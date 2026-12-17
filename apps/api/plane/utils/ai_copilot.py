@@ -25,6 +25,8 @@ from django.utils import timezone
 from openai import OpenAI
 
 from plane.db.models import (
+    Cycle,
+    Estimate,
     Issue,
     IssueComment,
     IssueCommentAnchor,
@@ -33,6 +35,7 @@ from plane.db.models import (
     Project,
     ProjectMember,
     State,
+    WorkspaceMember,
 )
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.copilot_memory import render_memory
@@ -41,6 +44,7 @@ from plane.utils.copilot_registry import (
     entity as registry_entity,
     list_entities,
     get_entity,
+    page_list,
     search_entities,
 )
 from plane.utils.copilot_text import (
@@ -72,6 +76,12 @@ READ_TOOLS = {
     "vault_search",
     "vault_file_info",
     "vault_read_file",
+    # A work item's change history, version snapshots, and the archived /
+    # deleted shelves.
+    "list_work_item_activity",
+    "list_work_item_versions",
+    "list_archived_work_items",
+    "list_deleted_work_items",
 }
 
 MUTATING_TOOLS = {
@@ -91,6 +101,18 @@ MUTATING_TOOLS = {
     "vault_save_file",
     "vault_rename",
     "vault_move",
+    # The full set of work-item edits: bulk updates, relations, links,
+    # attachments, reactions, subscribers, and restoring an archived item.
+    "update_work_items",
+    "add_work_item_relation",
+    "remove_work_item_relation",
+    "add_work_item_link",
+    "add_work_item_attachment",
+    "add_work_item_reaction",
+    "remove_work_item_reaction",
+    "add_work_item_subscribers",
+    "remove_work_item_subscribers",
+    "restore_work_item",
 }
 
 # Destructive actions: separate tier, separate approval, switchable per workspace.
@@ -664,6 +686,10 @@ def _tool_schemas() -> list[dict]:
                             ),
                         },
                         "module_id": {"type": "string", "description": "Optional module UUID to file it under"},
+                        "parent_id": {
+                            "type": "string",
+                            "description": "Optional parent work item UUID, to create it as a sub-item",
+                        },
                     },
                     "required": ["project_id", "name"],
                 },
@@ -749,6 +775,10 @@ def _tool_schemas() -> list[dict]:
                         "parent_id": {"type": "string", "description": "UUID of the parent work item"},
                         "module_id": {"type": "string"},
                         "cycle_id": {"type": "string"},
+                        "estimate_point": {
+                            "type": "string",
+                            "description": "Estimate point UUID from get_project_context, to set the estimate value",
+                        },
                     },
                     "required": ["project_id", "identifier"],
                 },
@@ -758,13 +788,17 @@ def _tool_schemas() -> list[dict]:
             "type": "function",
             "function": {
                 "name": "add_work_item_comment",
-                "description": "Add a comment to a work item. Requires approval.",
+                "description": "Add a comment to a work item, or reply to an existing comment. Requires approval.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "project_id": {"type": "string"},
                         "identifier": {"type": "string"},
                         "comment_html": {"type": "string", "description": "The comment body as HTML"},
+                        "parent_id": {
+                            "type": "string",
+                            "description": "Optional: the UUID of the comment to reply to",
+                        },
                     },
                     "required": ["project_id", "identifier", "comment_html"],
                 },
@@ -890,6 +924,281 @@ def _tool_schemas() -> list[dict]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "restore_work_item",
+                "description": "Restore an archived work item back to the active views. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_work_items",
+                "description": (
+                    "Propose applying one change to several work items at once (bulk edit). "
+                    "Fields left out are left unchanged; assignee_ids/label_ids replace the "
+                    "whole set on the item. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
+                        },
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "state_id": {"type": "string"},
+                        "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                        "label_ids": {"type": "array", "items": {"type": "string"}},
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "parent_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                        "cycle_id": {"type": "string"},
+                        "estimate_point": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifiers"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_work_item_relation",
+                "description": (
+                    "Relate work items to each other. relation_type says it from the "
+                    "identifier's point of view: 'blocks' (it blocks them), 'blocked_by' "
+                    "(it is blocked by them), 'duplicate', or 'relates_to'. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string", "description": "The work item the relation is stated from"},
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The work items to relate it to",
+                        },
+                        "relation_type": {
+                            "type": "string",
+                            "enum": ["blocks", "blocked_by", "duplicate", "relates_to"],
+                        },
+                    },
+                    "required": ["project_id", "identifier", "identifiers", "relation_type"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_work_item_relation",
+                "description": "Remove a relation between two work items. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "related_identifier": {"type": "string"},
+                        "relation_type": {
+                            "type": "string",
+                            "enum": ["blocks", "blocked_by", "duplicate", "relates_to"],
+                        },
+                    },
+                    "required": ["project_id", "identifier", "related_identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_work_item_link",
+                "description": "Add an external link (URL) to a work item. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "url": {"type": "string"},
+                        "title": {"type": "string", "description": "Optional short title for the link"},
+                    },
+                    "required": ["project_id", "identifier", "url"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_work_item_attachment",
+                "description": (
+                    "Attach a file to a work item from the project vault (source 'vault' with "
+                    "a vault_path), or from a file attached to the chat (source 'chat'). "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "source": {"type": "string", "enum": ["vault", "chat"]},
+                        "vault_path": {
+                            "type": "string",
+                            "description": "Vault file path, e.g. /Specs/tenancy.md, when source is 'vault'",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "A file attached to the chat, when source is 'chat'",
+                        },
+                    },
+                    "required": ["project_id", "identifier", "source"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_work_item_reaction",
+                "description": "Add a reaction to a work item, as the signed-in user. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "reaction": {"type": "string", "description": "The emoji or reaction string"},
+                    },
+                    "required": ["project_id", "identifier", "reaction"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_work_item_reaction",
+                "description": "Remove the signed-in user's reaction from a work item. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "reaction": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier", "reaction"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_work_item_subscribers",
+                "description": "Subscribe members (user UUIDs) to a work item. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "user_ids": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["project_id", "identifier", "user_ids"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_work_item_subscribers",
+                "description": "Unsubscribe members (user UUIDs) from a work item. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "user_ids": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["project_id", "identifier", "user_ids"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_work_item_activity",
+                "description": (
+                    "List a work item's activity history (changes, assignments, comments), "
+                    "oldest last, paged with next_cursor."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_work_item_versions",
+                "description": (
+                    "List the saved version snapshots of a work item (taken before each edit), "
+                    "newest first, paged with next_cursor."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_archived_work_items",
+                "description": "List the work items currently archived in a project, paged with next_cursor.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_deleted_work_items",
+                "description": (
+                    "List the work items currently in the trash (deleted) in a project, paged with next_cursor."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
     ]
 
 
@@ -934,6 +1243,11 @@ def _issue_identifier(issue: Issue) -> str:
     ``project.identifier`` + ``-`` + ``sequence_id``.
     """
     return f"{issue.project.identifier}-{issue.sequence_id}"
+
+
+def _display_name(user) -> str:
+    """A member's readable name, mirroring ``copilot_registry._display``."""
+    return getattr(user, "display_name", "") or getattr(user, "email", "") or str(user)
 
 
 def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Optional[Issue]:
@@ -1195,10 +1509,40 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return {"error": "Project not found or access denied"}
         states = State.objects.filter(project_id=project.id).values("id", "name", "group")
         modules = Module.objects.filter(project_id=project.id, archived_at__isnull=True).values("id", "name")[:30]
+        cycles = Cycle.objects.filter(project_id=project.id, archived_at__isnull=True, deleted_at__isnull=True).values(
+            "id", "name"
+        )[:30]
+        # Estimates: each scale with its points, so the model can reference a
+        # point id when setting the estimate value of a work item.
+        estimates = []
+        for estimate in Estimate.objects.filter(project_id=project.id, deleted_at__isnull=True):
+            estimates.append(
+                {
+                    "id": str(estimate.id),
+                    "name": estimate.name,
+                    "type": estimate.type,
+                    "points": [
+                        {"id": str(point.id), "value": point.value}
+                        for point in estimate.points.filter(deleted_at__isnull=True).order_by("key")
+                    ],
+                }
+            )
+        members = [
+            {"id": str(member.member_id), "name": _display_name(member.member)}
+            for member in WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).select_related("member")
+        ]
+        active_count = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug).count()
+        archived_count = Issue.objects.filter(
+            project_id=project.id, workspace__slug=slug, archived_at__isnull=False, is_draft=False
+        ).count()
         return {
             "project": {"id": str(project.id), "name": project.name, "identifier": project.identifier},
             "states": [{"id": str(state["id"]), "name": state["name"], "group": state["group"]} for state in states],
             "modules": [{"id": str(module["id"]), "name": module["name"]} for module in modules],
+            "cycles": [{"id": str(cycle["id"]), "name": cycle["name"]} for cycle in cycles],
+            "estimates": estimates,
+            "members": members,
+            "work_item_counts": {"active": active_count, "archived": archived_count},
         }
 
     if name == "search_pages":
@@ -1233,6 +1577,123 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             ]
         }
 
+    if name == "list_work_item_activity":
+        from plane.db.models import IssueActivity
+
+        issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        queryset = (
+            IssueActivity.objects.filter(issue_id=issue.id, deleted_at__isnull=True)
+            .select_related("actor")
+            .order_by("-created_at")
+        )
+        rows = [
+            {
+                "at": activity.created_at.isoformat(),
+                "actor": activity.actor.email if activity.actor else None,
+                "field": activity.field,
+                "old": str(activity.old_value)[:200] if activity.old_value is not None else None,
+                "new": str(activity.new_value)[:200] if activity.new_value is not None else None,
+            }
+            for activity in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
+        return {
+            "identifier": _issue_identifier(issue),
+            "activity": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
+    if name == "list_work_item_versions":
+        from plane.db.models import IssueVersion
+
+        issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        queryset = (
+            IssueVersion.objects.filter(issue_id=issue.id, deleted_at__isnull=True)
+            .select_related("owned_by")
+            .order_by("-created_at")
+        )
+        rows = [
+            {
+                "saved_at": version.last_saved_at.isoformat() if version.last_saved_at else None,
+                "owned_by": version.owned_by.email if version.owned_by else None,
+                "name": version.name,
+                "priority": version.priority,
+                "start_date": version.start_date.isoformat() if version.start_date else None,
+                "target_date": version.target_date.isoformat() if version.target_date else None,
+            }
+            for version in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
+        return {
+            "identifier": _issue_identifier(issue),
+            "versions": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
+    if name == "list_archived_work_items":
+        project = _resolve_project(user, slug, args.get("project_id"))
+        if project is None:
+            return {"error": "Project not found or access denied"}
+        queryset = (
+            Issue.objects.select_related("project", "state")
+            .filter(project_id=project.id, workspace__slug=slug, archived_at__isnull=False, is_draft=False)
+            .order_by("-archived_at", "-updated_at")
+        )
+        rows = [
+            {
+                "id": str(item.id),
+                "identifier": _issue_identifier(item),
+                "name": item.name,
+                "state": item.state.name if item.state else None,
+                "priority": item.priority,
+                "archived_at": item.archived_at.isoformat() if item.archived_at else None,
+            }
+            for item in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
+        return {
+            "archived_items": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
+    if name == "list_deleted_work_items":
+        project = _resolve_project(user, slug, args.get("project_id"))
+        if project is None:
+            return {"error": "Project not found or access denied"}
+        queryset = (
+            Issue.all_objects.select_related("project", "state")
+            .filter(project_id=project.id, workspace__slug=slug, deleted_at__isnull=False, is_draft=False)
+            .order_by("-deleted_at")
+        )
+        rows = [
+            {
+                "id": str(item.id),
+                "identifier": _issue_identifier(item),
+                "name": item.name,
+                "state": item.state.name if item.state else None,
+                "priority": item.priority,
+                "deleted_at": item.deleted_at.isoformat() if item.deleted_at else None,
+            }
+            for item in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
+        return {
+            "deleted_items": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
     return {"error": f"Unknown tool: {name}"}
 
 
@@ -1246,7 +1707,24 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         suffix = f" from {source}" if source else ""
         return f"Create {len(items)} work item(s){suffix}"
     if name == "update_work_item":
-        fields = [field for field in ("name", "description_html", "priority", "state_id") if args.get(field)]
+        fields = [
+            field
+            for field in (
+                "name",
+                "description_html",
+                "priority",
+                "state_id",
+                "assignee_ids",
+                "label_ids",
+                "start_date",
+                "target_date",
+                "parent_id",
+                "module_id",
+                "cycle_id",
+                "estimate_point",
+            )
+            if args.get(field)
+        ]
         return f"Update {args.get('identifier', 'work item')} ({', '.join(fields) or 'no fields'})"
     if name == "create_page":
         return f"Create page “{args.get('name', '')}”"
@@ -1288,6 +1766,47 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return f"Comment on {args.get('identifier', 'the work item')}{preview}"
     if name == "resolve_thread":
         return f"Resolve a comment thread on {args.get('identifier', 'the work item')}"
+    if name == "update_work_items":
+        count = len(args.get("identifiers") or [])
+        fields = [
+            field
+            for field in (
+                "priority",
+                "state_id",
+                "assignee_ids",
+                "label_ids",
+                "start_date",
+                "target_date",
+                "parent_id",
+                "module_id",
+                "cycle_id",
+                "estimate_point",
+            )
+            if args.get(field)
+        ]
+        return f"Update {count} work item(s) ({', '.join(fields) or 'no fields'})"
+    if name == "add_work_item_relation":
+        relation = args.get("relation_type", "relates to")
+        count = len(args.get("identifiers") or [])
+        return f"Relate {args.get('identifier', 'this work item')} as {relation} to {count} item(s)"
+    if name == "remove_work_item_relation":
+        relation = args.get("relation_type", "relates_to")
+        return f"Remove the {relation} relation from {args.get('identifier', 'this work item')}"
+    if name == "add_work_item_link":
+        return f"Add a link to {args.get('identifier', 'the work item')}"
+    if name == "add_work_item_attachment":
+        what = args.get("vault_path") or args.get("attachment_id") or "a file"
+        return f"Attach {what} to {args.get('identifier', 'the work item')}"
+    if name == "add_work_item_reaction":
+        return f"React “{args.get('reaction', '')}” to {args.get('identifier', 'the work item')}"
+    if name == "remove_work_item_reaction":
+        return f"Remove the “{args.get('reaction', '')}” reaction from {args.get('identifier', 'the work item')}"
+    if name == "add_work_item_subscribers":
+        return f"Subscribe {len(args.get('user_ids') or [])} member(s) to {args.get('identifier', 'the work item')}"
+    if name == "remove_work_item_subscribers":
+        return f"Unsubscribe {len(args.get('user_ids') or [])} member(s) from {args.get('identifier', 'the work item')}"
+    if name == "restore_work_item":
+        return f"Restore {args.get('identifier', 'the work item')} from the archive"
     return f"Run {name}"
 
 
@@ -1315,8 +1834,10 @@ def disabled_tools_for(workspace) -> set[str]:
 
 # A coarse ordering for the area tools under the per-turn budget. Project-
 # scoped tools are preferred when a project is on screen; reads before writes,
-# destructive last.
-_MAX_TOOLS_PER_TURN = 20
+# destructive last. The budget must hold the whole catalogue (43 area tools and
+# growing): a tool that is silently dropped is one the model can never call, so
+# the cap is a generous ceiling, not a selection.
+_MAX_TOOLS_PER_TURN = 64
 
 _PROJECT_AREA_TOOLS = {
     "search_work_items",
@@ -1344,11 +1865,25 @@ _PROJECT_AREA_TOOLS = {
     "vault_rename",
     "vault_move",
     "vault_delete",
+    "update_work_items",
+    "add_work_item_relation",
+    "remove_work_item_relation",
+    "add_work_item_link",
+    "add_work_item_attachment",
+    "add_work_item_reaction",
+    "remove_work_item_reaction",
+    "add_work_item_subscribers",
+    "remove_work_item_subscribers",
+    "restore_work_item",
+    "list_work_item_activity",
+    "list_work_item_versions",
+    "list_archived_work_items",
+    "list_deleted_work_items",
 }
 
 
 def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = None) -> list[dict]:
-    """The tools offered to the model for one turn, capped at 20.
+    """The tools offered to the model for one turn.
 
     The four general tools are always present. The area tools fill the rest of
     the budget, ordered by what is on screen: when the context names a project,
@@ -1686,6 +2221,12 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         if state_id and State.objects.filter(pk=state_id, project_id=project_id).exists():
             payload["state_id"] = state_id
 
+        parent_id = args.get("parent_id")
+        if parent_id:
+            if not Issue.issue_objects.filter(pk=parent_id, project_id=project_id).exists():
+                return {"error": "Parent work item not found in this project"}
+            payload["parent_id"] = str(parent_id)
+
         serializer = IssueCreateSerializer(
             data=payload,
             context={
@@ -1840,20 +2381,24 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             if not Issue.issue_objects.filter(pk=args["parent_id"], project_id=project_id).exists():
                 return {"error": "Parent work item not found in this project"}
             updates["parent_id"] = args["parent_id"]
-        if args.get("module_id"):
-            if not Module.objects.filter(pk=args["module_id"], project_id=project_id).exists():
-                return {"error": "Module not found in this project"}
-            updates["module_id"] = args["module_id"]
-        if args.get("cycle_id"):
-            from plane.db.models import Cycle
+        # Module and cycle are not columns on Issue: they live in through
+        # models, so they are resolved here and applied after the scalar fields.
+        module_id = args.get("module_id")
+        if module_id and not Module.objects.filter(pk=module_id, project_id=project_id).exists():
+            return {"error": "Module not found in this project"}
+        cycle_id = args.get("cycle_id")
+        if cycle_id and not Cycle.objects.filter(pk=cycle_id, project_id=project_id).exists():
+            return {"error": "Cycle not found in this project"}
+        if args.get("estimate_point"):
+            from plane.db.models import EstimatePoint
 
-            if not Cycle.objects.filter(pk=args["cycle_id"], project_id=project_id).exists():
-                return {"error": "Cycle not found in this project"}
-            updates["cycle_id"] = args["cycle_id"]
+            if not EstimatePoint.objects.filter(pk=args["estimate_point"], estimate__project_id=project_id).exists():
+                return {"error": "Estimate point not found in this project"}
+            updates["estimate_point_id"] = args["estimate_point"]
 
         assignees = args.get("assignee_ids")
         labels = args.get("label_ids")
-        if not updates and not assignees and not labels:
+        if not updates and assignees is None and labels is None and not module_id and not cycle_id:
             return {"error": "Nothing to update"}
 
         set_current_user(user)
@@ -1872,6 +2417,22 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
 
                 valid = Label.objects.filter(pk__in=labels, project_id=project_id)
                 issue.labels.set(valid)
+            if module_id:
+                ModuleIssue.objects.get_or_create(
+                    module_id=module_id,
+                    issue=issue,
+                    project_id=project_id,
+                    workspace_id=project.workspace_id,
+                )
+            if cycle_id:
+                from plane.db.models import CycleIssue
+
+                CycleIssue.objects.get_or_create(
+                    cycle_id=cycle_id,
+                    issue=issue,
+                    project_id=project_id,
+                    workspace_id=project.workspace_id,
+                )
         finally:
             set_current_user(None)
         changed = list(updates)
@@ -1879,6 +2440,10 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             changed.append("assignees")
         if labels is not None:
             changed.append("labels")
+        if module_id:
+            changed.append("module")
+        if cycle_id:
+            changed.append("cycle")
         return {"id": str(issue.id), "identifier": _issue_identifier(issue), "updated": changed}
 
     if tool == "add_work_item_comment":
@@ -1893,6 +2458,14 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
             return {"error": "The comment is empty"}
 
+        parent = None
+        if args.get("parent_id"):
+            parent = IssueComment.objects.filter(
+                pk=args["parent_id"], issue_id=issue.id, deleted_at__isnull=True
+            ).first()
+            if parent is None:
+                return {"error": "Parent comment not found on this work item"}
+
         set_current_user(user)
         try:
             comment = IssueComment.objects.create(
@@ -1903,6 +2476,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 actor=user,
                 created_by=user,
                 updated_by=user,
+                parent=parent,
             )
         finally:
             set_current_user(None)
@@ -2151,5 +2725,358 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             return create_from_tasks_table(user, slug, project, parent, args.get("block_id") or "")
         finally:
             set_current_user(None)
+
+    if tool == "restore_work_item":
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        set_current_user(user)
+        try:
+            issue.archived_at = None
+            issue.save(update_fields=["archived_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"identifier": _issue_identifier(issue), "restored": True}
+
+    if tool == "update_work_items":
+        identifiers = args.get("identifiers") or []
+        if not isinstance(identifiers, list) or not identifiers:
+            return {"error": "No work items were given to update"}
+
+        issues, missing = [], []
+        for raw in identifiers:
+            issue = _resolve_issue(user, slug, project_id, str(raw))
+            if issue is None:
+                missing.append(str(raw))
+            else:
+                issues.append(issue)
+        if not issues:
+            return {"error": "None of the work items were found in this project"}
+
+        # Validate once, then apply the same set to every item.
+        updates = {}
+        priority = args.get("priority")
+        if priority:
+            if priority not in ("urgent", "high", "medium", "low", "none"):
+                return {"error": "Invalid priority"}
+            updates["priority"] = priority
+        if args.get("state_id"):
+            if not State.objects.filter(pk=args["state_id"], project_id=project_id).exists():
+                return {"error": "State not found in this project"}
+            updates["state_id"] = args["state_id"]
+        if args.get("parent_id"):
+            if not Issue.issue_objects.filter(pk=args["parent_id"], project_id=project_id).exists():
+                return {"error": "Parent work item not found in this project"}
+            updates["parent_id"] = str(args["parent_id"])
+        if args.get("estimate_point"):
+            from plane.db.models import EstimatePoint
+
+            if not EstimatePoint.objects.filter(pk=args["estimate_point"], estimate__project_id=project_id).exists():
+                return {"error": "Estimate point not found in this project"}
+            updates["estimate_point_id"] = args["estimate_point"]
+        for date_field in ("start_date", "target_date"):
+            if args.get(date_field):
+                updates[date_field] = args[date_field]
+
+        module_id = args.get("module_id")
+        if module_id and not Module.objects.filter(pk=module_id, project_id=project_id).exists():
+            return {"error": "Module not found in this project"}
+        cycle_id = args.get("cycle_id")
+        if cycle_id and not Cycle.objects.filter(pk=cycle_id, project_id=project_id).exists():
+            return {"error": "Cycle not found in this project"}
+
+        assignees = args.get("assignee_ids")
+        labels = args.get("label_ids")
+        if not updates and assignees is None and labels is None and not module_id and not cycle_id:
+            return {"error": "Nothing to update"}
+
+        if assignees is not None:
+            valid_assignees = list(
+                ProjectMember.objects.filter(
+                    project_id=project_id, member_id__in=assignees, is_active=True
+                ).values_list("member_id", flat=True)
+            )
+        valid_labels = None
+        if labels is not None:
+            from plane.db.models import Label
+
+            valid_labels = list(Label.objects.filter(pk__in=labels, project_id=project_id))
+
+        set_current_user(user)
+        updated = []
+        try:
+            for issue in issues:
+                for field, value in updates.items():
+                    setattr(issue, field, value)
+                issue.save()
+                if assignees is not None:
+                    issue.assignees.set([str(member_id) for member_id in valid_assignees])
+                if labels is not None:
+                    issue.labels.set(valid_labels)
+                if module_id:
+                    ModuleIssue.objects.get_or_create(
+                        module_id=module_id,
+                        issue=issue,
+                        project_id=project_id,
+                        workspace_id=project.workspace_id,
+                    )
+                if cycle_id:
+                    from plane.db.models import CycleIssue
+
+                    CycleIssue.objects.get_or_create(
+                        cycle_id=cycle_id,
+                        issue=issue,
+                        project_id=project_id,
+                        workspace_id=project.workspace_id,
+                    )
+                updated.append(_issue_identifier(issue))
+        finally:
+            set_current_user(None)
+
+        result = {"updated": updated, "updated_count": len(updated), "missing": missing}
+        if updates:
+            result["fields"] = list(updates)
+        return result
+
+    if tool == "add_work_item_relation":
+        from plane.db.models import IssueRelation
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+
+        relation_type = args.get("relation_type")
+        if relation_type not in ("blocks", "blocked_by", "duplicate", "relates_to"):
+            return {"error": "relation_type must be blocks, blocked_by, duplicate or relates_to"}
+
+        targets, missing = [], []
+        for raw in args.get("identifiers") or []:
+            target = _resolve_issue(user, slug, project_id, str(raw))
+            if target is None or target.id == issue.id:
+                missing.append(str(raw))
+            else:
+                targets.append(target)
+        if not targets:
+            return {"error": "None of the related work items were found in this project"}
+
+        added = 0
+        set_current_user(user)
+        try:
+            for target in targets:
+                if relation_type == "blocks":
+                    # "this blocks target": target is blocked_by this.
+                    _issue, _related = target, issue
+                    _stored = "blocked_by"
+                elif relation_type == "blocked_by":
+                    _issue, _related = issue, target
+                    _stored = "blocked_by"
+                else:
+                    _issue, _related = issue, target
+                    _stored = relation_type
+                # The model allows one relation per ordered pair, so a second
+                # attempt (or two types between the same two items) is a no-op.
+                from django.db import IntegrityError
+
+                try:
+                    IssueRelation.objects.create(
+                        issue=_issue,
+                        related_issue=_related,
+                        relation_type=_stored,
+                        project_id=project_id,
+                        workspace_id=project.workspace_id,
+                        created_by=user,
+                        updated_by=user,
+                    )
+                    added += 1
+                except IntegrityError:
+                    pass
+        finally:
+            set_current_user(None)
+        return {
+            "identifier": _issue_identifier(issue),
+            "relation_type": relation_type,
+            "added": added,
+            "missing": missing,
+        }
+
+    if tool == "remove_work_item_relation":
+        from plane.db.models import IssueRelation
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        related = _resolve_issue(user, slug, project_id, args.get("related_identifier", ""))
+        if related is None:
+            return {"error": "Related work item not found or access denied"}
+
+        relation_type = args.get("relation_type") or "relates_to"
+        if relation_type not in ("blocks", "blocked_by", "duplicate", "relates_to"):
+            return {"error": "relation_type must be blocks, blocked_by, duplicate or relates_to"}
+
+        base = IssueRelation.objects.filter(workspace__slug=slug)
+        if relation_type == "blocks":
+            # Stored as `related` is blocked_by `issue`; deletable from either project.
+            queryset = base.filter(issue_id=related.id, related_issue_id=issue.id, relation_type="blocked_by")
+        elif relation_type == "blocked_by":
+            queryset = base.filter(issue_id=issue.id, related_issue_id=related.id, relation_type="blocked_by")
+        else:
+            # duplicate and relates_to are symmetric: either direction.
+            queryset = base.filter(relation_type=relation_type).filter(
+                Q(issue_id=issue.id, related_issue_id=related.id) | Q(issue_id=related.id, related_issue_id=issue.id)
+            )
+        removed = queryset.count()
+        queryset.delete()
+        return {
+            "identifier": _issue_identifier(issue),
+            "related": _issue_identifier(related),
+            "removed": removed,
+        }
+
+    if tool == "add_work_item_link":
+        from plane.db.models import IssueLink
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        url = (args.get("url") or "").strip()
+        if not url:
+            return {"error": "A URL is required"}
+        if not url.startswith(("http://", "https://")):
+            url = "http://" + url
+        title = (args.get("title") or "").strip()[:255]
+
+        if IssueLink.objects.filter(url=url, issue_id=issue.id).exists():
+            return {"error": "That link is already on this work item"}
+
+        set_current_user(user)
+        try:
+            link = IssueLink.objects.create(
+                issue=issue,
+                url=url,
+                title=title or None,
+                project_id=project_id,
+                workspace=project.workspace,
+                created_by=user,
+                updated_by=user,
+            )
+        finally:
+            set_current_user(None)
+        return {"id": str(link.id), "identifier": _issue_identifier(issue), "url": url, "linked": True}
+
+    if tool == "add_work_item_attachment":
+        from plane.db.models import FileAsset
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+
+        source = args.get("source")
+        if source == "vault":
+            from plane.utils import copilot_vault
+
+            info = copilot_vault.vault_file_asset(project, args.get("vault_path") or "")
+            if info.get("error"):
+                return info
+            set_current_user(user)
+            try:
+                asset = FileAsset.objects.create(
+                    attributes={"name": info["name"], "type": info["type"], "size": info["size"]},
+                    asset=info["asset_key"],
+                    size=info["size"] or 0,
+                    user=user,
+                    created_by=user,
+                    updated_by=user,
+                    entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT,
+                    project=project,
+                    workspace=project.workspace,
+                    issue=issue,
+                    is_uploaded=True,
+                )
+            finally:
+                set_current_user(None)
+            return {"id": str(asset.id), "identifier": _issue_identifier(issue), "attached": info["name"]}
+        if source == "chat":
+            return {"error": "Attaching a file from the chat is not available yet. Attach it from the vault instead."}
+        return {"error": "source must be 'vault' or 'chat'"}
+
+    if tool == "add_work_item_reaction":
+        from plane.db.models import IssueReaction
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        reaction = (args.get("reaction") or "").strip()
+        if not reaction:
+            return {"error": "A reaction is required"}
+
+        set_current_user(user)
+        try:
+            _, created = IssueReaction.objects.get_or_create(
+                issue=issue,
+                actor=user,
+                reaction=reaction,
+                defaults={
+                    "project_id": project_id,
+                    "workspace": project.workspace,
+                    "created_by": user,
+                    "updated_by": user,
+                },
+            )
+        finally:
+            set_current_user(None)
+        return {"identifier": _issue_identifier(issue), "reaction": reaction, "created": created}
+
+    if tool == "remove_work_item_reaction":
+        from plane.db.models import IssueReaction
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        reaction = (args.get("reaction") or "").strip()
+        removed = IssueReaction.objects.filter(issue_id=issue.id, actor=user, reaction=reaction).delete()
+        return {"identifier": _issue_identifier(issue), "reaction": reaction, "removed": removed}
+
+    if tool == "add_work_item_subscribers":
+        from plane.db.models import IssueSubscriber
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        user_ids = args.get("user_ids") or []
+        if not isinstance(user_ids, list) or not user_ids:
+            return {"error": "No members were given to subscribe"}
+        member_ids = ProjectMember.objects.filter(
+            project_id=project_id, member_id__in=user_ids, is_active=True
+        ).values_list("member_id", flat=True)
+
+        set_current_user(user)
+        added = 0
+        try:
+            for member_id in member_ids:
+                _, created = IssueSubscriber.objects.get_or_create(
+                    issue=issue,
+                    subscriber_id=str(member_id),
+                    defaults={
+                        "project_id": project_id,
+                        "workspace": project.workspace,
+                        "created_by": user,
+                        "updated_by": user,
+                    },
+                )
+                if created:
+                    added += 1
+        finally:
+            set_current_user(None)
+        return {"identifier": _issue_identifier(issue), "added": added}
+
+    if tool == "remove_work_item_subscribers":
+        from plane.db.models import IssueSubscriber
+
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        if issue is None:
+            return {"error": "Work item not found or access denied"}
+        user_ids = args.get("user_ids") or []
+        removed = IssueSubscriber.objects.filter(issue_id=issue.id, subscriber_id__in=user_ids).delete()
+        return {"identifier": _issue_identifier(issue), "removed": removed}
 
     return {"error": f"Unsupported action: {tool}"}

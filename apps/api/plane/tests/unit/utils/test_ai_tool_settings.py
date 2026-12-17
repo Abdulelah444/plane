@@ -23,16 +23,15 @@ class _FakeWorkspace:
 
 @pytest.mark.unit
 class TestToolFiltering:
-    def test_general_tools_always_shipped_within_budget(self):
-        """The four general tools are always offered, and the whole budget
-        stays at or under 20 tools."""
-        from plane.utils.ai_copilot import GENERAL_TOOLS
+    def test_general_tools_always_shipped(self):
+        """The four general tools and every registered area tool are offered."""
+        from plane.utils.ai_copilot import ALL_TOOLS, GENERAL_TOOLS
 
         schemas = tool_schemas()
         names = {schema["function"]["name"] for schema in schemas}
 
         assert GENERAL_TOOLS <= names
-        assert len(schemas) <= 20
+        assert ALL_TOOLS <= names
 
     def test_disabled_tools_are_not_offered(self):
         schemas = tool_schemas({"create_work_item", "search_pages"})

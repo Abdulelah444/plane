@@ -25,6 +25,7 @@ class UserAIProviderEndpoint(BaseAPIView):
 
     def get_queryset(self):
         return UserAIProvider.objects.filter(user=self.request.user)
+
     def get(self, request, provider_id=None):
         if provider_id:
             provider = self.get_queryset().filter(pk=provider_id).first()
@@ -210,6 +211,23 @@ COPILOT_TOOL_CATALOGUE = {
     "insert_html_block": {"label": "Write HTML visuals into a work item", "kind": "write"},
     "archive_work_item": {"label": "Archive work items (reversible)", "kind": "destructive"},
     "delete_work_item": {"label": "Delete work items", "kind": "destructive"},
+    "restore_work_item": {"label": "Restore archived work items", "kind": "write"},
+    "update_work_items": {"label": "Bulk-edit several work items at once", "kind": "write"},
+    "add_work_item_relation": {
+        "label": "Relate work items (blocks, blocked by, duplicate, relates to)",
+        "kind": "write",
+    },
+    "remove_work_item_relation": {"label": "Remove a work item relation", "kind": "write"},
+    "add_work_item_link": {"label": "Add links to work items", "kind": "write"},
+    "add_work_item_attachment": {"label": "Attach vault files to work items", "kind": "write"},
+    "add_work_item_reaction": {"label": "React to work items", "kind": "write"},
+    "remove_work_item_reaction": {"label": "Remove a reaction from a work item", "kind": "write"},
+    "add_work_item_subscribers": {"label": "Subscribe members to work items", "kind": "write"},
+    "remove_work_item_subscribers": {"label": "Unsubscribe members from work items", "kind": "write"},
+    "list_work_item_activity": {"label": "Read a work item's activity history", "kind": "read"},
+    "list_work_item_versions": {"label": "Read a work item's version history", "kind": "read"},
+    "list_archived_work_items": {"label": "List archived work items", "kind": "read"},
+    "list_deleted_work_items": {"label": "List deleted (trashed) work items", "kind": "read"},
 }
 
 
@@ -271,9 +289,7 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             **(workspace.ai_settings or {}),
             "disabled_tools": sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled)),
             "enabled_destructive_tools": sorted(
-                tool
-                for tool in enabled
-                if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
+                tool for tool in enabled if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
             ),
         }
         workspace.save(update_fields=["ai_settings", "updated_at"])

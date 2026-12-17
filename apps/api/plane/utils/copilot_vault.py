@@ -119,15 +119,41 @@ def vault_file_info(project: Project, path: str) -> dict:
     }
 
 
+def vault_file_asset(project: Project, path: str) -> dict:
+    """The stored asset details of one vault file, for attaching it elsewhere.
+
+    Returns the file's name, content type, size and the internal storage key,
+    so a caller can create a ``FileAsset`` entry (e.g. an issue attachment)
+    that points at the same bytes without re-reading them.
+    """
+    cleaned = (path or "").strip().strip("/")
+    if not cleaned:
+        return {"error": "A file path is required"}
+    folder_path, _, name = cleaned.rpartition("/")
+    folder = resolve_folder(project, folder_path)
+    if isinstance(folder, str):
+        return {"error": folder}
+    file = _files(project).filter(folder=folder, name=name).first()
+    if file is None:
+        return {"error": f"There is no file “{cleaned}” in this project's vault."}
+    if not file.asset.is_uploaded:
+        return {"error": "That file has not finished uploading."}
+    return {
+        "name": file.name,
+        "type": (file.asset.attributes or {}).get("type") or "",
+        "size": file.asset.size or 0,
+        "asset_key": file.asset.asset.name if file.asset.asset else None,
+        "description": file.description or "",
+    }
+
+
 def vault_search(project: Project, query: str) -> dict:
     """Files and folders whose name (or description) contains the query."""
     needle = (query or "").strip().lower()
     if not needle:
         return {"error": "A search query is required"}
     files = [
-        file
-        for file in _files(project)
-        if needle in file.name.lower() or needle in (file.description or "").lower()
+        file for file in _files(project) if needle in file.name.lower() or needle in (file.description or "").lower()
     ]
     folders = [folder for folder in _folders(project) if needle in folder.name.lower()]
     return {

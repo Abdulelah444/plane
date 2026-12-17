@@ -114,10 +114,14 @@ class TestGeneralToolBudget:
         for tool in ("describe", "list", "get", "search"):
             assert tool in names
 
-    def test_budget_is_at_most_twenty(self):
-        assert len(ai_copilot.tool_schemas()) <= 20
-        # Even with nothing disabled, and with a project on screen.
-        assert len(ai_copilot.tool_schemas(context={"project": {"id": "p"}})) <= 20
+    def test_every_tool_is_shipped(self):
+        # A tool that is silently dropped from the catalogue is one the model can
+        # never call; every registered tool must be offered, with or without a
+        # project on screen.
+        assert ai_copilot.ALL_TOOLS <= {s["function"]["name"] for s in ai_copilot.tool_schemas()}
+        assert ai_copilot.ALL_TOOLS <= {
+            s["function"]["name"] for s in ai_copilot.tool_schemas(context={"project": {"id": "p"}})
+        }
 
     def test_disabling_never_removes_the_general_tools(self):
         disabled = ai_copilot.ALL_TOOLS

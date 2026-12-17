@@ -1,0 +1,566 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The copilot's full work-item action set: bulk edit, relations, links,
+attachments, reactions, subscribers, restore, and the archive/delete/history
+reads. Every write resolves against the signed-in user's membership; every
+read is paged and refuses a stranger."""
+
+import uuid
+
+import pytest
+
+from plane.db.models import (
+    Estimate,
+    EstimatePoint,
+    FileAsset,
+    Issue,
+    IssueRelation,
+    IssueSubscriber,
+    IssueVersion,
+    Project,
+    ProjectMember,
+    ProjectVaultFile,
+    User,
+)
+from plane.utils.ai_copilot import (
+    ALL_TOOLS,
+    DESTRUCTIVE_TOOLS,
+    MUTATING_TOOLS,
+    READ_TOOLS,
+    execute_action,
+    is_destructive,
+    run_read_tool,
+)
+
+
+@pytest.fixture
+def project(workspace, create_user):
+    project = Project.objects.create(name="Cap", identifier="CAP", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+@pytest.fixture
+def item(project, create_user):
+    return Issue.objects.create(
+        project=project,
+        workspace=project.workspace,
+        name="Tenancy plan",
+        created_by=create_user,
+    )
+
+
+@pytest.fixture
+def stranger():
+    return User.objects.create(email="stranger@example.com", username=f"stranger-{uuid.uuid4().hex[:6]}")
+
+
+def _other_item(project, create_user, name="Related"):
+    return Issue.objects.create(project=project, workspace=project.workspace, name=name, created_by=create_user)
+
+
+@pytest.mark.unit
+class TestToolRegistry:
+    def test_writes_are_mutating(self):
+        for tool in (
+            "update_work_items",
+            "add_work_item_relation",
+            "remove_work_item_relation",
+            "add_work_item_link",
+            "add_work_item_attachment",
+            "add_work_item_reaction",
+            "remove_work_item_reaction",
+            "add_work_item_subscribers",
+            "remove_work_item_subscribers",
+            "restore_work_item",
+        ):
+            assert tool in MUTATING_TOOLS
+            assert tool in ALL_TOOLS
+
+    def test_reads_are_read_tools(self):
+        for tool in (
+            "list_work_item_activity",
+            "list_work_item_versions",
+            "list_archived_work_items",
+            "list_deleted_work_items",
+        ):
+            assert tool in READ_TOOLS
+
+    def test_restore_is_not_destructive(self):
+        assert "restore_work_item" not in DESTRUCTIVE_TOOLS
+        assert not is_destructive("restore_work_item")
+
+
+@pytest.mark.contract
+class TestEstimateValue:
+    @pytest.mark.django_db
+    def test_an_estimate_point_can_be_set(self, project, item, create_user):
+        estimate = Estimate.objects.create(project=project, workspace=project.workspace, name="Story points")
+        point = EstimatePoint.objects.create(
+            project=project, workspace=project.workspace, estimate=estimate, key=1, value="2"
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "estimate_point": str(point.id)},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert item.estimate_point_id == point.id
+
+    @pytest.mark.django_db
+    def test_an_estimate_point_from_another_project_is_refused(self, project, item, create_user):
+        other = Project.objects.create(name="Other", identifier="OTH", workspace=project.workspace)
+        estimate = Estimate.objects.create(project=other, workspace=project.workspace, name="Points")
+        point = EstimatePoint.objects.create(
+            project=other, workspace=project.workspace, estimate=estimate, key=1, value="1"
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "estimate_point": str(point.id)},
+        )
+        assert "error" in result
+        item.refresh_from_db()
+        assert item.estimate_point_id is None
+
+
+@pytest.mark.contract
+class TestBulkEdit:
+    @pytest.mark.django_db
+    def test_one_change_applies_to_every_item(self, project, item, create_user):
+        second = _other_item(project, create_user, "Second")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "identifiers": [str(item.id), str(second.id)], "priority": "urgent"},
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        item.refresh_from_db()
+        second.refresh_from_db()
+        assert item.priority == "urgent" and second.priority == "urgent"
+
+    @pytest.mark.django_db
+    def test_missing_items_are_reported(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": str(project.id),
+                "identifiers": [str(item.id), str(uuid.uuid4())],
+                "priority": "low",
+            },
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 1
+        assert len(result["missing"]) == 1
+
+    @pytest.mark.django_db
+    def test_nothing_to_update_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "identifiers": [str(item.id)]},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_bulk_edit(self, project, item, stranger):
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "identifiers": [str(item.id)], "priority": "urgent"},
+        )
+        assert "error" in result
+        item.refresh_from_db()
+        assert item.priority != "urgent"
+
+
+@pytest.mark.contract
+class TestRelations:
+    @pytest.mark.django_db
+    def test_blocks_is_stored_as_blocked_by_in_reverse(self, project, item, create_user):
+        target = _other_item(project, create_user)
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_relation",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "identifiers": [str(target.id)],
+                "relation_type": "blocks",
+            },
+        )
+        assert "error" not in result, result
+        assert IssueRelation.objects.filter(issue=target, related_issue=item, relation_type="blocked_by").exists()
+
+    @pytest.mark.django_db
+    def test_relates_to_is_recorded(self, project, item, create_user):
+        target = _other_item(project, create_user)
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_relation",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "identifiers": [str(target.id)],
+                "relation_type": "relates_to",
+            },
+        )
+        assert "error" not in result, result
+        assert IssueRelation.objects.filter(issue=item, related_issue=target, relation_type="relates_to").exists()
+
+    @pytest.mark.django_db
+    def test_a_missing_target_is_reported(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_relation",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "identifiers": [str(uuid.uuid4())],
+                "relation_type": "relates_to",
+            },
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_relation_can_be_removed(self, project, item, create_user):
+        target = _other_item(project, create_user)
+        execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_relation",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "identifiers": [str(target.id)],
+                "relation_type": "relates_to",
+            },
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "remove_work_item_relation",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "related_identifier": str(target.id),
+                "relation_type": "relates_to",
+            },
+        )
+        assert "error" not in result, result
+        assert result["removed"] == 1
+
+
+@pytest.mark.contract
+class TestLinks:
+    @pytest.mark.django_db
+    def test_a_link_is_added(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_link",
+            {"project_id": str(project.id), "identifier": str(item.id), "url": "example.com/docs"},
+        )
+        assert "error" not in result, result
+        assert item.issue_link.get().url == "http://example.com/docs"
+
+    @pytest.mark.django_db
+    def test_a_duplicate_link_is_refused(self, project, item, create_user):
+        from plane.db.models import IssueLink
+
+        IssueLink.objects.create(
+            issue=item,
+            url="http://example.com/docs",
+            project_id=project.id,
+            workspace=project.workspace,
+            created_by=create_user,
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_link",
+            {"project_id": str(project.id), "identifier": str(item.id), "url": "http://example.com/docs"},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_empty_url_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_link",
+            {"project_id": str(project.id), "identifier": str(item.id), "url": "   "},
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestAttachments:
+    @pytest.mark.django_db
+    def test_a_vault_file_is_attached(self, project, item, create_user):
+        vault_asset = FileAsset.objects.create(
+            attributes={"name": "tenancy.md", "type": "text/markdown", "size": 10},
+            asset="tests/tenancy.md",
+            size=10,
+            user=create_user,
+            created_by=create_user,
+            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+            project=project,
+            workspace=project.workspace,
+            is_uploaded=True,
+        )
+        ProjectVaultFile.objects.create(
+            project=project, workspace=project.workspace, asset=vault_asset, folder=None, name="tenancy.md"
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_attachment",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "source": "vault",
+                "vault_path": "/tenancy.md",
+            },
+        )
+        assert "error" not in result, result
+        attachment = FileAsset.objects.get(entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT, issue=item)
+        assert attachment.asset.name == "tests/tenancy.md"
+        assert attachment.is_uploaded is True
+
+    @pytest.mark.django_db
+    def test_a_missing_vault_file_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_attachment",
+            {"project_id": str(project.id), "identifier": str(item.id), "source": "vault", "vault_path": "/nope.md"},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_chat_attachment_is_clearly_unavailable(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_attachment",
+            {"project_id": str(project.id), "identifier": str(item.id), "source": "chat", "attachment_id": "x"},
+        )
+        assert "not available" in result["error"]
+
+
+@pytest.mark.contract
+class TestReactions:
+    @pytest.mark.django_db
+    def test_a_reaction_is_added_and_removed(self, project, item, create_user):
+        added = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_reaction",
+            {"project_id": str(project.id), "identifier": str(item.id), "reaction": "👍"},
+        )
+        assert "error" not in added, added
+        assert item.issue_reactions.filter(actor=create_user, reaction="👍").exists()
+
+        removed = execute_action(
+            create_user,
+            project.workspace.slug,
+            "remove_work_item_reaction",
+            {"project_id": str(project.id), "identifier": str(item.id), "reaction": "👍"},
+        )
+        assert "error" not in removed, removed
+        assert not item.issue_reactions.filter(reaction="👍", deleted_at__isnull=True).exists()
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_react(self, project, item, stranger):
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "add_work_item_reaction",
+            {"project_id": str(project.id), "identifier": str(item.id), "reaction": "👍"},
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestSubscribers:
+    @pytest.mark.django_db
+    def test_a_member_is_subscribed_and_unsubscribed(self, project, item, create_user):
+        member = User.objects.create(email="member@example.com", username="member")
+        ProjectMember.objects.create(
+            workspace=project.workspace, project=project, member=member, role=20, is_active=True
+        )
+
+        added = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_subscribers",
+            {"project_id": str(project.id), "identifier": str(item.id), "user_ids": [str(member.id)]},
+        )
+        assert "error" not in added, added
+        assert IssueSubscriber.objects.filter(issue=item, subscriber=member).exists()
+
+        removed = execute_action(
+            create_user,
+            project.workspace.slug,
+            "remove_work_item_subscribers",
+            {"project_id": str(project.id), "identifier": str(item.id), "user_ids": [str(member.id)]},
+        )
+        assert "error" not in removed, removed
+        assert not IssueSubscriber.objects.filter(issue=item, subscriber=member, deleted_at__isnull=True).exists()
+
+    @pytest.mark.django_db
+    def test_a_non_member_is_not_subscribed(self, project, item, create_user):
+        outsider = User.objects.create(email="outsider@example.com", username="outsider-user")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_subscribers",
+            {"project_id": str(project.id), "identifier": str(item.id), "user_ids": [str(outsider.id)]},
+        )
+        assert "error" not in result, result
+        assert result["added"] == 0
+
+
+@pytest.mark.contract
+class TestRestore:
+    @pytest.mark.django_db
+    def test_an_archived_item_is_restored(self, project, item, create_user):
+        item.archived_at = "2026-01-01"
+        item.save(update_fields=["archived_at", "updated_at"])
+        assert Issue.issue_objects.filter(pk=item.id).exists() is False
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert item.archived_at is None
+        assert Issue.issue_objects.filter(pk=item.id).exists() is True
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_restore(self, project, item, stranger, create_user):
+        item.archived_at = "2026-01-01"
+        item.save(update_fields=["archived_at", "updated_at"])
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "restore_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestReads:
+    @pytest.mark.django_db
+    def test_activity_is_listed_and_not_found_is_clean(self, project, item, create_user):
+        from plane.db.models import IssueActivity
+
+        IssueActivity.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            verb="updated",
+            field="priority",
+            old_value="low",
+            new_value="high",
+            actor=create_user,
+        )
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_activity",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        assert result["identifier"].startswith("CAP-")
+        assert any(entry["field"] == "priority" for entry in result["activity"])
+
+        missing = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_activity",
+            {"project_id": str(project.id), "identifier": str(uuid.uuid4())},
+        )
+        assert "error" in missing
+
+    @pytest.mark.django_db
+    def test_versions_are_listed(self, project, item, create_user):
+        IssueVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            name="Tenancy plan",
+            priority="high",
+        )
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_versions",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        assert len(result["versions"]) == 1
+        assert result["versions"][0]["name"] == "Tenancy plan"
+
+    @pytest.mark.django_db
+    def test_archived_items_are_listed_and_paged(self, project, item, create_user):
+        for i in range(26):
+            archived = _other_item(project, create_user, f"Archived {i}")
+            archived.archived_at = "2026-01-01"
+            archived.save(update_fields=["archived_at", "updated_at"])
+        first = run_read_tool(
+            create_user, project.workspace.slug, "list_archived_work_items", {"project_id": str(project.id)}
+        )
+        assert "error" not in first, first
+        assert first["count"] >= 26
+        assert first["truncated"] is True
+        assert first["next_cursor"] is not None
+        assert len(first["archived_items"]) == 25
+
+        second = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_archived_work_items",
+            {"project_id": str(project.id), "cursor": first["next_cursor"]},
+        )
+        assert len(second["archived_items"]) >= 1
+
+    @pytest.mark.django_db
+    def test_deleted_items_are_listed(self, project, item, create_user):
+        for i in range(3):
+            doomed = _other_item(project, create_user, f"Doomed {i}")
+            doomed.delete()
+        result = run_read_tool(
+            create_user, project.workspace.slug, "list_deleted_work_items", {"project_id": str(project.id)}
+        )
+        assert "error" not in result, result
+        assert result["count"] >= 3
+        assert any(entry["name"].startswith("Doomed") for entry in result["deleted_items"])
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_see_the_shelves(self, project, item, stranger):
+        item.archived_at = "2026-01-01"
+        item.save(update_fields=["archived_at", "updated_at"])
+        for name in ("list_archived_work_items", "list_deleted_work_items"):
+            result = run_read_tool(stranger, project.workspace.slug, name, {"project_id": str(project.id)})
+            assert "error" in result
