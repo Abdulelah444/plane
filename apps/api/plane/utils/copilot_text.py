@@ -387,8 +387,17 @@ def _heading_name(raw: str) -> str:
     return _collapse_space(value)
 
 
+def _section_id(index: int) -> str:
+    """The stable, unique id of a heading: ``h1``, ``h2``… in document order."""
+    return f"h{index + 1}"
+
+
 def _sections_of(text: str) -> list[dict]:
-    """Internal section records with absolute character offsets."""
+    """Internal section records with absolute character offsets.
+
+    Every heading gets a unique ``id`` (``h1``, ``h2``…) and an ``empty`` flag
+    that is true when the section has no content beyond its heading line.
+    """
     lines = text.splitlines(keepends=True)
     headings: list[dict] = []
     offset = 0
@@ -416,6 +425,7 @@ def _sections_of(text: str) -> list[dict]:
         offset += len(line)
 
     for index, heading in enumerate(headings):
+        heading["id"] = _section_id(index)
         end = len(text)
         for following in headings[index + 1 :]:
             if following["level"] <= heading["level"]:
@@ -423,21 +433,72 @@ def _sections_of(text: str) -> list[dict]:
                 break
         heading["end"] = end
         heading["size"] = max(0, end - heading["start"])
+        body = text[heading["line_end"] : end]
+        heading["empty"] = not body.strip()
     return headings
 
 
 def outline_of(text: str) -> list[dict]:
-    """Every Markdown heading with its heading level and section size."""
+    """Every Markdown heading with its id, level, size and emptiness.
+
+    The ``id`` (``h1``, ``h2``…) is what ``section`` accepts; a heading name is
+    accepted only when it is unique.
+    """
     return [
         {
+            "id": section["id"],
             "name": section["name"],
             "heading": section["name"],
             "level": section["level"],
             "size": section["size"],
             "chars": section["size"],
+            "empty": section["empty"],
         }
         for section in _sections_of(text or "")
     ]
+
+
+_SECTION_ID_RE = re.compile(r"^h[0-9]+$", re.IGNORECASE)
+
+
+def _resolve_section(sections: list[dict], section: str) -> tuple[Optional[dict], Optional[list[dict]]]:
+    """Resolve a ``section`` reference against a parsed heading list.
+
+    Returns ``(match, ambiguous)`` where exactly one of the two is non-``None``:
+    ``match`` is the uniquely resolved section, or ``ambiguous`` is the list of
+    sections the reference could mean. A reference may be a heading id (``h2``)
+    or a unique heading name; a name matching more than one heading is never
+    silently taken as the first.
+    """
+    ref = (section or "").strip()
+    if not ref:
+        return None, None
+
+    # A heading id is unique by construction: match it directly.
+    if _SECTION_ID_RE.match(ref):
+        wanted_id = ref.lower()
+        for item in sections:
+            if item["id"] == wanted_id:
+                return item, None
+        return None, None
+
+    wanted = _normalize_section_name(ref)
+    if not wanted:
+        return None, None
+
+    exact = [item for item in sections if _normalize_section_name(item["name"]) == wanted]
+    if len(exact) == 1:
+        return exact[0], None
+    if len(exact) > 1:
+        return None, exact
+
+    # A unique partial match is friendlier to hand-typed section names.
+    partial = [item for item in sections if wanted in _normalize_section_name(item["name"])]
+    if len(partial) == 1:
+        return partial[0], None
+    if len(partial) > 1:
+        return None, partial
+    return None, None
 
 
 def _normalize_section_name(name: str) -> str:
@@ -447,24 +508,8 @@ def _normalize_section_name(name: str) -> str:
     return value.casefold()
 
 
-def _find_section(sections: list[dict], section: str) -> Optional[dict]:
-    wanted = _normalize_section_name(section)
-    if not wanted:
-        return None
-    for item in sections:
-        if _normalize_section_name(item["name"]) == wanted:
-            return item
-    # A unique partial match is friendlier to hand-typed section names.
-    partial = [
-        item for item in sections if wanted in _normalize_section_name(item["name"])
-    ]
-    if len(partial) == 1:
-        return partial[0]
-    return None
-
-
-def _encode_cursor(section: Optional[str], offset: int) -> str:
-    data = json.dumps({"s": section, "o": offset}, separators=(",", ":"), ensure_ascii=False)
+def _encode_cursor(section_id: Optional[str], offset: int) -> str:
+    data = json.dumps({"s": section_id, "o": offset}, separators=(",", ":"), ensure_ascii=False)
     return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
 
 
@@ -478,12 +523,34 @@ def _decode_cursor(cursor: str) -> Optional[dict]:
         offset = data.get("o", 0)
         if not isinstance(offset, int) or offset < 0:
             return None
-        section = data.get("s")
-        if section is not None and not isinstance(section, str):
+        section_id = data.get("s")
+        if section_id is not None and not isinstance(section_id, str):
             return None
-        return {"section": section, "offset": offset}
+        return {"section_id": section_id, "offset": offset}
     except Exception:
         return None
+
+
+def _match_section_by_id(sections: list[dict], section_id: Optional[str]) -> Optional[dict]:
+    if not section_id:
+        return None
+    for item in sections:
+        if item["id"] == section_id:
+            return item
+    return None
+
+
+def _match_shapes(items: list[dict]) -> list[dict]:
+    """Public section summaries for ambiguity/not-found messages."""
+    return [
+        {
+            "id": item["id"],
+            "name": item["name"],
+            "size": item["size"],
+            "empty": item["empty"],
+        }
+        for item in items
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -506,6 +573,11 @@ def page_into(
     Returns the payload with ``outline``, ``total_size``, ``truncated``,
     ``cursor`` and the requested content slice under ``content_key``. The
     serialized result is kept within the effective result cap.
+
+    ``section`` takes a heading id (``h2``) or a unique heading name. A name
+    that matches several headings is reported as ambiguous with their ids and
+    sizes, never silently resolved to the first one. A cursor encodes the
+    heading id, so paging survives duplicate heading names.
     """
     text = text or ""
     limit = _as_positive_int(cap) or current_result_cap()
@@ -523,29 +595,58 @@ def page_into(
             "error": "Invalid cursor. Start again without a cursor.",
         }
 
-    section_name = decoded["section"] if decoded else section
-    start = decoded["offset"] if decoded else max(0, int(offset or 0))
-
-    if section_name:
-        match = _find_section(sections, str(section_name))
-        if match is None:
-            names = ", ".join(item["name"] for item in sections) or "none"
+    if decoded:
+        section_id = decoded["section_id"]
+        start = decoded["offset"]
+        match = _match_section_by_id(sections, section_id)
+        if section_id and match is None:
+            # The cursor names a heading that no longer exists (the document
+            # was edited). Ask for a fresh read rather than paging wrong text.
             return {
                 "outline": public_outline,
                 **payload,
                 "total_size": len(text),
                 "truncated": False,
                 "cursor": None,
-                "error": (
-                    f"Section “{section_name}” was not found. "
-                    f"Available headings: {names}."
-                ),
+                "error": "This cursor's section is no longer in the document. Read it again.",
             }
-        canonical_name = match["name"]
+    else:
+        start = max(0, int(offset or 0))
+        match = None
+        if section:
+            match, ambiguous = _resolve_section(sections, str(section))
+            if ambiguous is not None:
+                return {
+                    "outline": public_outline,
+                    **payload,
+                    "total_size": len(text),
+                    "truncated": False,
+                    "cursor": None,
+                    "error": (
+                        f'Section name “{section}” is ambiguous. '
+                        "Pick one of these ids and pass it as `section`:"
+                    ),
+                    "matches": _match_shapes(ambiguous),
+                }
+            if match is None:
+                names = ", ".join(f"{item['name']} ({item['id']})" for item in sections) or "none"
+                return {
+                    "outline": public_outline,
+                    **payload,
+                    "total_size": len(text),
+                    "truncated": False,
+                    "cursor": None,
+                    "error": (
+                        f"Section “{section}” was not found. "
+                        f"Available headings: {names}."
+                    ),
+                }
+        section_id = match["id"] if match else None
+
+    if match is not None:
         selected = text[match["start"] : match["end"]]
         selected_total = len(selected)
     else:
-        canonical_name = None
         selected = text
         selected_total = len(text)
 
@@ -555,13 +656,14 @@ def page_into(
     def build(take: int) -> dict:
         truncated = start + take < selected_total
         next_cursor = (
-            _encode_cursor(canonical_name, start + take) if truncated else None
+            _encode_cursor(section_id, start + take) if truncated else None
         )
         candidate = {"outline": public_outline, **payload}
         candidate["total_size"] = len(text)
         candidate["total_chars"] = len(text)
-        if canonical_name is not None:
-            candidate["section"] = canonical_name
+        if match is not None:
+            candidate["section"] = section_id
+            candidate["section_name"] = match["name"]
             candidate["section_size"] = selected_total
         candidate["truncated"] = truncated
         candidate["cursor"] = next_cursor

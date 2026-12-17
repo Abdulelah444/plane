@@ -282,6 +282,60 @@ class TestProposeTurnToolRound:
         assert events[-1]["type"] == "done"
 
 
+@pytest.mark.unit
+class TestReadMemoryInjection:
+    def test_memory_is_injected_into_the_system_prompt(self, monkeypatch):
+        """A follow-up turn replays prior reads so no re-fetch is needed."""
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+                return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Remembered."))])])
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+
+        memory = [
+            {
+                "identifier": "OWNIT-8",
+                "name": "Plan",
+                "outline": [
+                    {"id": "h1", "name": "Tasks", "size": 0, "empty": True},
+                    {"id": "h2", "name": "Tasks", "size": 120, "empty": False},
+                ],
+                "text": "- One\n- Two\n- Three",
+            }
+        ]
+
+        list(
+            ai_copilot.propose_turn(
+                provider_obj,
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "first 3 tasks?"}],
+                memory=memory,
+            )
+        )
+
+        system = next(m for m in captured["messages"] if m["role"] == "system")
+        assert "OWNIT-8" in system["content"]
+        assert "h1" in system["content"]
+        assert "- One" in system["content"]
+        assert "empty" in system["content"]
+
+
 @pytest.mark.contract
 class TestRealReadToolsAgainstDb:
     @pytest.mark.django_db

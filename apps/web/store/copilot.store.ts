@@ -40,7 +40,7 @@ export interface ICopilotStore {
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
-  approve: (workspaceSlug: string, actionId: string) => Promise<void>;
+  approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
   reject: (actionId: string) => void;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
@@ -104,6 +104,16 @@ export class CopilotStore implements ICopilotStore {
       .map((turn) => ({ role: turn.role, content: turn.content }))
       .filter((message) => message.content.trim().length > 0);
 
+  /**
+   * Read-tool results from completed turns, replayed so a follow-up question
+   * about an item already read does not re-fetch it. The server compacts and
+   * trims this to the token budget.
+   */
+  private readMemory = (): { tool: string; result: Record<string, unknown> }[] =>
+    this.turns
+      .filter((turn) => turn.role === "assistant" && turn.state === "complete")
+      .flatMap((turn) => turn.toolResults.map((entry) => ({ tool: entry.tool, result: entry.result })));
+
   send = async (workspaceSlug: string, content: string, context?: Record<string, unknown>) => {
     if (this.isStreaming || !content.trim()) return;
 
@@ -116,6 +126,7 @@ export class CopilotStore implements ICopilotStore {
       toolResults: [],
     };
     const history = [...this.history(), { role: "user" as const, content: content.trim() }];
+    const read_memory = this.readMemory();
 
     const assistantTurn: TCopilotTurn = {
       id: `assistant-${Date.now()}`,
@@ -134,7 +145,7 @@ export class CopilotStore implements ICopilotStore {
     try {
       await copilotService.streamCopilotTurn(
         workspaceSlug,
-        { messages: history, context },
+        { messages: history, context, read_memory },
         {
           signal: controller.signal,
           onEvent: (event) => {
@@ -190,9 +201,13 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
-  approve = async (workspaceSlug: string, actionId: string) => {
+  approve = async (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => {
     const pendingAction = this.findAction(actionId);
     if (!pendingAction || pendingAction.status !== "pending") return;
+
+    // The card may have edited the proposal (e.g. the sub-items/separate choice
+    // or item titles); those edits ride along as the final arguments.
+    if (argumentsOverride) pendingAction.arguments = argumentsOverride;
 
     pendingAction.status = "approved";
     try {

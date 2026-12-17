@@ -17,6 +17,38 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
+from plane.app.views.ai_copilot import _sanitize_read_memory
+
+
+@pytest.mark.unit
+class TestSanitizeReadMemory:
+    def test_a_document_result_is_compacted(self):
+        raw = [
+            {
+                "tool": "read_work_item",
+                "result": {
+                    "identifier": "OWNIT-8",
+                    "outline": [{"id": "h1", "name": "Tasks", "size": 5, "empty": False}],
+                    "description_text": "Do it.",
+                },
+            }
+        ]
+        memory = _sanitize_read_memory(raw)
+        assert [record["identifier"] for record in memory] == ["OWNIT-8"]
+
+    def test_non_documents_and_garbage_are_dropped(self):
+        raw = [
+            {"tool": "list_projects", "result": {"projects": [{"id": "x"}]}},
+            "garbage",
+            None,
+            {"tool": "read_work_item", "result": "not-a-dict"},
+        ]
+        assert _sanitize_read_memory(raw) == []
+
+    def test_a_non_list_is_empty(self):
+        assert _sanitize_read_memory(None) == []
+        assert _sanitize_read_memory({"a": 1}) == []
+
 
 @pytest.mark.contract
 class TestCopilotEndpointsAreWorkspaceScoped:

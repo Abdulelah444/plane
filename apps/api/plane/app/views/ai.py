@@ -184,6 +184,7 @@ COPILOT_TOOL_CATALOGUE = {
     "get_project_context": {"label": "Read project context", "kind": "read"},
     "search_pages": {"label": "Search pages", "kind": "read"},
     "create_work_item": {"label": "Create work items", "kind": "write"},
+    "create_work_items": {"label": "Create several work items from a document", "kind": "write"},
     "update_work_item": {"label": "Update work items", "kind": "write"},
     "create_page": {"label": "Create pages", "kind": "write"},
     "add_work_items_to_module": {"label": "Add work items to modules", "kind": "write"},

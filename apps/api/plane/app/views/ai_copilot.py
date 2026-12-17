@@ -18,6 +18,34 @@ from plane.utils.exception_logger import log_exception
 
 from .base import BaseAPIView
 
+# How many prior read results the client may hand back for the model to recall.
+MAX_READ_MEMORY_ENTRIES = 20
+
+
+def _sanitize_read_memory(raw) -> list[dict]:
+    """Turn the client's ``read_memory`` into a bounded list of memory records.
+
+    The client sends prior read results as ``[{tool, result}]``; here they are
+    compacted and trimmed server-side so a huge or malformed replay cannot
+    inflate the prompt unboundedly.
+    """
+    from plane.utils.copilot_memory import DEFAULT_MEMORY_CHARS, compact_result, trim_memory
+
+    if not isinstance(raw, list):
+        return []
+    records = []
+    for entry in raw[-MAX_READ_MEMORY_ENTRIES:]:
+        result = entry.get("result") if isinstance(entry, dict) else entry
+        if not isinstance(result, dict):
+            continue
+        try:
+            record = compact_result(result)
+        except Exception:
+            continue
+        if record:
+            records.append(record)
+    return trim_memory(records, DEFAULT_MEMORY_CHARS)
+
 
 class CopilotStreamEndpoint(BaseAPIView):
     """Stream one copilot turn as server-sent events.
@@ -54,9 +82,16 @@ class CopilotStreamEndpoint(BaseAPIView):
         workspace = Workspace.objects.filter(slug=slug).first()
         disabled_tools = disabled_tools_for(workspace)
 
+        # Prior turns' read results, replayed so the model remembers what it
+        # already read. The client owns the transcript; it sends a bounded list
+        # and the server trims it again defensively.
+        memory = _sanitize_read_memory(request.data.get("read_memory"))
+
         def event_stream():
             try:
-                for event in propose_turn(provider, user, slug, sanitized, context, disabled_tools):
+                for event in propose_turn(
+                    provider, user, slug, sanitized, context, disabled_tools, memory=memory
+                ):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
                 log_exception(e)

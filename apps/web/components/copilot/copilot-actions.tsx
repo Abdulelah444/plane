@@ -1,0 +1,333 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { observer } from "mobx-react";
+import { useState } from "react";
+// plane imports
+import { Button } from "@makeplane/propel/components/button";
+import { cn } from "@plane/utils";
+// hooks
+import { useCopilot } from "@/hooks/store/use-copilot";
+import type { TCopilotTurn } from "@/store/copilot.store";
+
+type Action = TCopilotTurn["actions"][number];
+
+const DESTRUCTIVE_ACTIONS = new Set(["delete_work_item", "archive_work_item"]);
+const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+
+/** One proposed work item in a `create_work_items` batch, as edited on the card. */
+type WorkItemDraft = {
+  id: string;
+  name: string;
+  priority: string;
+  state_id: string;
+  include: boolean;
+};
+
+function itemDrafts(action: Action): WorkItemDraft[] {
+  const raw = action.arguments.items;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, index) => {
+      const record = (item ?? {}) as Record<string, unknown>;
+      return {
+        id: `item-${index}`,
+        name: typeof record.name === "string" ? record.name : "",
+        priority: typeof record.priority === "string" ? record.priority : "none",
+        state_id: typeof record.state_id === "string" ? record.state_id : "",
+        include: true,
+      };
+    })
+    .filter((draft) => draft.name.trim().length > 0);
+}
+
+function actionStatusText(action: Action): string {
+  if (action.status === "approved") return "Approved and applied.";
+  if (action.status === "rejected") return "Rejected.";
+  if (action.status === "failed") return action.error ?? "Could not apply. Check permissions or try again.";
+  return "";
+}
+
+export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
+  const { workspaceSlug, actions } = props;
+  const { approve, reject } = useCopilot();
+
+  const pending = actions.filter((action) => action.status === "pending");
+  const settled = actions.filter((action) => action.status !== "pending");
+
+  return (
+    <div className="flex flex-col gap-2">
+      {settled.map((action) => (
+        <SettledActionCard key={action.id} action={action} />
+      ))}
+
+      {pending.length === 1 &&
+        (pending[0].tool === "create_work_items" ? (
+          <CreateWorkItemsCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+          />
+        ) : (
+          <SimpleActionCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+        ))}
+
+      {pending.length > 1 && (
+        <BatchActionsCard workspaceSlug={workspaceSlug} actions={pending} onApprove={approve} onReject={reject} />
+      )}
+    </div>
+  );
+});
+
+function SettledActionCard(props: { action: Action }) {
+  const { action } = props;
+  const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
+  return (
+    <div
+      className={cn(
+        "w-full rounded-md border p-3",
+        destructive ? "border-danger-strong bg-danger-subtle/50" : "border-subtle"
+      )}
+    >
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <p
+        className={cn(
+          "mt-1 text-caption-sm-regular",
+          action.status === "failed" ? "text-danger-primary" : "text-tertiary"
+        )}
+      >
+        {actionStatusText(action)}
+      </p>
+    </div>
+  );
+}
+
+function SimpleActionCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: (actionId: string) => void;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
+  return (
+    <div
+      className={cn(
+        "w-full rounded-md border p-3",
+        destructive ? "border-danger-strong bg-danger-subtle/50" : "border-subtle"
+      )}
+    >
+      {destructive && (
+        <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
+          <span aria-hidden>⚠</span> This cannot be undone
+        </p>
+      )}
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <ActionDetails action={action} />
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant={destructive ? "danger" : "primary"}
+          size="md"
+          stretch="auto"
+          label={destructive ? "Approve anyway" : "Approve"}
+          onClick={() => void onApprove(workspaceSlug, action.id)}
+        />
+        <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => onReject(action.id)} />
+      </div>
+    </div>
+  );
+}
+
+function ActionDetails(props: { action: Action }) {
+  return (
+    <details className="mt-1">
+      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">Details</summary>
+      <pre className="mt-1 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
+        {JSON.stringify(props.action.arguments, null, 2)}
+      </pre>
+    </details>
+  );
+}
+
+/**
+ * `create_work_items` — one card listing every proposed item, a choice between
+ * sub-items and separate items, and editable title/priority/state per item.
+ * Approving sends the edits along, so the card is the confirmation: no second
+ * "shall I go ahead?" is asked.
+ */
+function CreateWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: (actionId: string) => void;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
+  const [mode, setMode] = useState<"separate" | "sub_items">(
+    action.arguments.mode === "sub_items" ? "sub_items" : "separate"
+  );
+  const [drafts, setDrafts] = useState<WorkItemDraft[]>(() => itemDrafts(action));
+
+  const updateDraft = (id: string, patch: Partial<WorkItemDraft>) =>
+    setDrafts((previous) => previous.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)));
+
+  const approveAll = () => {
+    const items = drafts
+      .filter((draft) => draft.include && draft.name.trim().length > 0)
+      .map((draft) => {
+        const item: Record<string, unknown> = { name: draft.name.trim(), priority: draft.priority };
+        if (draft.state_id) item.state_id = draft.state_id;
+        return item;
+      });
+    onApprove(workspaceSlug, action.id, { ...action.arguments, mode, items });
+  };
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1 text-caption-sm-regular">
+        <span className="text-tertiary">Create as</span>
+        <button
+          type="button"
+          onClick={() => setMode("separate")}
+          aria-pressed={mode === "separate"}
+          className={cn(
+            "rounded-sm border px-2 py-1",
+            mode === "separate" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
+          )}
+        >
+          Separate items
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("sub_items")}
+          aria-pressed={mode === "sub_items"}
+          className={cn(
+            "rounded-sm border px-2 py-1",
+            mode === "sub_items" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
+          )}
+        >
+          {source ? `Sub-items of ${source}` : "Sub-items"}
+        </button>
+      </div>
+
+      <ul className="mt-2 flex flex-col gap-2">
+        {drafts.map((draft) => (
+          <li key={draft.id} className={cn("rounded-sm border border-subtle p-2", !draft.include && "opacity-50")}>
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={draft.include}
+                onChange={(event) => updateDraft(draft.id, { include: event.target.checked })}
+              />
+              <input
+                type="text"
+                value={draft.name}
+                aria-label="Title"
+                onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
+                className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+              />
+            </div>
+            <div className="mt-1 grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Priority
+                <select
+                  value={draft.priority}
+                  onChange={(event) => updateDraft(draft.id, { priority: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                >
+                  {PRIORITIES.map((priority) => (
+                    <option key={priority} value={priority}>
+                      {priority}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                State
+                <input
+                  type="text"
+                  value={draft.state_id}
+                  placeholder="default"
+                  onChange={(event) => updateDraft(draft.id, { state_id: event.target.value })}
+                  className="w-full min-w-0 rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
+                />
+              </label>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve all"
+          disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
+          onClick={approveAll}
+        />
+        <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => onReject(action.id)} />
+      </div>
+    </div>
+  );
+}
+
+/** Several writes proposed together: one card, per-item toggles, Approve all. */
+function BatchActionsCard(props: {
+  workspaceSlug: string;
+  actions: Action[];
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: (actionId: string) => void;
+}) {
+  const { workspaceSlug, actions, onApprove, onReject } = props;
+  const [selected, setSelected] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(actions.map((action) => [action.id, true]))
+  );
+
+  const toggle = (id: string, value: boolean) => setSelected((previous) => ({ ...previous, [id]: value }));
+
+  const approveAll = () => {
+    actions.forEach((action) => {
+      if (selected[action.id] !== false) void onApprove(workspaceSlug, action.id);
+    });
+  };
+
+  const rejectAll = () => {
+    actions.forEach((action) => onReject(action.id));
+  };
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">Propose {actions.length} changes</p>
+      <ul className="mt-2 flex flex-col gap-2">
+        {actions.map((action) => (
+          <li
+            key={action.id}
+            className={cn("rounded-sm border border-subtle p-2", selected[action.id] === false && "opacity-50")}
+          >
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                checked={selected[action.id] !== false}
+                onChange={(event) => toggle(action.id, event.target.checked)}
+                className="mt-0.5"
+              />
+              <span className="text-body-sm-regular text-primary">{action.description}</span>
+            </label>
+            <ActionDetails action={action} />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-2 flex items-center gap-2">
+        <Button variant="primary" size="md" stretch="auto" label="Approve all" onClick={approveAll} />
+        <Button variant="secondary" size="md" stretch="auto" label="Reject all" onClick={rejectAll} />
+      </div>
+    </div>
+  );
+}

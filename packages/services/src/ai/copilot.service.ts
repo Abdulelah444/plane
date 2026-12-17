@@ -242,7 +242,11 @@ export class AICopilotService extends APIService {
    */
   async streamCopilotTurn(
     workspaceSlug: string,
-    data: { messages: TAICopilotMessage[]; context?: Record<string, unknown> },
+    data: {
+      messages: TAICopilotMessage[];
+      context?: Record<string, unknown>;
+      read_memory?: { tool: string; result: Record<string, unknown> }[];
+    },
     handlers: {
       onEvent: (event: TAICopilotStreamEvent) => void;
       signal?: AbortSignal;

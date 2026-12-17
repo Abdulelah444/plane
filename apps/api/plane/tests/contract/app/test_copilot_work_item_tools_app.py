@@ -7,7 +7,14 @@
 import pytest
 
 from plane.db.models import Issue, IssueComment, Project, ProjectMember
-from plane.utils.ai_copilot import ALL_TOOLS, DESTRUCTIVE_TOOLS, READ_TOOLS, execute_action, is_destructive
+from plane.utils.ai_copilot import (
+    ALL_TOOLS,
+    DESTRUCTIVE_TOOLS,
+    MUTATING_TOOLS,
+    READ_TOOLS,
+    execute_action,
+    is_destructive,
+)
 from plane.utils.copilot_work_item_reader import read_work_item, text_of
 
 
@@ -42,8 +49,12 @@ class TestToolRegistry:
             "insert_html_block",
             "archive_work_item",
             "delete_work_item",
+            "create_work_items",
         ):
             assert tool in ALL_TOOLS
+
+    def test_create_work_items_is_a_mutating_tool(self):
+        assert "create_work_items" in MUTATING_TOOLS
 
     def test_reading_is_a_read_tool(self):
         assert "read_work_item" in READ_TOOLS
@@ -253,3 +264,108 @@ class TestExecuteCapabilities:
         )
         assert "error" in result
         assert Issue.issue_objects.filter(pk=item.pk).exists() is True
+
+
+@pytest.mark.contract
+class TestCreateWorkItems:
+    @pytest.mark.django_db
+    def test_separate_items_link_back_to_the_source(self, project, item, create_user):
+        from plane.db.models import IssueRelation
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source_identifier": str(item.id),
+                "items": [
+                    {"name": "One"},
+                    {"name": "Two", "priority": "high"},
+                ],
+            },
+        )
+        assert "error" not in result, result
+        assert [entry["name"] for entry in result["created"]] == ["One", "Two"]
+        created = Issue.issue_objects.filter(parent__isnull=True, name__in=["One", "Two"])
+        assert created.count() == 2
+        for child in created:
+            assert "From CAP-" in child.description_html
+            assert IssueRelation.objects.filter(
+                issue=child, related_issue=item, relation_type="relates_to"
+            ).exists()
+
+    @pytest.mark.django_db
+    def test_sub_items_are_nested_under_the_source(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source_identifier": str(item.id),
+                "mode": "sub_items",
+                "items": [{"name": "Child one"}, {"name": "Child two"}],
+            },
+        )
+        assert "error" not in result, result
+        children = Issue.issue_objects.filter(parent=item)
+        assert sorted(child.name for child in children) == ["Child one", "Child two"]
+
+    @pytest.mark.django_db
+    def test_sub_items_need_an_existing_source(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {"project_id": str(project.id), "mode": "sub_items", "items": [{"name": "X"}]},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_priority_and_real_state_are_applied(self, project, item, create_user):
+        from plane.db.models import State, StateGroup
+
+        state = State.objects.create(project=project, name="Doing", group=StateGroup.STARTED.value, color="#000")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "items": [{"name": "Prioritised", "priority": "urgent", "state_id": str(state.id)}],
+            },
+        )
+        assert "error" not in result, result
+        child = Issue.issue_objects.get(name="Prioritised")
+        assert child.priority == "urgent"
+        assert str(child.state_id) == str(state.id)
+
+    @pytest.mark.django_db
+    def test_an_invented_state_falls_back_to_default(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "items": [{"name": "No state", "state_id": "00000000-0000-0000-0000-000000000000"}],
+            },
+        )
+        assert "error" not in result, result
+        assert Issue.issue_objects.filter(name="No state").exists()
+
+    @pytest.mark.django_db
+    def test_an_invalid_item_reports_and_keeps_the_rest(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source_identifier": str(item.id),
+                "items": [{"name": "Good"}, {"name": "   "}],
+            },
+        )
+        assert "error" not in result, result
+        assert [entry["name"] for entry in result["created"]] == ["Good"]

@@ -40,6 +40,23 @@ class TestCopilotMarkdown:
         assert [entry["name"] for entry in outline] == ["Overview", "Tasks"]
         assert all(entry["size"] > 0 for entry in outline)
 
+    def test_outline_assigns_unique_ids_and_empty_flag(self):
+        # The first "Tasks" heading has nothing under it; the second holds the tasks.
+        markdown = markdown_of_html(
+            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>"
+        )
+        outline = outline_of(markdown)
+        assert [entry["id"] for entry in outline] == ["h1", "h2"]
+        assert [entry["name"] for entry in outline] == ["Tasks", "Tasks"]
+        assert outline[0]["empty"] is True
+        assert outline[1]["empty"] is False
+        assert outline[0]["level"] == 2 and outline[1]["level"] == 2
+
+    def test_an_empty_heading_is_only_flagged_when_no_content(self):
+        markdown = markdown_of_html("<h2>Overview</h2><p>Context.</p>")
+        outline = outline_of(markdown)
+        assert outline[0]["empty"] is False
+
     def test_html_file_extraction_emits_markdown_headings(self):
         text, _ = extract_text(
             name="plan.html", data=b"<html><body><h2>Tasks</h2><p>Do it.</p></body></html>"
@@ -95,10 +112,71 @@ class TestCopilotPaging:
         assert result["truncated"] is False
         assert result["cursor"] is None
 
+    def test_paging_a_section_by_id_survives_duplicate_headings(self):
+        # Two "Tasks" headings: the first empty, the second long. Paging the
+        # second by id must advance and never report an invalid cursor.
+        markdown = markdown_of_html(
+            "<h2>Tasks</h2><h2>Tasks</h2><p>"
+            + ("word " * 6000)
+            + "</p><h2>End</h2><p>tail</p>"
+        )
+        first = page_into({"identifier": "DEMO-2"}, markdown, "description_text", section="h2", cap=2000)
+        assert first["section"] == "h2"
+        assert first["truncated"] is True
+        assert first["cursor"]
+
+        pieces = [first["description_text"]]
+        cursor = first["cursor"]
+        while cursor:
+            page = page_into(
+                {"identifier": "DEMO-2"},
+                markdown,
+                "description_text",
+                cursor=cursor,
+                cap=2000,
+            )
+            assert "Invalid cursor" not in page.get("error", "")
+            assert page.get("error") is None
+            pieces.append(page["description_text"])
+            cursor = page["cursor"]
+        # The section is everything from the second "## Tasks" up to "## End".
+        first_heading = markdown.index("## Tasks")
+        second_heading = markdown.index("## Tasks", first_heading + 1)
+        section_text = markdown[second_heading : markdown.index("## End")]
+        assert "".join(pieces) == section_text
+
     def test_an_unknown_section_explains_and_lists_headings(self):
         markdown = markdown_of_html("<h2>Overview</h2><p>Only this.</p>")
         result = page_into({}, markdown, "text", section="Nope", cap=2000)
         assert "Nope" in result["error"]
+        assert "Overview" in result["error"]
+
+    def test_an_ambiguous_section_name_lists_matches_never_first(self):
+        markdown = markdown_of_html(
+            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>"
+        )
+        result = page_into({}, markdown, "text", section="Tasks", cap=2000)
+        assert result["truncated"] is False
+        assert "ambiguous" in result["error"]
+        assert "text" not in result
+        matches = result["matches"]
+        assert [m["id"] for m in matches] == ["h1", "h2"]
+        assert matches[0]["empty"] is True and matches[1]["empty"] is False
+        assert all(m["size"] >= 0 for m in matches)
+
+    def test_a_section_can_be_fetched_by_id(self):
+        markdown = markdown_of_html(
+            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>Two</li></ul>"
+        )
+        result = page_into({}, markdown, "text", section="h2", cap=2000)
+        assert "Two" in result["text"]
+        assert result["section"] == "h2"
+        assert result["section_name"] == "Tasks"
+
+    def test_an_unknown_id_lists_headings(self):
+        markdown = markdown_of_html("<h2>Overview</h2><p>Only this.</p>")
+        result = page_into({}, markdown, "text", section="h9", cap=2000)
+        assert result["error"]
         assert "Overview" in result["error"]
 
     def test_result_cap_is_configurable(self):
