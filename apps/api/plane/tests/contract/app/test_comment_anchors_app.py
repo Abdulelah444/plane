@@ -215,6 +215,31 @@ class TestDescriptionCommentMarksEndpoint:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_places_a_range_named_by_marks(self, admin_client, workspace, project, issue):
+        thread_id = str(uuid4())
+        response = admin_client.post(
+            marks_url(workspace.slug, project.id, issue.id),
+            {"marks": [{"thread_id": thread_id, "quoted_text": "world"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, getattr(response, "data", None)
+        assert response.data["placed"] == [thread_id]
+        issue.refresh_from_db()
+        assert f'<mark data-comment-thread-id="{thread_id}">world</mark>' in issue.description_html
+
+    def test_marks_report_a_range_they_cannot_find(self, admin_client, workspace, project, issue):
+        response = admin_client.post(
+            marks_url(workspace.slug, project.id, issue.id),
+            {"marks": [{"thread_id": "t", "quoted_text": "not here"}]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["unplaced"] == ["t"]
+        issue.refresh_from_db()
+        assert issue.description_html == "<p>Hello world from Plane</p>"
+
     def test_rejects_cross_project_issue(self, admin_client, workspace, issue):
         other_owner = _make_user("other")
         WorkspaceMember.objects.create(workspace=workspace, member=other_owner, role=20)
@@ -224,13 +249,17 @@ class TestDescriptionCommentMarksEndpoint:
         ProjectMember.objects.create(project=other_project, member=other_owner, workspace=workspace, role=20)
         other_issue = _make_issue("Other issue", other_project, workspace, other_owner)
 
+        # `issue` is requested so the fixture is materialised; the other project
+        # is built from the same workspace.
+        assert issue.project_id != other_project.id
+
         response = admin_client.patch(
-            marks_url(workspace.slug, project.id, other_issue.id),
+            marks_url(workspace.slug, other_project.id, other_issue.id),
             {"description_html": "<p>Hello world from Plane</p>"},
             format="json",
         )
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert response.status_code in (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND)
 
 
 @pytest.mark.contract

@@ -12,6 +12,9 @@ from plane.app.views import (
     PageVersionEndpoint,
     PageDuplicateEndpoint,
     PageLiveAccessEndpoint,
+    PageCommentViewSet,
+    PageCommentThreadResolveEndpoint,
+    PageCommentMarkEndpoint,
 )
 
 urlpatterns = [
@@ -73,6 +76,23 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/duplicate/",
         PageDuplicateEndpoint.as_view(),
         name="page-duplicate",
+    ),
+    # comment marks on the page body (insert only; the live server owns the body)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-marks/",
+        PageCommentMarkEndpoint.as_view(),
+        name="page-comment-marks",
+    ),
+    # page comments and threads
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/",
+        PageCommentViewSet.as_view({"get": "list", "post": "create"}),
+        name="page-comments",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-threads/<str:thread_id>/<str:action>/",
+        PageCommentThreadResolveEndpoint.as_view(),
+        name="page-comment-thread-resolve",
     ),
     # live server per-connection access check
     path(

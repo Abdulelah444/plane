@@ -8,12 +8,14 @@ import base64
 
 # Module imports
 from .base import BaseSerializer
+from .user import UserLiteSerializer
 from plane.utils.content_validator import (
     validate_binary_data,
     validate_html_content,
 )
 from plane.db.models import (
     Page,
+    PageComment,
     PageLabel,
     Label,
     ProjectPage,
@@ -193,6 +195,64 @@ class PageVersionDetailSerializer(BaseSerializer):
             "updated_by",
         ]
         read_only_fields = ["workspace", "page"]
+
+
+class PageCommentSerializer(BaseSerializer):
+    """A page comment, with its anchor expressed in the shape the editor uses.
+
+    The anchor travels the same way as a work item comment's anchor
+    (``thread_id``/``quoted_text``/``prefix``/``suffix``/``resolved_at``) even
+    though it is stored flat on the row, so the client renders both from one
+    component. ``thread_id`` is client-generated and not a UUID field: page
+    threads live inside the collaborative document and never need a database id.
+    """
+
+    actor_detail = UserLiteSerializer(read_only=True, source="actor")
+    anchor = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PageComment
+        fields = [
+            "id",
+            "page",
+            "actor",
+            "actor_detail",
+            "comment_html",
+            "comment_stripped",
+            "anchor",
+            "resolved_at",
+            "resolved_by",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "page",
+            "actor",
+            "comment_stripped",
+            "resolved_at",
+            "resolved_by",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_anchor(self, obj):
+        if not obj.thread_id:
+            return None
+        return {
+            "thread_id": obj.thread_id,
+            "quoted_text": obj.quoted_text,
+            "prefix": obj.anchor_prefix,
+            "suffix": obj.anchor_suffix,
+            "resolved_at": obj.resolved_at,
+            "resolved_by": obj.resolved_by_id,
+        }
+
+    def validate_comment_html(self, value):
+        is_valid, error_msg, sanitized_html = validate_html_content(value or "")
+        if not is_valid:
+            raise serializers.ValidationError(error_msg or "Comment content is not valid")
+        return sanitized_html or ""
 
 
 class PageBinaryUpdateSerializer(serializers.Serializer):

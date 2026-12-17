@@ -77,6 +77,50 @@ class Page(BaseModel):
         super(Page, self).save(*args, **kwargs)
 
 
+class PageComment(BaseModel):
+    """A comment on a page, optionally anchored to a quoted range of its body.
+
+    Pages are collaborative: the body lives in a Yjs document the live server
+    owns, so a comment is stored on its own row rather than inside the binary.
+    An anchored comment carries the quoted text and its surrounding context
+    inline (pages have no anchor table of their own) and its ``thread_id`` is
+    the id written into the body's ``<mark data-comment-thread-id>`` wrapper,
+    which lets the highlight follow edits other people make. The id is free-form
+    on purpose: page threads live inside the document and never need to be a
+    database key.
+    """
+
+    page = models.ForeignKey("db.Page", on_delete=models.CASCADE, related_name="page_comments")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="page_comments")
+    comment_html = models.TextField(blank=True)
+    comment_stripped = models.TextField(blank=True, null=True)
+    thread_id = models.TextField(null=True, blank=True, db_index=True)
+    quoted_text = models.TextField(blank=True, default="")
+    anchor_prefix = models.TextField(blank=True, default="")
+    anchor_suffix = models.TextField(blank=True, default="")
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_page_comment_threads",
+    )
+
+    class Meta:
+        verbose_name = "Page Comment"
+        verbose_name_plural = "Page Comments"
+        db_table = "page_comments"
+        ordering = ("created_at",)
+
+    def __str__(self):
+        return f"{self.page_id} {self.actor_id} {self.thread_id or 'comment'}"
+
+    def save(self, *args, **kwargs):
+        self.comment_stripped = strip_tags(self.comment_html or "")
+        super(PageComment, self).save(*args, **kwargs)
+
+
 class PageLog(BaseModel):
     TYPE_CHOICES = (
         ("to_do", "To Do"),

@@ -25,8 +25,7 @@ from plane.app.serializers import (
 from plane.app.permissions import allow_permission, issue_hidden_from_guest, ROLE
 from plane.db.models import IssueComment, IssueCommentAnchor, ProjectMember, CommentReaction, Project, Issue
 from plane.bgtasks.issue_activities_task import issue_activity
-from plane.utils.comment_marks import normalize_without_comment_marks
-from plane.utils.content_validator import validate_html_content
+from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.host import base_host
 from plane.bgtasks.webhook_task import model_activity
 from .relation import issue_in_project
@@ -252,12 +251,19 @@ class IssueCommentViewSet(BaseViewSet):
 class IssueDescriptionCommentMarkEndpoint(BaseAPIView):
     """Add or remove comment marks on a work item description.
 
-    The caller sends the full ``description_html`` with its comment marks. The
-    endpoint sanitizes it, removes every comment mark from both the incoming and
-    the stored HTML, and rejects the request unless the remaining content is
-    identical. It can therefore never change the description's content, only
-    which ranges carry a comment thread id. Permission is the same as creating a
-    comment (ADMIN, MEMBER or GUEST with access to the issue).
+    Two shapes, both shared with page bodies through ``resolve_mark_update``:
+
+    * ``description_html`` — the full body with its comment marks. The endpoint
+      sanitizes it, strips every comment mark from both the incoming and the
+      stored HTML, and rejects the request unless the remaining content is
+      identical. It can therefore never change the description's content, only
+      which ranges carry a comment thread id.
+    * ``marks`` — the ranges to anchor; the server places the wrappers in the
+      stored description. Used when a client knows the quote but not the whole
+      body.
+
+    Permission is the same as creating a comment (ADMIN, MEMBER or GUEST with
+    access to the issue).
     """
 
     def _update(self, request, slug, project_id, issue_id):
@@ -270,44 +276,12 @@ class IssueDescriptionCommentMarkEndpoint(BaseAPIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        raw_html = request.data.get("description_html")
-        if not isinstance(raw_html, str):
-            return Response(
-                {"description_html": ["This field is required and must be a string."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        result = resolve_mark_update(issue.description_html, request.data)
+        if result.is_error:
+            return Response(error_response_payload(result), status=status.HTTP_400_BAD_REQUEST)
 
-        is_valid, error_msg, sanitized_html = validate_html_content(raw_html)
-        if not is_valid:
-            return Response(
-                {"description_html": [error_msg or "HTML content is not valid"]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        incoming_html = sanitized_html or ""
-
-        stored_html = issue.description_html or ""
-        if stored_html:
-            stored_valid, stored_error, sanitized_stored = validate_html_content(stored_html)
-            if not stored_valid:
-                return Response(
-                    {"error": stored_error or "Stored description could not be validated"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            stored_html = sanitized_stored or ""
-
-        if normalize_without_comment_marks(incoming_html) != normalize_without_comment_marks(stored_html):
-            return Response(
-                {
-                    "error": (
-                        "This endpoint only adds or removes comment marks; "
-                        "it cannot change the description content."
-                    )
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if incoming_html != issue.description_html:
-            issue.description_html = incoming_html
+        if result.html is not None and result.html != issue.description_html:
+            issue.description_html = result.html
             issue.save(update_fields=["description_html"])
 
         return Response(
@@ -315,6 +289,8 @@ class IssueDescriptionCommentMarkEndpoint(BaseAPIView):
                 "id": str(issue.id),
                 "description_html": issue.description_html,
                 "description_stripped": issue.description_stripped,
+                "placed": result.placed,
+                "unplaced": result.unplaced,
             },
             status=status.HTTP_200_OK,
         )

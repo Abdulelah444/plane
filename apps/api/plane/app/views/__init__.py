@@ -180,6 +180,11 @@ from .page.base import (
 )
 from .page.version import PageVersionEndpoint
 from .page.live import PageLiveAccessEndpoint
+from .page.comment import (
+    PageCommentViewSet,
+    PageCommentThreadResolveEndpoint,
+    PageCommentMarkEndpoint,
+)
 
 from .search.base import GlobalSearchEndpoint, SearchEndpoint
 from .search.issue import IssueSearchEndpoint
