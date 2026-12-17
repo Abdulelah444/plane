@@ -12,6 +12,7 @@ import { cn } from "@plane/utils";
 import type { TAICopilotCardStatus } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
+import { useProjectState } from "@/hooks/store/use-project-state";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CARD_EXPIRY_MS } from "@/store/copilot.store";
 import { CopilotActionResultView } from "./copilot-result";
@@ -305,7 +306,7 @@ function ActionDetails(props: { action: Action }) {
  * Approving sends the edits along, so the card is the confirmation: no second
  * "shall I go ahead?" is asked.
  */
-function CreateWorkItemsCard(props: {
+const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
   workspaceSlug: string;
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
@@ -313,10 +314,17 @@ function CreateWorkItemsCard(props: {
 }) {
   const { workspaceSlug, action, onApprove, onReject } = props;
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
+  const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
+  const { fetchProjectStates, getProjectStates } = useProjectState();
+  const states = getProjectStates(projectId || null);
   const [mode, setMode] = useState<"separate" | "sub_items">(
     action.arguments.mode === "sub_items" ? "sub_items" : "separate"
   );
   const [drafts, setDrafts] = useState<WorkItemDraft[]>(() => itemDrafts(action));
+
+  useEffect(() => {
+    if (projectId && workspaceSlug) void fetchProjectStates(workspaceSlug, projectId);
+  }, [projectId, workspaceSlug, fetchProjectStates]);
 
   const updateDraft = (id: string, patch: Partial<WorkItemDraft>) =>
     setDrafts((previous) => previous.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)));
@@ -396,13 +404,18 @@ function CreateWorkItemsCard(props: {
               </label>
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
                 State
-                <input
-                  type="text"
+                <select
                   value={draft.state_id}
-                  placeholder="default"
                   onChange={(event) => updateDraft(draft.id, { state_id: event.target.value })}
-                  className="w-full min-w-0 rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
-                />
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                >
+                  <option value="">Default</option>
+                  {(states ?? []).map((state) => (
+                    <option key={state.id} value={state.id}>
+                      {state.name}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
           </li>
@@ -425,7 +438,7 @@ function CreateWorkItemsCard(props: {
       </div>
     </div>
   );
-}
+});
 
 /** Several writes proposed together: one card, per-item toggles, Approve all. */
 function BatchActionsCard(props: {
