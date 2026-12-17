@@ -251,6 +251,24 @@ COPILOT_TOOL_CATALOGUE = {
     "restore_page_version": {"label": "Restore an older version of a page", "kind": "destructive"},
     "archive_page": {"label": "Archive pages (reversible)", "kind": "destructive"},
     "delete_page": {"label": "Delete pages", "kind": "destructive"},
+    # Stickies, quick links and drafts
+    "create_sticky": {"label": "Create sticky notes", "kind": "write"},
+    "update_sticky": {"label": "Edit sticky notes", "kind": "write"},
+    "sticky_to_work_item": {"label": "Turn a sticky note into a work item", "kind": "write"},
+    "delete_sticky": {"label": "Delete sticky notes", "kind": "destructive"},
+    "create_quick_link": {"label": "Add quick links", "kind": "write"},
+    "update_quick_link": {"label": "Edit quick links", "kind": "write"},
+    "delete_quick_link": {"label": "Delete quick links", "kind": "destructive"},
+    "create_draft": {"label": "Create draft work items", "kind": "write"},
+    "update_draft": {"label": "Edit draft work items", "kind": "write"},
+    "draft_to_work_item": {"label": "Turn a draft into a work item", "kind": "write"},
+    "delete_draft": {"label": "Delete draft work items", "kind": "destructive"},
+    # Notifications
+    "list_notifications": {"label": "List notifications", "kind": "read"},
+    "unread_notifications": {"label": "Summarise unread notifications", "kind": "read"},
+    "get_notification": {"label": "Read one notification", "kind": "read"},
+    "mark_notification_read": {"label": "Mark a notification read", "kind": "write"},
+    "mark_all_notifications_read": {"label": "Mark all notifications read", "kind": "write"},
 }
 
 

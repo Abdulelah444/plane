@@ -24,6 +24,9 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "restore_page_version",
   "archive_page",
   "delete_page",
+  "delete_sticky",
+  "delete_quick_link",
+  "delete_draft",
 ]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 

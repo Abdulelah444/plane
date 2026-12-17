@@ -26,16 +26,20 @@ from openai import OpenAI
 
 from plane.db.models import (
     Cycle,
+    DraftIssue,
     Estimate,
     Issue,
     IssueComment,
     IssueCommentAnchor,
     Module,
     ModuleIssue,
+    Notification,
     Project,
     ProjectMember,
     State,
+    Sticky,
     WorkspaceMember,
+    WorkspaceUserLink,
 )
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.copilot_memory import render_memory
@@ -84,6 +88,10 @@ READ_TOOLS = {
     "list_deleted_work_items",
     # Pages: the saved version snapshots of a page, newest first.
     "list_page_versions",
+    # Notifications: the user's own inbox.
+    "list_notifications",
+    "unread_notifications",
+    "get_notification",
 }
 
 MUTATING_TOOLS = {
@@ -133,6 +141,19 @@ MUTATING_TOOLS = {
     "duplicate_page",
     "set_page_lock",
     "set_page_access",
+    # Stickies, quick links and drafts: personal items the user can create,
+    # edit, convert into a work item, and (on the destructive tier) delete.
+    "create_sticky",
+    "update_sticky",
+    "sticky_to_work_item",
+    "create_quick_link",
+    "update_quick_link",
+    "create_draft",
+    "update_draft",
+    "draft_to_work_item",
+    # Notifications: read one, mark one read, mark all read.
+    "mark_notification_read",
+    "mark_all_notifications_read",
 }
 
 # Destructive actions: separate tier, separate approval, switchable per workspace.
@@ -148,11 +169,31 @@ DESTRUCTIVE_TOOLS = {
     "restore_page_version",
     "archive_page",
     "delete_page",
+    # Personal items are deleted on the red card too, naming what goes.
+    "delete_sticky",
+    "delete_quick_link",
+    "delete_draft",
 }
 
 # Single source of truth for which tools exist, shared with the workspace
 # settings model so the UI cannot offer a switch for a tool that is not real.
 ALL_TOOLS = READ_TOOLS | MUTATING_TOOLS | DESTRUCTIVE_TOOLS
+
+# Write tools scoped to the acting user and their workspace, not to a project:
+# stickies, quick links, the user's own drafts, and the notification inbox.
+WORKSPACE_TOOLS = {
+    "create_sticky",
+    "update_sticky",
+    "delete_sticky",
+    "create_quick_link",
+    "update_quick_link",
+    "delete_quick_link",
+    "update_draft",
+    "delete_draft",
+    "draft_to_work_item",
+    "mark_notification_read",
+    "mark_all_notifications_read",
+}
 
 # The four general tools the Copilot always has, regardless of what is on
 # screen or what a workspace admin has switched off. They read every entity in
@@ -1699,6 +1740,282 @@ def _tool_schemas() -> list[dict]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_sticky",
+                "description": (
+                    "Propose creating a personal sticky note on the user's canvas. Fields: a "
+                    "title (name), an HTML body (description_html), and optionally color and a "
+                    "background_color. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Short title for the sticky"},
+                        "description_html": {"type": "string", "description": "HTML body"},
+                        "color": {"type": "string"},
+                        "background_color": {"type": "string"},
+                    },
+                    "required": [],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_sticky",
+                "description": (
+                    "Propose changing the user's own sticky note: title, body, color or background. "
+                    "Fields left out are unchanged. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sticky_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description_html": {"type": "string"},
+                        "color": {"type": "string"},
+                        "background_color": {"type": "string"},
+                    },
+                    "required": ["sticky_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "sticky_to_work_item",
+                "description": (
+                    "Turn a sticky note into a work item in a project: the sticky's title and body "
+                    "become the item's name and description, then the sticky is removed. Pass "
+                    "project_id (UUID or identifier). Optionally override name, priority or state_id. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "sticky_id": {"type": "string"},
+                        "project_id": {"type": "string"},
+                        "name": {"type": "string", "description": "Optional title override"},
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "state_id": {"type": "string"},
+                    },
+                    "required": ["sticky_id", "project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_quick_link",
+                "description": "Propose adding a quick link to the user's home. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Short label for the link"},
+                        "url": {"type": "string", "description": "The URL; http:// is added if missing"},
+                    },
+                    "required": ["title", "url"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_quick_link",
+                "description": "Propose changing the user's own quick link: its title or URL. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "quick_link_id": {"type": "string"},
+                        "title": {"type": "string"},
+                        "url": {"type": "string"},
+                    },
+                    "required": ["quick_link_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_draft",
+                "description": (
+                    "Propose creating a draft work item in a project for the user to refine and "
+                    "promote later. Fields: name, description_html, priority, state_id, start_date, "
+                    "target_date. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description_html": {"type": "string"},
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "state_id": {"type": "string"},
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_draft",
+                "description": (
+                    "Propose changing the user's own draft work item. Fields left out are unchanged. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "draft_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description_html": {"type": "string"},
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "state_id": {"type": "string"},
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    },
+                    "required": ["draft_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "draft_to_work_item",
+                "description": (
+                    "Turn the user's draft work item into a real work item (its name, description, "
+                    "priority, dates, state, assignees and labels are copied over), then delete the "
+                    "draft. Pass an optional project_id to move it to another project. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "draft_id": {"type": "string"},
+                        "project_id": {"type": "string", "description": "Optional; default the draft's project"},
+                        "name": {"type": "string"},
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "state_id": {"type": "string"},
+                    },
+                    "required": ["draft_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_notifications",
+                "description": (
+                    "List the user's notifications, newest first, paged with next_cursor. Filter with "
+                    "read (true/false), archived (true/false) or a text query. Each entry carries a "
+                    "`link` to the item it is about."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "read": {"type": "boolean"},
+                        "archived": {"type": "boolean"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": [],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "unread_notifications",
+                "description": (
+                    "The user's unread notifications with a link to each item — use this to answer "
+                    "\"what needs my attention?\" It returns the count and the unread list, each entry "
+                    "with a `link` to the item it is about."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"cursor": {"type": "string"}},
+                    "required": [],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_notification",
+                "description": "Read one of the user's notifications: its title, message and a link to its item.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"notification_id": {"type": "string"}},
+                    "required": ["notification_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mark_notification_read",
+                "description": "Mark one of the user's notifications as read. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"notification_id": {"type": "string"}},
+                    "required": ["notification_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "mark_all_notifications_read",
+                "description": "Mark every unread notification the user has as read. Requires approval.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_sticky",
+                "description": (
+                    "Delete the user's own sticky note permanently. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"sticky_id": {"type": "string"}},
+                    "required": ["sticky_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_quick_link",
+                "description": (
+                    "Delete the user's own quick link permanently. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"quick_link_id": {"type": "string"}},
+                    "required": ["quick_link_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_draft",
+                "description": (
+                    "Delete the user's own draft work item permanently. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"draft_id": {"type": "string"}},
+                    "required": ["draft_id"],
+                },
+            },
+        },
     ]
 
 
@@ -1896,6 +2213,137 @@ def _resolve_workspace(slug: str):
 
 def _is_workspace_member(user, slug: str) -> bool:
     return WorkspaceMember.objects.filter(workspace__slug=slug, member=user, is_active=True).exists()
+
+
+def _can_write_project(user, slug: str, project_id: str) -> bool:
+    """Whether the user can create work items in the project.
+
+    Mirrors the drafts view's ``can_write_project``: an active ADMIN/MEMBER of
+    the project (which must belong to the URL workspace), or a workspace ADMIN
+    who is an active member of the project at any role.
+    """
+    from plane.db.models import ProjectMember as _ProjectMember
+
+    role = (
+        _ProjectMember.objects.filter(
+            member=user, workspace__slug=slug, project_id=project_id, is_active=True
+        )
+        .values_list("role", flat=True)
+        .first()
+    )
+    if role is None:
+        return False
+    if role in (20, 15):  # ADMIN, MEMBER
+        return True
+    return WorkspaceMember.objects.filter(
+        member=user, workspace__slug=slug, role=20, is_active=True
+    ).exists()
+
+
+def _notification_link(slug: str, entity_name, entity_identifier, project_id, data=None) -> str:
+    """A relative deep link to the item an inbox notification is about.
+
+    Work items use Plane's canonical ``/browse/PROJ-123/`` path when the
+    notification's data carries the project identifier and sequence; everything
+    else falls back to the ``/projects/<id>/…`` route. Redirects a caller to the
+    workspace root when there is too little to form a link.
+    """
+    entity = (entity_name or "").strip().lower()
+    eid = str(entity_identifier) if entity_identifier else None
+    if entity == "issue" and isinstance(data, dict):
+        issue = data.get("issue") or {}
+        identifier = issue.get("identifier")
+        sequence = issue.get("sequence_id")
+        if identifier and sequence is not None:
+            return f"/{slug}/browse/{identifier}-{sequence}/"
+    if not project_id or not eid:
+        return f"/{slug}"
+    if entity == "issue":
+        return f"/{slug}/projects/{project_id}/issues/{eid}"
+    if entity == "module":
+        return f"/{slug}/projects/{project_id}/modules/{eid}"
+    if entity == "cycle":
+        return f"/{slug}/projects/{project_id}/cycles/{eid}"
+    if entity == "page":
+        return f"/{slug}/projects/{project_id}/pages/{eid}"
+    if entity == "project":
+        return f"/{slug}/projects/{eid}/issues"
+    return f"/{slug}/projects/{project_id}"
+
+
+def _resolve_sticky(user, slug: str, ref: str):
+    """A sticky owned by the user, by id, or None."""
+    queryset = Sticky.objects.filter(workspace__slug=slug, owner=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_quick_link(user, slug: str, ref: str):
+    """A quick link owned by the user, by id, or None."""
+    queryset = WorkspaceUserLink.objects.filter(workspace__slug=slug, owner=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_draft(user, slug: str, ref: str):
+    """A draft the user owns, by id. Drafts are private to their creator."""
+    queryset = DraftIssue.objects.filter(workspace__slug=slug, created_by=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_notification(user, slug: str, ref: str):
+    """A notification addressed to the user, by id, or None."""
+    queryset = Notification.objects.filter(workspace__slug=slug, receiver=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _notification_row(slug: str, notification) -> dict:
+    """One notification, shaped for the inbox reads, with a link to its item."""
+    data = notification.data if isinstance(notification.data, dict) else {}
+    issue = data.get("issue") if isinstance(data.get("issue"), dict) else None
+    row = {
+        "id": str(notification.id),
+        "title": notification.title,
+        "entity_name": notification.entity_name,
+        "entity_identifier": str(notification.entity_identifier) if notification.entity_identifier else None,
+        "project_id": str(notification.project_id) if notification.project_id else None,
+        "link": _notification_link(
+            slug, notification.entity_name, notification.entity_identifier, notification.project_id, data
+        ),
+        "sender": notification.sender,
+        "read_at": notification.read_at.isoformat() if notification.read_at else None,
+        "created_at": notification.created_at.isoformat(),
+    }
+    if issue is not None:
+        row["item_identifier"] = (
+            f"{issue.get('identifier')}-{issue.get('sequence_id')}"
+            if issue.get("identifier") and issue.get("sequence_id") is not None
+            else None
+        )
+        row["item_name"] = issue.get("name")
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -2446,6 +2894,45 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "next_cursor": page["next_cursor"],
         }
 
+    if name in ("list_notifications", "unread_notifications"):
+        queryset = Notification.objects.filter(workspace__slug=slug, receiver=user)
+        if name == "unread_notifications":
+            queryset = queryset.filter(read_at__isnull=True, archived_at__isnull=True)
+        else:
+            query = (args.get("query") or "").strip()
+            if query:
+                from django.db.models import Q as _Q
+
+                queryset = queryset.filter(_Q(title__icontains=query) | _Q(message_stripped__icontains=query))
+            if args.get("read") is not None:
+                queryset = queryset.filter(read_at__isnull=not args["read"])
+            if args.get("archived") is not None:
+                queryset = queryset.filter(archived_at__isnull=not args["archived"])
+
+        queryset = queryset.select_related("project", "triggered_by").order_by("-created_at")
+        rows = []
+        for notification in queryset[:500]:
+            row = _notification_row(slug, notification)
+            rows.append(row)
+        page = page_list(rows, args.get("cursor"))
+        result = {
+            "notifications": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+        if name == "unread_notifications":
+            result["unread_count"] = page["count"]
+        return result
+
+    if name == "get_notification":
+        notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+        if notification is None:
+            return {"error": "Notification not found or access denied"}
+        row = _notification_row(slug, notification)
+        row["message"] = notification.message_stripped or ""
+        return row
+
     return {"error": f"Unknown tool: {name}"}
 
 
@@ -2606,6 +3093,50 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return f"Delete page {args.get('page_id', '')} permanently"
     if name == "restore_page_version":
         return f"Restore page {args.get('page_id', '')} to version {args.get('version_id', '')}"
+    if name == "create_sticky":
+        return f"Create sticky note “{((args.get('name') or '').strip()[:40])}”"
+    if name == "update_sticky":
+        return f"Update sticky {args.get('sticky_id', '')}"
+    if name == "delete_sticky":
+        sticky = _resolve_sticky(user, slug, args.get("sticky_id") or "")
+        label = (
+            f"“{(sticky.name or '').strip()[:40]}”"
+            if sticky and getattr(sticky, "name", None)
+            else args.get("sticky_id", "this sticky")
+        )
+        return f"Delete sticky note {label} permanently"
+    if name == "sticky_to_work_item":
+        return f"Turn sticky note into a work item in {args.get('project_id', 'the project')}"
+    if name == "create_quick_link":
+        return f"Add quick link “{(args.get('title') or '').strip()}”"
+    if name == "update_quick_link":
+        return f"Update quick link {args.get('quick_link_id', '')}"
+    if name == "delete_quick_link":
+        link = _resolve_quick_link(user, slug, args.get("quick_link_id") or "")
+        label = (
+            f"“{(link.title or '').strip()[:40]}”"
+            if link and getattr(link, "title", None)
+            else args.get("quick_link_id", "this quick link")
+        )
+        return f"Delete quick link {label} permanently"
+    if name == "create_draft":
+        return f"Create draft work item “{((args.get('name') or '').strip())[:40]}”"
+    if name == "update_draft":
+        return f"Update draft {args.get('draft_id', '')}"
+    if name == "delete_draft":
+        draft = _resolve_draft(user, slug, args.get("draft_id") or "")
+        label = (
+            f"“{(draft.name or '').strip()[:40]}”"
+            if draft and getattr(draft, "name", None)
+            else args.get("draft_id", "this draft")
+        )
+        return f"Delete draft work item {label} permanently"
+    if name == "draft_to_work_item":
+        return "Turn draft into a work item"
+    if name == "mark_notification_read":
+        return "Mark a notification as read"
+    if name == "mark_all_notifications_read":
+        return "Mark all notifications as read"
     return f"Run {name}"
 
 
@@ -2972,7 +3503,7 @@ def _propose_turn(
                         "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
                     }
                 )
-            elif call["name"] in MUTATING_TOOLS:
+            elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
                 action = {
                     "id": call["id"],
                     "tool": call["name"],
@@ -3018,14 +3549,16 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
     from plane.db.models import Page, ProjectPage
 
     # Saved views may be scoped to the whole workspace (no project) as well as
-    # to one project. Every other tool needs a project the caller belongs to.
+    # to one project. Stickies, quick links, a user's drafts and the
+    # notification inbox are scoped to the user in the workspace, not a project.
     is_view_tool = tool in ("create_view", "update_view", "delete_view")
+    is_workspace_tool = tool in WORKSPACE_TOOLS
     project = _resolve_project(user, slug, args.get("project_id"))
-    if project is None and not is_view_tool:
+    if project is None and not is_view_tool and not is_workspace_tool:
         return {"error": "Project not found or access denied"}
-    # A view that *named* a project the caller cannot reach must not silently
-    # become a workspace-wide view.
-    if is_view_tool and args.get("project_id") and project is None:
+    # A view, draft or sticky conversion that *named* a project the caller
+    # cannot reach must not silently become workspace-wide.
+    if (is_view_tool or is_workspace_tool) and args.get("project_id") and project is None:
         return {"error": "Project not found or access denied"}
     # From here on, use the resolved UUID — never whatever string the model
     # passed (it may have handed us the identifier, e.g. "OWNIT").
@@ -4453,5 +4986,343 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         finally:
             set_current_user(None)
         return {"id": str(page.id), "version": str(version.id), "restored": True}
+
+    # ------------------------------------------------------------------
+    # Stickies, quick links and drafts
+    # ------------------------------------------------------------------
+
+    if tool == "create_sticky":
+        from plane.app.serializers import StickySerializer as _StickySerializer
+
+        workspace = _resolve_workspace(slug)
+        if workspace is None or not _is_workspace_member(user, slug):
+            return {"error": "Workspace not found or access denied"}
+        payload = {}
+        for field in ("name", "description_html", "color", "background_color"):
+            if args.get(field) is not None:
+                payload[field] = args[field]
+        serializer = _StickySerializer(data=payload)
+        if not serializer.is_valid():
+            return {"error": "Invalid sticky", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            sticky = serializer.save(workspace_id=workspace.id, owner_id=user.id)
+        finally:
+            set_current_user(None)
+        return {"id": str(sticky.id), "name": sticky.name or ""}
+
+    if tool == "update_sticky":
+        from plane.app.serializers import StickySerializer as _StickySerializer
+
+        sticky = _resolve_sticky(user, slug, args.get("sticky_id") or "")
+        if sticky is None:
+            return {"error": "Sticky not found or access denied"}
+        payload = {}
+        for field in ("name", "description_html", "color", "background_color"):
+            if args.get(field) is not None:
+                payload[field] = args[field]
+        if not payload:
+            return {"error": "Nothing to update"}
+        serializer = _StickySerializer(sticky, data=payload, partial=True)
+        if not serializer.is_valid():
+            return {"error": "Invalid sticky", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(sticky.id), "updated": True}
+
+    if tool == "delete_sticky":
+        sticky = _resolve_sticky(user, slug, args.get("sticky_id") or "")
+        if sticky is None:
+            return {"error": "Sticky not found or access denied"}
+        sticky_id, name = str(sticky.id), sticky.name or ""
+        set_current_user(user)
+        try:
+            sticky.delete()
+        finally:
+            set_current_user(None)
+        return {"id": sticky_id, "name": name, "deleted": True}
+
+    if tool == "sticky_to_work_item":
+        sticky = _resolve_sticky(user, slug, args.get("sticky_id") or "")
+        if sticky is None:
+            return {"error": "Sticky not found or access denied"}
+        if not _can_write_project(user, slug, project_id):
+            return {"error": "You don't have permission to create work items in this project"}
+        name = (args.get("name") or "").strip() or (sticky.name or "").strip() or "Untitled"
+        body = (sticky.description_html or "").strip()
+        if not body and sticky.description_stripped:
+            import html as _html
+
+            body = f"<p>{_html.escape(sticky.description_stripped)}</p>"
+        body = body or "<p></p>"
+        valid_priorities = ("urgent", "high", "medium", "low", "none")
+        priority = args.get("priority") if args.get("priority") in valid_priorities else "none"
+        payload = {
+            "name": name[:255],
+            "description_html": body,
+            "priority": priority,
+            "assignee_ids": [],
+            "label_ids": [],
+        }
+        state_id = args.get("state_id")
+        if state_id and State.objects.filter(pk=state_id, project_id=project_id).exists():
+            payload["state_id"] = state_id
+        serializer = IssueCreateSerializer(
+            data=payload,
+            context={
+                "project_id": project_id,
+                "workspace_id": str(project.workspace_id),
+                "default_assignee_id": str(project.default_assignee_id) if project.default_assignee_id else None,
+            },
+        )
+        if not serializer.is_valid():
+            return {"error": "Invalid work item", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            issue = serializer.save()
+            sticky.delete()
+        finally:
+            set_current_user(None)
+        return {"id": str(issue.id), "identifier": _issue_identifier(issue), "from_sticky": str(sticky.id)}
+
+    if tool == "create_quick_link":
+        from rest_framework import serializers
+
+        from plane.app.serializers import WorkspaceUserLinkSerializer as _LinkSerializer
+
+        workspace = _resolve_workspace(slug)
+        if workspace is None or not _is_workspace_member(user, slug):
+            return {"error": "Workspace not found or access denied"}
+        title = (args.get("title") or "").strip()
+        url = (args.get("url") or "").strip()
+        if not title or not url:
+            return {"error": "A title and a URL are required"}
+        serializer = _LinkSerializer(data={"title": title, "url": url})
+        if not serializer.is_valid():
+            return {"error": "Invalid quick link", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            link = serializer.save(workspace_id=workspace.id, owner_id=user.id)
+        except serializers.ValidationError as error:
+            return {"error": "Invalid quick link", "details": error.detail}
+        finally:
+            set_current_user(None)
+        return {"id": str(link.id), "title": link.title, "url": link.url}
+
+    if tool == "update_quick_link":
+        from rest_framework import serializers
+
+        from plane.app.serializers import WorkspaceUserLinkSerializer as _LinkSerializer
+
+        link = _resolve_quick_link(user, slug, args.get("quick_link_id") or "")
+        if link is None:
+            return {"error": "Quick link not found or access denied"}
+        payload = {}
+        if args.get("title") is not None:
+            payload["title"] = args["title"]
+        if args.get("url") is not None:
+            payload["url"] = args["url"]
+        if not payload:
+            return {"error": "Nothing to update"}
+        serializer = _LinkSerializer(link, data=payload, partial=True)
+        if not serializer.is_valid():
+            return {"error": "Invalid quick link", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        except serializers.ValidationError as error:
+            return {"error": "Invalid quick link", "details": error.detail}
+        finally:
+            set_current_user(None)
+        return {"id": str(link.id), "title": link.title, "url": link.url, "updated": True}
+
+    if tool == "delete_quick_link":
+        link = _resolve_quick_link(user, slug, args.get("quick_link_id") or "")
+        if link is None:
+            return {"error": "Quick link not found or access denied"}
+        link_id, title = str(link.id), link.title or ""
+        set_current_user(user)
+        try:
+            link.delete()
+        finally:
+            set_current_user(None)
+        return {"id": link_id, "title": title, "deleted": True}
+
+    if tool == "create_draft":
+        from plane.app.serializers import DraftIssueCreateSerializer
+
+        if not _can_write_project(user, slug, project_id):
+            return {"error": "You don't have permission to create work items in this project"}
+        payload = {}
+        for field in ("name", "description_html", "priority", "start_date", "target_date"):
+            if args.get(field) is not None:
+                payload[field] = args[field]
+        state_id = args.get("state_id")
+        if state_id:
+            if not State.objects.filter(pk=state_id, project_id=project_id).exists():
+                return {"error": "State not found in this project"}
+            payload["state_id"] = state_id
+        serializer = DraftIssueCreateSerializer(
+            data=payload,
+            context={"workspace_id": str(project.workspace_id), "project_id": project_id},
+        )
+        if not serializer.is_valid():
+            return {"error": "Invalid draft", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            draft = serializer.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(draft.id), "name": draft.name or "", "project_id": project_id}
+
+    if tool == "update_draft":
+        from plane.app.serializers import DraftIssueCreateSerializer
+
+        draft = _resolve_draft(user, slug, args.get("draft_id") or "")
+        if draft is None:
+            return {"error": "Draft not found or access denied"}
+        payload = {}
+        for field in ("name", "description_html", "priority", "start_date", "target_date"):
+            if args.get(field) is not None:
+                payload[field] = args[field]
+        state_id = args.get("state_id")
+        if state_id:
+            if not State.objects.filter(pk=state_id, project_id=draft.project_id).exists():
+                return {"error": "State not found in this project"}
+            payload["state_id"] = state_id
+        if not payload:
+            return {"error": "Nothing to update"}
+        serializer = DraftIssueCreateSerializer(
+            draft,
+            data=payload,
+            partial=True,
+            context={"project_id": draft.project_id, "cycle_id": "not_provided"},
+        )
+        if not serializer.is_valid():
+            return {"error": "Invalid draft", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(draft.id), "updated": True}
+
+    if tool == "delete_draft":
+        draft = _resolve_draft(user, slug, args.get("draft_id") or "")
+        if draft is None:
+            return {"error": "Draft not found or access denied"}
+        draft_id, name = str(draft.id), draft.name or ""
+        set_current_user(user)
+        try:
+            draft.delete()
+        finally:
+            set_current_user(None)
+        return {"id": draft_id, "name": name, "deleted": True}
+
+    if tool == "draft_to_work_item":
+        from plane.db.models import Label
+
+        draft = _resolve_draft(user, slug, args.get("draft_id") or "")
+        if draft is None:
+            return {"error": "Draft not found or access denied"}
+        # A project_id override must name a project the caller can write to;
+        # otherwise the draft keeps its own project.
+        if project is None:
+            project = draft.project
+            project_id = str(draft.project_id)
+        if not project or not project_id:
+            return {"error": "The draft has no project to create a work item in"}
+        if not _can_write_project(user, slug, project_id):
+            return {"error": "You don't have permission to create work items in this project"}
+
+        name = (args.get("name") or "").strip() or (draft.name or "").strip() or "Untitled"
+        description_html = args.get("description_html") or draft.description_html or "<p></p>"
+        priority = (
+            args.get("priority")
+            if args.get("priority") in ("urgent", "high", "medium", "low", "none")
+            else (draft.priority or "none")
+        )
+        payload = {"name": name[:255], "description_html": description_html, "priority": priority, "label_ids": []}
+        assignee_ids = list(
+            ProjectMember.objects.filter(
+                workspace__slug=slug,
+                project_id=project_id,
+                member_id__in=draft.assignees.values_list("id", flat=True),
+                role__gte=15,
+                is_active=True,
+            ).values_list("member_id", flat=True)
+        )
+        payload["assignee_ids"] = [str(mid) for mid in assignee_ids]
+        label_ids = list(
+            Label.objects.filter(project_id=project_id, id__in=draft.labels.values_list("id", flat=True)).values_list(
+                "id", flat=True
+            )
+        )
+        payload["label_ids"] = [str(lid) for lid in label_ids]
+        state_id = args.get("state_id")
+        if state_id is None and draft.state_id:
+            state_id = str(draft.state_id)
+        if state_id and State.objects.filter(pk=state_id, project_id=project_id).exists():
+            payload["state_id"] = state_id
+        if draft.start_date:
+            payload["start_date"] = draft.start_date
+        if draft.target_date:
+            payload["target_date"] = draft.target_date
+        if draft.parent_id:
+            from plane.db.models import Issue as _Issue
+
+            if _Issue.objects.filter(pk=draft.parent_id, project_id=project_id).exists():
+                payload["parent_id"] = str(draft.parent_id)
+
+        serializer = IssueCreateSerializer(
+            data=payload,
+            context={
+                "project_id": project_id,
+                "workspace_id": str(project.workspace_id),
+                "default_assignee_id": str(project.default_assignee_id) if project.default_assignee_id else None,
+            },
+        )
+        if not serializer.is_valid():
+            return {"error": "Invalid work item", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            issue = serializer.save()
+            draft.delete()
+        finally:
+            set_current_user(None)
+        return {"id": str(issue.id), "identifier": _issue_identifier(issue), "from_draft": str(draft.id)}
+
+    # ------------------------------------------------------------------
+    # Notifications
+    # ------------------------------------------------------------------
+
+    if tool == "mark_notification_read":
+        notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+        if notification is None:
+            return {"error": "Notification not found or access denied"}
+        set_current_user(user)
+        try:
+            notification.read_at = timezone.now()
+            notification.save(update_fields=["read_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(notification.id), "read": True}
+
+    if tool == "mark_all_notifications_read":
+        if not _is_workspace_member(user, slug):
+            return {"error": "Workspace not found or access denied"}
+        now = timezone.now()
+        set_current_user(user)
+        try:
+            updated = (
+                Notification.objects.filter(workspace__slug=slug, receiver=user, read_at__isnull=True)
+                .update(read_at=now, updated_at=now)
+            )
+        finally:
+            set_current_user(None)
+        return {"marked_read": updated}
 
     return {"error": f"Unsupported action: {tool}"}
