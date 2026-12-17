@@ -116,7 +116,9 @@
       "copy_current_page_url": "複製目前頁面 URL",
       "copy_current_page_url_toast_success": "目前頁面 URL 已複製到剪貼簿。",
       "copy_current_page_url_toast_error": "複製目前頁面 URL 至剪貼簿時發生錯誤。",
-      "focus_top_nav_search": "聚焦搜尋輸入欄"
+      "focus_top_nav_search": "聚焦搜尋輸入欄",
+      "toggle_copilot": "切換 Copilot",
+      "focus_copilot_input": "聚焦 Copilot 輸入欄"
     },
     "preferences_actions": {
       "update_theme": "變更介面主題",

@@ -21,6 +21,8 @@ import type {
   TProjectAISettings,
   TWorkspaceAISettings,
   TWorkspaceAISettingsUpdate,
+  TUserCopilotSettings,
+  TUserCopilotSettingsUpdate,
 } from "@plane/types";
 // services
 import { APIService } from "../api.service";
@@ -120,6 +122,22 @@ export class AICopilotService extends APIService {
 
   async deleteProvider(providerId: string): Promise<void> {
     return this.delete(`${AI_PROVIDERS_URL}${providerId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Per-user Copilot window-mode preference ---------------------------------
+
+  async getUserCopilotSettings(): Promise<TUserCopilotSettings> {
+    return this.get("/api/users/me/copilot-settings/")
+      .then((response) => response?.data)
+      .catch(() => ({ mode: "docked", dock_side: "right" }) as TUserCopilotSettings);
+  }
+
+  async updateUserCopilotSettings(data: TUserCopilotSettingsUpdate): Promise<TUserCopilotSettings> {
+    return this.patch("/api/users/me/copilot-settings/", data)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

@@ -116,7 +116,9 @@
       "copy_current_page_url": "Salin URL halaman saat ini",
       "copy_current_page_url_toast_success": "URL halaman saat ini disalin ke clipboard.",
       "copy_current_page_url_toast_error": "Terjadi kesalahan saat menyalin URL halaman saat ini ke clipboard.",
-      "focus_top_nav_search": "Fokus input pencarian"
+      "focus_top_nav_search": "Fokus input pencarian",
+      "toggle_copilot": "Alihkan Copilot",
+      "focus_copilot_input": "Fokus masukan Copilot"
     },
     "preferences_actions": {
       "update_theme": "Ubah tema antarmuka",

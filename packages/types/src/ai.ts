@@ -278,6 +278,22 @@ export type TWorkspaceAISettingsUpdate = {
   write_entities?: string[];
 };
 
+/** How the Copilot presents itself: a draggable/resizable floating window, or a
+ * docked side panel that pushes page content aside. Per person, stored server-side. */
+export type TCopilotWindowMode = "floating" | "docked";
+
+/** Which edge a docked Copilot panel sits against. */
+export type TCopilotDockSide = "left" | "right";
+
+/** The user's Copilot window-mode preference as stored on the server. */
+export type TUserCopilotSettings = {
+  mode: TCopilotWindowMode;
+  dock_side: TCopilotDockSide;
+};
+
+/** What the settings screen sends back when the user changes their preference. */
+export type TUserCopilotSettingsUpdate = Partial<TUserCopilotSettings>;
+
 // ---------------------------------------------------------------------------
 // Project file vault
 // ---------------------------------------------------------------------------

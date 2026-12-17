@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Copilot window mode QA harness</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
+    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
+    --tertiary: #98a4b8; --secondary: #cdd5e1; --danger: #ff6b6b; --success: #3fb68b;
+    --accent-subtle: #18233d; --accent-primary: #5c8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  :root { --chrome-h: 52px; }
+  header { position: relative; z-index: 55; padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; background: var(--bg); }
+  header .controls { display: flex; gap: 6px; flex-wrap: wrap; position: relative; z-index: 56; }
+
+  /* The page's own content, which the docked copilot must push aside. */
+  .page { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+  .page .card { border: 1px solid var(--border); background: var(--surface-1); border-radius: 8px; padding: 16px; min-height: 90px; }
+  .page .card h3 { margin: 0 0 6px; font-size: 14px; }
+  .page .card p { margin: 0; font-size: 12.5px; color: var(--tertiary); }
+
+  .launcher {
+    position: fixed; z-index: 40; display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--border); background: var(--surface-1); color: var(--fg);
+    border-radius: 999px; padding: 8px 14px; font-size: 13px; cursor: grab; touch-action: none;
+    box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  }
+  .launcher .dot { display: none; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); }
+  .launcher .dot.on { display: inline-block; animation: pulse 1.2s infinite; }
+  .launcher .badge { display: none; width: 16px; height: 16px; border-radius: 50%; background: var(--danger); color: #fff; font-size: 10px; place-items: center; }
+  .launcher .badge.on { display: grid; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+  .window {
+    position: fixed; z-index: 50; display: flex; flex-direction: column; background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 12px 40px rgba(0,0,0,.5);
+  }
+  .window.docked { border-radius: 0; top: 0; bottom: 0; }
+  .window .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  .window.floating .head { cursor: move; }
+  .window .head .title { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+  .window .head .actions { display: flex; gap: 4px; }
+  .window .head button { border: 0; background: transparent; color: var(--tertiary); width: 24px; height: 24px; border-radius: 4px; display: grid; place-items: center; cursor: pointer; font-size: 13px; }
+  .window .head button:hover { color: var(--fg); background: var(--surface-2); }
+  .window .body { flex: 1; overflow-y: auto; padding: 14px; font-size: 13.5px; line-height: 1.5; }
+  .window .resize { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; cursor: nwse-resize; }
+  .window .dock-resize { position: absolute; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
+  .window.docked .dock-resize.right { left: 0; }
+  .window.docked .dock-resize.left { right: 0; }
+
+  .status { position: fixed; left: 12px; bottom: 12px; z-index: 60; background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 11px; color: var(--muted); pointer-events: none; }
+  .status b { color: var(--fg); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <span>Copilot — window mode</span>
+  <div class="controls">
+    <button data-testid="ctl-mode">Mode: docked</button>
+    <button data-testid="ctl-side" hidden>Side: right</button>
+    <button data-testid="ctl-activity">Simulate working</button>
+    <button data-testid="ctl-finish">Finish turn (badge)</button>
+    <button data-testid="ctl-approval">Needs approval (badge)</button>
+  </div>
+</header>
+
+<div class="page" id="page" data-testid="page">
+  <div class="card"><h3>Primary action</h3><p>The launcher must never cover this column's primary buttons.</p>
+    <button data-testid="primary-action" data-primary style="margin-top:8px">Create work item</button>
+  </div>
+  <div class="card"><h3>Content</h3><p>This is the page content. A docked Copilot pushes it aside; a floating one never covers it with an overlay.</p></div>
+  <div class="card"><h3>Content</h3><p>More page content, scrollable and clickable while the Copilot is open.</p></div>
+</div>
+
+<button class="launcher" id="launcher" data-testid="launcher" aria-label="Open copilot">
+  <span class="dot" id="dot" data-testid="launcher-dot"></span>
+  <span>Copilot</span>
+  <span class="badge" id="badge" data-testid="launcher-badge">1</span>
+</button>
+
+<div class="window floating" id="window" data-testid="window" hidden>
+  <div class="head" id="head" data-testid="window-head">
+    <span class="title"><span>★</span> Copilot</span>
+    <span class="actions">
+      <button data-testid="mode-toggle" title="Toggle window mode">◱</button>
+      <button data-testid="dock-side" title="Switch dock side" hidden>⯇</button>
+      <button data-testid="minimise" title="Minimise">–</button>
+      <button data-testid="close" title="Close">×</button>
+    </span>
+  </div>
+  <div class="body" data-testid="window-body">
+    <p>This is the Copilot conversation. It persists across navigation, minimise and close.</p>
+    <p data-testid="activity-line" hidden>Working…</p>
+    <p data-testid="approval-card" hidden>🟡 Approval needed</p>
+  </div>
+  <div class="resize" data-testid="resize-handle"></div>
+  <div class="dock-resize" data-testid="dock-resize" hidden></div>
+</div>
+
+<div class="status" data-testid="status"></div>
+
+<script>
+  // A faithful miniature of the panel's window-mode behaviour: launcher drag/snap/
+  // nudge, floating drag/resize with min sizes + viewport constraint, docked
+  // push-content, mode switch, minimise (keeps conversation), activity dot and
+  // badge on finish/approval, and full-screen with a back button under 820px.
+
+  const MOBILE_BP = 820;
+  const CHROME_H = 52; // the full-width top-navigation bar the panel sits below
+  const MIN_W = 320, MIN_H = 240, DEF_W = 480, DEF_H = 560;
+  const DOCK_DEF_W = 420, DOCK_MIN_W = 280, DOCK_MAX_W = 720;
+
+  const el = (id) => document.getElementById(id) || document.querySelector(`[data-testid="${id}"]`);
+  const windowEl = el("window"), launcher = el("launcher"), page = el("page");
+  const status = el("status");
+
+  const state = {
+    mode: "docked",       // floating | docked
+    dockSide: "right",
+    floating: { x: 0, y: 0, width: DEF_W, height: DEF_H },
+    dockedWidth: DOCK_DEF_W,
+    launcher: { x: 0, y: 0 },
+    open: false,
+    working: false,
+    badge: false,
+  };
+
+  // Persist geometry locally (device-local), like the real app.
+  const store = {
+    read(k, fb) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch { return fb; } },
+    write(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  };
+  state.floating = store.read("qa:cw:float", defaultRect());
+  state.launcher = store.read("qa:cw:launcher", { x: 0, y: 0 });
+  state.mode = store.read("qa:cw:mode", "docked");
+  state.dockSide = store.read("qa:cw:side", "right");
+  state.dockedWidth = store.read("qa:cw:dock", DOCK_DEF_W);
+
+  function defaultRect() {
+    const vw = innerWidth, vh = innerHeight;
+    const width = Math.min(DEF_W, vw - 32), height = Math.min(DEF_H, vh - CHROME_H - 32);
+    return { x: Math.max(16, vw - width - 24), y: Math.max(CHROME_H + 16, vh - height - 24), width, height };
+  }
+
+  function clamp(v, a, b) { return Math.min(Math.max(v, a), b); }
+
+  function constrainRect(r) {
+    const width = clamp(r.width, MIN_W, Math.max(MIN_W, innerWidth - 16));
+    const height = clamp(r.height, MIN_H, Math.max(MIN_H, innerHeight - CHROME_H - 16));
+    return { x: clamp(r.x, 0, Math.max(0, innerWidth - width)), y: clamp(r.y, CHROME_H, Math.max(CHROME_H, innerHeight - height)), width, height };
+  }
+
+  function isMobile() { return innerWidth < MOBILE_BP; }
+
+  function placeLauncher() {
+    if (state.launcher.x === 0 && state.launcher.y === 0) {
+      state.launcher = { x: innerWidth - 40, y: innerHeight - 40 };
+    }
+    // Snap to nearest edge.
+    const half = 40;
+    const snapped = { x: state.launcher.x < innerWidth / 2 ? half : innerWidth - half, y: state.launcher.y };
+    state.launcher = nudge(snapped);
+    launcher.style.left = state.launcher.x + "px";
+    launcher.style.top = state.launcher.y + "px";
+    launcher.style.transform = "translate(-50%, -50%)";
+  }
+
+  function nudge(p) {
+    const center = { x: p.x, y: p.y };
+    const els = document.querySelectorAll('[data-primary]');
+    for (const b of els) {
+      const r = b.getBoundingClientRect();
+      if (r.width === 0) continue;
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const dx = center.x - cx, dy = center.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 64 && dist > 0) { const k = (64 - dist) / dist; center.x = cx + dx * (1 + k); center.y = cy + dy * (1 + k); }
+    }
+    return { x: clamp(center.x, 32, innerWidth - 32), y: clamp(center.y, 32, innerHeight - 32) };
+  }
+
+  function applyLayout() {
+    placeLauncher();
+    launcher.hidden = state.open && !isMobile();
+    refreshLauncherState();
+
+    if (!state.open) { windowEl.hidden = true; page.style.marginRight = ""; page.style.marginLeft = ""; page.style.marginTop = ""; updateStatus(); return; }
+
+    windowEl.hidden = false;
+    const mobile = isMobile();
+
+    if (mobile) {
+      windowEl.className = "window floating";
+      windowEl.style.cssText = "left:0;top:0;bottom:0;right:0;width:auto;height:auto;";
+      page.style.marginRight = ""; page.style.marginLeft = "";
+      el("dock-side").hidden = true;
+      el("dock-resize").hidden = true;
+      el("resize-handle").hidden = true;
+    } else if (state.mode === "floating") {
+      windowEl.className = "window floating";
+      windowEl.style.cssText = `left:${state.floating.x}px;top:${state.floating.y}px;width:${state.floating.width}px;height:${state.floating.height}px;`;
+      page.style.marginRight = ""; page.style.marginLeft = "";
+      el("dock-side").hidden = true;
+      el("dock-resize").hidden = true;
+      el("resize-handle").hidden = false;
+    } else {
+      windowEl.className = "window docked";
+      const w = clamp(state.dockedWidth, DOCK_MIN_W, DOCK_MAX_W);
+      if (state.dockSide === "right") {
+        windowEl.style.cssText = `right:0;top:${CHROME_H}px;bottom:0;width:${w}px;`;
+        page.style.marginRight = (w + 8) + "px"; page.style.marginLeft = "";
+      } else {
+        windowEl.style.cssText = `left:0;top:${CHROME_H}px;bottom:0;width:${w}px;`;
+        page.style.marginLeft = (w + 8) + "px"; page.style.marginRight = "";
+      }
+      el("dock-side").hidden = false;
+      el("dock-resize").hidden = false;
+      const r = windowEl.querySelector(".dock-resize");
+      r.className = "dock-resize " + state.dockSide;
+      el("resize-handle").hidden = true;
+    }
+
+    el("mode-toggle").hidden = mobile;
+    el("ctl-mode").textContent = "Mode: " + state.mode;
+    el("ctl-side").textContent = "Side: " + state.dockSide;
+    el("ctl-side").hidden = state.mode !== "docked" || mobile;
+    updateStatus();
+  }
+
+  function refreshLauncherState() {
+    // The activity dot and badge only show on the launcher while it is visible
+    // (i.e. the Copilot is not open for this user's desktop layout).
+    el("dot").classList.toggle("on", state.working && !state.open);
+    el("badge").classList.toggle("on", state.badge && !state.open);
+  }
+
+  function updateStatus() {
+    const f = state.floating;
+    status.innerHTML =
+      `<b>mode</b> ${state.mode} · <b>side</b> ${state.dockSide} · ` +
+      `<b>float</b> ${f.x},${f.y} ${f.width}×${f.height} · ` +
+      `<b>dock</b> ${state.dockedWidth}px · <b>open</b> ${state.open ? "yes" : "no"}`;
+  }
+
+  function setActivity(on) {
+    state.working = on;
+    el("activity-line").hidden = !on;
+    refreshLauncherState();
+    updateStatus();
+  }
+
+  function setBadge(on) {
+    state.badge = on;
+    el("approval-card").hidden = !on;
+    refreshLauncherState();
+    updateStatus();
+  }
+
+  function open() { state.open = true; store.write("qa:cw:open", true); applyLayout(); }
+  function close() { state.open = false; store.write("qa:cw:open", false); applyLayout(); }
+  function minimise() { close(); } // keeps conversation and activity state
+
+  function toggleMode() {
+    state.mode = state.mode === "floating" ? "docked" : "floating";
+    store.write("qa:cw:mode", state.mode);
+    applyLayout();
+  }
+  function toggleSide() {
+    state.dockSide = state.dockSide === "right" ? "left" : "right";
+    store.write("qa:cw:side", state.dockSide);
+    applyLayout();
+  }
+
+  // Launcher drag: click opens, drag moves (and snaps + nudges on release).
+  let drag = null;
+  launcher.addEventListener("pointerdown", (e) => {
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: state.launcher.x, oy: state.launcher.y, moved: false };
+    launcher.setPointerCapture(e.pointerId);
+  });
+  launcher.addEventListener("pointermove", (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+    drag.moved = true;
+    state.launcher.x = drag.ox + dx; state.launcher.y = drag.oy + dy;
+    launcher.style.left = state.launcher.x + "px"; launcher.style.top = state.launcher.y + "px";
+  });
+  launcher.addEventListener("pointerup", (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const moved = drag.moved; drag = null;
+    if (moved) { placeLauncher(); store.write("qa:cw:launcher", state.launcher); }
+    else open();
+  });
+
+  // Floating window drag by header.
+  let wdrag = null;
+  el("head").addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button") || isMobile() || state.mode !== "floating") return;
+    wdrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: state.floating.x, oy: state.floating.y };
+    el("head").setPointerCapture(e.pointerId);
+  });
+  el("head").addEventListener("pointermove", (e) => {
+    if (!wdrag || wdrag.id !== e.pointerId) return;
+    state.floating.x = wdrag.ox + (e.clientX - wdrag.sx);
+    state.floating.y = wdrag.oy + (e.clientY - wdrag.sy);
+    state.floating = constrainRect(state.floating);
+    windowEl.style.left = state.floating.x + "px"; windowEl.style.top = state.floating.y + "px";
+  });
+  el("head").addEventListener("pointerup", (e) => {
+    if (wdrag && wdrag.id === e.pointerId) { wdrag = null; state.floating = constrainRect(state.floating); applyLayout(); store.write("qa:cw:float", state.floating); }
+  });
+
+  // Floating resize (corner).
+  let rdrag = null;
+  el("resize-handle").addEventListener("pointerdown", (e) => {
+    rdrag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ow: state.floating.width, oh: state.floating.height };
+    el("resize-handle").setPointerCapture(e.pointerId);
+  });
+  el("resize-handle").addEventListener("pointermove", (e) => {
+    if (!rdrag || rdrag.id !== e.pointerId) return;
+    state.floating.width = rdrag.ow + (e.clientX - rdrag.sx);
+    state.floating.height = rdrag.oh + (e.clientY - rdrag.sy);
+    state.floating = constrainRect(state.floating);
+    windowEl.style.width = state.floating.width + "px"; windowEl.style.height = state.floating.height + "px";
+  });
+  el("resize-handle").addEventListener("pointerup", (e) => {
+    if (rdrag && rdrag.id === e.pointerId) { rdrag = null; store.write("qa:cw:float", state.floating); updateStatus(); }
+  });
+
+  // Docked resize.
+  let ddrag = null;
+  el("dock-resize").addEventListener("pointerdown", (e) => {
+    ddrag = { id: e.pointerId, sx: e.clientX, ow: state.dockedWidth };
+    el("dock-resize").setPointerCapture(e.pointerId);
+  });
+  el("dock-resize").addEventListener("pointermove", (e) => {
+    if (!ddrag || ddrag.id !== e.pointerId) return;
+    const delta = e.clientX - ddrag.sx;
+    const dir = state.dockSide === "right" ? -1 : 1;
+    state.dockedWidth = clamp(ddrag.ow + delta * dir, DOCK_MIN_W, DOCK_MAX_W);
+    windowEl.style.width = state.dockedWidth + "px";
+    page.style.marginRight = state.dockSide === "right" ? (state.dockedWidth + 8) + "px" : "";
+    page.style.marginLeft = state.dockSide === "left" ? (state.dockedWidth + 8) + "px" : "";
+  });
+  el("dock-resize").addEventListener("pointerup", (e) => {
+    if (ddrag && ddrag.id === e.pointerId) { ddrag = null; store.write("qa:cw:dock", state.dockedWidth); updateStatus(); }
+  });
+
+  window.addEventListener("resize", () => {
+    state.floating = constrainRect(state.floating);
+    applyLayout();
+  });
+
+  el("ctl-mode").addEventListener("click", toggleMode);
+  el("ctl-side").addEventListener("click", toggleSide);
+  el("mode-toggle").addEventListener("click", toggleMode);
+  el("dock-side").addEventListener("click", toggleSide);
+  el("minimise").addEventListener("click", minimise);
+  el("close").addEventListener("click", close);
+  el("ctl-activity").addEventListener("click", () => setActivity(true));
+  el("ctl-finish").addEventListener("click", () => { setActivity(false); setBadge(true); });
+  el("ctl-approval").addEventListener("click", () => setBadge(true));
+
+  // Reopen from persisted state if the harness was left open.
+  if (store.read("qa:cw:open", false)) open();
+  applyLayout();
+  updateStatus();
+</script>
+</body>
+</html>

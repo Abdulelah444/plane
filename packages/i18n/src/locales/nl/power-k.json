@@ -116,7 +116,9 @@
       "copy_current_page_url": "URL van huidige pagina kopiëren",
       "copy_current_page_url_toast_success": "URL van huidige pagina gekopieerd naar klembord.",
       "copy_current_page_url_toast_error": "Er is een fout opgetreden bij het kopiëren van de URL van de huidige pagina naar het klembord.",
-      "focus_top_nav_search": "Zoekveld focussen"
+      "focus_top_nav_search": "Zoekveld focussen",
+      "toggle_copilot": "Copilot schakelen",
+      "focus_copilot_input": "Copilot-invoer focussen"
     },
     "preferences_actions": {
       "update_theme": "Interfacethema wijzigen",

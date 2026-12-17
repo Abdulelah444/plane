@@ -10,8 +10,19 @@ from rest_framework import status
 from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
-from plane.app.serializers import ProjectAISettingsSerializer, UserAIProviderSerializer
-from plane.db.models import CopilotMessage, CopilotSession, Project, UserAIProvider, Workspace
+from plane.app.serializers import (
+    ProjectAISettingsSerializer,
+    UserAIProviderSerializer,
+    UserCopilotSettingsSerializer,
+)
+from plane.db.models import (
+    CopilotMessage,
+    CopilotSession,
+    Project,
+    UserAIProvider,
+    UserCopilotSettings,
+    Workspace,
+)
 from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_provider_check import discover_models, test_provider
 
@@ -122,6 +133,40 @@ class UserAIStatusEndpoint(BaseAPIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class UserCopilotSettingsEndpoint(BaseAPIView):
+    """Read and write the requesting user's Copilot window-mode preference.
+
+    Per person, not per workspace: the mode and dock side follow the user
+    between devices. A missing row means "never set" and defaults to docked on
+    the right, without creating one until the user actually changes it.
+    """
+
+    def get(self, request):
+        settings_row = UserCopilotSettings.objects.filter(user=request.user).first()
+        if settings_row is None:
+            payload = {
+                "mode": UserCopilotSettings.MODE_DOCKED,
+                "dock_side": UserCopilotSettings.SIDE_RIGHT,
+            }
+        else:
+            payload = {
+                "mode": settings_row.mode,
+                "dock_side": settings_row.dock_side,
+            }
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        settings_row, _ = UserCopilotSettings.objects.get_or_create(user=request.user)
+        serializer = UserCopilotSettingsSerializer(settings_row, data=request.data, partial=True)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                {"mode": settings_row.mode, "dock_side": settings_row.dock_side},
+                status=status.HTTP_200_OK,
+            )
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 def _resolve_credentials(request):

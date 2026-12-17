@@ -116,7 +116,9 @@
       "copy_current_page_url": "Sao chép URL trang hiện tại",
       "copy_current_page_url_toast_success": "Đã sao chép URL trang hiện tại vào bảng tạm.",
       "copy_current_page_url_toast_error": "Đã xảy ra lỗi khi sao chép URL trang hiện tại vào bảng tạm.",
-      "focus_top_nav_search": "Tập trung ô tìm kiếm"
+      "focus_top_nav_search": "Tập trung ô tìm kiếm",
+      "toggle_copilot": "Bật/tắt Copilot",
+      "focus_copilot_input": "Tập trung ô nhập Copilot"
     },
     "preferences_actions": {
       "update_theme": "Thay đổi chủ đề giao diện",

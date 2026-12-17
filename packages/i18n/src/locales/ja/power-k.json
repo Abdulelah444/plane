@@ -116,7 +116,9 @@
       "copy_current_page_url": "現在のページのURLをコピー",
       "copy_current_page_url_toast_success": "現在のページのURLをクリップボードにコピーしました。",
       "copy_current_page_url_toast_error": "現在のページのURLのコピー中にエラーが発生しました。",
-      "focus_top_nav_search": "検索入力にフォーカス"
+      "focus_top_nav_search": "検索入力にフォーカス",
+      "toggle_copilot": "Copilot を切り替え",
+      "focus_copilot_input": "Copilot の入力をフォーカス"
     },
     "preferences_actions": {
       "update_theme": "インターフェースのテーマを変更",

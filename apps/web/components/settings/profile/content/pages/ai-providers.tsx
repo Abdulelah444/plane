@@ -19,6 +19,7 @@ import type { TAIProvider, TAIProviderInput, TAIProviderKind, TAIProviderTask } 
 import { cn } from "@plane/utils";
 // components
 import { ProfileSettingsHeading } from "@/components/settings/profile/heading";
+import { CopilotWindowModeSettings } from "./copilot-window-mode";
 
 const copilotService = new AICopilotService();
 
@@ -558,6 +559,8 @@ export const AIProvidersProfileSettings = observer(function AIProvidersProfileSe
           )
         )}
       </div>
+
+      <CopilotWindowModeSettings />
     </div>
   );
 });

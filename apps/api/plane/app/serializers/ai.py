@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from rest_framework import serializers
 
-from plane.db.models import UserAIProvider
+from plane.db.models import UserAIProvider, UserCopilotSettings
 from plane.license.utils.encryption import encrypt_data
 from plane.utils.ai_provider import AI_TASK_KEYS
 
@@ -146,6 +146,25 @@ class UserAIProviderSerializer(BaseSerializer):
             setattr(instance, field, value)
         instance.save()
         return instance
+
+
+class UserCopilotSettingsSerializer(BaseSerializer):
+    """Read/write serializer for a user's Copilot window-mode preference."""
+
+    class Meta:
+        model = UserCopilotSettings
+        fields = ["mode", "dock_side"]
+        read_only_fields: list[str] = []
+
+    def validate_mode(self, value):
+        if value not in (UserCopilotSettings.MODE_FLOATING, UserCopilotSettings.MODE_DOCKED):
+            raise serializers.ValidationError("mode must be 'floating' or 'docked'")
+        return value
+
+    def validate_dock_side(self, value):
+        if value not in (UserCopilotSettings.SIDE_LEFT, UserCopilotSettings.SIDE_RIGHT):
+            raise serializers.ValidationError("dock_side must be 'left' or 'right'")
+        return value
 
 
 class ProjectAISectionSerializer(serializers.Serializer):

@@ -116,7 +116,9 @@
       "copy_current_page_url": "Копировать URL текущей страницы",
       "copy_current_page_url_toast_success": "URL текущей страницы скопирован в буфер обмена.",
       "copy_current_page_url_toast_error": "Произошла ошибка при копировании URL текущей страницы в буфер обмена.",
-      "focus_top_nav_search": "Фокус на поле поиска"
+      "focus_top_nav_search": "Фокус на поле поиска",
+      "toggle_copilot": "Переключить Copilot",
+      "focus_copilot_input": "Фокус на ввод Copilot"
     },
     "preferences_actions": {
       "update_theme": "Изменить тему интерфейса",

@@ -116,7 +116,9 @@
       "copy_current_page_url": "현재 페이지 URL 복사",
       "copy_current_page_url_toast_success": "현재 페이지 URL이 클립보드에 복사되었습니다.",
       "copy_current_page_url_toast_error": "현재 페이지 URL을 클립보드에 복사하는 중 오류가 발생했습니다.",
-      "focus_top_nav_search": "검색 입력에 포커스"
+      "focus_top_nav_search": "검색 입력에 포커스",
+      "toggle_copilot": "Copilot 전환",
+      "focus_copilot_input": "Copilot 입력에 포커스"
     },
     "preferences_actions": {
       "update_theme": "인터페이스 테마 변경",

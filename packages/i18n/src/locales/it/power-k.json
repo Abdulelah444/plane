@@ -116,7 +116,9 @@
       "copy_current_page_url": "Copia l'URL della pagina corrente",
       "copy_current_page_url_toast_success": "URL della pagina corrente copiato negli appunti.",
       "copy_current_page_url_toast_error": "Si è verificato un errore durante la copia dell'URL della pagina corrente negli appunti.",
-      "focus_top_nav_search": "Attiva il campo di ricerca"
+      "focus_top_nav_search": "Attiva il campo di ricerca",
+      "toggle_copilot": "Attiva/disattiva Copilot",
+      "focus_copilot_input": "Attiva il campo di input di Copilot"
     },
     "preferences_actions": {
       "update_theme": "Cambia tema dell'interfaccia",

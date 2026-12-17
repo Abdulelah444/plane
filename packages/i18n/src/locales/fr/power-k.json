@@ -116,7 +116,9 @@
       "copy_current_page_url": "Copier l’URL de la page actuelle",
       "copy_current_page_url_toast_success": "URL de la page actuelle copiée dans le presse-papiers.",
       "copy_current_page_url_toast_error": "Une erreur s’est produite lors de la copie de l’URL de la page actuelle dans le presse-papiers.",
-      "focus_top_nav_search": "Mettre le focus sur le champ de recherche"
+      "focus_top_nav_search": "Mettre le focus sur le champ de recherche",
+      "toggle_copilot": "Basculer Copilot",
+      "focus_copilot_input": "Mettre le focus sur la saisie du Copilot"
     },
     "preferences_actions": {
       "update_theme": "Changer le thème de l’interface",

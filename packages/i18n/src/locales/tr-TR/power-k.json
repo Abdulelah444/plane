@@ -116,7 +116,9 @@
       "copy_current_page_url": "Geçerli sayfa URL'sini kopyala",
       "copy_current_page_url_toast_success": "Geçerli sayfa URL'si panoya kopyalandı.",
       "copy_current_page_url_toast_error": "Geçerli sayfa URL'si panoya kopyalanırken bir hata oluştu.",
-      "focus_top_nav_search": "Arama girişine odaklan"
+      "focus_top_nav_search": "Arama girişine odaklan",
+      "toggle_copilot": "Copilot'u aç/kapat",
+      "focus_copilot_input": "Copilot girişine odaklan"
     },
     "preferences_actions": {
       "update_theme": "Arayüz temasını değiştir",

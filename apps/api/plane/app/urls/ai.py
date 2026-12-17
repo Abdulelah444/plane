@@ -15,6 +15,7 @@ from plane.app.views import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    UserCopilotSettingsEndpoint,
     CopilotSessionDetailEndpoint,
     CopilotSessionEndpoint,
     CopilotSessionListEndpoint,
@@ -50,6 +51,12 @@ urlpatterns = [
         "users/me/ai-providers/test/",
         UserAIProviderTestEndpoint.as_view(),
         name="user-ai-provider-test",
+    ),
+    # Per-user Copilot window mode / dock side
+    path(
+        "users/me/copilot-settings/",
+        UserCopilotSettingsEndpoint.as_view(),
+        name="user-copilot-settings",
     ),
     # Workspace copilot tool permissions
     path(

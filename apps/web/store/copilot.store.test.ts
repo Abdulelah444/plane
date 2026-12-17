@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   createCopilotSession: vi.fn(),
   getCopilotSessions: vi.fn(),
   setCopilotSessionArchived: vi.fn(),
+  getUserCopilotSettings: vi.fn(),
+  updateUserCopilotSettings: vi.fn(),
 }));
 
 vi.mock("@plane/services", () => ({
@@ -27,6 +29,8 @@ vi.mock("@plane/services", () => ({
     createCopilotSession = mocks.createCopilotSession;
     getCopilotSessions = mocks.getCopilotSessions;
     setCopilotSessionArchived = mocks.setCopilotSessionArchived;
+    getUserCopilotSettings = mocks.getUserCopilotSettings;
+    updateUserCopilotSettings = mocks.updateUserCopilotSettings;
   },
 }));
 
@@ -52,6 +56,11 @@ beforeEach(() => {
   mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
   mocks.getCopilotSessions.mockResolvedValue([]);
   mocks.setCopilotSessionArchived.mockResolvedValue(sessionPayload());
+  mocks.getUserCopilotSettings.mockResolvedValue({ mode: "docked", dock_side: "right" });
+  mocks.updateUserCopilotSettings.mockImplementation(async (data) => ({
+    mode: data.mode ?? "docked",
+    dock_side: data.dock_side ?? "right",
+  }));
 });
 
 describe("failed turns", () => {
@@ -228,5 +237,101 @@ describe("chat history", () => {
 
     expect(store.sessions).toHaveLength(1);
     expect(store.sessions[0].id).toBe("a");
+  });
+});
+
+describe("window mode", () => {
+  it("defaults to docked right before the preference loads", () => {
+    const store = new CopilotStore();
+    expect(store.mode).toBe("docked");
+    expect(store.dockSide).toBe("right");
+  });
+
+  it("loadWindowSettings adopts the server preference", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({ mode: "floating", dock_side: "left" });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    expect(store.mode).toBe("floating");
+    expect(store.dockSide).toBe("left");
+  });
+
+  it("setMode persists and updates the mode", async () => {
+    const store = new CopilotStore();
+    await store.setMode("floating");
+
+    expect(store.mode).toBe("floating");
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ mode: "floating" });
+  });
+
+  it("setDockSide persists and updates the side", async () => {
+    const store = new CopilotStore();
+    await store.setDockSide("left");
+
+    expect(store.dockSide).toBe("left");
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ dock_side: "left" });
+  });
+
+  it("minimise closes the panel and keeps the conversation", async () => {
+    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    const store = new CopilotStore();
+    await store.send("ws", "hello");
+    const turnsBefore = store.turns;
+
+    store.minimise();
+
+    expect(store.isOpen).toBe(false);
+    expect(store.minimised).toBe(true);
+    expect(store.turns).toBe(turnsBefore);
+  });
+
+  it("restore reopens from the launcher", () => {
+    const store = new CopilotStore();
+    store.minimise();
+    store.restore();
+
+    expect(store.isOpen).toBe(true);
+    expect(store.minimised).toBe(false);
+  });
+
+  it("needsAttention is true when a card is waiting for approval", () => {
+    const store = new CopilotStore();
+    store.turns = [
+      {
+        id: "a",
+        role: "assistant",
+        content: "",
+        state: "complete",
+        actions: [{ id: "c", tool: "create_work_item", arguments: {}, description: "x", status: "waiting" }],
+        toolResults: [],
+        steps: [],
+      },
+    ];
+
+    expect(store.needsAttention).toBe(true);
+  });
+
+  it("a turn finishing while minimised raises attention, cleared on open", async () => {
+    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    const store = new CopilotStore();
+    await store.send("ws", "hello"); // finishes with the panel open
+    expect(store.needsAttention).toBe(false);
+
+    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    store.minimise();
+    await store.send("ws", "another"); // finishes while minimised
+    expect(store.needsAttention).toBe(true);
+
+    store.restore();
+    expect(store.needsAttention).toBe(false);
+  });
+
+  it("docked width clamps to its bounds", () => {
+    const store = new CopilotStore();
+    store.setDockedWidth(1000);
+    expect(store.dockedWidth).toBe(720);
+    store.setDockedWidth(100);
+    expect(store.dockedWidth).toBe(280);
   });
 });

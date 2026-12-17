@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { action, makeObservable, observable, runInAction } from "mobx";
+import { action, computed, makeObservable, observable, runInAction } from "mobx";
 // plane imports
 import { AICopilotService } from "@plane/services";
 import type {
@@ -16,9 +16,31 @@ import type {
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
   TAICopilotToolResult,
+  TCopilotDockSide,
+  TCopilotWindowMode,
 } from "@plane/types";
 
 const copilotService = new AICopilotService();
+
+/** The docked panel's default and bounds (px). Persisted locally per device. */
+export const DOCKED_DEFAULT_WIDTH = 420;
+export const DOCKED_MIN_WIDTH = 280;
+export const DOCKED_MAX_WIDTH = 720;
+const DOCKED_WIDTH_KEY = "plane:copilot:docked-width";
+
+/** Read the docked width from localStorage, tolerating anything stored there. */
+function readDockedWidth(): number {
+  if (typeof window === "undefined") return DOCKED_DEFAULT_WIDTH;
+  try {
+    const raw = window.localStorage.getItem(DOCKED_WIDTH_KEY);
+    if (!raw) return DOCKED_DEFAULT_WIDTH;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) return DOCKED_DEFAULT_WIDTH;
+    return Math.min(Math.max(value, DOCKED_MIN_WIDTH), DOCKED_MAX_WIDTH);
+  } catch {
+    return DOCKED_DEFAULT_WIDTH;
+  }
+}
 
 export type TCopilotMessageState = "complete" | "streaming" | "error";
 
@@ -89,6 +111,22 @@ export interface ICopilotStore {
   /** A ready-made prompt injected by an "Ask copilot about this" entry point,
    * picked up by the panel and pre-filled into the input. */
   suggestedPrompt: string | undefined;
+  /** floating | docked. Server-backed (per user), not device-local. */
+  mode: TCopilotWindowMode;
+  /** left | right, for the docked mode. Server-backed. */
+  dockSide: TCopilotDockSide;
+  /** True while the panel is collapsed to the launcher (conversation kept). */
+  minimised: boolean;
+  /** True while the user's window-mode preference is still loading. */
+  isLoadingWindowSettings: boolean;
+  /** A pending approval card is waiting or a turn finished while minimised. */
+  needsAttention: boolean;
+  /** The docked panel's width in px. Device-local, persisted to localStorage. */
+  dockedWidth: number;
+  /** True when the panel should focus its input on the next open (set by
+   * ``focus``, not by a launcher/plain toggle, so opening never steals focus
+   * from an editor the user is typing in). */
+  focusInputOnOpen: boolean;
 
   toggle: (value?: boolean) => void;
   /** Open the panel and (optionally) pre-fill a suggested prompt. The entity the
@@ -112,6 +150,22 @@ export interface ICopilotStore {
   listHistory: (workspaceSlug: string) => Promise<void>;
   /** Reopen a past chat: it becomes the active session (the current one is archived). */
   openSession: (workspaceSlug: string, sessionId: string) => Promise<void>;
+  /** Load the user's window-mode preference from the server (once per user). */
+  loadWindowSettings: () => Promise<void>;
+  /** Persist a changed window mode to the server and update the live panel. */
+  setMode: (mode: TCopilotWindowMode) => Promise<void>;
+  /** Persist a changed dock side to the server and update the live panel. */
+  setDockSide: (side: TCopilotDockSide) => Promise<void>;
+  /** Collapse the panel back to the launcher, keeping the conversation. */
+  minimise: () => void;
+  /** Re-open the panel from the launcher (aliases toggle(true)). */
+  restore: () => void;
+  /** Clear the "something finished while minimised" attention flag. */
+  clearAttention: () => void;
+  /** Clear the one-shot focus-input request after the panel has honoured it. */
+  clearFocusRequest: () => void;
+  /** Persist a docked-panel resize locally (per device, not server). */
+  setDockedWidth: (width: number) => void;
 }
 
 export class CopilotStore implements ICopilotStore {
@@ -127,6 +181,14 @@ export class CopilotStore implements ICopilotStore {
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
   suggestedPrompt: string | undefined = undefined;
+  mode: TCopilotWindowMode = "docked";
+  dockSide: TCopilotDockSide = "right";
+  minimised = false;
+  isLoadingWindowSettings = false;
+  dockedWidth = readDockedWidth();
+  focusInputOnOpen = false;
+  /** A turn finished while the panel was minimised; cleared on open. */
+  _finishedWhileMinimised = false;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
@@ -145,6 +207,14 @@ export class CopilotStore implements ICopilotStore {
       sessions: observable,
       isLoadingHistory: observable,
       suggestedPrompt: observable.ref,
+      mode: observable,
+      dockSide: observable,
+      minimised: observable,
+      isLoadingWindowSettings: observable,
+      dockedWidth: observable,
+      focusInputOnOpen: observable,
+      _finishedWhileMinimised: observable,
+      needsAttention: computed,
       toggle: action,
       focus: action,
       reset: action,
@@ -159,8 +229,24 @@ export class CopilotStore implements ICopilotStore {
       newChat: action,
       listHistory: action,
       openSession: action,
+      loadWindowSettings: action,
+      setMode: action,
+      setDockSide: action,
+      minimise: action,
+      restore: action,
+      clearAttention: action,
+      clearFocusRequest: action,
+      setDockedWidth: action,
     });
     this.startExpiryTimer();
+  }
+
+  /** A pending approval card is waiting, or a turn finished while minimised. */
+  get needsAttention(): boolean {
+    if (this._finishedWhileMinimised) return true;
+    return this.turns.some((turn) =>
+      turn.actions.some((card) => card.status === "waiting" || card.status === "pending")
+    );
   }
 
   /**
@@ -177,11 +263,18 @@ export class CopilotStore implements ICopilotStore {
   };
 
   toggle = (value?: boolean) => {
-    this.isOpen = value ?? !this.isOpen;
+    const next = value ?? !this.isOpen;
+    this.isOpen = next;
+    this.minimised = !next;
     // Closing the panel drops any lingering suggested prompt so a later open
     // does not resurrect an old "Ask about this" prompt.
-    if (this.isOpen === false) {
+    if (!next) {
       this.suggestedPrompt = undefined;
+    } else {
+      // Opening the panel clears the "finished while minimised" flag. It never
+      // steals focus: a toggle/launcher open leaves the page where it was.
+      this._finishedWhileMinimised = false;
+      this.focusInputOnOpen = false;
     }
   };
 
@@ -189,11 +282,105 @@ export class CopilotStore implements ICopilotStore {
    * Open the panel and (optionally) pre-fill a suggested prompt. The prompt stays
    * until the panel closes (``toggle(false)``) or is reset, so the input keeps it
    * across an open/close cycle; a fresh ask always re-sets it. The entity the
-   * user is looking at is carried by the screen-context registry instead.
+   * user is looking at is carried by the screen-context registry instead. This is
+   * the *focus input* path (Ask-copilot button, or the focus-input shortcut), so
+   * it also asks the panel to focus the textarea.
    */
   focus = (suggestedPrompt?: string) => {
     this.suggestedPrompt = suggestedPrompt;
     this.isOpen = true;
+    this.minimised = false;
+    this._finishedWhileMinimised = false;
+    this.focusInputOnOpen = true;
+  };
+
+  /** Collapse to the launcher without losing the conversation or the running turn. */
+  minimise = () => {
+    this.isOpen = false;
+    this.minimised = true;
+  };
+
+  /** Re-open the panel from the launcher. */
+  restore = () => {
+    this.isOpen = true;
+    this.minimised = false;
+    this._finishedWhileMinimised = false;
+  };
+
+  /** Clear the "finished while minimised" attention flag (e.g. on open). */
+  clearAttention = () => {
+    this._finishedWhileMinimised = false;
+  };
+
+  /** Clear the one-shot focus-input request after the panel has honoured it. */
+  clearFocusRequest = () => {
+    this.focusInputOnOpen = false;
+  };
+
+  /**
+   * Load the user's window-mode preference from the server. Refreshes on every
+   * call (used once at app start and again if a settings save reports a different
+   * value), falling back to the docked-right default if the server is unreachable.
+   */
+  loadWindowSettings = async () => {
+    this.isLoadingWindowSettings = true;
+    try {
+      const settings = await copilotService.getUserCopilotSettings();
+      runInAction(() => {
+        this.mode = settings.mode ?? "docked";
+        this.dockSide = settings.dock_side ?? "right";
+      });
+    } catch {
+      // Keep the current value; defaults already stand in.
+    } finally {
+      runInAction(() => {
+        this.isLoadingWindowSettings = false;
+      });
+    }
+  };
+
+  /** Persist a changed window mode; updates the live panel and settings at once. */
+  setMode = async (mode: TCopilotWindowMode) => {
+    // Optimistic: reflect immediately, reconcile on failure.
+    runInAction(() => {
+      this.mode = mode;
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({ mode });
+      runInAction(() => {
+        this.mode = saved.mode ?? mode;
+        this.dockSide = saved.dock_side ?? this.dockSide;
+      });
+    } catch {
+      // The optimistic value stays; a later loadWindowSettings reconciles.
+    }
+  };
+
+  /** Persist a docked-panel resize locally (per device, not server). */
+  setDockedWidth = (width: number) => {
+    this.dockedWidth = Math.min(Math.max(width, DOCKED_MIN_WIDTH), DOCKED_MAX_WIDTH);
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(DOCKED_WIDTH_KEY, String(this.dockedWidth));
+    } catch {
+      // Ignore quota/private-mode failures.
+    }
+  };
+
+  /** Persist a changed dock side; updates the live panel and settings at once. */
+  setDockSide = async (side: TCopilotDockSide) => {
+    runInAction(() => {
+      this.dockSide = side;
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({ dock_side: side });
+      runInAction(() => {
+        this.mode = saved.mode ?? this.mode;
+        this.dockSide = saved.dock_side ?? side;
+      });
+    } catch {
+      // Keep the optimistic value.
+    }
   };
 
   reset = () => {
@@ -392,6 +579,8 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.isStreaming = false;
         this.abortController = null;
+        // A turn that settles while the panel is minimised raises the launcher badge.
+        if (this.minimised) this._finishedWhileMinimised = true;
       });
       this.persist(workspaceSlug);
     }
@@ -520,6 +709,8 @@ export class CopilotStore implements ICopilotStore {
         this.isApplyingDecision = false;
         this.isStreaming = false;
         this.abortController = null;
+        // A continuation that settles while minimised raises the launcher badge.
+        if (this.minimised) this._finishedWhileMinimised = true;
       });
       this.persist(workspaceSlug);
       this.refreshPages(workspaceSlug);

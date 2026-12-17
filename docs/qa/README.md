@@ -249,3 +249,33 @@ are unit tested where they live:
 ```bash
 cd apps/web && pnpm exec vitest run store/copilot-list-summary.test.ts store/copilot-selection.store.test.ts
 ```
+
+## Copilot window mode (floating window / docked panel)
+
+The Copilot no longer blocks the page. It opens as a draggable, resizable
+floating window or a docked side panel that pushes the page content aside, each
+chosen per user with a "Window mode" setting (also in the panel header, synced
+both ways). A draggable launcher (with an activity dot and a finish/approval
+badge) opens it; minimising keeps the conversation. Position, size and the
+launcher anchor are device-local; the mode and dock side live on the server so
+they follow the user between devices. Under 820px it opens full screen.
+
+`copilot-window-harness.html` mounts a faithful miniature of the window chrome
+and is driven by `copilot-window.spec.ts`:
+
+```bash
+npx playwright test docs/qa/copilot-window.spec.ts
+```
+
+Screenshots (floating open, docked open, phone full screen):
+
+```bash
+# captured via the throwaway /tmp harness (see the spec), committed as:
+#   copilot-window-1440.png, copilot-window-docked-1440.png, copilot-window-390.png
+```
+
+The per-user preference endpoint is contract-tested where it lives:
+
+```bash
+cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_ai_providers_app.py -k copilot_settings
+```

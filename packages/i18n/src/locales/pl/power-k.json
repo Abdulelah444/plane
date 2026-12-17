@@ -116,7 +116,9 @@
       "copy_current_page_url": "Kopiuj URL bieżącej strony",
       "copy_current_page_url_toast_success": "URL bieżącej strony skopiowano do schowka.",
       "copy_current_page_url_toast_error": "Wystąpił błąd podczas kopiowania URL bieżącej strony do schowka.",
-      "focus_top_nav_search": "Ustaw fokus na polu wyszukiwania"
+      "focus_top_nav_search": "Ustaw fokus na polu wyszukiwania",
+      "toggle_copilot": "Przełącz Copilot",
+      "focus_copilot_input": "Ustaw fokus na polu wprowadzania Copilot"
     },
     "preferences_actions": {
       "update_theme": "Zmień motyw interfejsu",

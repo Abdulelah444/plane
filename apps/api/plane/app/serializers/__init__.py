@@ -140,6 +140,7 @@ from .draft import (
 
 from .ai import (
     UserAIProviderSerializer,
+    UserCopilotSettingsSerializer,
     ProjectAISettingsSerializer,
     ProjectAISectionSerializer,
 )

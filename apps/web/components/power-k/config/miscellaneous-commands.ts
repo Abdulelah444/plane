@@ -5,7 +5,7 @@
  */
 
 import { useCallback } from "react";
-import { LeftSidePaneOutline, LinkOutline, SearchOutline } from "@makeplane/propel/icons";
+import { AiStar1Outline, LeftSidePaneOutline, LinkOutline, SearchOutline } from "@makeplane/propel/icons";
 import { useTranslation } from "@plane/i18n";
 // plane imports
 import { setToast } from "@plane/blocks/toast";
@@ -15,11 +15,13 @@ import type { TPowerKCommandConfig } from "@/components/power-k/core/types";
 // hooks
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { usePowerK } from "@/hooks/store/use-power-k";
+import { useCopilot } from "@/hooks/store/use-copilot";
 
 export const usePowerKMiscellaneousCommands = (): TPowerKCommandConfig[] => {
   // store hooks
   const { toggleSidebar } = useAppTheme();
   const { topNavInputRef } = usePowerK();
+  const { toggle: toggleCopilot, focus: focusCopilot } = useCopilot();
   // translation
   const { t } = useTranslation();
 
@@ -84,6 +86,30 @@ export const usePowerKMiscellaneousCommands = (): TPowerKCommandConfig[] => {
       modifierShortcut: "cmd+f",
       isEnabled: hasTopNavInput,
       isVisible: hasTopNavInput,
+      closeOnSelect: true,
+    },
+    {
+      id: "toggle_copilot",
+      group: "miscellaneous",
+      type: "action",
+      i18n_title: "power_k.miscellaneous_actions.toggle_copilot",
+      icon: AiStar1Outline,
+      action: () => toggleCopilot(),
+      modifierShortcut: "cmd+j",
+      isEnabled: () => true,
+      isVisible: () => true,
+      closeOnSelect: true,
+    },
+    {
+      id: "focus_copilot_input",
+      group: "miscellaneous",
+      type: "action",
+      i18n_title: "power_k.miscellaneous_actions.focus_copilot_input",
+      icon: AiStar1Outline,
+      action: () => focusCopilot(),
+      modifierShortcut: "cmd+shift+j",
+      isEnabled: () => true,
+      isVisible: () => true,
       closeOnSelect: true,
     },
   ];

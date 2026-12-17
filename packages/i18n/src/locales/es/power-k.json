@@ -116,7 +116,9 @@
       "copy_current_page_url": "Copiar URL de la página actual",
       "copy_current_page_url_toast_success": "URL de la página actual copiada al portapapeles.",
       "copy_current_page_url_toast_error": "Ocurrió un error al copiar la URL de la página actual al portapapeles.",
-      "focus_top_nav_search": "Enfocar el campo de búsqueda"
+      "focus_top_nav_search": "Enfocar el campo de búsqueda",
+      "toggle_copilot": "Alternar Copilot",
+      "focus_copilot_input": "Enfocar la entrada de Copilot"
     },
     "preferences_actions": {
       "update_theme": "Cambiar tema de la interfaz",

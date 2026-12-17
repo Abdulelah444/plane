@@ -71,6 +71,48 @@ class UserAIProvider(BaseModel):
         return f"{self.user_id} <{self.label}: {self.model}>"
 
 
+class UserCopilotSettings(BaseModel):
+    """A user's Copilot window-mode preference (per person, not per workspace).
+
+    The mode and dock side are stored here so they follow the user between
+    devices; the floating-window geometry (position and size) is device-local
+    and lives in the browser, not here.
+    """
+
+    MODE_FLOATING = "floating"
+    MODE_DOCKED = "docked"
+
+    MODE_CHOICES = (
+        (MODE_FLOATING, "Floating window"),
+        (MODE_DOCKED, "Docked side panel"),
+    )
+
+    SIDE_LEFT = "left"
+    SIDE_RIGHT = "right"
+
+    SIDE_CHOICES = (
+        (SIDE_LEFT, "Left"),
+        (SIDE_RIGHT, "Right"),
+    )
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_settings",
+    )
+    # floating | docked. Default docked on the right for a brand-new user.
+    mode = models.CharField(max_length=16, choices=MODE_CHOICES, default=MODE_DOCKED)
+    dock_side = models.CharField(max_length=8, choices=SIDE_CHOICES, default=SIDE_RIGHT)
+
+    class Meta:
+        verbose_name = "User Copilot Settings"
+        verbose_name_plural = "User Copilot Settings"
+        db_table = "user_copilot_settings"
+
+    def __str__(self) -> str:
+        return f"{self.user_id} <{self.mode} {self.dock_side}>"
+
+
 class CopilotAuditLog(BaseModel):
     """An append-only record of every action the Copilot executed.
 

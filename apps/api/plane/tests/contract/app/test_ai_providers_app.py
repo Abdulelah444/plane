@@ -13,7 +13,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from plane.db.models import UserAIProvider
+from plane.db.models import UserAIProvider, UserCopilotSettings
 from plane.license.utils.encryption import decrypt_data
 
 PROVIDER_PAYLOAD = {
@@ -354,3 +354,60 @@ class TestUserAIProviderEndpoint:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "task_overrides" in response.data
+
+
+@pytest.mark.contract
+class TestUserCopilotSettingsEndpoint:
+    """The window-mode preference is per user, not per workspace."""
+
+    @pytest.mark.django_db
+    def test_defaults_to_docked_right_before_first_save(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.get(reverse("user-copilot-settings"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data == {"mode": "docked", "dock_side": "right"}
+        # A read must not create a row.
+        assert UserCopilotSettings.objects.filter(user=create_user).count() == 0
+
+    @pytest.mark.django_db
+    def test_patch_persists_and_returns_the_saved_value(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.patch(reverse("user-copilot-settings"), {"mode": "floating"}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data == {"mode": "floating", "dock_side": "right"}
+        assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
+
+    @pytest.mark.django_db
+    def test_patch_dock_side_keeps_mode(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+        session_client.patch(reverse("user-copilot-settings"), {"mode": "docked", "dock_side": "left"}, format="json")
+
+        response = session_client.get(reverse("user-copilot-settings"))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data == {"mode": "docked", "dock_side": "left"}
+
+    @pytest.mark.django_db
+    def test_rejects_an_unknown_mode(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.patch(reverse("user-copilot-settings"), {"mode": "sideways"}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_is_isolated_per_user(self, session_client, create_user):
+        from plane.db.models import User
+
+        stranger = User.objects.create(email="stranger-settings@example.com", username="strangersettings")
+        UserCopilotSettings.objects.create(user=stranger, mode="floating", dock_side="left")
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.get(reverse("user-copilot-settings"))
+
+        # The other user's floating/left preference never leaks into this user's default.
+        assert response.data == {"mode": "docked", "dock_side": "right"}

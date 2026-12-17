@@ -116,7 +116,9 @@
       "copy_current_page_url": "Aktuelle Seiten-URL kopieren",
       "copy_current_page_url_toast_success": "Aktuelle Seiten-URL in die Zwischenablage kopiert.",
       "copy_current_page_url_toast_error": "Fehler beim Kopieren der aktuellen Seiten-URL in die Zwischenablage.",
-      "focus_top_nav_search": "Suchfeld fokussieren"
+      "focus_top_nav_search": "Suchfeld fokussieren",
+      "toggle_copilot": "Copilot umschalten",
+      "focus_copilot_input": "Copilot-Eingabe fokussieren"
     },
     "preferences_actions": {
       "update_theme": "Erscheinungsbild ändern",

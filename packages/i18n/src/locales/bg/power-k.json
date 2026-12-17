@@ -116,7 +116,9 @@
       "copy_current_page_url": "Копирай URL на текущата страница",
       "copy_current_page_url_toast_success": "URL адресът на текущата страница е копиран в клипборда.",
       "copy_current_page_url_toast_error": "Възникна грешка при копирането на URL адреса на текущата страница в клипборда.",
-      "focus_top_nav_search": "Фокус върху полето за търсене"
+      "focus_top_nav_search": "Фокус върху полето за търсене",
+      "toggle_copilot": "Превключване на Copilot",
+      "focus_copilot_input": "Фокус върху въвеждането в Copilot"
     },
     "preferences_actions": {
       "update_theme": "Промени темата на интерфейса",

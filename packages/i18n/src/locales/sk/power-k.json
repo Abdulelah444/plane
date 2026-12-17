@@ -116,7 +116,9 @@
       "copy_current_page_url": "Kopírovať URL aktuálnej stránky",
       "copy_current_page_url_toast_success": "URL aktuálnej stránky bola skopírovaná do schránky.",
       "copy_current_page_url_toast_error": "Pri kopírovaní URL aktuálnej stránky do schránky sa vyskytla chyba.",
-      "focus_top_nav_search": "Zamerať vyhľadávacie pole"
+      "focus_top_nav_search": "Zamerať vyhľadávacie pole",
+      "toggle_copilot": "Prepnúť Copilot",
+      "focus_copilot_input": "Zamerať vstup Copilot"
     },
     "preferences_actions": {
       "update_theme": "Zmeniť tému rozhrania",
