@@ -50,6 +50,8 @@ import { setToast } from "@plane/blocks/toast";
 import { VaultService } from "@plane/services";
 import type { TVaultFile, TVaultFolder } from "@plane/types";
 import { cn } from "@plane/utils";
+// hooks
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { classifyFile, FilePreview } from "./file-preview";
 // oxlint-disable-next-line import/no-unassigned-import
@@ -115,6 +117,47 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   const selectedFile = useMemo(
     () => (selectedFileId ? (fileList.find((file) => file.id === selectedFileId) ?? null) : null),
     [fileList, selectedFileId]
+  );
+  const currentFolder = useMemo(
+    () => (currentFolderId ? (folderList.find((folder) => folder.id === currentFolderId) ?? null) : null),
+    [folderList, currentFolderId]
+  );
+
+  // Register the vault folder and the open file as copilot screen context. A
+  // folder path is reconstructed from the parent chain so the model can read it.
+  const folderPath = useMemo(() => {
+    if (!currentFolder) return "/";
+    const parts: string[] = [];
+    let cursor: TVaultFolder | null = currentFolder;
+    while (cursor) {
+      parts.unshift(cursor.name);
+      cursor = cursor.parent_id ? (folderList.find((folder) => folder.id === cursor?.parent_id) ?? null) : null;
+    }
+    return `/${parts.join("/")}`;
+  }, [currentFolder, folderList]);
+  useCopilotContext(
+    currentFolder
+      ? {
+          type: "vault_folder",
+          id: currentFolder.id,
+          title: currentFolder.name,
+          path: folderPath,
+          name: currentFolder.name,
+        }
+      : null
+  );
+  useCopilotContext(
+    selectedFile
+      ? {
+          type: "vault_file",
+          id: selectedFile.id,
+          title: selectedFile.name,
+          name: selectedFile.name,
+          size: selectedFile.size,
+          file_type: selectedFile.file_type,
+          folder_id: selectedFile.folder_id,
+        }
+      : null
   );
 
   const [fullscreenPreview, setFullscreenPreview] = useState(false);

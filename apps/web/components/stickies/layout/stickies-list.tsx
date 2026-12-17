@@ -24,6 +24,7 @@ import { StickiesEmptyState } from "@/components/home/widgets/empty-states/stick
 // hooks
 import { useUserPermissions } from "@/hooks/store/user";
 import { useSticky } from "@/hooks/use-stickies";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { useStickyOperations } from "../sticky/use-operations";
 import { StickiesLoader } from "./stickies-loader";
@@ -55,6 +56,13 @@ export const StickiesList = observer(function StickiesList(props: TProps) {
   const itemWidth = `${100 / columnCount}%`;
   const totalRows = Math.ceil(workspaceStickyIds.length / columnCount);
   const isStickiesPage = pathname?.includes("stickies");
+  // Register the stickies board as a context layer (only on the board page, not
+  // the home widget that reuses this list).
+  useCopilotContext(
+    isStickiesPage
+      ? { type: "sticky_board", id: "board", title: "Stickies", sticky_count: workspaceStickyIds.length }
+      : null
+  );
   const hasGuestLevelPermissions = allowPermissions(
     [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER, EUserWorkspaceRoles.GUEST],
     EUserPermissionsLevel.WORKSPACE

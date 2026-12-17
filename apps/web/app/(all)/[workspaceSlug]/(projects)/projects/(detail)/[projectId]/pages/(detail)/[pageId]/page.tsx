@@ -28,6 +28,7 @@ import { useWorkspace } from "@/hooks/store/use-workspace";
 import { useAppRouter } from "@/hooks/use-app-router";
 // plane web hooks
 import { EPageStoreType, usePage, usePageStore } from "@/hooks/store";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // plane web services
 import { WorkspaceService } from "@/services/workspace.service";
 // services
@@ -59,6 +60,13 @@ function PageDetailsPage({ params }: Route.ComponentProps) {
   // derived values
   const workspaceId = workspaceSlug ? (getWorkspaceBySlug(workspaceSlug)?.id ?? "") : "";
   const { canCurrentUserAccessPage, id, name, updateDescription } = page ?? {};
+  // register the open page as a copilot screen-context layer (only when the
+  // signed-in user can access it — nothing beyond that ever reaches the model).
+  useCopilotContext(
+    page && id && canCurrentUserAccessPage
+      ? { type: "page", id, title: name ?? id, name: name ?? id, project_ids: page.project_ids }
+      : null
+  );
   // entity search handler
   const fetchEntityCallback = useCallback(
     async (payload: TSearchEntityRequestPayload) =>

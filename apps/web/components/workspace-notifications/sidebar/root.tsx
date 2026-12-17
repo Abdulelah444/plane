@@ -17,6 +17,7 @@ import { cn, getNumberCount } from "@plane/utils";
 // hooks
 import { useWorkspaceNotifications } from "@/hooks/store/notifications";
 import { useWorkspace } from "@/hooks/store/use-workspace";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { NotificationEmptyState } from "./empty-state";
 import { AppliedFilters } from "./filters/applied-filter";
@@ -42,6 +43,15 @@ export const NotificationsSidebarRoot = observer(function NotificationsSidebarRo
   // derived values
   const workspace = workspaceSlug ? getWorkspaceBySlug(workspaceSlug.toString()) : undefined;
   const notificationIds = workspace ? notificationIdsByWorkspaceId(workspace.id) : undefined;
+  // register the notifications list as a copilot context layer.
+  useCopilotContext({
+    type: "notifications",
+    id: "inbox",
+    title: "Notifications",
+    count: notificationIds?.length ?? 0,
+    unread: unreadNotificationsCount?.total_unread_notifications_count ?? 0,
+    selected_notification: currentSelectedNotificationId ?? null,
+  });
 
   const handleTabClick = useCallback(
     (tabValue: TNotificationTab | null) => {

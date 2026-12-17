@@ -3924,7 +3924,9 @@ def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = Non
     disabled = disabled or set()
     general = _general_tool_schemas()
 
-    in_project = bool(context and isinstance(context, dict) and context.get("project"))
+    in_project = bool(
+        context and isinstance(context, dict) and (context.get("project") or _screen_has(context, "project"))
+    )
     areas = [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
 
     def priority(schema: dict) -> tuple[int, str]:
@@ -4007,6 +4009,82 @@ def log_copilot_action(
         log_exception(e)
 
 
+def _screen_has(context: Optional[dict], entity_type: str) -> bool:
+    """Whether the on-screen context list contains an entry of the given type."""
+    if not isinstance(context, dict):
+        return False
+    screen = context.get("screen")
+    if not isinstance(screen, list):
+        return False
+    return any(isinstance(entry, dict) and entry.get("type") == entity_type for entry in screen)
+
+
+def _render_screen_context(context: Optional[dict]) -> Optional[str]:
+    """Render the app's on-screen context list (most specific first) for the model.
+
+    The list arrives as ``context["screen"]`` — one compact entry per layer the
+    user's screen registered (work item, module, project, selected rows, text
+    selection …). It is rendered as a short numbered list with a pronoun hint, so
+    "this", "it", "here" and "these" resolve to the right layer.
+    """
+    if not isinstance(context, dict):
+        return None
+    screen = context.get("screen")
+    if not isinstance(screen, list) or not screen:
+        return None
+
+    lines: list[str] = []
+    for index, entry in enumerate(screen, start=1):
+        if not isinstance(entry, dict):
+            continue
+        type_ = str(entry.get("type") or "").replace("_", " ")
+        title = str(entry.get("title") or entry.get("id") or "")
+        # Favour the human identifier (OWNIT-12) over the raw id when present.
+        identifier = None
+        summary = entry.get("summary")
+        if isinstance(summary, dict) and isinstance(summary.get("identifier"), str):
+            identifier = summary["identifier"]
+        label = identifier or str(entry.get("id") or "")
+
+        parts: list[str] = []
+        for key in (
+            "state",
+            "state_group",
+            "priority",
+            "status",
+            "layout",
+            "group_by",
+            "sub_group_by",
+            "order_by",
+            "start_date",
+            "target_date",
+            "comments_count",
+            "sub_items_count",
+            "total_issues",
+            "count",
+            "unread",
+        ):
+            value = summary.get(key) if isinstance(summary, dict) else None
+            if value is None or value == "" or value == []:
+                continue
+            parts.append(f"{key.replace('_', ' ')}={value}")
+        detail = f" ({'; '.join(parts)})" if parts else ""
+        lines.append(f"{index}. {type_}: {title}" + (f" ({label})" if label else "") + detail)
+
+    if not lines:
+        return None
+
+    body = "\n".join(lines)
+    instruction = (
+        'The user\'s screen shows these layers, most specific first. When they say "this", "it", '
+        '"here" or similar, resolve it to the most specific numbered layer that fits the request; '
+        'when they say "these" (as in "set these to high priority"), act on the "selected rows" layer; '
+        'when they say "rewrite this" after selecting text, act on the "text selection" layer. '
+        "If two equally specific layers could both fit, ask one short question to pick."
+    )
+    return f"\n\nOn screen, most specific first:\n{body}\n\n{instruction}"
+
+
 def _build_system_prompt(
     disabled_tools: set[str],
     context: Optional[dict] = None,
@@ -4027,21 +4105,25 @@ def _build_system_prompt(
             + ". If a request needs one, say plainly that it is disabled in workspace settings."
         )
     if context:
-        project = context.get("project") if isinstance(context, dict) else None
-        if isinstance(project, dict):
-            name = project.get("name") or "this project"
-            identifier = project.get("identifier") or ""
-            project_id = project.get("id") or ""
-            system += (
-                f'\n\nThe user is currently inside the project "{name}"'
-                + (f" (identifier {identifier}" if identifier else "")
-                + (f", id {project_id}).\n" if project_id else ".\n")
-                + 'When they refer to "this project", "my items", "our work items", "the pages" or similar, '
-                "assume they mean this project unless they say otherwise. Prefer its own "
-                f"{'identifier' if identifier else 'id'} when calling a tool.\n"
-            )
+        screen = _render_screen_context(context)
+        if screen:
+            system += screen
         else:
-            system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
+            project = context.get("project") if isinstance(context, dict) else None
+            if isinstance(project, dict):
+                name = project.get("name") or "this project"
+                identifier = project.get("identifier") or ""
+                project_id = project.get("id") or ""
+                system += (
+                    f'\n\nThe user is currently inside the project "{name}"'
+                    + (f" (identifier {identifier}" if identifier else "")
+                    + (f", id {project_id}).\n" if project_id else ".\n")
+                    + 'When they refer to "this project", "my items", "our work items", "the pages" or similar, '
+                    "assume they mean this project unless they say otherwise. Prefer its own "
+                    f"{'identifier' if identifier else 'id'} when calling a tool.\n"
+                )
+            else:
+                system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
     # Append the resume instruction last so it is always the most recent
     # guidance the model reads.
     system += RESUME_INSTRUCTION

@@ -11,8 +11,6 @@ import { Icon } from "@makeplane/propel/components/icon";
 import { useCopilot } from "@/hooks/store/use-copilot";
 
 type Props = {
-  /** The entity the copilot is asked about (work item / page / module). */
-  context: Record<string, unknown>;
   /** A ready-made prompt pre-filled into the panel input. */
   suggestedPrompt?: string;
   /** Accessibility label; defaults to "Ask copilot about this". */
@@ -25,12 +23,12 @@ type Props = {
 
 /**
  * An "Ask copilot about this" entry point for entity headers. Opens the copilot
- * focused on the given entity and pre-fills a suggested prompt, so the user can
- * ask about the thing on screen without restating what it is.
+ * and pre-fills a suggested prompt; the entity itself is registered by its screen
+ * through ``useCopilotContext``, so the button carries only the prompt.
  */
 export const AskCopilotButton = (props: Props) => {
-  const { context, suggestedPrompt, ariaLabel = "Ask copilot about this", showTooltip = true, size = "md" } = props;
-  const { focusEntity } = useCopilot();
+  const { suggestedPrompt, ariaLabel = "Ask copilot about this", showTooltip = true, size = "md" } = props;
+  const { focus } = useCopilot();
 
   return (
     <IconButton
@@ -39,7 +37,7 @@ export const AskCopilotButton = (props: Props) => {
       size={size}
       aria-label={ariaLabel}
       showTooltip={showTooltip}
-      onClick={() => focusEntity(context, suggestedPrompt)}
+      onClick={() => focus(suggestedPrompt)}
       icon={<Icon icon={AiStar1Outline} />}
     />
   );

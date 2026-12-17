@@ -22,6 +22,8 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useIssues } from "@/hooks/store/use-issues";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useAppRouter } from "@/hooks/use-app-router";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useWorkItemScreenContext } from "@/hooks/copilot/use-work-item-screen-context";
 // local components
 import { IssuePeekOverview } from "../peek-overview";
 import { IssueMainContent } from "./main-content";
@@ -217,6 +219,9 @@ export const IssueDetailRoot = observer(function IssueDetailRoot(props: TIssueDe
 
   // issue details
   const issue = getIssueById(issueId);
+  // register the open work item as a copilot screen-context layer.
+  const workItemContext = useWorkItemScreenContext(issue?.id);
+  useCopilotContext(workItemContext);
   // checking if issue is editable, based on user role
   const isEditable = allowPermissions(
     [EUserPermissions.ADMIN, EUserPermissions.MEMBER],

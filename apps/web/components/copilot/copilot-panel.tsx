@@ -15,6 +15,7 @@ import {
   ChevronLeftOutline,
   CloseOutline,
   HistoryOutline,
+  PinOutline,
   RefreshOutline,
 } from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -23,18 +24,15 @@ import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { useCopilot } from "@/hooks/store/use-copilot";
-import { useCopilotEntityContext } from "@/hooks/store/use-copilot-entity-context";
-import { useProject } from "@/hooks/store/use-project";
-import { useRouterParams } from "@/hooks/store/use-router-params";
+import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
 import { CopilotReadResultChips } from "./copilot-result";
 import { copilotSuggestions } from "./copilot-suggestions";
+import type { TCopilotContextChip } from "@/store/copilot-context.store";
 
 type Props = {
   workspaceSlug: string;
-  /** Optional entity the copilot is looking at, e.g. the open work item. */
-  context?: Record<string, unknown>;
 };
 
 const TOOL_LABELS: Record<string, string> = {
@@ -59,8 +57,21 @@ function summarizeResult(result: Record<string, unknown>): string {
   return "looked it up";
 }
 
+/** The "Now on" divider label for a user turn when its context changed since the
+ * previous user message (compared against user turns, not assistant bubbles). */
+function dividerLabel(turns: { role: string; contextLabel?: string }[], index: number): string | undefined {
+  const turn = turns[index];
+  if (turn.role !== "user") return undefined;
+  const label = turn.contextLabel;
+  if (!label) return undefined;
+  for (let i = index - 1; i >= 0; i--) {
+    if (turns[i].role === "user") return turns[i].contextLabel === label ? undefined : label;
+  }
+  return label;
+}
+
 export const CopilotPanel = observer(function CopilotPanel(props: Props) {
-  const { workspaceSlug, context } = props;
+  const { workspaceSlug } = props;
   const {
     isOpen,
     toggle,
@@ -76,10 +87,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     openSession,
     sessions,
     isLoadingHistory,
-    entityContext,
     suggestedPrompt,
     workspaceSlug: loadedFor,
   } = useCopilot();
+  const contextStore = useCopilotContextStore();
   const [input, setInput] = useState("");
   // Which pane the panel shows: the live chat or the past-chats history list.
   const [view, setView] = useState<"chat" | "history">("chat");
@@ -90,13 +101,6 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const panelRef = useRef<HTMLElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
-  // Current project context: the panel is at the workspace layout, so read the
-  // project from the route so the copilot knows where the user is looking.
-  const { projectId } = useRouterParams();
-  const { getProjectById } = useProject();
-  // The open entity (work item / page / module) derived from the route, so the
-  // copilot knows what the user is looking at and not just which project.
-  const routeEntityContext = useCopilotEntityContext();
 
   // Guests (workspace viewers) must never see the copilot: every copilot
   // endpoint requires ADMIN/MEMBER, so the button is hidden entirely rather
@@ -107,28 +111,17 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     EUserPermissionsLevel.WORKSPACE,
     workspaceSlug
   );
+  const isCopilotAdmin = allowPermissions([EUserPermissions.ADMIN], EUserPermissionsLevel.WORKSPACE, workspaceSlug);
   // The copilot runs only on the user's own provider, so the panel preflights
   // on this instead of erroring mid-chat after the user has typed a question.
   const { isLoading: isProviderStatusLoading, isPersonalProviderConfigured } = useAIStatus();
   const setupRequired = !isProviderStatusLoading && !isPersonalProviderConfigured;
 
-  const projectContext = useMemo(() => {
-    if (!projectId) return undefined;
-    const project = getProjectById(projectId);
-    if (!project) return { project_id: projectId };
-    return { project: { id: project.id, name: project.name, identifier: project.identifier } };
-  }, [projectId, getProjectById]);
-  // The context merges, later sources winning on key collisions: the layout's
-  // ``context`` prop, then the open entity derived from the route, then the
-  // explicit "Ask copilot about this" focus, then the project (always present,
-  // distinct keys).
-  const effectiveContext = useMemo(
-    () => ({ ...context, ...routeEntityContext, ...entityContext, ...projectContext }),
-    [context, routeEntityContext, entityContext, projectContext]
-  );
+  // The screen context the Copilot would send right now, as removable chips.
+  const chips = contextStore.chips;
   // Example prompts for the empty state, contextual to the open entity so the
   // blank chat hints at what the copilot can reach.
-  const suggestions = useMemo(() => copilotSuggestions(effectiveContext), [effectiveContext]);
+  const suggestions = useMemo(() => copilotSuggestions(contextStore.payload), [contextStore.payload]);
   // Past chats are the archived sessions; the active chat stays in the main view.
   const pastChats = useMemo(() => sessions.filter((session) => session.is_archived), [sessions]);
 
@@ -194,7 +187,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     const value = input.trim();
     if (!value || isStreaming) return;
     setInput("");
-    await send(workspaceSlug, value, effectiveContext);
+    // Read the screen context at send time (not when the panel opened), snapshot
+    // it, then reset the one-shot chip removals and the used text selection.
+    const contextPayload = contextStore.payload;
+    contextStore.clearRemoved();
+    contextStore.clearTextSelection();
+    await send(workspaceSlug, value, contextPayload);
   };
 
   // A suggested prompt pre-fills the input (following the panel's own
@@ -204,6 +202,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     setInput(suggestion);
     inputRef.current?.focus();
   };
+
+  // Removing a chip excludes that item from the next message only; the screen
+  // stays open. Pinning keeps the item attached when the user navigates away.
+  const handleRemoveChip = (chip: TCopilotContextChip) => contextStore.removeItem(chip.key);
+  const handleTogglePin = (chip: TCopilotContextChip) =>
+    chip.pinned ? contextStore.unpinItem(chip.key) : contextStore.pinItem(chip.key);
 
   const handleNewChat = async () => {
     // Non-destructive: the current chat is archived, not cleared, so it stays
@@ -247,6 +251,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         ref={fabRef}
         type="button"
         onClick={() => toggle(true)}
+        onPointerDown={() => contextStore.captureTextSelection()}
         aria-label="Open copilot"
         className={cn(
           "copilot-fab shadow-lg fixed right-6 bottom-6 z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
@@ -404,84 +409,97 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 </div>
               )}
 
-              {turns.map((turn) => (
-                <div
-                  key={turn.id}
-                  className={cn("flex flex-col gap-2", turn.role === "user" ? "items-end" : "items-start")}
-                >
+              {turns.map((turn, index) => {
+                const divider = dividerLabel(turns, index);
+                return (
                   <div
-                    className={cn(
-                      "max-w-full rounded-md px-3 py-2 text-body-sm-regular",
-                      turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
-                    )}
+                    key={turn.id}
+                    className={cn("flex flex-col gap-2", turn.role === "user" ? "items-end" : "items-start")}
                   >
-                    {turn.role === "assistant" && turn.steps.length > 0 && (
-                      <ul className="mb-2 flex flex-col gap-0.5">
-                        {turn.steps.map((step) => (
-                          <li key={step.id} className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
-                            <span
-                              aria-hidden
-                              className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
-                            />
-                            {step.text}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {turn.role === "assistant" ? (
-                      <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
-                        <ReactMarkdown>
-                          {turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")}
-                        </ReactMarkdown>
+                    {divider && (
+                      <div className="flex w-full items-center gap-2 px-1 text-caption-sm-regular text-tertiary">
+                        <span className="bg-border h-px grow" />
+                        <span>Now on: {divider}</span>
+                        <span className="bg-border h-px grow" />
                       </div>
-                    ) : (
-                      <span className="whitespace-pre-wrap">{turn.content}</span>
                     )}
-                  </div>
-
-                  {turn.role === "assistant" && turn.state === "error" && (
-                    <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">
-                      <p className="grow text-caption-sm-regular text-danger-primary">
-                        {turn.error ?? "The copilot could not respond."}
-                      </p>
-                      <Button
-                        variant="secondary"
-                        size="md"
-                        stretch="auto"
-                        label="Retry"
-                        onClick={() => void retry(workspaceSlug, turn.id)}
-                        disabled={isStreaming || isApplyingDecision}
-                      />
+                    <div
+                      className={cn(
+                        "max-w-full rounded-md px-3 py-2 text-body-sm-regular",
+                        turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
+                      )}
+                    >
+                      {turn.role === "assistant" && turn.steps.length > 0 && (
+                        <ul className="mb-2 flex flex-col gap-0.5">
+                          {turn.steps.map((step) => (
+                            <li
+                              key={step.id}
+                              className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary"
+                            >
+                              <span
+                                aria-hidden
+                                className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                              />
+                              {step.text}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {turn.role === "assistant" ? (
+                        <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
+                          <ReactMarkdown>
+                            {turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")}
+                          </ReactMarkdown>
+                        </div>
+                      ) : (
+                        <span className="whitespace-pre-wrap">{turn.content}</span>
+                      )}
                     </div>
-                  )}
 
-                  {turn.toolResults.length > 0 && (
-                    <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
-                      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
-                        Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
-                      </summary>
-                      <ul className="mt-1 flex flex-col gap-1 pl-1">
-                        {turn.toolResults.map((result: TAICopilotToolResult) => (
-                          <li key={result.id} className="text-caption-sm-regular text-secondary">
-                            {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
-                            <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
-                              {summarizeResult(result.result)}
-                            </span>
-                            <CopilotReadResultChips
-                              workspaceSlug={workspaceSlug}
-                              tool={result.tool}
-                              result={result.result}
-                              arguments={result.arguments}
-                            />
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  )}
+                    {turn.role === "assistant" && turn.state === "error" && (
+                      <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">
+                        <p className="grow text-caption-sm-regular text-danger-primary">
+                          {turn.error ?? "The copilot could not respond."}
+                        </p>
+                        <Button
+                          variant="secondary"
+                          size="md"
+                          stretch="auto"
+                          label="Retry"
+                          onClick={() => void retry(workspaceSlug, turn.id)}
+                          disabled={isStreaming || isApplyingDecision}
+                        />
+                      </div>
+                    )}
 
-                  {turn.actions.length > 0 && <CopilotActions workspaceSlug={workspaceSlug} actions={turn.actions} />}
-                </div>
-              ))}
+                    {turn.toolResults.length > 0 && (
+                      <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
+                        <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
+                          Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
+                        </summary>
+                        <ul className="mt-1 flex flex-col gap-1 pl-1">
+                          {turn.toolResults.map((result: TAICopilotToolResult) => (
+                            <li key={result.id} className="text-caption-sm-regular text-secondary">
+                              {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
+                              <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
+                                {summarizeResult(result.result)}
+                              </span>
+                              <CopilotReadResultChips
+                                workspaceSlug={workspaceSlug}
+                                tool={result.tool}
+                                result={result.result}
+                                arguments={result.arguments}
+                              />
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
+                    {turn.actions.length > 0 && <CopilotActions workspaceSlug={workspaceSlug} actions={turn.actions} />}
+                  </div>
+                );
+              })}
             </>
           )}
         </div>
@@ -500,6 +518,58 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               </div>
             ) : (
               <>
+                {chips.length > 0 && (
+                  <div
+                    className="mb-2 flex flex-wrap items-center gap-1.5"
+                    data-testid="copilot-context-chips"
+                    aria-label="What the copilot sees"
+                  >
+                    {chips.map((chip) => (
+                      <span
+                        key={chip.key}
+                        className="flex items-center gap-1 rounded-full border border-subtle bg-layer-2 py-0.5 pr-1 pl-2 text-caption-sm-regular text-secondary"
+                        data-chip-key={chip.key}
+                      >
+                        <span className="max-w-44 truncate">{chip.title}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin(chip)}
+                          aria-label={chip.pinned ? `Unpin ${chip.title}` : `Pin ${chip.title}`}
+                          aria-pressed={chip.pinned}
+                          className={cn(
+                            "grid size-5 place-items-center rounded-full",
+                            chip.pinned ? "text-accent-primary" : "text-tertiary hover:text-primary"
+                          )}
+                        >
+                          <PinOutline className="size-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveChip(chip)}
+                          aria-label={`Remove ${chip.title} from the copilot context`}
+                          className="grid size-5 place-items-center rounded-full text-tertiary hover:text-danger-primary"
+                        >
+                          <CloseOutline className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {isCopilotAdmin && chips.length > 0 && (
+                  <details className="mb-2 rounded-md border border-subtle bg-layer-1 px-2 py-1.5">
+                    <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
+                      Debug: what the copilot sees
+                    </summary>
+                    <pre
+                      className="font-mono mt-1 overflow-x-auto text-caption-xs-regular break-all whitespace-pre-wrap text-secondary"
+                      data-testid="copilot-context-debug"
+                    >
+                      {JSON.stringify(contextStore.payload, null, 2)}
+                    </pre>
+                  </details>
+                )}
+
                 <textarea
                   ref={inputRef}
                   className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"

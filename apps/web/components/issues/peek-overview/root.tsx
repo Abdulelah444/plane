@@ -20,6 +20,8 @@ import { useIssues } from "@/hooks/store/use-issues";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useIssueStoreType } from "@/hooks/use-issue-layout-store";
 import { useWorkItemProperties } from "@/hooks/use-issue-properties";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useWorkItemScreenContext } from "@/hooks/copilot/use-work-item-screen-context";
 // local imports
 import type { TIssueOperations } from "../issue-detail";
 import { IssueView } from "./view";
@@ -224,6 +226,10 @@ export const IssuePeekOverview = observer(function IssuePeekOverview(props: IWor
       revalidateOnReconnect: false,
     }
   );
+
+  // register the peeked work item as the most specific copilot context layer.
+  const peekedWorkItemContext = useWorkItemScreenContext(peekIssue?.issueId);
+  useCopilotContext(peekedWorkItemContext);
 
   if (!peekIssue?.workspaceSlug || !peekIssue?.projectId || !peekIssue?.issueId) return <></>;
 

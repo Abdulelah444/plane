@@ -18,6 +18,7 @@ import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useAppRouter } from "@/hooks/use-app-router";
 import useLocalStorage from "@/hooks/use-local-storage";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import type { Route } from "./+types/page";
 
 function ModuleIssuesPage({ params }: Route.ComponentProps) {
@@ -39,6 +40,19 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
   const projectModule = getModuleById(moduleId);
   const project = getProjectById(projectId);
   const pageTitle = project?.name && projectModule?.name ? `${project?.name} - ${projectModule?.name}` : undefined;
+  // register the open module as a copilot screen-context layer.
+  useCopilotContext(
+    projectModule
+      ? {
+          type: "module",
+          id: projectModule.id,
+          title: projectModule.name,
+          name: projectModule.name,
+          status: projectModule.status,
+          total_issues: projectModule.total_issues,
+        }
+      : null
+  );
 
   const toggleSidebar = () => {
     setValue(`${!isSidebarCollapsed}`);

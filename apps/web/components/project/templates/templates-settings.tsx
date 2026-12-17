@@ -24,6 +24,8 @@ import { TemplateRuleEditor } from "./template-rule-editor";
 import { assignSectionKeys, slugify, type TFormatBlock, type TTemplateRule } from "./template-format";
 import { StarterTemplates } from "./starter-templates";
 import { TemplateImportExport, exportTemplate } from "./template-import-export";
+// hooks
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 
 const templateService = new TemplateService();
 
@@ -70,6 +72,14 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
   const [error, setError] = useState<string | null>(null);
 
   const templates = data ?? [];
+  // register the Templates settings page as a copilot screen-context layer.
+  useCopilotContext({
+    type: "templates",
+    id: projectId,
+    title: "Templates",
+    template_count: templates.length,
+    is_default: templates.some((template) => template.is_default),
+  });
 
   const updateSection = (index: number, patch: Partial<TProjectTemplateSection>) => {
     setEditing((prev) =>

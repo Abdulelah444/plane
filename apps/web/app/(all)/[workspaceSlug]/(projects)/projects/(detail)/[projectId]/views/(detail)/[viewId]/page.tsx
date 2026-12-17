@@ -8,6 +8,7 @@ import { observer } from "mobx-react";
 import useSWR from "swr";
 // plane imports
 import { EmptyStateDetailed } from "@plane/blocks/empty-state";
+import { EIssuesStoreType } from "@plane/types";
 // components
 import { PageHead } from "@/components/core/page-title";
 import { ProjectViewLayoutRoot } from "@/components/issues/issue-layouts/roots/project-view-layout-root";
@@ -15,6 +16,8 @@ import { ProjectViewLayoutRoot } from "@/components/issues/issue-layouts/roots/p
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectView } from "@/hooks/store/use-project-view";
 import { useAppRouter } from "@/hooks/use-app-router";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useViewScreenContext } from "@/hooks/copilot/use-view-screen-context";
 import type { Route } from "./+types/page";
 
 function ProjectViewIssuesPage({ params }: Route.ComponentProps) {
@@ -28,6 +31,9 @@ function ProjectViewIssuesPage({ params }: Route.ComponentProps) {
   const projectView = getViewById(viewId);
   const project = getProjectById(projectId);
   const pageTitle = project?.name && projectView?.name ? `${project?.name} - ${projectView?.name}` : undefined;
+  // register the open view (with its active filters and grouping) as context.
+  const viewContext = useViewScreenContext({ view: projectView, viewId, storeType: EIssuesStoreType.PROJECT_VIEW });
+  useCopilotContext(viewContext);
 
   const { error } = useSWR(`VIEW_DETAILS_${viewId}`, () => fetchViewDetails(workspaceSlug, projectId, viewId));
 

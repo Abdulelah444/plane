@@ -22,6 +22,19 @@ const copilotService = new AICopilotService();
 
 export type TCopilotMessageState = "complete" | "streaming" | "error";
 
+/** The most-specific item a screen-context payload names, as a short label. */
+export const copilotScreenLabel = (context?: Record<string, unknown>): string | undefined => {
+  const screen = context?.screen;
+  if (!Array.isArray(screen) || screen.length === 0) return undefined;
+  const first = screen[0] as Record<string, unknown> | undefined;
+  if (!first) return undefined;
+  const summary = (first.summary ?? {}) as Record<string, unknown>;
+  const identifier = summary.identifier;
+  if (typeof identifier === "string" && identifier.length > 0) return identifier;
+  const title = first.title;
+  return typeof title === "string" && title.length > 0 ? title : undefined;
+};
+
 /** A visible line of activity: what the copilot is doing right now. */
 export type TCopilotStep = {
   id: string;
@@ -33,6 +46,9 @@ export type TCopilotTurn = TAICopilotMessage & {
   state: TCopilotMessageState;
   /** The failure message for an errored turn; render-only, never sent upstream. */
   error?: string;
+  /** The on-screen context label (e.g. "OWNIT-12") this turn was asked against,
+   * render-only, used to draw a "Now on" divider when it changes. */
+  contextLabel?: string;
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & {
     status: TAICopilotCardStatus;
@@ -70,16 +86,14 @@ export interface ICopilotStore {
   /** The chat history list: past chats plus the active chat, newest first. */
   sessions: TAICopilotSessionSummary[];
   isLoadingHistory: boolean;
-  /** The open entity the copilot is looking at (work item / page / module),
-   * injected from the entity's "Ask copilot about this" entry point. */
-  entityContext: Record<string, unknown> | undefined;
-  /** A ready-made prompt injected by the entry point, picked up by the panel. */
+  /** A ready-made prompt injected by an "Ask copilot about this" entry point,
+   * picked up by the panel and pre-filled into the input. */
   suggestedPrompt: string | undefined;
 
   toggle: (value?: boolean) => void;
-  /** Focus the copilot on an entity: open the panel, carry its context, and
-   * (optionally) pre-fill a suggested prompt. */
-  focusEntity: (context: Record<string, unknown>, suggestedPrompt?: string) => void;
+  /** Open the panel and (optionally) pre-fill a suggested prompt. The entity the
+   * copilot is looking at now comes from the screen-context registry, not here. */
+  focus: (suggestedPrompt?: string) => void;
   reset: () => void;
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
@@ -112,7 +126,6 @@ export class CopilotStore implements ICopilotStore {
   sessionVersion = 0;
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
-  entityContext: Record<string, unknown> | undefined = undefined;
   suggestedPrompt: string | undefined = undefined;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
@@ -131,10 +144,9 @@ export class CopilotStore implements ICopilotStore {
       sessionVersion: observable,
       sessions: observable,
       isLoadingHistory: observable,
-      entityContext: observable.ref,
       suggestedPrompt: observable.ref,
       toggle: action,
-      focusEntity: action,
+      focus: action,
       reset: action,
       cancel: action,
       send: action,
@@ -166,22 +178,20 @@ export class CopilotStore implements ICopilotStore {
 
   toggle = (value?: boolean) => {
     this.isOpen = value ?? !this.isOpen;
-    // Closing the panel drops any lingering entity focus so a later open does
-    // not resurrect an old "Ask about this" prompt.
+    // Closing the panel drops any lingering suggested prompt so a later open
+    // does not resurrect an old "Ask about this" prompt.
     if (this.isOpen === false) {
-      this.entityContext = undefined;
       this.suggestedPrompt = undefined;
     }
   };
 
   /**
-   * Focus the copilot on an entity: open the panel, carry the entity's context
-   * into the next turns, and (optionally) pre-fill a suggested prompt. The
-   * prompt stays until the panel closes (``toggle(false)``) or is reset, so the
-   * input keeps it across an open/close cycle; a fresh ask always re-sets it.
+   * Open the panel and (optionally) pre-fill a suggested prompt. The prompt stays
+   * until the panel closes (``toggle(false)``) or is reset, so the input keeps it
+   * across an open/close cycle; a fresh ask always re-sets it. The entity the
+   * user is looking at is carried by the screen-context registry instead.
    */
-  focusEntity = (context: Record<string, unknown>, suggestedPrompt?: string) => {
-    this.entityContext = context;
+  focus = (suggestedPrompt?: string) => {
     this.suggestedPrompt = suggestedPrompt;
     this.isOpen = true;
   };
@@ -194,7 +204,6 @@ export class CopilotStore implements ICopilotStore {
     this.isApplyingDecision = false;
     this.sessionId = null;
     this.sessionVersion = 0;
-    this.entityContext = undefined;
     this.suggestedPrompt = undefined;
   };
 
@@ -304,6 +313,7 @@ export class CopilotStore implements ICopilotStore {
       actions: [],
       toolResults: [],
       steps: [],
+      contextLabel: copilotScreenLabel(context),
     };
     const history = [...this.history(), { role: "user" as const, content: content.trim() }];
     const read_memory = this.readMemory();

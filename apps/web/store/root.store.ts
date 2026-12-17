@@ -18,6 +18,8 @@ import type { IStateStore } from "@/store/state.store";
 import { StateStore } from "@/store/state.store";
 import type { ICopilotStore } from "@/store/copilot.store";
 import { CopilotStore } from "@/store/copilot.store";
+import type { ICopilotContextStore } from "@/store/copilot-context.store";
+import { CopilotContextStore } from "@/store/copilot-context.store";
 import type { ICommandPaletteStore } from "@/store/base-command-palette.store";
 import { CommandPaletteStore } from "@/store/base-command-palette.store";
 import { WorkspaceRootStore } from "@/store/workspace";
@@ -106,6 +108,7 @@ export class CoreRootStore {
   powerK: IPowerKStore;
   timelineStore: ITimelineStore;
   copilot: ICopilotStore;
+  copilotContext: ICopilotContextStore;
 
   constructor() {
     this.router = new RouterStore();
@@ -139,6 +142,7 @@ export class CoreRootStore {
     this.powerK = new PowerKStore();
     this.timelineStore = new TimeLineStore(this);
     this.copilot = new CopilotStore();
+    this.copilotContext = new CopilotContextStore();
   }
 
   resetOnSignOut() {
@@ -174,6 +178,7 @@ export class CoreRootStore {
     this.powerK = new PowerKStore();
     this.timelineStore = new TimeLineStore(this);
     this.copilot = new CopilotStore();
+    this.copilotContext = new CopilotContextStore();
   }
 }
 

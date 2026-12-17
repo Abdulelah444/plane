@@ -114,20 +114,6 @@ export const IssuePeekOverviewHeader = observer(function IssuePeekOverviewHeader
   const issueDetails = getIssueById(issueId);
   const currentMode = PEEK_OPTIONS.find((m) => m.key === peekMode);
   const projectIdentifier = getProjectIdentifierById(issueDetails?.project_id);
-  // The context handed to the copilot's "Ask about this" entry point: enough
-  // for the model to locate and read the work item via its own tools.
-  const copilotContext = {
-    work_item: {
-      id: issueId,
-      name: issueDetails?.name,
-      sequence_id: issueDetails?.sequence_id,
-      project_id: issueDetails?.project_id,
-      identifier:
-        projectIdentifier && issueDetails?.sequence_id != null
-          ? `${projectIdentifier}-${issueDetails.sequence_id}`
-          : undefined,
-    },
-  };
   const {
     issues: { removeIssue: removeArchivedIssue },
   } = useIssues(EIssuesStoreType.ARCHIVED);
@@ -233,7 +219,6 @@ export const IssuePeekOverviewHeader = observer(function IssuePeekOverviewHeader
             <IssueSubscription workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} />
           )}
           <AskCopilotButton
-            context={copilotContext}
             suggestedPrompt={`Summarize this work item (${issueDetails?.name ?? issueId}).`}
             showTooltip={!isMobile}
           />

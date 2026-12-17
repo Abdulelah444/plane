@@ -80,13 +80,6 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
   const isSidebarCollapsed = storedValue ? storedValue === "true" : false;
   const activeLayout = issueFilters?.displayFilters?.layout;
   const moduleDetails = moduleId ? getModuleById(moduleId) : undefined;
-  const copilotContext = {
-    module: {
-      id: moduleId,
-      name: moduleDetails?.name,
-      project_id: moduleDetails?.project_id ?? projectId?.toString(),
-    },
-  };
   const canUserCreateIssue = allowPermissions(
     [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
     EUserPermissionsLevel.PROJECT
@@ -262,10 +255,7 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
           ) : (
             <></>
           )}
-          <AskCopilotButton
-            context={copilotContext}
-            suggestedPrompt={`Summarize this module (${moduleDetails?.name ?? moduleId}).`}
-          />
+          <AskCopilotButton suggestedPrompt={`Summarize this module (${moduleDetails?.name ?? moduleId}).`} />
           <IconButton
             // the open state was a bespoke accent class; it maps to the tertiary fill
             variant={isSidebarCollapsed ? "ghost" : "tertiary"}

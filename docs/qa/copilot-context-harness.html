@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Copilot screen-context QA harness</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
+    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
+    --tertiary: #98a4b8; --secondary: #cdd5e1; --danger: #ff6b6b; --success: #3fb68b;
+    --accent-subtle: #18233d; --accent-primary: #5c8cff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+  header .controls { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+  .panel { display: flex; flex-direction: column; height: calc(100vh - 53px); width: min(420px, 100vw); margin-left: auto; border-left: 1px solid var(--border); background: var(--bg); }
+  .messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .turn { display: flex; flex-direction: column; gap: 8px; }
+  .turn.user { align-items: flex-end; }
+  .bubble { max-width: 100%; border-radius: 8px; padding: 8px 10px; font-size: 13.5px; line-height: 1.5; }
+  .turn.user .bubble { background: var(--accent-subtle); color: var(--fg); }
+  .turn.assistant .bubble { background: var(--surface-1); border: 1px solid var(--border); }
+  .now-on { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 12px; color: var(--tertiary); }
+  .now-on i { height: 1px; flex: 1; background: var(--border); }
+
+  .composer { border-top: 1px solid var(--border); padding: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .chips:empty { display: none; }
+  .chip { display: flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px; padding: 2px 5px 2px 9px; font-size: 12px; color: var(--secondary); }
+  .chip .title { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip button { border: 0; background: transparent; color: var(--tertiary); padding: 0; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; cursor: pointer; }
+  .chip button:hover { color: var(--fg); background: var(--surface-1); }
+  .chip button.pin.on { color: var(--accent-primary); }
+  .chip button.remove:hover { color: var(--danger); }
+  textarea { width: 100%; min-height: 56px; resize: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--fg); border-radius: 6px; padding: 8px; font-size: 13px; }
+  .composer .row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+  .composer .hint { font-size: 12px; color: var(--tertiary); }
+  button { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 6px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button:hover { background: var(--surface-2); }
+  details.debug { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); padding: 8px; }
+  details.debug summary { font-size: 12px; color: var(--tertiary); cursor: pointer; }
+  details.debug pre { margin: 6px 0 0; max-height: 180px; overflow: auto; font-size: 11px; color: var(--secondary); white-space: pre-wrap; word-break: break-all; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <span>Copilot — screen context</span>
+  <div class="controls">
+    <button data-testid="set-item">Item</button>
+    <button data-testid="set-peek">Peek over module</button>
+    <button data-testid="set-rows">3 rows selected</button>
+    <button data-testid="set-selection">Paragraph selected</button>
+    <button data-testid="set-other-item">Navigate to other item</button>
+  </div>
+</header>
+<div class="panel">
+  <div class="messages" id="messages"></div>
+  <div class="composer">
+    <details class="debug" data-testid="debug" hidden>
+      <summary>Debug: what the copilot sees</summary>
+      <pre data-testid="debug-payload"></pre>
+    </details>
+    <div class="chips" id="chips" data-testid="chips"></div>
+    <textarea placeholder="Ask the copilot…" data-testid="input"></textarea>
+    <div class="row">
+      <span class="hint">Enter to send · Shift+Enter for a new line</span>
+      <button class="primary" data-testid="send">Send</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // A faithful miniature of the screen-context registry the Copilot panel reads
+  // at send time: screens register/remove layers, chips mirror the payload,
+  // removal is one-shot per next message, pinning survives navigation.
+
+  const ORDER = { text_selection:0, selected_rows:1, work_item:2, page:3, module:4, view:5, vault_file:6, vault_folder:7, templates:8, sticky_board:9, notifications:10, project:11 };
+
+  // The layer stacks for each screen scenario, most specific first.
+  const SCREENS = {
+    item: [
+      { type:"work_item", id:"wi-1", title:"Fix login", summary:{ identifier:"OWNIT-12", state:"in-progress", priority:"high", comments_count:3, sub_items_count:2 } },
+      { type:"project",  id:"p-1",  title:"Ownit",     summary:{ identifier:"OWNIT" } },
+    ],
+    peek: [
+      { type:"work_item", id:"wi-1", title:"Fix login", summary:{ identifier:"OWNIT-12", state:"in-progress", priority:"high" } },
+      { type:"module",    id:"m-1",  title:"API",       summary:{ status:"in-progress", total_issues:9 } },
+      { type:"project",   id:"p-1",  title:"Ownit",     summary:{ identifier:"OWNIT" } },
+    ],
+    rows: [
+      { type:"selected_rows", id:"rows", title:"3 selected work items", summary:{ identifiers:["OWNIT-4","OWNIT-5","OWNIT-6"], names:["A","B","C"] } },
+      { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
+    ],
+    selection: [
+      { type:"text_selection", id:"selection", title:"Selected text", summary:{ text:"The checkout flow should remember the last address." } },
+      { type:"work_item", id:"wi-1", title:"Fix login", summary:{ identifier:"OWNIT-12" } },
+      { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
+    ],
+    other: [
+      { type:"work_item", id:"wi-2", title:"Add SSO", summary:{ identifier:"OWNIT-18", state:"backlog", priority:"medium" } },
+      { type:"project", id:"p-1", title:"Ownit", summary:{ identifier:"OWNIT" } },
+    ],
+  };
+
+  const state = { layers: [], removed: [], pinned: {} };
+
+  function keyOf(item) { return item.type + ":" + item.id; }
+  function payload() {
+    const merged = {};
+    for (const [k, item] of Object.entries(state.pinned)) merged[k] = structuredClone(item);
+    for (const item of state.layers) merged[keyOf(item)] = structuredClone(item);
+    const removed = new Set(state.removed);
+    const items = Object.values(merged).filter((it) => !removed.has(keyOf(it)));
+    items.sort((a, b) => (ORDER[a.type] ?? 99) - (ORDER[b.type] ?? 99));
+    return items.map((it) => ({ type: it.type, id: it.id, title: it.title, summary: it.summary }));
+  }
+
+  const messages = document.getElementById("messages");
+  const chipsEl = document.getElementById("chips");
+  const debugEl = document.querySelector('[data-testid="debug"]');
+  const debugPayload = document.querySelector('[data-testid="debug-payload"]');
+  let lastLabel = undefined;
+
+  function renderChips() {
+    chipsEl.innerHTML = "";
+    for (const item of payload()) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.setAttribute("data-chip-key", keyOf(item));
+      chip.append(Object.assign(document.createElement("span"), { className: "title", textContent: item.title }));
+      const pin = document.createElement("button");
+      pin.className = "pin" + (state.pinned[keyOf(item)] ? " on" : "");
+      pin.setAttribute("data-testid", "pin");
+      pin.setAttribute("aria-label", (state.pinned[keyOf(item)] ? "Unpin " : "Pin ") + item.title);
+      pin.textContent = "📌";
+      pin.onclick = () => {
+        if (state.pinned[keyOf(item)]) delete state.pinned[keyOf(item)];
+        else state.pinned[keyOf(item)] = structuredClone(item);
+        renderChips();
+      };
+      const remove = document.createElement("button");
+      remove.className = "remove";
+      remove.setAttribute("data-testid", "remove");
+      remove.setAttribute("aria-label", "Remove " + item.title);
+      remove.textContent = "×";
+      remove.onclick = () => {
+        state.removed.push(keyOf(item));
+        renderChips();
+      };
+      chip.append(pin, remove);
+      chipsEl.append(chip);
+    }
+    debugPayload.textContent = JSON.stringify({ screen: payload() }, null, 2);
+  }
+
+  function mostSpecificLabel(items) {
+    const first = items[0];
+    if (!first) return undefined;
+    return first.summary && first.summary.identifier ? first.summary.identifier : first.title;
+  }
+
+  function send(text) {
+    const items = payload();
+    const label = mostSpecificLabel(items);
+    const turn = document.createElement("div");
+    turn.className = "turn user";
+    turn.setAttribute("data-testid", "user-turn");
+    if (label && label !== lastLabel) {
+      const divider = document.createElement("div");
+      divider.className = "now-on";
+      divider.setAttribute("data-testid", "now-on");
+      divider.append(Object.assign(document.createElement("i"), {}), Object.assign(document.createElement("span"), { textContent: "Now on: " + label }), Object.assign(document.createElement("i"), {}));
+      turn.append(divider);
+    }
+    lastLabel = label;
+    turn.append(Object.assign(document.createElement("div"), { className: "bubble", textContent: text }));
+    messages.append(turn);
+    state.removed = [];
+    renderChips();
+  }
+
+  function setScreen(name) {
+    state.layers = structuredClone(SCREENS[name] || []);
+    // Pin survives navigation: keep pinned snapshots, drop the rest.
+    const pinnedKeys = new Set(Object.keys(state.pinned));
+    state.layers = state.layers.filter((it) => !pinnedKeys.has(keyOf(it)));
+    renderChips();
+  }
+
+  document.querySelector('[data-testid="set-item"]').onclick = () => setScreen("item");
+  document.querySelector('[data-testid="set-peek"]').onclick = () => setScreen("peek");
+  document.querySelector('[data-testid="set-rows"]').onclick = () => setScreen("rows");
+  document.querySelector('[data-testid="set-selection"]').onclick = () => setScreen("selection");
+  document.querySelector('[data-testid="set-other-item"]').onclick = () => setScreen("other");
+  document.querySelector('[data-testid="send"]').onclick = () => send(document.querySelector('[data-testid="input"]').value.trim() || "summarise this");
+
+  // Start on the work item screen (or the screen named in ?screen=; ?prefill=1
+  // sends one message so a "Now on" divider is captured in screenshots).
+  const params = new URLSearchParams(location.search);
+  setScreen(params.get("screen") || "item");
+  if (params.get("prefill") === "1") {
+    document.querySelector('[data-testid="input"]').value = "summarise this";
+    send("summarise this");
+    document.querySelector('[data-testid="input"]').value = "";
+  }
+  debugEl.hidden = false; // the admin debug view is rendered in this fixture
+</script>
+</body>
+</html>

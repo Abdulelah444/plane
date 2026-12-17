@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import type { TCopilotContextPayload } from "@/store/copilot-context.store";
+
 /**
  * Suggested prompts for the copilot's empty state. Contextual where the open
  * entity is known (work item / page / module), so a blank chat hints at a
@@ -11,17 +13,16 @@
  * write-tool catalogue is discoverable from a fresh conversation.
  */
 
-/** The ``name`` field of a context entry, when the entry is a named object. */
-function entityName(context: Record<string, unknown> | undefined, key: string): string | undefined {
-  const value = context?.[key];
-  if (!value || typeof value !== "object") return undefined;
-  const name = (value as Record<string, unknown>).name;
-  return typeof name === "string" && name.trim().length > 0 ? name.trim() : undefined;
+/** The ``title`` of the most specific context entry of a given type. */
+function entityName(payload: TCopilotContextPayload | undefined, type: string): string | undefined {
+  const entry = payload?.screen.find((item) => item.type === type);
+  const title = entry?.title;
+  return title && title.trim().length > 0 ? title.trim() : undefined;
 }
 
 /** 3–4 example prompts the user can tap to pre-fill the input. */
-export function copilotSuggestions(context: Record<string, unknown> | undefined): string[] {
-  const workItem = entityName(context, "work_item");
+export function copilotSuggestions(payload: TCopilotContextPayload | undefined): string[] {
+  const workItem = entityName(payload, "work_item");
   if (workItem) {
     return [
       `Summarize "${workItem}" and suggest next steps`,
@@ -31,7 +32,7 @@ export function copilotSuggestions(context: Record<string, unknown> | undefined)
     ];
   }
 
-  const page = entityName(context, "page");
+  const page = entityName(payload, "page");
   if (page) {
     return [
       `Summarize "${page}"`,
@@ -41,7 +42,7 @@ export function copilotSuggestions(context: Record<string, unknown> | undefined)
     ];
   }
 
-  const module = entityName(context, "module");
+  const module = entityName(payload, "module");
   if (module) {
     return [
       `Summarize the "${module}" module`,
@@ -51,7 +52,7 @@ export function copilotSuggestions(context: Record<string, unknown> | undefined)
     ];
   }
 
-  const project = entityName(context, "project");
+  const project = entityName(payload, "project");
   if (project) {
     return [
       `What's open in ${project}?`,

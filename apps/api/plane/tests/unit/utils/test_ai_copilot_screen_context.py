@@ -1,0 +1,78 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The Copilot renders the app's screen-context list into the system prompt.
+
+The list arrives as ``context["screen"]`` — one compact entry per layer, most
+specific first — and must come out as a short, ordered block the model can use
+to resolve "this"/"these"/"it" without re-asking.
+"""
+
+import pytest
+
+from plane.utils import ai_copilot
+
+
+def _work_item_entry(**extra):
+    summary = {"identifier": "OWNIT-12", "state": "in-progress", "priority": "high", "comments_count": 3}
+    summary.update(extra)
+    return {"type": "work_item", "id": "wi-1", "title": "Fix login", "summary": summary}
+
+
+def _project_entry():
+    return {"type": "project", "id": "p-1", "title": "Ownit", "summary": {"identifier": "OWNIT"}}
+
+
+@pytest.mark.unit
+class TestRenderScreenContext:
+    def test_renders_an_ordered_list_with_identifier(self):
+        text = ai_copilot._render_screen_context({"screen": [_work_item_entry(), _project_entry()]})
+        assert text is not None
+        assert "OWNIT-12" in text
+        assert "most specific first" in text
+        # The work item is listed before the project.
+        assert text.index("work item") < text.index("project")
+
+    def test_summary_fields_are_compact(self):
+        text = ai_copilot._render_screen_context({"screen": [_work_item_entry()]})
+        assert "state=in-progress" in text
+        assert "priority=high" in text
+        assert "comments count=3" in text
+
+    def test_empty_screen_is_none(self):
+        assert ai_copilot._render_screen_context({"screen": []}) is None
+        assert ai_copilot._render_screen_context({}) is None
+
+    def test_adds_a_pronoun_resolution_hint(self):
+        text = ai_copilot._render_screen_context({"screen": [_work_item_entry()]})
+        assert "selected rows" in text
+        assert "text selection" in text
+
+
+@pytest.mark.unit
+class TestBuildSystemPrompt:
+    def test_includes_screen_context(self):
+        system = ai_copilot._build_system_prompt(set(), {"screen": [_work_item_entry()]})
+        assert "Fix login" in system
+        assert "OWNIT-12" in system
+
+    def test_legacy_project_context_still_renders(self):
+        system = ai_copilot._build_system_prompt(
+            set(), {"project": {"id": "p-1", "name": "Ownit", "identifier": "OWNIT"}}
+        )
+        assert "currently inside the project" in system
+        assert "OWNIT" in system
+
+    def test_no_context_no_block(self):
+        system = ai_copilot._build_system_prompt(set(), None)
+        assert "most specific first" not in system
+        assert "currently inside" not in system
+
+
+@pytest.mark.unit
+class TestScreenHas:
+    def test_detects_a_project_layer(self):
+        assert ai_copilot._screen_has({"screen": [_work_item_entry(), _project_entry()]}, "project") is True
+        assert ai_copilot._screen_has({"screen": [_work_item_entry()]}, "project") is False
+        assert ai_copilot._screen_has(None, "project") is False

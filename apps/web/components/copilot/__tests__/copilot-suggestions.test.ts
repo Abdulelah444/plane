@@ -7,36 +7,45 @@
 import { describe, expect, it } from "vitest";
 import { copilotSuggestions } from "../copilot-suggestions";
 
+const screenItem = (type: string, title: string) => ({
+  type: type as never,
+  id: "id",
+  title,
+  summary: {},
+});
+
 describe("copilotSuggestions", () => {
   it("targets an open work item by name", () => {
-    const suggestions = copilotSuggestions({ work_item: { id: "i", name: "Fix checkout" } });
+    const suggestions = copilotSuggestions({ screen: [screenItem("work_item", "Fix checkout")] });
     expect(suggestions).toHaveLength(4);
     expect(suggestions[0]).toContain("Fix checkout");
   });
 
   it("targets an open page by name", () => {
-    const suggestions = copilotSuggestions({ page: { id: "p", name: "Launch plan" } });
+    const suggestions = copilotSuggestions({ screen: [screenItem("page", "Launch plan")] });
     expect(suggestions).toHaveLength(4);
     expect(suggestions[0]).toContain("Launch plan");
   });
 
   it("targets an open module by name", () => {
-    const suggestions = copilotSuggestions({ module: { id: "m", name: "Onboarding" } });
+    const suggestions = copilotSuggestions({ screen: [screenItem("module", "Onboarding")] });
     expect(suggestions).toHaveLength(4);
     expect(suggestions[0]).toContain("Onboarding");
   });
 
   it("favours the work item over the page and module", () => {
     const suggestions = copilotSuggestions({
-      work_item: { id: "i", name: "Fix checkout" },
-      page: { id: "p", name: "Launch plan" },
-      module: { id: "m", name: "Onboarding" },
+      screen: [
+        screenItem("page", "Launch plan"),
+        screenItem("work_item", "Fix checkout"),
+        screenItem("module", "Onboarding"),
+      ],
     });
     expect(suggestions[0]).toContain("Fix checkout");
   });
 
   it("answers at the project level when no entity is open", () => {
-    const suggestions = copilotSuggestions({ project: { id: "prj", name: "Acme" } });
+    const suggestions = copilotSuggestions({ screen: [screenItem("project", "Acme")] });
     expect(suggestions).toHaveLength(4);
     expect(suggestions.join(" ")).toContain("Acme");
   });
@@ -47,6 +56,7 @@ describe("copilotSuggestions", () => {
   });
 
   it("ignores context entries that carry no name", () => {
-    expect(copilotSuggestions({ work_item: { id: "i" } })[0]).not.toContain("undefined");
+    const noName = { type: "work_item" as never, id: "i", title: "", summary: {} };
+    expect(copilotSuggestions({ screen: [noName] })[0]).not.toContain("undefined");
   });
 });

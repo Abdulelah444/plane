@@ -180,3 +180,40 @@ cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_copilot_s
 `stub_provider.py` streams SSE chunks (`stream: true`), so the resume endpoint
 can be driven end to end against a real stack; a scripted entry may carry
 `tool_calls` alongside `content`.
+
+## Copilot screen context (what is on screen)
+
+The Copilot now knows what is on screen, not just which project. Screens
+register what they are showing through `useCopilotContext`, layered and most
+specific first (text selection > selected rows > work item > page > module >
+view > vault file/folder > templates > stickies > notifications > project). The
+panel shows each live layer as a removable chip above the input, a pin keeps one
+attached across navigation, and the exact payload is listed in an admin-only
+"Debug: what the copilot sees" view. Navigating between messages shows a "Now
+on: OWNIT-12" divider so the history stays readable.
+
+`copilot-context-harness.html` mounts the panel states (the work-item screen, a
+peek over a module, three selected rows, a selected paragraph, and navigation to
+another item) and is driven by `copilot-context.spec.ts`:
+
+```bash
+npx playwright test docs/qa/copilot-context.spec.ts
+```
+
+Screenshots:
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/copilot-context-harness.html?screen=item&prefill=1" docs/qa/copilot-context-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/copilot-context-harness.html?screen=item" docs/qa/copilot-context-390.png
+```
+
+The registry, ordering, budget (least specific dropped first), pin/remove and
+snapshot logic are unit tested where they live, and the server-side rendering of
+the screen list into the system prompt (with the pronoun-resolution hint) too:
+
+```bash
+cd apps/web && pnpm exec vitest run store/copilot-context.store.test.ts components/copilot/__tests__/copilot-suggestions.test.ts
+cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_ai_copilot_screen_context.py
+```
