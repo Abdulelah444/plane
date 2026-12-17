@@ -1,0 +1,340 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { useState } from "react";
+import { observer } from "mobx-react";
+// plane imports
+import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
+import { Avatar } from "@makeplane/propel/components/avatar";
+import { useTranslation } from "@plane/i18n";
+import type { TIssueComment, TPageComment } from "@plane/types";
+import { calculateTimeAgo, getFileURL } from "@plane/utils";
+// components
+import { CommentCreate } from "@/components/comments/comment-create";
+import { QuoteChip } from "@/components/comments/quote-chip";
+// hooks
+import { useMember } from "@/hooks/store/use-member";
+import { useUser } from "@/hooks/store/user";
+import useSize from "@/hooks/use-window-size";
+// local imports
+import { usePageCommentThreads } from "./provider";
+
+type Props = {
+  workspaceSlug: string;
+  projectId: string;
+  pageId: string;
+  disabled?: boolean;
+};
+
+const MOBILE_BREAKPOINT = 768;
+
+/**
+ * Page comments, shown the same way work item threads are: a right-side panel
+ * on desktop and a bottom sheet on a phone. A page body is collaborative, so
+ * this lists the page's threads and opens one to reply, resolve or reopen.
+ */
+export const PageCommentPanel = observer(function PageCommentPanel(props: Props) {
+  const { workspaceSlug, projectId, pageId, disabled = false } = props;
+  // hooks
+  const { t } = useTranslation();
+  const {
+    activeThreadId,
+    isPanelOpen,
+    closeThread,
+    openThread,
+    openThreads,
+    getCommentsForThread,
+    getThreads,
+    isThreadResolved,
+    resolveThread,
+    reopenThread,
+    revealThread,
+    submitAnchoredComment,
+    destroyComment,
+  } = usePageCommentThreads();
+  const { data: currentUser } = useUser();
+  // Follows live resizes, like the work item panel: full-height aside above
+  // 768px, bottom sheet below.
+  const windowSize = useSize();
+  const isMobile = windowSize[0] < MOBILE_BREAKPOINT;
+  const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+
+  if (!isPanelOpen) return null;
+
+  const threads = getThreads().filter((thread) =>
+    filter === "open" ? !thread.resolved : filter === "resolved" ? thread.resolved : true
+  );
+
+  const title = (
+    <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-3">
+      <div className="flex items-center gap-2 text-body-sm-medium text-primary">
+        {activeThreadId && (
+          <button
+            type="button"
+            aria-label={t("issue.comments.thread.panel.back")}
+            className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
+            onClick={() => openThreads()}
+            data-testid="page-thread-panel-back"
+          >
+            <ArrowLeftOutline className="size-4" />
+          </button>
+        )}
+        <span>{activeThreadId ? t("issue.comments.thread.panel.title") : t("issue.comments.thread.panel.list_title")}</span>
+      </div>
+      <button
+        type="button"
+        aria-label={t("issue.comments.thread.panel.close")}
+        className="grid size-7 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
+        onClick={closeThread}
+        data-testid="page-thread-panel-close"
+      >
+        <CloseOutline className="size-4" />
+      </button>
+    </div>
+  );
+
+  const threadId = activeThreadId ?? "";
+  const resolved = threadId ? isThreadResolved(threadId) : false;
+
+  const body = threadId ? (
+    <PageThreadDetail
+      currentUserId={currentUser?.id}
+      onRemove={(commentId) => {
+        if (destroyComment) void destroyComment(commentId);
+      }}
+      workspaceSlug={workspaceSlug}
+      projectId={projectId}
+      pageId={pageId}
+      disabled={disabled}
+      threadId={threadId}
+      comments={getCommentsForThread(threadId)}
+      resolved={resolved}
+      onResolve={() => resolveThread(threadId)}
+      onReopen={() => reopenThread(threadId)}
+      onReveal={() => revealThread(threadId)}
+      onSubmitQuote={async (data, quote) => {
+        const comment = await submitAnchoredComment(data, {
+          thread_id: threadId,
+          quoted_text: quote.text,
+          prefix: getCommentsForThread(threadId)[0]?.anchor?.prefix ?? "",
+          suffix: getCommentsForThread(threadId)[0]?.anchor?.suffix ?? "",
+        });
+        return comment?.id;
+      }}
+    />
+  ) : (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex gap-1 overflow-x-auto border-b border-subtle px-3 py-2" role="tablist">
+        {(["all", "open", "resolved"] as const).map((key) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={filter === key}
+            className={`rounded-sm px-2.5 py-1 text-body-xs-medium whitespace-nowrap ${
+              filter === key ? "bg-surface-2 text-primary" : "text-tertiary hover:text-primary"
+            }`}
+            onClick={() => setFilter(key)}
+            data-testid={`page-thread-filter-${key}`}
+          >
+            {t(`issue.comments.thread.filters.${key}`)}
+          </button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto px-2 py-2">
+        {threads.length === 0 ? (
+          <p className="px-2 py-4 text-body-sm-regular text-tertiary" data-testid="page-thread-list-empty">
+            {t("issue.comments.thread.panel.list_empty")}
+          </p>
+        ) : (
+          threads.map((thread) => (
+            <button
+              key={thread.threadId}
+              type="button"
+              className="w-full rounded-md border border-transparent p-2 text-left hover:bg-surface-2"
+              onClick={() => openThread(thread.threadId)}
+              data-testid="page-thread-list-item"
+              data-thread-id={thread.threadId}
+            >
+              <span className="block truncate text-body-sm-regular text-secondary">{thread.quotedText}</span>
+              <span className="mt-1 flex items-center gap-2 text-body-xs-regular text-tertiary">
+                <span>
+                  {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
+                </span>
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  );
+
+  if (isMobile) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true">
+        <button
+          type="button"
+          aria-label={t("issue.comments.thread.panel.close")}
+          className="absolute inset-0 bg-black/40"
+          onClick={closeThread}
+        />
+        <div
+          className="shadow-lg relative z-10 flex max-h-[80vh] flex-col rounded-t-xl border border-subtle bg-surface-1"
+          data-testid="page-thread-panel"
+          data-variant="sheet"
+        >
+          <div className="bg-subtle mx-auto mt-2 h-1 w-10 rounded-full" aria-hidden />
+          {title}
+          {body}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={t("issue.comments.thread.panel.close")}
+        className="fixed inset-0 z-30 bg-black/20"
+        onClick={closeThread}
+        data-testid="page-thread-panel-backdrop"
+      />
+      <aside
+        className="shadow-lg fixed inset-y-0 right-0 z-40 flex w-[380px] max-w-full flex-col border-l border-subtle bg-surface-1"
+        role="dialog"
+        aria-modal="true"
+        data-testid="page-thread-panel"
+        data-variant="side"
+      >
+        {title}
+        {body}
+      </aside>
+    </>
+  );
+});
+
+function PageThreadDetail(props: {
+  currentUserId: string | undefined;
+  onRemove: (commentId: string) => void;
+  workspaceSlug: string;
+  projectId: string;
+  pageId: string;
+  disabled: boolean;
+  threadId: string;
+  comments: TPageComment[];
+  resolved: boolean;
+  onResolve: () => void;
+  onReopen: () => void;
+  onReveal: () => void;
+  /** The composer hands only the body; the thread supplies the anchor. */
+  onSubmitQuote: (
+    data: Partial<Omit<TIssueComment, "anchor">>,
+    quote: { threadId: string; text: string }
+  ) => Promise<string | undefined>;
+}) {
+  const {
+    currentUserId,
+    onRemove,
+    workspaceSlug,
+    projectId,
+    pageId,
+    disabled,
+    threadId,
+    comments,
+    resolved,
+    onResolve,
+    onReopen,
+    onReveal,
+    onSubmitQuote,
+  } = props;
+  const { t } = useTranslation();
+  const { getUserDetails } = useMember();
+  const anchor = comments[0]?.anchor;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {anchor?.quoted_text && (
+        <div className="px-4 pt-3" data-testid="page-thread-panel-quote">
+          <QuoteChip text={anchor.quoted_text} onClick={onReveal} />
+        </div>
+      )}
+      {!disabled && anchor && (
+        <div className="flex items-center gap-2 px-4 pt-3">
+          {resolved ? (
+            <button
+              type="button"
+              onClick={onReopen}
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+              data-testid="page-thread-reopen"
+            >
+              <RefreshOutline className="size-3.5" />
+              {t("issue.comments.thread.actions.reopen")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onResolve}
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+              data-testid="page-thread-resolve"
+            >
+              <CheckDoneOutline className="size-3.5" />
+              {t("issue.comments.thread.actions.resolve")}
+            </button>
+          )}
+        </div>
+      )}
+      <div className="flex-1 overflow-y-auto px-3 py-2">
+        {comments.length === 0 ? (
+          <p className="px-2 py-4 text-body-sm-regular text-tertiary">{t("issue.comments.thread.panel.empty")}</p>
+        ) : null}
+        {comments.map((comment) => {
+          const member = getUserDetails(comment.actor);
+          const name = member?.display_name ?? comment.actor_detail?.display_name ?? "";
+          return (
+            <div key={comment.id} className="flex gap-2 py-2" data-testid="page-thread-comment">
+              <Avatar alt={name} fallback={name?.[0]?.toUpperCase()} size="2xs" src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-body-xs-medium text-primary">{name}</span>
+                  <span className="text-body-xs-regular text-tertiary">{calculateTimeAgo(comment.created_at)}</span>
+                </div>
+                {/* The body is rendered by the shared lite editor as read-only text;
+                    inner quotes are flattened so a comment never nests an editor. */}
+                <div
+                  className="prose-sm text-body-sm-regular text-secondary"
+                  // The server sanitizes comment_html on write.
+                  dangerouslySetInnerHTML={{ __html: comment.comment_html }}
+                />
+                {comment.actor === currentUserId && !disabled && (
+                  <button
+                    type="button"
+                    className="mt-1 text-body-xs-regular text-tertiary hover:text-primary"
+                    onClick={() => onRemove(comment.id)}
+                    data-testid="page-thread-comment-remove"
+                  >
+                    {t("common.remove")}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!disabled && anchor && (
+        <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+          <CommentCreate
+            workspaceSlug={workspaceSlug}
+            entityId={pageId}
+            projectId={projectId}
+            quote={{ threadId, text: anchor.quoted_text }}
+            onSubmitQuote={onSubmitQuote}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+export * from "./comment-mark-targets";
 export * from "./comment-marks";
 export * from "./common";
 export * from "./markdown-parser";

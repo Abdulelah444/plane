@@ -224,7 +224,41 @@
         <div class="comment" data-testid="thread-panel-composer" style="margin-top:8px"><div class="muted">reply composer…</div></div>
       </div>
     </section>
-  </main>
+  
+    <section id="page-two-anchors">
+      <h2>10 · Page: two people anchor while editing (marks merge)</h2>
+      <div class="card" data-testid="page-annotate">
+        <p class="description" id="page-body">
+          The release train ships every
+          <mark data-comment-thread-id="page-thread-a" data-testid="page-mark-a">Friday at noon</mark>
+          and rolls out to canary first. Anyone can
+          <mark data-comment-thread-id="page-thread-b" data-testid="page-mark-b">add a note</mark>
+          while someone else types.
+        </p>
+        <div class="row" style="margin-top: 10px;">
+          <button data-testid="page-concurrent-edit">Simulate a concurrent edit</button>
+        </div>
+        <div class="muted" data-testid="page-merge-note" style="margin-top: 8px;">
+          both anchors and the edit coexist in one document
+        </div>
+      </div>
+    </section>
+
+    <section id="comment-on-comment">
+      <h2>11 · Comment on the text of an existing comment</h2>
+      <div class="card comment" data-testid="comment-annotate">
+        <p class="description">
+          First comment says: the rollout
+          <mark data-comment-thread-id="inner-thread" data-testid="comment-inner-mark">plan needs a date</mark>
+          before we ship.
+        </p>
+        <div class="quote-chip" data-testid="comment-inner-quote" style="margin-top: 10px;">
+          <span class="bar"></span>
+          <span>plan needs a date</span>
+        </div>
+      </div>
+    </section>
+</main>
 
   <!-- 6 · Thread side panel -->
   <div class="backdrop" data-testid="thread-panel-backdrop"></div>
@@ -341,6 +375,23 @@
       note.setAttribute('data-testid', 'thread-list-orphaned-note');
       note.textContent = 'the text this referred to was changed';
       row.appendChild(note);
+    });
+
+    // ---- A page keeps both anchors while someone else edits ----
+    const concurrentBtn = document.querySelector('[data-testid="page-concurrent-edit"]');
+    const pageBody = document.querySelector('#page-body');
+    concurrentBtn.addEventListener('click', () => {
+      // Insert text at the start of the paragraph, the way another editor would.
+      const first = pageBody.firstChild;
+      pageBody.insertBefore(document.createTextNode('Heads up: '), first);
+      const marks = pageBody.querySelectorAll('mark[data-comment-thread-id]');
+      pageBody.setAttribute('data-marks', String(marks.length));
+    });
+
+    // ---- A comment's own text carries a mark that opens its thread ----
+    const innerMark = document.querySelector('[data-testid="comment-inner-mark"]');
+    innerMark.addEventListener('click', () => {
+      innerMark.setAttribute('data-opened', 'true');
     });
   </script>
 </body>

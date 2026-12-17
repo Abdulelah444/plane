@@ -18,6 +18,7 @@ import { CORE_EDITOR_META } from "@/constants/meta";
 // types
 import type { EditorRefApi, IEditorProps, TEditorCommands } from "@/types";
 // local imports
+import { documentHasThread } from "./comment-mark-doc";
 import { getParagraphCount } from "./common";
 import {
   flashCommentThread,
@@ -191,7 +192,11 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       if (!editor) return "";
       return getSelectedPlainText(editor);
     },
-    getSelectionContext: () => {
+    hasCommentThread: (threadId) => {
+    if (!editor) return false;
+    return documentHasThread(editor.state.doc, "comment", threadId);
+  },
+  getSelectionContext: () => {
       if (!editor) return { prefix: "", suffix: "" };
       return getSelectionContext(editor);
     },

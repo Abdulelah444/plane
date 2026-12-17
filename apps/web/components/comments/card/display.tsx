@@ -13,6 +13,7 @@ import { Avatar } from "@makeplane/propel/components/avatar";
 import { ActivityCommentCard, ActivityCommentHeader, ActivityTimelineTimestamp } from "@plane/blocks/activity";
 import type { EditorRefApi } from "@plane/editor";
 import { useHashScroll } from "@plane/hooks";
+import { useTranslation } from "@plane/i18n";
 import { GlobeOutline, LockOutline } from "@makeplane/propel/icons";
 import { EIssueCommentAccessSpecifier } from "@plane/types";
 import type { TCommentsOperations, TIssueComment } from "@plane/types";
@@ -26,6 +27,7 @@ import { QuoteChip } from "../quote-chip";
 import { EmojiReactionButton, EmojiReactionPicker } from "@plane/blocks/emoji-reaction";
 import { useMember } from "@/hooks/store/use-member";
 import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
+import { useOptionalPageCommentThreads } from "@/components/pages/editor/comment-threads/provider";
 
 export type TCommentCardDisplayProps = {
   activityOperations: TCommentsOperations;
@@ -67,7 +69,12 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   // store hooks
   const { getUserDetails } = useMember();
-  const commentThreads = useOptionalCommentThreads();
+  const { t } = useTranslation();
+  // A comment lives in exactly one surface: a work item, or a page. Both expose
+  // the same thread actions, so the card reads whichever is mounted.
+  const workItemThreads = useOptionalCommentThreads();
+  const pageThreads = useOptionalPageCommentThreads();
+  const commentThreads = workItemThreads ?? pageThreads;
   // derived values
   const userDetails = getUserDetails(comment?.actor);
   const displayName = comment?.actor_detail?.is_bot
@@ -190,6 +197,18 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
             ref={readOnlyEditorRef}
             id={comment.id}
             initialValue={comment.comment_html ?? ""}
+            // A selection in a comment can be quoted into a new comment, so a
+            // thread can be raised about the comment's own text.
+            selectionActions={
+              commentThreads
+                ? {
+                    commentLabel: t("issue.comments.thread.actions.comment"),
+                    onCommentSelection: ({ text, prefix, suffix }) =>
+                      commentThreads.startCommentOnQuote({ text, prefix, suffix }),
+                    onCommentThreadClick: (threadId) => commentThreads.openThread(threadId),
+                  }
+                : undefined
+            }
             workspaceId={workspaceId}
             workspaceSlug={workspaceSlug}
             containerClassName="p-0!"

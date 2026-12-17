@@ -38,7 +38,9 @@ export type TPageRootHandlers = {
 
 export type TPageRootConfig = TEditorBodyConfig;
 
-type TPageRootProps = {
+export type TPageRootProps = {
+  /** Hand the page body editor to whoever must place comment marks in it. */
+  setPageEditorRef?: (ref: React.RefObject<EditorRefApi | null>) => void;
   config: TPageRootConfig;
   handlers: TPageRootHandlers;
   page: TPageInstance;
@@ -51,6 +53,7 @@ type TPageRootProps = {
 
 export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
   const {
+    setPageEditorRef,
     config,
     handlers,
     page,
@@ -176,6 +179,7 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
             page={page}
           />
           <PageEditorBody
+            setPageEditorRef={setPageEditorRef}
             config={config}
             customRealtimeEventHandlers={mergedCustomEventHandlers}
             editorReady={editorReady}

@@ -5,6 +5,9 @@
  */
 
 export * from "@/extensions/core-without-props";
+export * from "@/extensions/comment";
+export * from "@/helpers/comment-mark-doc";
+export * from "@/helpers/comment-mark-events";
 export * from "@/constants/document-collaborative-events";
 export * from "@/helpers/get-document-server-event";
 export * from "@/helpers/yjs-utils";

@@ -90,6 +90,11 @@ urlpatterns = [
         name="page-comments",
     ),
     path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/<uuid:pk>/",
+        PageCommentViewSet.as_view({"delete": "destroy"}),
+        name="page-comment",
+    ),
+    path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-threads/<str:thread_id>/<str:action>/",
         PageCommentThreadResolveEndpoint.as_view(),
         name="page-comment-thread-resolve",

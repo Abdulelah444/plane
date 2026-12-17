@@ -12,9 +12,9 @@ from rest_framework import status
 from rest_framework.response import Response
 
 # Module imports
-from plane.app.permissions import ProjectPagePermission
+from plane.app.permissions import ROLE, ProjectPagePermission
 from plane.app.serializers import PageCommentSerializer
-from plane.db.models import Page, PageComment
+from plane.db.models import Page, PageComment, ProjectMember
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
 
@@ -75,6 +75,27 @@ class PageCommentViewSet(BaseViewSet):
             return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
         comments = self.get_queryset().filter(page_id=page.id).order_by("created_at")
         return Response(PageCommentSerializer(comments, many=True).data, status=status.HTTP_200_OK)
+
+    def destroy(self, request, slug, project_id, page_id, pk):
+        page = _visible_page_for_editing(request, slug, project_id, page_id)
+        if page is None:
+            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+        locked = _page_locked_response(page)
+        if locked is not None:
+            return locked
+
+        comment = PageComment.objects.filter(id=pk, page_id=page.id, deleted_at__isnull=True).first()
+        if comment is None:
+            return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
+        # The author, the page owner and an admin may remove a comment.
+        role = ProjectMember.objects.filter(
+            project_id=project_id, member=request.user, is_active=True
+        ).values_list("role", flat=True).first()
+        if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+            return Response({"error": "You cannot remove this comment"}, status=status.HTTP_403_FORBIDDEN)
+
+        comment.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def create(self, request, slug, project_id, page_id):
         page = _visible_page_for_editing(request, slug, project_id, page_id)

@@ -143,6 +143,19 @@ class TestPageCommentAnchor:
         assert response.status_code == status.HTTP_201_CREATED
         assert response.data["anchor"] is None
 
+    def test_comment_body_keeps_its_own_comment_marks(self, client, workspace, project, page):
+        # A comment can itself be quoted, so its body keeps the same marks a
+        # description does instead of having them stripped on write.
+        inner = '<p>See <mark data-comment-thread-id="inner-thread">the rollout plan</mark> please.</p>'
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": inner},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        assert 'data-comment-thread-id="inner-thread"' in response.data["comment_html"]
+
     def test_too_long_quote_is_rejected(self, client, workspace, project, page):
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),

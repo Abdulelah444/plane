@@ -40,6 +40,17 @@ export * from "@/types";
 // additional exports
 export { TrailingNode } from "@/extensions/trailing-node";
 export { CommentMark, CommentMarkExtension, COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
+export {
+  PAGE_COMMENT_MARK_EVENT,
+  PAGE_COMMENT_MARK_RESULT_EVENT,
+  pageCommentMarkPayload,
+  parsePageCommentMarkRequest,
+  requestPageCommentMark,
+  waitForPageCommentMark,
+} from "@/helpers/comment-mark-events";
+export type { TPageCommentMarkRequest, TPageCommentMarkResult } from "@/helpers/comment-mark-events";
+export { applyCommentMarkTargets, commentMarkRuns, documentHasThread } from "@/helpers/comment-mark-doc";
+export type { TApplyCommentMarksResult } from "@/helpers/comment-mark-doc";
 export type { CommentMarkOptions } from "@/extensions/comment";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
 export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";

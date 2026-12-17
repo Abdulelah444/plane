@@ -75,3 +75,35 @@ together:
 ```bash
 npx playwright test docs/qa/comment-thread.spec.ts docs/qa/comment-thread-manage.spec.ts
 ```
+
+## Page anchors and comments on comments
+
+`comment-thread-page-and-comment.spec.ts` covers the two surfaces added after
+the work item flow:
+
+* section 10 of the harness — a page keeps **both** anchors while the body is
+  edited (the marks are Yjs changes, so an edit merges instead of dropping
+  them), and
+* section 11 — a comment's own text carries a mark that opens its thread. The
+  390 case enables touch, since a phone has no hover.
+
+```bash
+npx playwright test docs/qa/comment-thread-page-and-comment.spec.ts
+```
+
+Screenshots (captured after pressing "Simulate a concurrent edit", so they show
+the merged state):
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/comment-thread-harness.html" docs/qa/comment-page-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/comment-thread-harness.html" docs/qa/comment-page-390.png
+```
+
+The live server's own path (a mark written into the shared Yjs document, and two
+clients' marks merging across concurrent edits) is unit tested where it lives:
+
+```bash
+cd apps/live && pnpm exec vitest run tests/lib/comment-marks-in-document.test.ts
+```

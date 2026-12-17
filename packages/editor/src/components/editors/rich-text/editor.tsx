@@ -4,44 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import { forwardRef, useCallback, useEffect } from "react";
+import { forwardRef, useCallback } from "react";
 // components
-import { EditorWrapper } from "@/components/editors";
+import { CommentThreadClickHandler, EditorWrapper } from "@/components/editors";
 import { BlockMenu, EditorBubbleMenu } from "@/components/menus";
-// constants
-import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 // extensions
 import { SideMenuExtension } from "@/extensions";
 // plane editor imports
 import { RichTextEditorAdditionalExtensions } from "@/extensions/rich-text-extensions";
 // types
 import type { EditorRefApi, IRichTextEditorProps } from "@/types";
-
-/**
- * Resolves a click on a comment-thread highlight in the editor body. Rendered as
- * a no-UI sibling so the listener is cleaned up with the editor.
- */
-function CommentThreadClickHandler({
-  editor,
-  onCommentThreadClick,
-}: {
-  editor: import("@tiptap/core").Editor;
-  onCommentThreadClick: (threadId: string) => void;
-}) {
-  useEffect(() => {
-    if (editor.isDestroyed) return;
-    const dom = editor.view.dom;
-    const handleClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      const mark = target?.closest<HTMLElement>(`mark[${COMMENT_MARK_ATTRIBUTE}]`);
-      const threadId = mark?.getAttribute(COMMENT_MARK_ATTRIBUTE);
-      if (threadId) onCommentThreadClick(threadId);
-    };
-    dom.addEventListener("click", handleClick);
-    return () => dom.removeEventListener("click", handleClick);
-  }, [editor, onCommentThreadClick]);
-  return null;
-}
 
 function RichTextEditor(props: IRichTextEditorProps) {
   const {

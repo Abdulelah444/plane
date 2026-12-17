@@ -27,7 +27,11 @@ import { FileService } from "@/services/file.service";
 type TCommentCreate = {
   entityId: string;
   workspaceSlug: string;
-  activityOperations: TCommentsOperations;
+  /**
+   * Work item comment operations. Not needed when the composer is handed its
+   * own submit path (`onSubmitQuote`) and uploads, as a page's composer is.
+   */
+  activityOperations?: TCommentsOperations;
   projectId?: string;
   onSubmitCallback?: (elementId: string) => void;
   /**
@@ -91,7 +95,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
       if (quote && onSubmitQuote) {
         const id = await onSubmitQuote(formData, quote);
         comment = id ? ({ id } as Partial<TIssueComment>) : undefined;
-      } else {
+      } else if (activityOperations) {
         comment = await activityOperations.createComment(formData);
       }
       if (comment?.id) onSubmitCallback?.(comment.id);
@@ -212,11 +216,13 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     onChange={(comment_json, comment_html) => onChange(comment_html)}
                     isSubmitting={isSubmitting}
                     uploadFile={async (blockId, file) => {
+                      if (!activityOperations) return "";
                       const { asset_id } = await activityOperations.uploadCommentAsset(blockId, file);
                       setUploadedAssetIds((prev) => [...prev, asset_id]);
                       return asset_id;
                     }}
                     duplicateFile={async (assetId: string) => {
+                      if (!activityOperations) return "";
                       const { asset_id } = await activityOperations.duplicateCommentAsset(assetId);
                       setUploadedAssetIds((prev) => [...prev, asset_id]);
                       return asset_id;

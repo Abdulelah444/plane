@@ -4,4 +4,52 @@
  * See the LICENSE file for details.
  */
 
+// types
+import type { IUserLite } from "../users";
+
 export type TPageExtended = object;
+
+/**
+ * The anchor of a page comment, in the same shape a work item comment uses so
+ * one component renders both. `thread_id` matches a
+ * `<mark data-comment-thread-id>` wrapper in the page body.
+ */
+export type TPageCommentAnchor = {
+  thread_id: string;
+  quoted_text: string;
+  prefix: string;
+  suffix: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+};
+
+/** A comment on a page. */
+export type TPageComment = {
+  id: string;
+  page: string;
+  actor: string;
+  actor_detail?: IUserLite;
+  comment_html: string;
+  comment_stripped: string | null;
+  anchor: TPageCommentAnchor | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A range the server should wrap in the stored page body. */
+export type TPageCommentMark = {
+  thread_id: string;
+  quoted_text: string;
+  prefix?: string;
+  suffix?: string;
+};
+
+/** What the page mark endpoint answers: which ranges it placed, which it could not find. */
+export type TPageCommentMarksResponse = {
+  id: string;
+  description_html: string;
+  placed: string[];
+  unplaced: string[];
+};

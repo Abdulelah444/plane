@@ -50,6 +50,8 @@ import { GenerateSectionsModal } from "@/components/copilot/generate-sections-mo
 import { EditorAIMenu } from "./ai/menu";
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { AIService } from "@/services/ai.service";
+import { PageCommentPanel } from "./comment-threads/panel";
+import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { setToast } from "@plane/blocks/toast";
 
 const aiService = new AIService();
@@ -64,6 +66,8 @@ export type TEditorBodyHandlers = {
 };
 
 type Props = {
+  /** Hand the page body editor to whoever must place comment marks in it. */
+  setPageEditorRef?: (ref: React.RefObject<EditorRefApi | null>) => void;
   config: TEditorBodyConfig;
   editorReady: boolean;
   editorForwardRef: React.RefObject<EditorRefApi | null>;
@@ -115,6 +119,7 @@ function buildRealtimeConfig(webhookConnectionParams: TWebhookConnectionQueryPar
 
 export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   const {
+    setPageEditorRef,
     config,
     editorForwardRef,
     handleEditorReady,
@@ -303,6 +308,14 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     }
   );
 
+  // Comments on the page are mounted by the page route; the editor reads the
+  // selection actions they expose and hands back its ref so a posted comment can
+  // ask the live server to place the highlight in this very document.
+  const pageCommentThreads = useOptionalPageCommentThreads();
+  useEffect(() => {
+    setPageEditorRef?.(editorForwardRef);
+  }, [setPageEditorRef, editorForwardRef]);
+
   const isPageLoading = pageId === undefined || !realtimeConfig;
 
   if (isPageLoading) return <PageContentLoader className={blockWidthClassName} />;
@@ -377,7 +390,16 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}
             isFetchingFallbackBinary={isFetchingFallbackBinary}
+            selectionActions={pageCommentThreads?.selectionActions}
           />
+          {projectId && (
+            <PageCommentPanel
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              pageId={pageId}
+              disabled={!isContentEditable}
+            />
+          )}
           <GenerateSectionsModal
             isOpen={isSectionModalOpen}
             onClose={() => setIsSectionModalOpen(false)}

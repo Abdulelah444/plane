@@ -148,6 +148,8 @@ export type CoreEditorRefApi = {
   getSelectionContext: () => { prefix: string; suffix: string };
   /** The comment thread id under the current selection, if any. */
   getCommentThreadAtSelection: () => string | null;
+  /** Whether any text in the document carries this comment thread id. */
+  hasCommentThread: (threadId: string) => boolean;
   /** Apply one comment thread's mark to the selection. */
   setCommentThreadOnSelection: (threadId: string) => boolean;
   /** Remove one comment thread's mark from the whole document. */

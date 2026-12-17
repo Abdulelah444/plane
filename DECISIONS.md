@@ -2,6 +2,53 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Comment threads — pages, and comments on comments (Task 6)
+
+The same anchoring flow, on the two surfaces that did not have it: a
+collaborative Page, and the text of an existing comment.
+
+- **A page's mark is written into the Yjs document, not the HTML mirror.** The
+  page body belongs to the live server; `Page.description_html` is only a copy it
+  rewrites on every save, so a `<mark>` inserted into that copy by the API is
+  gone moments later. The client therefore sends a stateless message
+  (`page_comment_mark`) over the collaboration socket it already has, the live
+  server applies the range to the shared document, and Yjs converges it to every
+  editor. That is also what makes two people anchoring at once safe: their marks
+  are ordinary Yjs changes and merge, and an edit typed inside a quote does not
+  drop it.
+- **One placement rule, three runtimes.** `findQuotedRange`/`overlapsForTarget`
+  live in `@plane/utils`; the API applies them to parsed HTML, the editor and
+  the live server apply `applyCommentMarkTargets` to a ProseMirror document.
+  Text already inside a mark is never wrapped again (so a retried request is
+  harmless) and a range that is not there is reported, never guessed.
+- **The server keeps a mark hook for bodies nobody is editing.** The page
+  `comment-marks` endpoint (ranges only, never a whole document) still exists and
+  is the fallback for a page whose collaboration socket is not open. It writes
+  the HTML mirror only; the Yjs path is the real one.
+- **The comment composer no longer needs work-item operations.** `CommentCreate`
+  takes optional `activityOperations`: a page's composer is handed its own
+  submit path, so asking it for work-item comment operations was a false
+  dependency. Uploads stay unavailable where they were unavailable.
+- **A comment's own text can be anchored.** The lite editor gained the same
+  `selectionActions` bubble menu the rich and document editors have (rendered
+  only when a caller supplies actions), and `CommentThreadClickHandler` is now
+  shared. A selection inside a comment starts a new comment quoting that
+  comment's text; the API already kept `mark` tags in comment bodies.
+- **Page comments are their own store.** `PageCommentStore` (in
+  `apps/web/store/page-comments`) holds one page's comments; the route mounts it
+  next to `PageCommentThreadsProvider` so switching pages starts clean. Thread
+  state (resolve/reopen) is thread-level, written to every comment sharing the
+  thread id, matching work items.
+- **Deleting a comment is allowed to its author, the page owner, or a project
+  admin** (`DELETE …/pages/<id>/comments/<id>/`).
+
+Verification: `docs/qa/comment-thread-page-and-comment.spec.ts` drives the two
+new surfaces in the QA harness at 1440 and 390 (both anchors present while the
+body is edited; a comment's mark opens its thread, including on touch), with
+screenshots `docs/qa/comment-page-1440.png` and `comment-page-390.png`. The live
+server's document path is unit tested in `apps/live/tests/lib/comment-marks-in-document.test.ts`,
+including two clients' marks merging across concurrent edits.
+
 ## Comment threads — replies, resolve/reopen, filters, orphans (Task 4)
 
 Task 4 of the anchoring cards, on top of Task 3's text-selection → anchored-comment

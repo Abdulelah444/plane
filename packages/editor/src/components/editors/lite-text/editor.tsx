@@ -6,14 +6,22 @@
 
 import { forwardRef, useMemo } from "react";
 // components
-import { EditorWrapper } from "@/components/editors/editor-wrapper";
+import { CommentThreadClickHandler, EditorWrapper } from "@/components/editors";
+import { EditorBubbleMenu } from "@/components/menus";
 // extensions
 import { EnterKeyExtension } from "@/extensions";
 // types
 import type { EditorRefApi, ILiteTextEditorProps } from "@/types";
 
 function LiteTextEditor(props: ILiteTextEditorProps) {
-  const { onEnterKeyPress, disabledExtensions, extensions: externalExtensions = [] } = props;
+  const {
+    onEnterKeyPress,
+    disabledExtensions,
+    extensions: externalExtensions = [],
+    extendedEditorProps,
+    flaggedExtensions,
+    selectionActions,
+  } = props;
 
   const extensions = useMemo(() => {
     const resolvedExtensions = [...externalExtensions];
@@ -25,7 +33,34 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
     return resolvedExtensions;
   }, [externalExtensions, disabledExtensions, onEnterKeyPress]);
 
-  return <EditorWrapper {...props} extensions={extensions} />;
+  // A comment body is plain text, so it gets a selection bar only when a caller
+  // has something to offer on a selection (quote this text into a new comment).
+  // Without that, the editor stays as lean as it was.
+  const hasSelectionActions = Boolean(selectionActions?.onCommentSelection || selectionActions?.onCopyLinkSelection);
+
+  return (
+    <EditorWrapper {...props} extensions={extensions}>
+      {(editor) => (
+        <>
+          {hasSelectionActions && (
+            <EditorBubbleMenu
+              editor={editor}
+              disabledExtensions={disabledExtensions ?? []}
+              extendedEditorProps={extendedEditorProps}
+              flaggedExtensions={flaggedExtensions ?? []}
+              selectionActions={selectionActions}
+            />
+          )}
+          {selectionActions?.onCommentThreadClick && (
+            <CommentThreadClickHandler
+              editor={editor}
+              onCommentThreadClick={selectionActions.onCommentThreadClick}
+            />
+          )}
+        </>
+      )}
+    </EditorWrapper>
+  );
 }
 
 const LiteTextEditorWithRef = forwardRef(function LiteTextEditorWithRef(
