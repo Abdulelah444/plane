@@ -5,6 +5,8 @@
  */
 
 import type { TAIHandler } from "@/types";
+// local imports
+import type { TemplateSectionCollapseState } from "./store";
 
 /** Saved states. ``generating`` is transient UI, so ``status`` is the persistent form. */
 export enum ETemplateSectionStatus {
@@ -24,4 +26,12 @@ export type TTemplateSectionHandlers = TAIHandler["templateSectionHandlers"];
 
 export type TTemplateSectionStorage = {
   handlers?: TTemplateSectionHandlers;
+  /** Shared, reactive per-section collapse state (one per editor). */
+  collapseState: TemplateSectionCollapseState;
 };
+
+declare module "@tiptap/core" {
+  interface Storage {
+    templateSection: TTemplateSectionStorage;
+  }
+}

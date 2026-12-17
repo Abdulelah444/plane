@@ -4,18 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { NodeViewProps } from "@tiptap/react";
 import { NodeViewContent, NodeViewWrapper } from "@tiptap/react";
 // plane imports
 import { ChevronDownOutline, ChevronRightOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
 import { cn } from "@plane/utils";
 // local imports
-import { ETemplateSectionStatus, type TTemplateSectionHandlers } from "./types";
+import { ETemplateSectionStatus, type TTemplateSectionStorage } from "./types";
 
-type Props = NodeViewProps & {
-  extension: NodeViewProps["extension"] & { storage: { handlers?: TTemplateSectionHandlers } };
-};
+type Props = NodeViewProps;
 
 const STATUS_DOT: Record<string, string> = {
   [ETemplateSectionStatus.EMPTY]: "bg-tertiary",
@@ -36,11 +34,19 @@ export function TemplateSectionBlock(props: Props) {
   const sectionId = attrs["data-section-id"] || "";
   const status = attrs["data-status"] || ETemplateSectionStatus.EMPTY;
 
-  // Per-user, local only; never persisted.
-  const [collapsed, setCollapsed] = useState(false);
+  const storage = extension.storage as TTemplateSectionStorage;
+  const { collapseState, handlers } = storage;
+
+  // Per-user, local only; never persisted, but shared across sections so the
+  // floating "Collapse all" / "Expand all" control can drive them together.
+  const collapsed = useSyncExternalStore(collapseState.subscribe, () => collapseState.isCollapsed(sectionId));
+
+  useEffect(() => {
+    collapseState.register(sectionId);
+    return () => collapseState.unregister(sectionId);
+  }, [collapseState, sectionId]);
 
   const heading = node.firstChild?.textContent?.trim() || sectionId || "Section";
-  const handlers = extension.storage?.handlers;
   const placeholder = handlers?.getPlaceholder?.({ templateId, sectionId }) || "Empty";
   const threadCount = handlers?.getThreadCount?.({ sectionId }) ?? 0;
 
@@ -65,7 +71,7 @@ export function TemplateSectionBlock(props: Props) {
         <button
           type="button"
           className="shrink-0 rounded-sm p-0.5 text-tertiary hover:text-primary"
-          onClick={() => setCollapsed((v) => !v)}
+          onClick={() => collapseState.toggle(sectionId)}
           aria-label={collapsed ? "Expand section" : "Collapse section"}
         >
           {collapsed ? <ChevronRightOutline className="size-3.5" /> : <ChevronDownOutline className="size-3.5" />}

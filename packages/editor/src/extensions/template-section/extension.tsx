@@ -10,6 +10,7 @@ import { ReactNodeViewRenderer } from "@tiptap/react";
 import type { TAIHandler } from "@/types";
 // local imports
 import { TemplateSectionBlock } from "./block";
+import { TemplateSectionCollapseState } from "./store";
 import {
   ETemplateSectionStatus,
   SECTION_ID_ATTRIBUTE,
@@ -98,7 +99,7 @@ export const TemplateSectionExtension = (handlers?: TAIHandler["templateSectionH
     },
 
     addStorage() {
-      const storage: TTemplateSectionStorage = { handlers };
+      const storage: TTemplateSectionStorage = { handlers, collapseState: new TemplateSectionCollapseState() };
       return storage;
     },
 

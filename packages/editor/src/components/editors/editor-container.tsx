@@ -16,6 +16,8 @@ import { CORE_EXTENSIONS } from "@/constants/extension";
 // components
 import type { TCollabValue } from "@/contexts";
 import { LinkContainer } from "@/components/link-container";
+// extensions
+import { TemplateSectionFloatingControl } from "@/extensions/template-section/floating-control";
 // plugins
 import { nodeHighlightPluginKey } from "@/plugins/highlight";
 // types
@@ -177,6 +179,7 @@ export function EditorContainer(props: Props) {
           editorContainerClassName
         )}
       >
+        <TemplateSectionFloatingControl editor={editor} />
         {children}
         {!isTouchDevice && <LinkContainer editor={editor} containerRef={containerRef} />}
       </div>
