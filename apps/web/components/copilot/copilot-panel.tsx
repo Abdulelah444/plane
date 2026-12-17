@@ -7,16 +7,19 @@
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { AiStar1Outline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
 // hooks
+import { useAIStatus } from "@/hooks/use-ai-status";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useProject } from "@/hooks/store/use-project";
 import { useRouterParams } from "@/hooks/store/use-router-params";
+import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
 
 type Props = {
@@ -69,6 +72,20 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { projectId } = useRouterParams();
   const { getProjectById } = useProject();
 
+  // Guests (workspace viewers) must never see the copilot: every copilot
+  // endpoint requires ADMIN/MEMBER, so the button is hidden entirely rather
+  // than mounting a chat that would only error when they send.
+  const { allowPermissions } = useUserPermissions();
+  const isCopilotMember = allowPermissions(
+    [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+    EUserPermissionsLevel.WORKSPACE,
+    workspaceSlug
+  );
+  // The copilot runs only on the user's own provider, so the panel preflights
+  // on this instead of erroring mid-chat after the user has typed a question.
+  const { isLoading: isProviderStatusLoading, isPersonalProviderConfigured } = useAIStatus();
+  const setupRequired = !isProviderStatusLoading && !isPersonalProviderConfigured;
+
   const projectContext = useMemo(() => {
     if (!projectId) return undefined;
     const project = getProjectById(projectId);
@@ -116,6 +133,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     setInput("");
     await newChat(workspaceSlug);
   };
+
+  // All hooks above must run unconditionally; the membership gate only decides
+  // whether to render anything, never how many hooks run.
+  if (!isCopilotMember) return null;
 
   return (
     <>
@@ -178,98 +199,131 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         </header>
 
         <div ref={scrollRef} className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4">
-          {turns.length === 0 && (
-            <p className="text-body-sm-regular text-tertiary">
-              Ask about work items, summarize a project, or ask me to create something. I ask before changing anything.
-            </p>
-          )}
-
-          {turns.map((turn) => (
-            <div
-              key={turn.id}
-              className={cn("flex flex-col gap-2", turn.role === "user" ? "items-end" : "items-start")}
-            >
-              <div
-                className={cn(
-                  "max-w-full rounded-md px-3 py-2 text-body-sm-regular",
-                  turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
-                )}
+          {setupRequired ? (
+            <div className="flex grow flex-col items-center justify-center gap-3 py-8 text-center">
+              <AiStar1Outline className="size-6 text-accent-primary" />
+              <p className="text-body-sm-medium text-primary">The copilot needs your own AI provider.</p>
+              <p className="text-body-sm-regular text-tertiary">
+                Connect a provider to use the copilot with your own keys. Keys are encrypted and never shared.
+              </p>
+              <Link
+                to="/settings/profile/ai-providers/"
+                className="text-body-sm-medium text-accent-primary hover:underline"
               >
-                {turn.role === "assistant" && turn.steps.length > 0 && (
-                  <ul className="mb-2 flex flex-col gap-0.5">
-                    {turn.steps.map((step) => (
-                      <li key={step.id} className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
-                        <span
-                          aria-hidden
-                          className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
-                        />
-                        {step.text}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {turn.role === "assistant" ? (
-                  <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
-                    <ReactMarkdown>{turn.content || (turn.state === "streaming" ? "…" : "")}</ReactMarkdown>
-                  </div>
-                ) : (
-                  <span className="whitespace-pre-wrap">{turn.content}</span>
-                )}
-              </div>
-
-              {turn.toolResults.length > 0 && (
-                <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
-                  <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
-                    Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
-                  </summary>
-                  <ul className="mt-1 flex flex-col gap-1 pl-1">
-                    {turn.toolResults.map((result: TAICopilotToolResult) => (
-                      <li key={result.id} className="text-caption-sm-regular text-secondary">
-                        {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
-                        <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
-                          {summarizeResult(result.result)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
+                Add an AI provider
+              </Link>
+            </div>
+          ) : (
+            <>
+              {turns.length === 0 && (
+                <p className="text-body-sm-regular text-tertiary">
+                  Ask about work items, summarize a project, or ask me to create something. I ask before changing
+                  anything.
+                </p>
               )}
 
-              {turn.actions.length > 0 && <CopilotActions workspaceSlug={workspaceSlug} actions={turn.actions} />}
-            </div>
-          ))}
+              {turns.map((turn) => (
+                <div
+                  key={turn.id}
+                  className={cn("flex flex-col gap-2", turn.role === "user" ? "items-end" : "items-start")}
+                >
+                  <div
+                    className={cn(
+                      "max-w-full rounded-md px-3 py-2 text-body-sm-regular",
+                      turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
+                    )}
+                  >
+                    {turn.role === "assistant" && turn.steps.length > 0 && (
+                      <ul className="mb-2 flex flex-col gap-0.5">
+                        {turn.steps.map((step) => (
+                          <li key={step.id} className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
+                            <span
+                              aria-hidden
+                              className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                            />
+                            {step.text}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {turn.role === "assistant" ? (
+                      <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
+                        <ReactMarkdown>{turn.content || (turn.state === "streaming" ? "…" : "")}</ReactMarkdown>
+                      </div>
+                    ) : (
+                      <span className="whitespace-pre-wrap">{turn.content}</span>
+                    )}
+                  </div>
+
+                  {turn.toolResults.length > 0 && (
+                    <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
+                      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
+                        Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
+                      </summary>
+                      <ul className="mt-1 flex flex-col gap-1 pl-1">
+                        {turn.toolResults.map((result: TAICopilotToolResult) => (
+                          <li key={result.id} className="text-caption-sm-regular text-secondary">
+                            {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
+                            <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
+                              {summarizeResult(result.result)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+
+                  {turn.actions.length > 0 && <CopilotActions workspaceSlug={workspaceSlug} actions={turn.actions} />}
+                </div>
+              ))}
+            </>
+          )}
         </div>
 
         <div className="border-t border-subtle p-3">
-          <textarea
-            className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-            placeholder="Ask the copilot…"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void handleSend();
-              }
-            }}
-          />
-          <div className="mt-2 flex items-center justify-between">
-            <span className="text-caption-sm-regular text-tertiary">
-              {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
-            </span>
-            {isStreaming || isApplyingDecision ? (
-              <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
-            ) : (
-              <Button
-                variant="primary"
-                size="md"
-                stretch="auto"
-                label="Send"
-                onClick={() => void handleSend()}
-                disabled={!input.trim()}
+          {setupRequired ? (
+            <div className="flex items-center justify-between">
+              <span className="text-caption-sm-regular text-tertiary">Add a provider to start chatting.</span>
+              <Link
+                to="/settings/profile/ai-providers/"
+                className="text-body-sm-medium text-accent-primary hover:underline"
+              >
+                Open settings
+              </Link>
+            </div>
+          ) : (
+            <>
+              <textarea
+                className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+                placeholder="Ask the copilot…"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
               />
-            )}
-          </div>
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-caption-sm-regular text-tertiary">
+                  {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
+                </span>
+                {isStreaming || isApplyingDecision ? (
+                  <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    stretch="auto"
+                    label="Send"
+                    onClick={() => void handleSend()}
+                    disabled={!input.trim()}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </div>
       </aside>
     </>

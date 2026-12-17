@@ -86,6 +86,52 @@ class TestProviderResolutionOrder:
 
         assert ai_provider.has_any_provider(object()) is False
 
+    def test_require_personal_provider_refuses_the_instance_fallback(self, monkeypatch):
+        """The copilot never spills over to the instance key."""
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(ai_provider, "_user_provider", lambda user, task: None)
+        monkeypatch.setattr(
+            ai_provider,
+            "_instance_provider",
+            lambda: _FakeProvider("https://x", "m", "k", "i", "instance"),
+        )
+
+        with pytest.raises(ai_provider.AIProviderError) as excinfo:
+            ai_provider.require_personal_provider(object(), "chat")
+        assert excinfo.value.code == "personal_provider_required"
+
+    def test_require_personal_provider_returns_the_users_provider(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(
+            ai_provider,
+            "_user_provider",
+            lambda user, task: _FakeProvider("http://local:11434/v1", "m", "k", "u", "user"),
+        )
+
+        provider = ai_provider.require_personal_provider(object(), "chat")
+        assert provider.source == "user"
+
+    def test_has_personal_provider_ignores_the_instance_key(self, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(ai_provider, "_user_provider", lambda user, task: None)
+        monkeypatch.setattr(
+            ai_provider,
+            "_instance_provider",
+            lambda: _FakeProvider("https://x", "m", "k", "i", "instance"),
+        )
+
+        assert ai_provider.has_personal_provider(object()) is False
+
+        monkeypatch.setattr(
+            ai_provider,
+            "_user_provider",
+            lambda user, task: _FakeProvider("http://local:11434/v1", "m", "k", "u", "user"),
+        )
+        assert ai_provider.has_personal_provider(object()) is True
+
     def test_task_keys_match_the_documented_set(self):
         assert set(AI_TASK_KEYS) == {"chat", "description", "sections"}
 

@@ -108,11 +108,14 @@ class UserAIStatusEndpoint(BaseAPIView):
     """
 
     def get(self, request):
-        from plane.utils.ai_provider import has_any_provider
+        from plane.utils.ai_provider import has_any_provider, has_personal_provider
 
         return Response(
             {
                 "is_ai_configured": has_any_provider(request.user),
+                # The copilot refuses the instance key, so it preflights on this
+                # instead: true only when the user has a personal provider.
+                "is_personal_provider_configured": has_personal_provider(request.user),
                 "provider_count": UserAIProvider.objects.filter(user=request.user).count(),
             },
             status=status.HTTP_200_OK,

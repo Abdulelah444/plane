@@ -25,6 +25,9 @@ export const useAIStatus = () => {
   return {
     isLoading,
     isAIConfigured: Boolean(data?.is_ai_configured),
+    // The copilot refuses the instance key, so it gates on this: true only
+    // when the user has configured a personal provider.
+    isPersonalProviderConfigured: Boolean(data?.is_personal_provider_configured),
     providerCount: data?.provider_count ?? 0,
   };
 };

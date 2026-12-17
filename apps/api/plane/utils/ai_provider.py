@@ -173,6 +173,35 @@ def resolve_provider(user, task: str = "chat") -> ResolvedAIProvider:
     return provider
 
 
+def require_personal_provider(user, task: str = "chat") -> ResolvedAIProvider:
+    """Resolve only the user's own provider, refusing the instance fallback.
+
+    The copilot always runs on the acting user's configured provider — their
+    personal key, or their default provider row. It must never silently spill
+    over to the instance key, which would let one user draw on infrastructure
+    they did not configure (and, on a self-hosted install with a single shared
+    key, bill every user's requests to the same account). Distinct error code so
+    the panel can show a setup prompt instead of a mid-chat failure.
+    """
+    provider = _user_provider(user, task)
+    if provider is None or not provider.is_configured():
+        raise AIProviderError(
+            "Configure a personal AI provider to use the copilot. Add one in "
+            "Account settings → AI providers.",
+            code="personal_provider_required",
+        )
+    return provider
+
+
+def has_personal_provider(user, task: str = "chat") -> bool:
+    """Whether the user has their own provider for ``task``, ignoring the
+    instance key. This is the signal the copilot preflights on."""
+    try:
+        return require_personal_provider(user, task).is_configured()
+    except AIProviderError:
+        return False
+
+
 def has_any_provider(user) -> bool:
     """Whether AI features should be offered to this actor at all."""
     try:

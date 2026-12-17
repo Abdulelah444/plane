@@ -310,6 +310,7 @@ class TestUserAIProviderEndpoint:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["is_ai_configured"] is False
+        assert response.data["is_personal_provider_configured"] is False
         assert response.data["provider_count"] == 0
 
     @pytest.mark.django_db
@@ -321,6 +322,7 @@ class TestUserAIProviderEndpoint:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["is_ai_configured"] is True
+        assert response.data["is_personal_provider_configured"] is True
         assert response.data["provider_count"] == 1
 
     @pytest.mark.django_db
@@ -340,6 +342,7 @@ class TestUserAIProviderEndpoint:
         response = session_client.get(reverse("user-ai-status"))
 
         assert response.data["is_ai_configured"] is False
+        assert response.data["is_personal_provider_configured"] is False
         assert response.data["provider_count"] == 0
 
     @pytest.mark.django_db

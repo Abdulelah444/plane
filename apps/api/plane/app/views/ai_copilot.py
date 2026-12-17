@@ -19,7 +19,7 @@ from plane.utils.ai_copilot import (
     propose_turn,
     resume_turn,
 )
-from plane.utils.ai_provider import AIProviderError, resolve_provider
+from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.exception_logger import log_exception
 
@@ -88,8 +88,11 @@ class CopilotStreamEndpoint(BaseAPIView):
                 return Response({"error": "Invalid message"}, status=status.HTTP_400_BAD_REQUEST)
             sanitized.append({"role": role, "content": content[:8000]})
 
+        # The copilot runs only on the user's own provider; it never falls back
+        # to the instance key. A user without a personal provider gets a distinct
+        # code the panel turns into a setup prompt instead of an error mid-chat.
         try:
-            provider = resolve_provider(request.user, task="chat")
+            provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -163,8 +166,10 @@ class CopilotResumeEndpoint(BaseAPIView):
         if not isinstance(outcomes, list):
             return Response({"error": "decision.outcomes must be a list"}, status=status.HTTP_400_BAD_REQUEST)
 
+        # Same personal-provider rule as the stream endpoint: the resume runs the
+        # model continuation, so it also refuses the instance fallback.
         try:
-            provider = resolve_provider(request.user, task="chat")
+            provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
 

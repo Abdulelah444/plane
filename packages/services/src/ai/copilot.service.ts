@@ -42,11 +42,17 @@ export class AICopilotService extends APIService {
   /**
    * Whether AI is usable for the signed-in user. Unlike the instance config,
    * this is per-user and reflects a provider the user configured themselves.
+   * ``is_personal_provider_configured`` is the copilot's preflight: it is false
+   * when only the instance key exists, because the copilot refuses that key.
    */
-  async getAIStatus(): Promise<{ is_ai_configured: boolean; provider_count: number }> {
+  async getAIStatus(): Promise<{
+    is_ai_configured: boolean;
+    is_personal_provider_configured: boolean;
+    provider_count: number;
+  }> {
     return this.get("/api/users/me/ai-status/")
       .then((response) => response?.data)
-      .catch(() => ({ is_ai_configured: false, provider_count: 0 }));
+      .catch(() => ({ is_ai_configured: false, is_personal_provider_configured: false, provider_count: 0 }));
   }
 
   async retrieveProvider(providerId: string): Promise<TAIProvider> {

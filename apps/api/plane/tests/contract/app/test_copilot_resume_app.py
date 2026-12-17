@@ -52,7 +52,7 @@ class TestCopilotResumeEndpoint:
         """Patch the view's collaborators; returns a call recorder dict."""
         recorder = {"executed": [], "logged": [], "resume": {}}
 
-        monkeypatch.setattr(view_module, "resolve_provider", lambda user, task=None: object())
+        monkeypatch.setattr(view_module, "require_personal_provider", lambda user, task=None: object())
 
         def fake_execute(user, slug, tool, args):
             recorder["executed"].append((tool, args))
