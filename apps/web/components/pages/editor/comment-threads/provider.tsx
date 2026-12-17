@@ -269,17 +269,11 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       enabled
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
-            copyLinkLabel: t("issue.comments.thread.actions.copy_link"),
             onCommentSelection: ({ text, prefix, suffix }) => startCommentOnQuote({ text, prefix, suffix }),
-            onCopyLinkSelection: ({ text }) => {
-              if (!text.trim()) return;
-              const threadId = getEditor()?.getCommentThreadAtSelection();
-              copyThreadLink(threadId ?? "");
-            },
             onCommentThreadClick: (threadId) => openThread(threadId),
           }
         : {},
-    [enabled, t, startCommentOnQuote, copyThreadLink, openThread]
+    [enabled, t, startCommentOnQuote, openThread]
   );
 
   const destroyComment = useCallback(

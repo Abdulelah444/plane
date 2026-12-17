@@ -36,7 +36,7 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
   // A comment body is plain text, so it gets a selection bar only when a caller
   // has something to offer on a selection (quote this text into a new comment).
   // Without that, the editor stays as lean as it was.
-  const hasSelectionActions = Boolean(selectionActions?.onCommentSelection || selectionActions?.onCopyLinkSelection);
+  const hasSelectionActions = Boolean(selectionActions?.onCommentSelection);
 
   return (
     <EditorWrapper {...props} extensions={extensions}>

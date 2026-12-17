@@ -427,30 +427,12 @@ export const CommentThreadsProvider = observer(function CommentThreadsProvider(p
       enabled
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
-            copyLinkLabel: t("issue.comments.thread.actions.copy_link"),
             onCommentSelection: ({ text, prefix, suffix, target }) =>
               startCommentOnQuote({ text, prefix, suffix, target }),
-            onCopyLinkSelection: ({ text }) => {
-              const threadId = getEditor()?.getCommentThreadAtSelection();
-              if (threadId) {
-                copyThreadLink(threadId);
-              } else if (text.trim()) {
-                // No thread under the selection yet: copy the plain item link.
-                const link = getThreadAnchor("")?.replace(/#.*$/, "");
-                if (link)
-                  copyUrlToClipboard(link).then(() =>
-                    setToast({
-                      title: t("common.success"),
-                      type: "success",
-                      message: t("issue.comments.copy_link.success"),
-                    })
-                  );
-              }
-            },
             onCommentThreadClick: (threadId) => openThread(threadId),
           }
         : {},
-    [enabled, t, startCommentOnQuote, copyThreadLink, getThreadAnchor, openThread]
+    [enabled, t, startCommentOnQuote, openThread]
   );
 
   const value = useMemo<TCommentThreadsContext>(

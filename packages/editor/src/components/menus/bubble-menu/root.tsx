@@ -13,7 +13,7 @@ import type { BubbleMenuProps } from "@tiptap/react/menus";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 // plane imports
 import { Icon } from "@makeplane/propel/components/icon";
-import { ChatOutline, LinkOutline } from "@makeplane/propel/icons";
+import { ChatOutline } from "@makeplane/propel/icons";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@makeplane/propel/elements/toolbar";
 // components
 import type { EditorMenuItem } from "@/components/menus";
@@ -151,14 +151,7 @@ export function EditorBubbleMenu(props: Props) {
     selectionActions.onCommentSelection(target ? { text, prefix, suffix, target } : { text, prefix, suffix });
   }, [editor, selectionActions]);
 
-  const handleCopyLinkSelection = useCallback(() => {
-    if (!selectionActions?.onCopyLinkSelection) return;
-    const text = getSelectedPlainText(editor);
-    if (!text.trim()) return;
-    selectionActions.onCopyLinkSelection({ text });
-  }, [editor, selectionActions]);
-
-  const showSelectionActions = Boolean(selectionActions?.onCommentSelection || selectionActions?.onCopyLinkSelection);
+  const showSelectionActions = Boolean(selectionActions?.onCommentSelection);
 
   // memoized: BubbleMenu re-sends its options to the plugin whenever this object changes
   const options: EditorBubbleMenuProps["options"] = useMemo(
@@ -296,6 +289,7 @@ export function EditorBubbleMenu(props: Props) {
                     <ToolbarButton
                       type="button"
                       size="sm"
+                      labeled={false}
                       aria-label={selectionActions.commentLabel ?? "Comment"}
                       data-testid="editor-selection-comment"
                       onClick={(e) => {
@@ -304,22 +298,6 @@ export function EditorBubbleMenu(props: Props) {
                       }}
                     >
                       <Icon icon={ChatOutline} />
-                      {selectionActions.commentLabel && <span className="ml-1">{selectionActions.commentLabel}</span>}
-                    </ToolbarButton>
-                  )}
-                  {selectionActions?.onCopyLinkSelection && (
-                    <ToolbarButton
-                      type="button"
-                      size="sm"
-                      aria-label={selectionActions.copyLinkLabel ?? "Copy link"}
-                      data-testid="editor-selection-copy-link"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCopyLinkSelection();
-                      }}
-                    >
-                      <Icon icon={LinkOutline} />
-                      {selectionActions.copyLinkLabel && <span className="ml-1">{selectionActions.copyLinkLabel}</span>}
                     </ToolbarButton>
                   )}
                 </ToolbarGroup>

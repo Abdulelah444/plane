@@ -55,10 +55,6 @@ export type TEditorSelectionActions = {
     suffix: string;
     target?: TCommentAnchorTarget;
   }) => void;
-  /** Label for the "Copy link" action; omit to hide it. */
-  copyLinkLabel?: string;
-  /** Called when the user picks Copy link with non-empty selection text. */
-  onCopyLinkSelection?: (selection: { text: string }) => void;
   /** Called when the reader clicks a comment-thread highlight in the body. */
   onCommentThreadClick?: (threadId: string) => void;
 };
