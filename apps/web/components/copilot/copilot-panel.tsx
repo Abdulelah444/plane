@@ -12,12 +12,12 @@ import { Link } from "react-router";
 import { Button } from "@makeplane/propel/components/button";
 import {
   AiStar1Outline,
-  ArrowExpandOutline,
   ChevronLeftOutline,
   CloseOutline,
+  CopyOutline,
   HistoryOutline,
   LeftSidePaneOutline,
-  MinimizeOutline,
+  MinusOutline,
   PinOutline,
   RefreshOutline,
   RightSidePaneOutline,
@@ -410,7 +410,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     aria-label="Minimise copilot"
                     title="Minimise"
                   >
-                    <MinimizeOutline className="size-4" />
+                    <MinusOutline className="size-4" />
                   </button>
                   <button
                     type="button"
@@ -459,7 +459,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         title={mode === "floating" ? "Dock side panel" : "Floating window"}
                         data-testid="copilot-mode-toggle"
                       >
-                        <ArrowExpandOutline className="size-4" />
+                        {mode === "floating" ? (
+                          <RightSidePaneOutline className="size-4" />
+                        ) : (
+                          <CopyOutline className="size-4" />
+                        )}
                       </button>
                       {mode === "docked" && (
                         <button
@@ -486,7 +490,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     aria-label="Minimise copilot"
                     title="Minimise"
                   >
-                    <MinimizeOutline className="size-4" />
+                    <MinusOutline className="size-4" />
                   </button>
                   <button
                     type="button"
