@@ -82,6 +82,8 @@ READ_TOOLS = {
     "list_work_item_versions",
     "list_archived_work_items",
     "list_deleted_work_items",
+    # Pages: the saved version snapshots of a page, newest first.
+    "list_page_versions",
 }
 
 MUTATING_TOOLS = {
@@ -113,6 +115,24 @@ MUTATING_TOOLS = {
     "add_work_item_subscribers",
     "remove_work_item_subscribers",
     "restore_work_item",
+    # Modules: create, edit, status, lead, members, links, and managing the
+    # work items they hold.
+    "create_module",
+    "update_module",
+    "add_module_link",
+    "remove_module_link",
+    "remove_work_items_from_module",
+    "restore_module",
+    # Saved views: create and edit (filters, display options, grouping).
+    "create_view",
+    "update_view",
+    # Pages: rename/rewrite, append a section, duplicate, lock/unlock, and
+    # change access.
+    "update_page",
+    "append_page_section",
+    "duplicate_page",
+    "set_page_lock",
+    "set_page_access",
 }
 
 # Destructive actions: separate tier, separate approval, switchable per workspace.
@@ -120,6 +140,14 @@ DESTRUCTIVE_TOOLS = {
     "archive_work_item",
     "delete_work_item",
     "vault_delete",
+    "archive_module",
+    "delete_module",
+    "delete_view",
+    # Restoring an older version rewrites the page's current body with the
+    # snapshot — an overwrite, so it lives on the red card.
+    "restore_page_version",
+    "archive_page",
+    "delete_page",
 }
 
 # Single source of truth for which tools exist, shared with the workspace
@@ -1199,6 +1227,478 @@ def _tool_schemas() -> list[dict]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_page_versions",
+                "description": (
+                    "List a page's saved version snapshots, newest first, paged with next_cursor. "
+                    "Each version stores the page body as it was when it was saved; use it before "
+                    "restoring an older version."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string", "description": "The page id (UUID)"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_module",
+                "description": (
+                    "Propose creating a module in a project. Optionally set its status, lead, "
+                    "members (user UUIDs) and dates, and create work items inside it in the same "
+                    "step via `items`. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description": {"type": "string", "description": "Optional plain-text description"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["backlog", "planned", "in-progress", "paused", "completed", "cancelled"],
+                        },
+                        "lead_id": {"type": "string", "description": "Optional user UUID, from get_project_context"},
+                        "member_ids": {"type": "array", "items": {"type": "string"}, "description": "User UUIDs"},
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "items": {
+                            "type": "array",
+                            "description": "Optional work items to create inside the module.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "description_html": {"type": "string"},
+                                    "priority": {
+                                        "type": "string",
+                                        "enum": ["urgent", "high", "medium", "low", "none"],
+                                    },
+                                    "state_id": {"type": "string"},
+                                },
+                                "required": ["name"],
+                            },
+                        },
+                    },
+                    "required": ["project_id", "name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_module",
+                "description": (
+                    "Propose changing a module: name, description, status, lead, members, or dates. "
+                    "Fields left out are unchanged. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string", "description": "Module UUID"},
+                        "name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "status": {
+                            "type": "string",
+                            "enum": ["backlog", "planned", "in-progress", "paused", "completed", "cancelled"],
+                        },
+                        "lead_id": {
+                            "type": "string",
+                            "description": "User UUID; omit to keep the current lead, send null to clear",
+                        },
+                        "member_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "User UUIDs; replaces the whole member list when provided",
+                        },
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_module_link",
+                "description": "Propose adding an external link (URL) to a module. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                        "url": {"type": "string"},
+                        "title": {"type": "string", "description": "Optional short label"},
+                    },
+                    "required": ["project_id", "module_id", "url"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_module_link",
+                "description": "Propose removing a link from a module. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                        "link_id": {"type": "string", "description": "The link's UUID, from get module"},
+                        "url": {"type": "string", "description": "Or match by the link's URL"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_work_items_from_module",
+                "description": (
+                    "Propose removing existing work items from a module (they are not "
+                    "deleted). Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                        "identifiers": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["project_id", "module_id", "identifiers"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "restore_module",
+                "description": "Restore an archived module back to the active modules. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "archive_module",
+                "description": (
+                    "Archive a module (reversible: it leaves the active list and can be restored). "
+                    "Only completed or cancelled modules can be archived. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_module",
+                "description": (
+                    "Delete a module permanently. Cannot be undone. Requires a separate destructive "
+                    "approval that names the module."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_view",
+                "description": (
+                    "Propose creating a saved view. Omit project_id to create it workspace-wide, or pass "
+                    "one to scope it to that project. Set the work-item `filters` (priority, state_group, "
+                    "ids, dates), `group_by`, `order_by` and `layout` to define what it shows. For overdue "
+                    'high-priority items pass filters {"priority": ["high","urgent"], '
+                    '"overdue": true}. Requires approval.'
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Omit for a workspace-wide view"},
+                        "name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "access": {"type": "string", "enum": ["private", "public"]},
+                        "filters": {
+                            "type": "object",
+                            "description": (
+                                "Work-item filters. Keys: priority, state_group (lists of strings); "
+                                "state_ids, assignee_ids, label_ids, module_ids, cycle_ids, created_by_ids, "
+                                "subscriber_ids (lists of UUIDs); start_date / target_date (either a string "
+                                '"overdue", "today", "upcoming", "no_due_date", or {"before"/"after"/"range": ...}); '
+                                "or the boolean overdue."
+                            ),
+                            "properties": {
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "subscriber_ids": {"type": "array", "items": {"type": "string"}},
+                                "start_date": {},
+                                "target_date": {},
+                                "overdue": {"type": "boolean"},
+                            },
+                        },
+                        "group_by": {
+                            "type": "string",
+                            "enum": [
+                                "state",
+                                "priority",
+                                "labels",
+                                "created_by",
+                                "state_detail.group",
+                                "project",
+                                "assignees",
+                                "cycle",
+                                "module",
+                                "target_date",
+                                "team_project",
+                                "none",
+                            ],
+                        },
+                        "order_by": {"type": "string", "description": "e.g. -created_at, target_date, priority"},
+                        "layout": {
+                            "type": "string",
+                            "enum": ["list", "kanban", "calendar", "spreadsheet", "gantt_chart"],
+                        },
+                        "display_properties": {"type": "object"},
+                    },
+                    "required": ["name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_view",
+                "description": (
+                    "Propose changing a saved view: name, description, access, filters, grouping or "
+                    "display options. Only the view's owner can change it. Fields left out are "
+                    "unchanged. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {
+                            "type": "string",
+                            "description": "The project of a project-scoped view; omit for a workspace view",
+                        },
+                        "view_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "access": {"type": "string", "enum": ["private", "public"]},
+                        "filters": {"type": "object", "description": "Same shape as create_view's filters"},
+                        "group_by": {"type": "string"},
+                        "order_by": {"type": "string"},
+                        "layout": {
+                            "type": "string",
+                            "enum": ["list", "kanban", "calendar", "spreadsheet", "gantt_chart"],
+                        },
+                        "display_properties": {"type": "object"},
+                    },
+                    "required": ["view_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_view",
+                "description": (
+                    "Delete a saved view permanently. Cannot be undone. Requires a separate destructive "
+                    "approval that names the view."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Omit for a workspace view"},
+                        "view_id": {"type": "string"},
+                    },
+                    "required": ["view_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_page",
+                "description": (
+                    "Propose changing a page: rename it, or replace its body with new HTML. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "description_html": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "append_page_section",
+                "description": (
+                    "Append a section to a page: a heading followed by Markdown or HTML body, added to "
+                    "the end of the page's current content. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "heading": {"type": "string"},
+                        "markdown": {"type": "string", "description": "Section body as Markdown"},
+                        "html": {"type": "string", "description": "Section body as HTML, instead of markdown"},
+                    },
+                    "required": ["project_id", "page_id", "heading"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "duplicate_page",
+                "description": "Propose duplicating a page (creates a copy named \"… (Copy)\"). Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "set_page_lock",
+                "description": (
+                    "Propose locking or unlocking a page. A locked page cannot be edited. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "locked": {"type": "boolean"},
+                    },
+                    "required": ["project_id", "page_id", "locked"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "set_page_access",
+                "description": (
+                    "Propose changing who can see a page: private (owner only) or public (everyone in the "
+                    "workspace). Only the owner can change access. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "access": {"type": "string", "enum": ["private", "public"]},
+                    },
+                    "required": ["project_id", "page_id", "access"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "archive_page",
+                "description": (
+                    "Archive a page (reversible; it leaves the active list). Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_page",
+                "description": (
+                    "Delete a page permanently. Only the page's owner or a workspace admin can delete it, "
+                    "and it must be archived first. Requires a separate destructive approval that names the page."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "restore_page_version",
+                "description": (
+                    "Restore an older version of a page: rewrites the page's current body with that "
+                    "snapshot's content. This overwrites the current body, so it needs a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "version_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id", "version_id"],
+                },
+            },
+        },
     ]
 
 
@@ -1250,13 +1750,23 @@ def _display_name(user) -> str:
     return getattr(user, "display_name", "") or getattr(user, "email", "") or str(user)
 
 
-def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Optional[Issue]:
+def _resolve_issue(
+    user, slug: str, project_ref: str, identifier: str, include_archived: bool = False
+) -> Optional[Issue]:
     """Resolve an issue by UUID ("7dad219a-…"), by identifier ("OWNIT-12"), or by
-    bare sequence ("12", scoped to the project)."""
+    bare sequence ("12", scoped to the project).
+
+    ``include_archived`` also finds issues on the archive shelf, which the
+    default ``issue_objects`` manager hides. Restoring an archived item needs
+    this; ordinary reads and writes do not.
+    """
     project = _resolve_project(user, slug, project_ref)
     if project is None:
         return None
-    queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
+    if include_archived:
+        queryset = Issue.objects.filter(project_id=project.id, workspace__slug=slug).exclude(is_draft=True)
+    else:
+        queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
 
     ref = str(identifier or "").strip()
     if not ref:
@@ -1281,6 +1791,220 @@ def _resolve_issue(user, slug: str, project_ref: str, identifier: str) -> Option
     except (ValueError, TypeError):
         return None
     return queryset.filter(sequence_id=sequence).first()
+
+
+def _resolve_module(user, slug: str, project_id: str, ref: str, include_archived: bool = False):
+    """A module in the project, by UUID or name, or None."""
+    queryset = Module.objects.filter(workspace__slug=slug, project_id=project_id)
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        module = queryset.filter(pk=ref).first()
+        if module is not None:
+            return module
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_page(user, slug: str, project_ref: str, ref: str, include_archived: bool = False):
+    """A page the user can reach in the project, by UUID or name, or None.
+
+    Scoped to pages shared into the project via an active ProjectPage link.
+    ``include_archived`` also finds pages that were archived, which delete
+    needs (a page must be archived before it can be deleted).
+    """
+    from plane.db.models import Page as PageModel
+    from plane.db.models import ProjectPage as ProjectPageModel
+
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+    page_ids = ProjectPageModel.objects.filter(project_id=project.id, deleted_at__isnull=True).values_list(
+        "page_id", flat=True
+    )
+    queryset = PageModel.objects.filter(workspace__slug=slug, pk__in=page_ids)
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        page = queryset.filter(pk=ref).first()
+        if page is not None:
+            return page
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_view(user, slug: str, ref: str, project_id: str | None = None):
+    """A saved view by UUID or name, scoped to a project or the workspace, or None."""
+    from plane.db.models import IssueView as IssueViewModel
+
+    queryset = IssueViewModel.objects.filter(workspace__slug=slug, deleted_at__isnull=True)
+    if project_id:
+        queryset = queryset.filter(project_id=project_id)
+    else:
+        queryset = queryset.filter(project_id__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        view = queryset.filter(pk=ref).first()
+        if view is not None:
+            return view
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _active_workspace_member_ids(slug: str) -> set[str]:
+    """The user ids of the active members of a workspace."""
+    return set(
+        str(member_id)
+        for member_id in WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).values_list(
+            "member_id", flat=True
+        )
+    )
+
+
+def _is_project_admin(user, slug: str, project_id: str) -> bool:
+    return ProjectMember.objects.filter(
+        project_id=project_id, member=user, workspace__slug=slug, role=20, is_active=True
+    ).exists()
+
+
+def _is_workspace_admin(user, slug: str) -> bool:
+    return WorkspaceMember.objects.filter(workspace__slug=slug, member=user, role=20, is_active=True).exists()
+
+
+def _can_edit_page(page, user) -> bool:
+    """A page can be edited by its owner, or by any member when it is public."""
+    return page.owned_by_id == user.id or page.access == 0  # 0 = public
+
+
+def _resolve_workspace(slug: str):
+    """The workspace for a slug, or None."""
+    from plane.db.models import Workspace
+
+    return Workspace.objects.filter(slug=slug).first()
+
+
+def _is_workspace_member(user, slug: str) -> bool:
+    return WorkspaceMember.objects.filter(workspace__slug=slug, member=user, is_active=True).exists()
+
+
+# ---------------------------------------------------------------------------
+# Saved-view filter translation. The tool accepts semantic work-item filters
+# and produces both the legacy `filters` dict (from which IssueView.save()
+# derives a `query`) and the modern `rich_filters` JSON the UI reads back and
+# sends through IssueFilterSet as the `filters` query parameter.
+# ---------------------------------------------------------------------------
+
+_VIEW_PRIORITIES = ("urgent", "high", "medium", "low", "none")
+_VIEW_STATE_GROUPS = ("backlog", "unstarted", "started", "completed", "cancelled")
+_ACTIVE_STATE_GROUPS = ("backlog", "unstarted", "started")
+_VIEW_DATE_EPOCH = "1970-01-01"
+_VIEW_DATE_END = "9999-12-31"
+
+
+def _rich_in(prop: str, values) -> dict:
+    return {f"{prop}__in": ",".join(str(value) for value in values)}
+
+
+def _rich_range(prop: str, start, end) -> dict:
+    return {f"{prop}__range": f"{start},{end}"}
+
+
+def _rich_exact(prop: str, value) -> dict:
+    return {f"{prop}__exact": str(value)}
+
+
+def _date_conditions(prop: str, value) -> list[dict]:
+    """Map one semantic date filter to rich-filter condition dicts."""
+    from datetime import timedelta
+
+    if value is None:
+        return []
+    if isinstance(value, str):
+        token = value.strip().lower()
+        today = timezone.now().date()
+        if token in ("overdue", "past_due", "past due", "before today"):
+            return [_rich_range(prop, _VIEW_DATE_EPOCH, today.isoformat())]
+        if token == "today":
+            return [_rich_exact(prop, today.isoformat())]
+        if token in ("upcoming", "future", "due soon"):
+            return [_rich_range(prop, (today + timedelta(days=1)).isoformat(), _VIEW_DATE_END)]
+        if token in ("no_due_date", "none", "unset", "null", "any", "all"):
+            # rich filters cannot express "is null"; a caller wanting that
+            # should pass a concrete range instead.
+            return []
+        return [_rich_exact(prop, value)]
+    if isinstance(value, dict):
+        if value.get("range") and isinstance(value["range"], (list, tuple)) and len(value["range"]) == 2:
+            return [_rich_range(prop, str(value["range"][0]), str(value["range"][1]))]
+        if value.get("before"):
+            return [_rich_range(prop, _VIEW_DATE_EPOCH, str(value["before"]))]
+        if value.get("after"):
+            return [_rich_range(prop, str(value["after"]), _VIEW_DATE_END)]
+        if value.get("on"):
+            return [_rich_exact(prop, str(value["on"]))]
+        return []
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return [_rich_range(prop, str(value[0]), str(value[1]))]
+    return []
+
+
+def _view_filter_payload(filters) -> tuple[dict, dict]:
+    """Translate semantic filters into ``(legacy_filters, rich_filters)``."""
+    if not isinstance(filters, dict):
+        return {}, {}
+
+    legacy: dict = {}
+    rich: list[dict] = []
+
+    priority = [p for p in (filters.get("priority") or []) if p in _VIEW_PRIORITIES]
+    if priority:
+        legacy["priority"] = priority
+        rich.append(_rich_in("priority", priority))
+
+    state_group = [g for g in (filters.get("state_group") or []) if g in _VIEW_STATE_GROUPS]
+    if state_group:
+        legacy["state_group"] = state_group
+        rich.append(_rich_in("state_group", state_group))
+
+    for arg_key, rich_prop, legacy_key in (
+        ("state_ids", "state_id", "state"),
+        ("assignee_ids", "assignee_id", "assignees"),
+        ("label_ids", "label_id", "labels"),
+        ("module_ids", "module_id", "module"),
+        ("cycle_ids", "cycle_id", "cycle"),
+        ("created_by_ids", "created_by_id", "created_by"),
+        ("subscriber_ids", "subscriber_id", "subscriber"),
+    ):
+        ids = [str(x) for x in (filters.get(arg_key) or []) if x]
+        if ids:
+            legacy[legacy_key] = ids
+            rich.append(_rich_in(rich_prop, ids))
+
+    for date_key, prop in (("start_date", "start_date"), ("target_date", "target_date")):
+        rich.extend(_date_conditions(prop, filters.get(date_key)))
+
+    if filters.get("overdue"):
+        today = timezone.now().date()
+        # Overdue: due before/on today and still in an active state group
+        # (not completed or cancelled).
+        rich.append(_rich_range("target_date", _VIEW_DATE_EPOCH, today.isoformat()))
+        rich.append(_rich_in("state_group", list(_ACTIVE_STATE_GROUPS)))
+
+    if not rich:
+        return legacy, {}
+    rich_filters = rich[0] if len(rich) == 1 else {"and": rich}
+    return legacy, rich_filters
 
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
@@ -1694,6 +2418,34 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "next_cursor": page["next_cursor"],
         }
 
+    if name == "list_page_versions":
+        from plane.db.models import PageVersion
+
+        page = _resolve_page(user, slug, args.get("project_id"), args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        queryset = (
+            PageVersion.objects.filter(workspace__slug=slug, page_id=page.id, deleted_at__isnull=True)
+            .select_related("owned_by")
+            .order_by("-created_at")
+        )
+        rows = [
+            {
+                "id": str(version.id),
+                "saved_at": version.last_saved_at.isoformat() if version.last_saved_at else None,
+                "owned_by": version.owned_by.email if version.owned_by else None,
+                "created_at": version.created_at.isoformat(),
+            }
+            for version in queryset[:500]
+        ]
+        page = page_list(rows, args.get("cursor"))
+        return {
+            "versions": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
+        }
+
     return {"error": f"Unknown tool: {name}"}
 
 
@@ -1807,6 +2559,53 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return f"Unsubscribe {len(args.get('user_ids') or [])} member(s) from {args.get('identifier', 'the work item')}"
     if name == "restore_work_item":
         return f"Restore {args.get('identifier', 'the work item')} from the archive"
+    if name == "create_module":
+        items = args.get("items") or []
+        suffix = f" with {len(items)} work item(s)" if items else ""
+        return f"Create module “{args.get('name', '')}”{suffix}"
+    if name == "update_module":
+        fields = [
+            field
+            for field in ("name", "description", "status", "lead_id", "member_ids", "start_date", "target_date")
+            if args.get(field)
+        ]
+        return f"Update module {args.get('module_id', '')} ({', '.join(fields) or 'no fields'})"
+    if name == "add_module_link":
+        return f"Add a link to module {args.get('module_id', '')}"
+    if name == "remove_module_link":
+        return f"Remove a link from module {args.get('module_id', '')}"
+    if name == "remove_work_items_from_module":
+        count = len(args.get("identifiers") or [])
+        return f"Remove {count} work item(s) from module"
+    if name == "restore_module":
+        return f"Restore module {args.get('module_id', '')} from the archive"
+    if name == "archive_module":
+        return f"Archive module {args.get('module_id', '')}"
+    if name == "delete_module":
+        return f"Delete module “{args.get('module_id', '')}” permanently"
+    if name == "create_view":
+        where = "across the workspace" if not args.get("project_id") else "in this project"
+        return f"Create saved view “{args.get('name', '')}” {where}"
+    if name == "update_view":
+        return f"Update saved view {args.get('view_id', '')}"
+    if name == "delete_view":
+        return f"Delete saved view “{args.get('view_id', '')}” permanently"
+    if name == "update_page":
+        return f"Update page {args.get('page_id', '')}"
+    if name == "append_page_section":
+        return f"Append section “{args.get('heading', '')}” to page"
+    if name == "duplicate_page":
+        return f"Duplicate page {args.get('page_id', '')}"
+    if name == "set_page_lock":
+        return f"{'Lock' if args.get('locked') else 'Unlock'} page {args.get('page_id', '')}"
+    if name == "set_page_access":
+        return f"Make page {args.get('page_id', '')} {args.get('access', 'private')}"
+    if name == "archive_page":
+        return f"Archive page {args.get('page_id', '')}"
+    if name == "delete_page":
+        return f"Delete page {args.get('page_id', '')} permanently"
+    if name == "restore_page_version":
+        return f"Restore page {args.get('page_id', '')} to version {args.get('version_id', '')}"
     return f"Run {name}"
 
 
@@ -1834,10 +2633,10 @@ def disabled_tools_for(workspace) -> set[str]:
 
 # A coarse ordering for the area tools under the per-turn budget. Project-
 # scoped tools are preferred when a project is on screen; reads before writes,
-# destructive last. The budget must hold the whole catalogue (43 area tools and
+# destructive last. The budget must hold the whole catalogue (63 area tools and
 # growing): a tool that is silently dropped is one the model can never call, so
 # the cap is a generous ceiling, not a selection.
-_MAX_TOOLS_PER_TURN = 64
+_MAX_TOOLS_PER_TURN = 96
 
 _PROJECT_AREA_TOOLS = {
     "search_work_items",
@@ -1879,6 +2678,26 @@ _PROJECT_AREA_TOOLS = {
     "list_work_item_versions",
     "list_archived_work_items",
     "list_deleted_work_items",
+    "list_page_versions",
+    "create_module",
+    "update_module",
+    "add_module_link",
+    "remove_module_link",
+    "remove_work_items_from_module",
+    "restore_module",
+    "archive_module",
+    "delete_module",
+    "create_view",
+    "update_view",
+    "delete_view",
+    "update_page",
+    "append_page_section",
+    "duplicate_page",
+    "set_page_lock",
+    "set_page_access",
+    "restore_page_version",
+    "archive_page",
+    "delete_page",
 }
 
 
@@ -2198,12 +3017,19 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
     from plane.app.serializers import IssueCreateSerializer
     from plane.db.models import Page, ProjectPage
 
+    # Saved views may be scoped to the whole workspace (no project) as well as
+    # to one project. Every other tool needs a project the caller belongs to.
+    is_view_tool = tool in ("create_view", "update_view", "delete_view")
     project = _resolve_project(user, slug, args.get("project_id"))
-    if project is None:
+    if project is None and not is_view_tool:
+        return {"error": "Project not found or access denied"}
+    # A view that *named* a project the caller cannot reach must not silently
+    # become a workspace-wide view.
+    if is_view_tool and args.get("project_id") and project is None:
         return {"error": "Project not found or access denied"}
     # From here on, use the resolved UUID — never whatever string the model
     # passed (it may have handed us the identifier, e.g. "OWNIT").
-    project_id = str(project.id)
+    project_id = str(project.id) if project is not None else None
 
     if tool == "create_work_item":
         payload = {
@@ -2727,7 +3553,7 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             set_current_user(None)
 
     if tool == "restore_work_item":
-        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+        issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""), include_archived=True)
         if issue is None:
             return {"error": "Work item not found or access denied"}
         set_current_user(user)
@@ -3078,5 +3904,554 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         user_ids = args.get("user_ids") or []
         removed = IssueSubscriber.objects.filter(issue_id=issue.id, subscriber_id__in=user_ids).delete()
         return {"identifier": _issue_identifier(issue), "removed": removed}
+
+    # ------------------------------------------------------------------
+    # Modules
+    # ------------------------------------------------------------------
+
+    if tool == "create_module":
+        from rest_framework import serializers
+
+        from plane.app.serializers import ModuleWriteSerializer
+
+        payload = {"name": (args.get("name") or "").strip()}
+        if not payload["name"]:
+            return {"error": "A module name is required"}
+        if args.get("description") is not None:
+            payload["description"] = args["description"]
+        if args.get("status"):
+            payload["status"] = args["status"]
+        lead_id = args.get("lead_id")
+        if lead_id:
+            if str(lead_id) not in _active_workspace_member_ids(slug):
+                return {"error": "Lead is not an active workspace member"}
+            payload["lead_id"] = lead_id
+        member_ids = args.get("member_ids")
+        if member_ids is not None:
+            allowed = _active_workspace_member_ids(slug)
+            payload["member_ids"] = [mid for mid in member_ids if str(mid) in allowed]
+        for date_field in ("start_date", "target_date"):
+            if args.get(date_field):
+                payload[date_field] = args[date_field]
+
+        serializer = ModuleWriteSerializer(data=payload, context={"project": project})
+        if not serializer.is_valid():
+            return {"error": "Invalid module", "details": serializer.errors}
+
+        set_current_user(user)
+        try:
+            module = serializer.save()
+        except serializers.ValidationError as error:
+            return {"error": "Invalid module", "details": error.detail}
+        finally:
+            set_current_user(None)
+
+        created_items = []
+        for item in args.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            item_name = str(item.get("name") or "").strip()
+            if not item_name:
+                continue
+            issue_payload = {
+                "name": item_name[:255],
+                "description_html": item.get("description_html") or "<p></p>",
+                "priority": (
+                    item.get("priority")
+                    if item.get("priority") in ("urgent", "high", "medium", "low", "none")
+                    else "none"
+                ),
+                "assignee_ids": [],
+                "label_ids": [],
+            }
+            state_id = item.get("state_id")
+            if state_id and State.objects.filter(pk=state_id, project_id=project_id).exists():
+                issue_payload["state_id"] = state_id
+            issue_serializer = IssueCreateSerializer(
+                data=issue_payload,
+                context={
+                    "project_id": project_id,
+                    "workspace_id": str(project.workspace_id),
+                    "default_assignee_id": str(project.default_assignee_id) if project.default_assignee_id else None,
+                },
+            )
+            if not issue_serializer.is_valid():
+                continue
+            set_current_user(user)
+            try:
+                issue = issue_serializer.save()
+            finally:
+                set_current_user(None)
+            ModuleIssue.objects.create(
+                module=module,
+                issue=issue,
+                project_id=project_id,
+                workspace_id=project.workspace_id,
+            )
+            created_items.append({"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name})
+
+        return {
+            "id": str(module.id),
+            "name": module.name,
+            "created_items": created_items,
+            "message": f"Created module “{module.name}”"
+            + (f" with {len(created_items)} work item(s)" if created_items else "")
+            + ".",
+        }
+
+    if tool == "update_module":
+        from rest_framework import serializers
+
+        from plane.app.serializers import ModuleWriteSerializer
+
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+        if module is None:
+            return {"error": "Module not found or access denied"}
+
+        updates = {}
+        if args.get("name"):
+            updates["name"] = args["name"]
+        if "description" in args and args["description"] is not None:
+            # Modules keep a plain-text description; the rich body is not edited.
+            updates["description"] = args["description"]
+        if args.get("status"):
+            updates["status"] = args["status"]
+        for date_field in ("start_date", "target_date"):
+            if args.get(date_field):
+                updates[date_field] = args[date_field]
+        if args.get("lead_id") is not None:
+            lead_id = args["lead_id"]
+            if lead_id and str(lead_id) not in _active_workspace_member_ids(slug):
+                return {"error": "Lead is not an active workspace member"}
+            updates["lead_id"] = lead_id or None
+        member_ids = args.get("member_ids")
+        if member_ids is not None:
+            allowed = _active_workspace_member_ids(slug)
+            updates["member_ids"] = [mid for mid in member_ids if str(mid) in allowed]
+
+        if not updates:
+            return {"error": "Nothing to update"}
+
+        serializer = ModuleWriteSerializer(module, data=updates, partial=True)
+        if not serializer.is_valid():
+            return {"error": "Invalid module", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        except serializers.ValidationError as error:
+            return {"error": "Invalid module", "details": error.detail}
+        finally:
+            set_current_user(None)
+        return {"id": str(module.id), "name": module.name, "updated": True}
+
+    if tool == "add_module_link":
+        from django.core.exceptions import ValidationError
+        from django.core.validators import URLValidator
+
+        from plane.db.models import ModuleLink
+
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        url = (args.get("url") or "").strip()
+        if not url:
+            return {"error": "A URL is required"}
+        if not url.startswith(("http://", "https://")):
+            url = "http://" + url
+        try:
+            URLValidator()(url)
+        except ValidationError:
+            return {"error": "That URL is not valid"}
+        if ModuleLink.objects.filter(url=url, module_id=module.id).exists():
+            return {"error": "That link is already on this module"}
+        title = (args.get("title") or "").strip()[:255] or None
+
+        set_current_user(user)
+        try:
+            link = ModuleLink.objects.create(
+                module=module,
+                url=url,
+                title=title,
+                project_id=project_id,
+                workspace=project.workspace,
+                created_by=user,
+                updated_by=user,
+            )
+        finally:
+            set_current_user(None)
+        return {"id": str(link.id), "module_id": str(module.id), "url": url, "linked": True}
+
+    if tool == "remove_module_link":
+        from plane.db.models import ModuleLink
+
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        queryset = ModuleLink.objects.filter(module_id=module.id, deleted_at__isnull=True)
+        if args.get("link_id"):
+            queryset = queryset.filter(pk=args["link_id"])
+        elif args.get("url"):
+            queryset = queryset.filter(url=(args["url"] or "").strip())
+        else:
+            return {"error": "Pass link_id or url to remove a link"}
+        removed = queryset.count()
+        queryset.delete()
+        return {"module_id": str(module.id), "removed": removed}
+
+    if tool == "remove_work_items_from_module":
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        removed, missing = 0, []
+        for identifier in args.get("identifiers") or []:
+            issue = _resolve_issue(user, slug, project_id, str(identifier))
+            if issue is None:
+                missing.append(str(identifier))
+                continue
+            removed += ModuleIssue.objects.filter(module=module, issue=issue, deleted_at__isnull=True).delete()
+        return {"module_id": str(module.id), "removed": removed, "missing": missing}
+
+    if tool == "restore_module":
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "", include_archived=True)
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        if module.archived_at is None:
+            return {"error": "The module is not archived"}
+        set_current_user(user)
+        try:
+            module.archived_at = None
+            module.save(update_fields=["archived_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(module.id), "name": module.name, "restored": True}
+
+    if tool == "archive_module":
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        if module.status not in ("completed", "cancelled"):
+            return {"error": "Only completed or cancelled modules can be archived"}
+        set_current_user(user)
+        try:
+            module.archived_at = timezone.now()
+            module.save(update_fields=["archived_at", "updated_at", "sort_order"])
+        finally:
+            set_current_user(None)
+        return {"id": str(module.id), "name": module.name, "archived": True}
+
+    if tool == "delete_module":
+        module = _resolve_module(user, slug, project_id, args.get("module_id") or "", include_archived=True)
+        if module is None:
+            return {"error": "Module not found or access denied"}
+        if module.created_by_id != user.id and not _is_project_admin(user, slug, project_id):
+            return {"error": "Only the module creator or a project admin can delete it"}
+        module_id, name = str(module.id), module.name
+        set_current_user(user)
+        try:
+            module.delete()
+            ModuleIssue.objects.filter(module_id=module_id).delete()
+        finally:
+            set_current_user(None)
+        return {"id": module_id, "name": name, "deleted": True}
+
+    # ------------------------------------------------------------------
+    # Saved views
+    # ------------------------------------------------------------------
+
+    if tool == "create_view":
+        from plane.db.models import IssueView
+
+        name = (args.get("name") or "").strip()
+        if not name:
+            return {"error": "A view name is required"}
+
+        legacy, rich = _view_filter_payload(args.get("filters"))
+
+        display = {}
+        for key in ("group_by", "sub_group_by", "order_by", "layout", "sub_issue", "show_empty_groups"):
+            if args.get(key) is not None:
+                display[key] = args[key]
+        display_properties = args.get("display_properties") if isinstance(args.get("display_properties"), dict) else {}
+
+        payload = {
+            "name": name,
+            # IssueView access: 0 = private, 1 = public (the inverse of Page).
+            "access": 0 if args.get("access") == "private" else 1,
+            "rich_filters": rich,
+        }
+        if args.get("description"):
+            payload["description"] = args["description"]
+        if legacy:
+            payload["filters"] = legacy
+        if display:
+            payload["display_filters"] = display
+        if display_properties:
+            payload["display_properties"] = display_properties
+
+        set_current_user(user)
+        try:
+            if project is None:
+                workspace = _resolve_workspace(slug)
+                if workspace is None or not _is_workspace_member(user, slug):
+                    return {"error": "Workspace not found or access denied"}
+                view = IssueView.objects.create(workspace=workspace, project=None, owned_by=user, **payload)
+            else:
+                view = IssueView.objects.create(workspace=project.workspace, project=project, owned_by=user, **payload)
+        finally:
+            set_current_user(None)
+        return {
+            "id": str(view.id),
+            "name": view.name,
+            "access": "private" if view.access == 0 else "public",
+            "filters": legacy,
+            "rich_filters": rich,
+        }
+
+    if tool == "update_view":
+        view = _resolve_view(user, slug, args.get("view_id") or "", project_id)
+        if view is None:
+            return {"error": "View not found or access denied"}
+        if view.is_locked:
+            return {"error": "The view is locked"}
+        if view.owned_by_id != user.id:
+            return {"error": "Only the owner of the view can update it"}
+
+        changes = {}
+        if args.get("name"):
+            changes["name"] = args["name"]
+        if "description" in args and args["description"] is not None:
+            changes["description"] = args["description"]
+        if args.get("access"):
+            changes["access"] = 0 if args["access"] == "private" else 1
+        filters_arg = args.get("filters")
+        if isinstance(filters_arg, dict):
+            legacy, rich = _view_filter_payload(filters_arg)
+            changes["filters"] = legacy
+            changes["rich_filters"] = rich
+        display = dict(view.display_filters or {})
+        for key in ("group_by", "sub_group_by", "order_by", "layout", "sub_issue", "show_empty_groups"):
+            if args.get(key) is not None:
+                display[key] = args[key]
+        if display != (view.display_filters or {}):
+            changes["display_filters"] = display
+        props = args.get("display_properties")
+        if isinstance(props, dict):
+            changes["display_properties"] = {**(view.display_properties or {}), **props}
+
+        if not changes:
+            return {"error": "Nothing to update"}
+
+        set_current_user(user)
+        try:
+            for field, value in changes.items():
+                setattr(view, field, value)
+            view.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(view.id), "name": view.name, "updated": True}
+
+    if tool == "delete_view":
+        view = _resolve_view(user, slug, args.get("view_id") or "", project_id)
+        if view is None:
+            return {"error": "View not found or access denied"}
+        can_admin = _is_project_admin(user, slug, project_id) if project_id else _is_workspace_admin(user, slug)
+        if view.owned_by_id != user.id and not can_admin:
+            return {"error": "Only the owner or an admin can delete the view"}
+        view_id, name = str(view.id), view.name
+        set_current_user(user)
+        try:
+            view.delete()
+        finally:
+            set_current_user(None)
+        return {"id": view_id, "name": name, "deleted": True}
+
+    # ------------------------------------------------------------------
+    # Pages
+    # ------------------------------------------------------------------
+
+    if tool == "update_page":
+        from plane.utils.content_validator import validate_html_content
+
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if not _can_edit_page(page, user):
+            return {"error": "Only the owner can edit a private page"}
+        if page.is_locked:
+            return {"error": "Page is locked"}
+
+        changes = {}
+        if args.get("name"):
+            changes["name"] = args["name"]
+        if args.get("description_html"):
+            is_valid, message, clean_html = validate_html_content(args["description_html"])
+            if not is_valid:
+                return {"error": f"Page body rejected: {message}"}
+            changes["description_html"] = clean_html or args["description_html"]
+
+        if not changes:
+            return {"error": "Nothing to update"}
+
+        set_current_user(user)
+        try:
+            for field, value in changes.items():
+                setattr(page, field, value)
+            page.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "name": page.name, "updated": True}
+
+    if tool == "append_page_section":
+        from plane.utils.content_validator import validate_html_content
+        from plane.utils.markdown_free_text import markdown_to_editor_html
+
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if not _can_edit_page(page, user):
+            return {"error": "Only the owner can edit a private page"}
+        if page.is_locked:
+            return {"error": "Page is locked"}
+
+        heading = (args.get("heading") or "").strip()
+        if not heading:
+            return {"error": "A heading is required"}
+        html = args.get("html")
+        markdown = args.get("markdown")
+        if html:
+            body_html = f"<h2>{heading}</h2>{html}"
+        elif markdown:
+            body_html = f"<h2>{heading}</h2>{markdown_to_editor_html(markdown, section_heading=heading)}"
+        else:
+            return {"error": "Pass `markdown` or `html` for the section body"}
+
+        combined = f"{page.description_html or '<p></p>'}{body_html}"
+        is_valid, message, clean_html = validate_html_content(combined)
+        if not is_valid:
+            return {"error": f"Page body rejected: {message}"}
+
+        set_current_user(user)
+        try:
+            page.description_html = clean_html or combined
+            page.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "heading": heading, "appended": True}
+
+    if tool == "duplicate_page":
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if page.access == 1 and page.owned_by_id != user.id:  # 1 = private
+            return {"error": "Permission denied: the page is private"}
+
+        project_ids = list(ProjectPage.objects.filter(page_id=page.id).values_list("project_id", flat=True))
+        set_current_user(user)
+        try:
+            copy = Page.objects.create(
+                workspace=page.workspace,
+                name=f"{page.name} (Copy)",
+                description_html=page.description_html,
+                description_json=page.description_json,
+                owned_by=user,
+                access=page.access,
+            )
+            for pid in project_ids:
+                ProjectPage.objects.get_or_create(
+                    project_id=pid,
+                    page=copy,
+                    workspace=page.workspace,
+                    defaults={"created_by": user, "updated_by": user},
+                )
+        finally:
+            set_current_user(None)
+        return {"id": str(copy.id), "name": copy.name, "duplicated": True}
+
+    if tool == "set_page_lock":
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if not _can_edit_page(page, user):
+            return {"error": "Only the owner can lock a private page"}
+        locked = bool(args.get("locked"))
+        set_current_user(user)
+        try:
+            page.is_locked = locked
+            page.save(update_fields=["is_locked", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "locked": locked}
+
+    if tool == "set_page_access":
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if page.owned_by_id != user.id:
+            return {"error": "Only the owner can change the page access"}
+        access_name = args.get("access")
+        if access_name not in ("private", "public"):
+            return {"error": "access must be private or public"}
+        set_current_user(user)
+        try:
+            page.access = 1 if access_name == "private" else 0
+            page.save(update_fields=["access", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "access": access_name}
+
+    if tool == "archive_page":
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if page.owned_by_id != user.id and not _is_project_admin(user, slug, project_id):
+            return {"error": "Only the owner or a project admin can archive the page"}
+        from django.utils import timezone as _timezone
+
+        set_current_user(user)
+        try:
+            page.archived_at = _timezone.now()
+            page.save(update_fields=["archived_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "name": page.name, "archived": True}
+
+    if tool == "delete_page":
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "", include_archived=True)
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if page.archived_at is None:
+            return {"error": "The page must be archived before it can be deleted"}
+        if page.owned_by_id != user.id and not _is_project_admin(user, slug, project_id):
+            return {"error": "Only the owner or a project admin can delete the page"}
+        page_id, name = str(page.id), page.name
+        set_current_user(user)
+        try:
+            page.delete()
+        finally:
+            set_current_user(None)
+        return {"id": page_id, "name": name, "deleted": True}
+
+    if tool == "restore_page_version":
+        from plane.db.models import PageVersion
+
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {"error": "Page not found or access denied"}
+        if not _can_edit_page(page, user):
+            return {"error": "Only the owner can edit a private page"}
+        version = PageVersion.objects.filter(
+            workspace__slug=slug, page_id=page.id, pk=args.get("version_id"), deleted_at__isnull=True
+        ).first()
+        if version is None:
+            return {"error": "Version not found on this page"}
+
+        set_current_user(user)
+        try:
+            page.description_html = version.description_html or "<p></p>"
+            page.description_json = version.description_json or {}
+            page.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(page.id), "version": str(version.id), "restored": True}
 
     return {"error": f"Unsupported action: {tool}"}

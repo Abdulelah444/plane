@@ -15,7 +15,16 @@ import type { TCopilotTurn } from "@/store/copilot.store";
 
 type Action = TCopilotTurn["actions"][number];
 
-const DESTRUCTIVE_ACTIONS = new Set(["delete_work_item", "archive_work_item"]);
+const DESTRUCTIVE_ACTIONS = new Set([
+  "delete_work_item",
+  "archive_work_item",
+  "archive_module",
+  "delete_module",
+  "delete_view",
+  "restore_page_version",
+  "archive_page",
+  "delete_page",
+]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 
 /** One proposed work item in a `create_work_items` batch, as edited on the card. */

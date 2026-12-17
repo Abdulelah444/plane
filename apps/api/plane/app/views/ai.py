@@ -228,6 +228,29 @@ COPILOT_TOOL_CATALOGUE = {
     "list_work_item_versions": {"label": "Read a work item's version history", "kind": "read"},
     "list_archived_work_items": {"label": "List archived work items", "kind": "read"},
     "list_deleted_work_items": {"label": "List deleted (trashed) work items", "kind": "read"},
+    "list_page_versions": {"label": "List a page's saved versions", "kind": "read"},
+    # Modules
+    "create_module": {"label": "Create modules", "kind": "write"},
+    "update_module": {"label": "Edit modules (status, lead, members)", "kind": "write"},
+    "add_module_link": {"label": "Add links to modules", "kind": "write"},
+    "remove_module_link": {"label": "Remove a link from a module", "kind": "write"},
+    "remove_work_items_from_module": {"label": "Remove work items from modules", "kind": "write"},
+    "restore_module": {"label": "Restore archived modules", "kind": "write"},
+    "archive_module": {"label": "Archive modules (reversible)", "kind": "destructive"},
+    "delete_module": {"label": "Delete modules", "kind": "destructive"},
+    # Saved views
+    "create_view": {"label": "Create saved views", "kind": "write"},
+    "update_view": {"label": "Edit saved views (filters, grouping)", "kind": "write"},
+    "delete_view": {"label": "Delete saved views", "kind": "destructive"},
+    # Pages
+    "update_page": {"label": "Edit pages", "kind": "write"},
+    "append_page_section": {"label": "Append a section to a page", "kind": "write"},
+    "duplicate_page": {"label": "Duplicate pages", "kind": "write"},
+    "set_page_lock": {"label": "Lock or unlock pages", "kind": "write"},
+    "set_page_access": {"label": "Make pages private or public", "kind": "write"},
+    "restore_page_version": {"label": "Restore an older version of a page", "kind": "destructive"},
+    "archive_page": {"label": "Archive pages (reversible)", "kind": "destructive"},
+    "delete_page": {"label": "Delete pages", "kind": "destructive"},
 }
 
 
