@@ -43,6 +43,7 @@ function DocumentEditor(props: IDocumentEditorProps) {
     isTouchDevice,
     mentionHandler,
     onChange,
+    selectionActions,
     user,
     value,
   } = props;
@@ -107,6 +108,7 @@ function DocumentEditor(props: IDocumentEditorProps) {
       flaggedExtensions={flaggedExtensions}
       disabledExtensions={disabledExtensions}
       isTouchDevice={!!isTouchDevice}
+      selectionActions={selectionActions}
     />
   );
 }

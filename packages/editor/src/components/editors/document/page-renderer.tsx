@@ -9,7 +9,12 @@ import type { Editor } from "@tiptap/react";
 // plane imports
 import { cn } from "@plane/utils";
 // components
-import { DocumentContentLoader, EditorContainer, EditorContentWrapper } from "@/components/editors";
+import {
+  CommentThreadClickHandler,
+  DocumentContentLoader,
+  EditorContainer,
+  EditorContentWrapper,
+} from "@/components/editors";
 import { BlockMenu, EditorBubbleMenu } from "@/components/menus";
 // types
 import type { TCollabValue } from "@/contexts";
@@ -19,6 +24,7 @@ import type {
   IEditorPropsExtended,
   TAIHandler,
   TDisplayConfig,
+  TEditorSelectionActions,
 } from "@/types";
 
 type Props = {
@@ -38,6 +44,7 @@ type Props = {
   isTouchDevice: boolean;
   tabIndex?: number;
   provider?: HocuspocusProvider;
+  selectionActions?: TEditorSelectionActions;
   state?: TCollabValue["state"];
 };
 
@@ -57,6 +64,7 @@ export function PageRenderer(props: Props) {
     tabIndex,
     titleEditor,
     provider,
+    selectionActions,
     state,
   } = props;
   return (
@@ -105,6 +113,13 @@ export function PageRenderer(props: Props) {
                     disabledExtensions={disabledExtensions}
                     extendedEditorProps={extendedEditorProps}
                     flaggedExtensions={flaggedExtensions}
+                    selectionActions={selectionActions}
+                  />
+                )}
+                {selectionActions?.onCommentThreadClick && (
+                  <CommentThreadClickHandler
+                    editor={editor}
+                    onCommentThreadClick={selectionActions.onCommentThreadClick}
                   />
                 )}
                 <BlockMenu

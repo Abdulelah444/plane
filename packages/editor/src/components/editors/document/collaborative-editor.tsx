@@ -51,6 +51,7 @@ function CollaborativeDocumentEditorInner(props: ICollaborativeDocumentEditorPro
     tabIndex,
     user,
     extendedDocumentEditorProps,
+    selectionActions,
     titleRef,
     updatePageProperties,
     isFetchingFallbackBinary,
@@ -131,6 +132,7 @@ function CollaborativeDocumentEditorInner(props: ICollaborativeDocumentEditorPro
           isTouchDevice={!!isTouchDevice}
           tabIndex={tabIndex}
           provider={provider}
+          selectionActions={selectionActions}
           state={state}
         />
       </div>
