@@ -27,6 +27,11 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "delete_sticky",
   "delete_quick_link",
   "delete_draft",
+  "archive_project",
+  "remove_project_members",
+  "create_webhook",
+  "update_webhook",
+  "delete_webhook",
 ]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 

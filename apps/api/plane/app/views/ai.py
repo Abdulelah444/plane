@@ -269,6 +269,24 @@ COPILOT_TOOL_CATALOGUE = {
     "get_notification": {"label": "Read one notification", "kind": "read"},
     "mark_notification_read": {"label": "Mark a notification read", "kind": "write"},
     "mark_all_notifications_read": {"label": "Mark all notifications read", "kind": "write"},
+    # Projects (workspace admins only)
+    "create_project": {"label": "Create projects", "kind": "write"},
+    "update_project": {"label": "Edit projects", "kind": "write"},
+    "restore_project": {"label": "Restore archived projects", "kind": "write"},
+    "archive_project": {"label": "Archive projects (reversible)", "kind": "destructive"},
+    "add_project_members": {"label": "Add members to projects", "kind": "write"},
+    "remove_project_members": {"label": "Remove members from projects", "kind": "destructive"},
+    "change_project_member_role": {"label": "Change a member's project role", "kind": "write"},
+    # Exports
+    "export_work_items": {"label": "Export work items (csv, xlsx, json)", "kind": "write"},
+    # Webhooks (workspace admins only)
+    "list_webhooks": {"label": "List webhooks", "kind": "read"},
+    "list_webhook_deliveries": {"label": "View a webhook's recent deliveries", "kind": "read"},
+    "create_webhook": {"label": "Create webhooks", "kind": "destructive"},
+    "update_webhook": {"label": "Edit webhooks", "kind": "destructive"},
+    "enable_webhook": {"label": "Enable webhooks", "kind": "write"},
+    "disable_webhook": {"label": "Disable webhooks", "kind": "write"},
+    "delete_webhook": {"label": "Delete webhooks", "kind": "destructive"},
 }
 
 

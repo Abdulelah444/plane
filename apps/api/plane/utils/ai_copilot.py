@@ -92,6 +92,11 @@ READ_TOOLS = {
     "list_notifications",
     "unread_notifications",
     "get_notification",
+    # Webhooks: workspace admins only. Listing and recent deliveries are reads,
+    # but still gated on the admin role because a webhook's URL and event
+    # configuration are workspace secrets.
+    "list_webhooks",
+    "list_webhook_deliveries",
 }
 
 MUTATING_TOOLS = {
@@ -154,6 +159,19 @@ MUTATING_TOOLS = {
     # Notifications: read one, mark one read, mark all read.
     "mark_notification_read",
     "mark_all_notifications_read",
+    # Projects: create, edit, restore, and manage membership. Workspace admins
+    # only; the permission is re-checked in execute_action.
+    "create_project",
+    "update_project",
+    "restore_project",
+    "add_project_members",
+    "change_project_member_role",
+    # Exports: export work items with filters, in the formats Plane supports.
+    "export_work_items",
+    # Webhooks: enable/disable toggle the subscription without changing its
+    # URL or events, so they stay on the ordinary approval card.
+    "enable_webhook",
+    "disable_webhook",
 }
 
 # Destructive actions: separate tier, separate approval, switchable per workspace.
@@ -173,6 +191,16 @@ DESTRUCTIVE_TOOLS = {
     "delete_sticky",
     "delete_quick_link",
     "delete_draft",
+    # Projects: archiving and removing members are reversible-ish but
+    # destructive enough to need the red card, naming every item.
+    "archive_project",
+    "remove_project_members",
+    # Webhooks: creating, editing and deleting a webhook all send workspace
+    # data to an outside address, so they live on the red card and the card
+    # must show the exact URL and the events. The secret is never shown.
+    "create_webhook",
+    "update_webhook",
+    "delete_webhook",
 }
 
 # Single source of truth for which tools exist, shared with the workspace
@@ -193,6 +221,21 @@ WORKSPACE_TOOLS = {
     "draft_to_work_item",
     "mark_notification_read",
     "mark_all_notifications_read",
+    # Projects, exports and webhooks are workspace-scoped: they take no
+    # project_id and resolve against the workspace the user belongs to.
+    "create_project",
+    "update_project",
+    "restore_project",
+    "archive_project",
+    "add_project_members",
+    "remove_project_members",
+    "change_project_member_role",
+    "export_work_items",
+    "create_webhook",
+    "update_webhook",
+    "delete_webhook",
+    "enable_webhook",
+    "disable_webhook",
 }
 
 # The four general tools the Copilot always has, regardless of what is on
@@ -2016,6 +2059,281 @@ def _tool_schemas() -> list[dict]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_project",
+                "description": (
+                    "Create a project in the workspace. Workspace admins only. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Project name"},
+                        "identifier": {
+                            "type": "string",
+                            "description": "Short uppercase identifier, e.g. OWNIT (letters and digits only)",
+                        },
+                        "description": {"type": "string", "description": "Optional plain-text description"},
+                        "network": {
+                            "type": "integer",
+                            "enum": [0, 2],
+                            "description": "0 for secret (members only), 2 for public (default)",
+                        },
+                    },
+                    "required": ["name", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_project",
+                "description": (
+                    "Change a project's name, description or network. Workspace admins only. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Project UUID or identifier"},
+                        "name": {"type": "string"},
+                        "description": {"type": "string"},
+                        "network": {"type": "integer", "enum": [0, 2]},
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "archive_project",
+                "description": (
+                    "Archive a project (reversible: it leaves the active list and can be restored). "
+                    "Workspace admins only. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"project_id": {"type": "string"}},
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "restore_project",
+                "description": "Restore an archived project. Workspace admins only. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"project_id": {"type": "string"}},
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "add_project_members",
+                "description": (
+                    "Add workspace members to a project with roles (20 admin, 15 member, 5 guest). "
+                    "Workspace admins only. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "members": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "member_id": {"type": "string", "description": "User UUID"},
+                                    "role": {"type": "integer", "enum": [20, 15, 5]},
+                                },
+                                "required": ["member_id", "role"],
+                            },
+                        },
+                    },
+                    "required": ["project_id", "members"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "remove_project_members",
+                "description": (
+                    "Remove members from a project. Workspace admins only. Requires a separate "
+                    "destructive approval that names every member."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "member_ids": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["project_id", "member_ids"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "change_project_member_role",
+                "description": (
+                    "Change a member's role in a project (20 admin, 15 member, 5 guest). "
+                    "Workspace admins only. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "member_id": {"type": "string", "description": "User UUID"},
+                        "role": {"type": "integer", "enum": [20, 15, 5]},
+                    },
+                    "required": ["project_id", "member_id", "role"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "export_work_items",
+                "description": (
+                    "Export work items to a file (csv, xlsx or json), optionally filtered by "
+                    "project, state, priority, assignee or label. Requires approval. The result "
+                    "offers to save the file to the project vault."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "provider": {"type": "string", "enum": ["csv", "xlsx", "json"]},
+                        "project_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Project UUIDs or identifiers; omit to export all the user's projects",
+                        },
+                        "query": {"type": "string", "description": "Optional text to match against titles"},
+                        "state_id": {"type": "string"},
+                        "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
+                        "assignee_id": {"type": "string", "description": "User UUID"},
+                        "label_id": {"type": "string"},
+                        "save_to_vault": {
+                            "type": "boolean",
+                            "description": "Also save the exported file into the project vault (default true)",
+                        },
+                    },
+                    "required": ["provider"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_webhooks",
+                "description": "List the workspace's webhooks. Workspace admins only.",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "list_webhook_deliveries",
+                "description": "List a webhook's recent deliveries (logs). Workspace admins only.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"webhook_id": {"type": "string"}},
+                    "required": ["webhook_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_webhook",
+                "description": (
+                    "Create a webhook that sends workspace data to an outside URL. Workspace admins "
+                    "only. The approval card shows the exact URL and the events; the signing secret "
+                    "is never shown. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "The HTTPS URL to deliver to"},
+                        "project": {"type": "boolean", "description": "Send project events"},
+                        "issue": {"type": "boolean", "description": "Send work item events"},
+                        "module": {"type": "boolean", "description": "Send module events"},
+                        "cycle": {"type": "boolean", "description": "Send cycle events"},
+                        "issue_comment": {"type": "boolean", "description": "Send comment events"},
+                    },
+                    "required": ["url"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "update_webhook",
+                "description": (
+                    "Change a webhook's URL or events. Workspace admins only. The approval card "
+                    "shows the exact URL and the events; the signing secret is never shown. "
+                    "Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "webhook_id": {"type": "string"},
+                        "url": {"type": "string"},
+                        "project": {"type": "boolean"},
+                        "issue": {"type": "boolean"},
+                        "module": {"type": "boolean"},
+                        "cycle": {"type": "boolean"},
+                        "issue_comment": {"type": "boolean"},
+                    },
+                    "required": ["webhook_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "enable_webhook",
+                "description": "Enable a disabled webhook. Workspace admins only. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"webhook_id": {"type": "string"}},
+                    "required": ["webhook_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "disable_webhook",
+                "description": "Disable a webhook. Workspace admins only. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"webhook_id": {"type": "string"}},
+                    "required": ["webhook_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_webhook",
+                "description": (
+                    "Delete a webhook permanently. Workspace admins only. Requires a separate "
+                    "destructive approval that names the URL."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"webhook_id": {"type": "string"}},
+                    "required": ["webhook_id"],
+                },
+            },
+        },
     ]
 
 
@@ -2317,6 +2635,62 @@ def _resolve_notification(user, slug: str, ref: str):
         return queryset.filter(pk=ref).first()
     except Exception:
         return None
+
+
+def _resolve_webhook(user, slug: str, ref: str):
+    """A webhook in the workspace, by id, or None. Workspace admins only."""
+    from plane.db.models import Webhook
+
+    if not _is_workspace_admin(user, slug):
+        return None
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return Webhook.objects.filter(workspace__slug=slug, pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_workspace_project(user, slug: str, ref: str):
+    """A project in the workspace, by UUID or identifier, regardless of the
+    caller's project membership. Used by the workspace-admin project tools,
+    which operate on any project in the workspace, not just the ones the admin
+    is a member of."""
+    from plane.db.models import Project as ProjectModel
+
+    if not _is_workspace_admin(user, slug):
+        return None
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    queryset = ProjectModel.objects.filter(workspace__slug=slug)
+    try:
+        project = queryset.filter(pk=ref).first()
+        if project is not None:
+            return project
+    except Exception:
+        pass
+    return queryset.filter(identifier__iexact=ref).first()
+
+
+def _webhook_card(args: dict, prefix: str = "Create webhook") -> str:
+    """The approval-card line for a webhook write.
+
+    A webhook sends workspace data to an outside address, so the card must show
+    the exact URL and the events before anything is created or changed. The
+    signing secret is deliberately absent: it is never shown to the model or
+    written to the chat.
+    """
+    url = (args.get("url") or "").strip()
+    events = [
+        name
+        for name in ("project", "issue", "module", "cycle", "issue_comment")
+        if args.get(name) is True
+    ]
+    if not events:
+        events = ["no events selected"]
+    return f"{prefix} → {url or '(no url)'} — events: {', '.join(events)}"
 
 
 def _notification_row(slug: str, notification) -> dict:
@@ -2933,6 +3307,51 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         row["message"] = notification.message_stripped or ""
         return row
 
+    if name == "list_webhooks":
+        from plane.db.models import Webhook
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhooks = Webhook.objects.filter(workspace__slug=slug).order_by("-created_at")
+        return {
+            "webhooks": [
+                {
+                    "id": str(w.id),
+                    "url": w.url,
+                    "is_active": w.is_active,
+                    "project": w.project,
+                    "issue": w.issue,
+                    "module": w.module,
+                    "cycle": w.cycle,
+                    "issue_comment": w.issue_comment,
+                }
+                for w in webhooks[:MAX_CONTEXT_ITEMS]
+            ]
+        }
+
+    if name == "list_webhook_deliveries":
+        from plane.db.models import Webhook, WebhookLog
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        if webhook is None:
+            return {"error": "Webhook not found or access denied"}
+        logs = WebhookLog.objects.filter(workspace__slug=slug, webhook=webhook.id).order_by("-created_at")
+        return {
+            "deliveries": [
+                {
+                    "id": str(log.id),
+                    "event_type": log.event_type,
+                    "request_method": log.request_method,
+                    "response_status": log.response_status,
+                    "retry_count": log.retry_count,
+                    "created_at": log.created_at.isoformat(),
+                }
+                for log in logs[:MAX_CONTEXT_ITEMS]
+            ]
+        }
+
     return {"error": f"Unknown tool: {name}"}
 
 
@@ -3137,6 +3556,42 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return "Mark a notification as read"
     if name == "mark_all_notifications_read":
         return "Mark all notifications as read"
+    if name == "create_project":
+        return f"Create project “{args.get('name', '')}” ({args.get('identifier', '')})"
+    if name == "update_project":
+        fields = [f for f in ("name", "description", "network") if args.get(f) is not None]
+        return f"Update project {args.get('project_id', '')} ({', '.join(fields) or 'no fields'})"
+    if name == "archive_project":
+        return f"Archive project {args.get('project_id', '')}"
+    if name == "restore_project":
+        return f"Restore project {args.get('project_id', '')} from the archive"
+    if name == "add_project_members":
+        count = len(args.get("members") or [])
+        return f"Add {count} member(s) to project {args.get('project_id', '')}"
+    if name == "remove_project_members":
+        count = len(args.get("member_ids") or [])
+        return f"Remove {count} member(s) from project {args.get('project_id', '')}"
+    if name == "change_project_member_role":
+        return f"Change a member's role in project {args.get('project_id', '')} to {args.get('role', '')}"
+    if name == "export_work_items":
+        provider = args.get("provider", "csv")
+        projects = args.get("project_ids") or []
+        where = f" from {len(projects)} project(s)" if projects else " from all projects"
+        return f"Export work items as {provider}{where}"
+    if name == "create_webhook":
+        # The card must show the exact URL and the events before anything is
+        # created: a webhook sends workspace data to an outside address.
+        return _webhook_card(args)
+    if name == "update_webhook":
+        return _webhook_card(args, prefix="Update webhook")
+    if name == "enable_webhook":
+        return f"Enable webhook {args.get('webhook_id', '')}"
+    if name == "disable_webhook":
+        return f"Disable webhook {args.get('webhook_id', '')}"
+    if name == "delete_webhook":
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        label = f"“{webhook.url}”" if webhook else args.get("webhook_id", "this webhook")
+        return f"Delete webhook {label} permanently"
     return f"Run {name}"
 
 
@@ -3164,10 +3619,10 @@ def disabled_tools_for(workspace) -> set[str]:
 
 # A coarse ordering for the area tools under the per-turn budget. Project-
 # scoped tools are preferred when a project is on screen; reads before writes,
-# destructive last. The budget must hold the whole catalogue (63 area tools and
+# destructive last. The budget must hold the whole catalogue (94 area tools and
 # growing): a tool that is silently dropped is one the model can never call, so
 # the cap is a generous ceiling, not a selection.
-_MAX_TOOLS_PER_TURN = 96
+_MAX_TOOLS_PER_TURN = 128
 
 _PROJECT_AREA_TOOLS = {
     "search_work_items",
@@ -5324,5 +5779,430 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         finally:
             set_current_user(None)
         return {"marked_read": updated}
+
+    # ------------------------------------------------------------------
+    # Projects (workspace admins only)
+    # ------------------------------------------------------------------
+
+    if tool == "create_project":
+        from plane.app.serializers import ProjectSerializer
+        from plane.db.models import State as StateModel
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        workspace = _resolve_workspace(slug)
+        if workspace is None:
+            return {"error": "Workspace not found or access denied"}
+
+        name = (args.get("name") or "").strip()
+        identifier = (args.get("identifier") or "").strip().upper()
+        if not name:
+            return {"error": "A project name is required"}
+        if not identifier:
+            return {"error": "A project identifier is required"}
+
+        payload = {"name": name, "identifier": identifier}
+        if args.get("description") is not None:
+            payload["description"] = args["description"]
+        if args.get("network") is not None:
+            payload["network"] = args["network"]
+
+        serializer = ProjectSerializer(data=payload, context={"workspace_id": workspace.id})
+        if not serializer.is_valid():
+            return {"error": "Invalid project", "details": serializer.errors}
+
+        set_current_user(user)
+        try:
+            project = serializer.save()
+            # The creator becomes the project admin, exactly as the UI does.
+            ProjectMember.objects.create(
+                project_id=project.id,
+                workspace=workspace,
+                member=user,
+                role=20,
+            )
+            # Seed the default states so the project is immediately usable.
+            from plane.db.models import DEFAULT_STATES
+
+            StateModel.objects.bulk_create(
+                [
+                    StateModel(
+                        name=state["name"],
+                        color=state["color"],
+                        project=project,
+                        sequence=state["sequence"],
+                        workspace=workspace,
+                        group=state["group"],
+                        default=state.get("default", False),
+                        created_by=user,
+                    )
+                    for state in DEFAULT_STATES
+                ]
+            )
+        finally:
+            set_current_user(None)
+        return {"id": str(project.id), "name": project.name, "identifier": project.identifier}
+
+    if tool == "update_project":
+        from plane.app.serializers import ProjectSerializer
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+        if project.archived_at:
+            return {"error": "Archived projects cannot be updated"}
+
+        updates = {}
+        if args.get("name") is not None:
+            updates["name"] = args["name"]
+        if args.get("description") is not None:
+            updates["description"] = args["description"]
+        if args.get("network") is not None:
+            updates["network"] = args["network"]
+        if not updates:
+            return {"error": "Nothing to update"}
+
+        serializer = ProjectSerializer(
+            project, data=updates, context={"workspace_id": project.workspace_id}, partial=True
+        )
+        if not serializer.is_valid():
+            return {"error": "Invalid project", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        finally:
+            set_current_user(None)
+        return {"id": str(project.id), "name": project.name, "updated": True}
+
+    if tool == "archive_project":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+        if project.archived_at:
+            return {"error": "The project is already archived"}
+        set_current_user(user)
+        try:
+            project.archived_at = timezone.now()
+            project.save(update_fields=["archived_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(project.id), "name": project.name, "archived": True}
+
+    if tool == "restore_project":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+        if project.archived_at is None:
+            return {"error": "The project is not archived"}
+        set_current_user(user)
+        try:
+            project.archived_at = None
+            project.save(update_fields=["archived_at", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(project.id), "name": project.name, "restored": True}
+
+    if tool == "add_project_members":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+
+        members = args.get("members") or []
+        if not isinstance(members, list) or not members:
+            return {"error": "At least one member is required"}
+
+        allowed_roles = {5, 15, 20}
+        active_ids = _active_workspace_member_ids(slug)
+        added, updated = [], []
+        for entry in members:
+            if not isinstance(entry, dict):
+                continue
+            member_id = str(entry.get("member_id") or "")
+            role = entry.get("role")
+            if not member_id or role not in allowed_roles:
+                continue
+            if member_id not in active_ids:
+                continue
+            row, created = ProjectMember.objects.update_or_create(
+                project_id=project.id,
+                workspace_id=project.workspace_id,
+                member_id=member_id,
+                defaults={"role": role, "is_active": True},
+            )
+            (added if created else updated).append(member_id)
+        return {
+            "project_id": str(project.id),
+            "added": added,
+            "updated": updated,
+        }
+
+    if tool == "remove_project_members":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+
+        member_ids = [str(mid) for mid in (args.get("member_ids") or [])]
+        if not member_ids:
+            return {"error": "At least one member is required"}
+        removed = ProjectMember.objects.filter(
+            project_id=project.id, workspace_id=project.workspace_id, member_id__in=member_ids
+        ).update(is_active=False, updated_at=timezone.now())
+        return {"project_id": str(project.id), "removed": removed}
+
+    if tool == "change_project_member_role":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+        if project is None:
+            return {"error": "Project not found or access denied"}
+
+        member_id = str(args.get("member_id") or "")
+        role = args.get("role")
+        if role not in (5, 15, 20):
+            return {"error": "Role must be 20 (admin), 15 (member) or 5 (guest)"}
+        if member_id not in _active_workspace_member_ids(slug):
+            return {"error": "Member is not an active workspace member"}
+        updated = ProjectMember.objects.filter(
+            project_id=project.id, workspace_id=project.workspace_id, member_id=member_id, is_active=True
+        ).update(role=role, updated_at=timezone.now())
+        if not updated:
+            return {"error": "Member not found in this project"}
+        return {"project_id": str(project.id), "member_id": member_id, "role": role, "updated": True}
+
+    # ------------------------------------------------------------------
+    # Exports
+    # ------------------------------------------------------------------
+
+    if tool == "export_work_items":
+        from plane.db.models import ExporterHistory
+        from plane.utils.porters.exporter import DataExporter
+        from plane.utils.porters.serializers.issue import IssueExportSerializer
+
+        provider = args.get("provider") or "csv"
+        if provider not in ("csv", "xlsx", "json"):
+            return {"error": f"Provider '{provider}' not found. Use csv, xlsx or json."}
+
+        # Resolve the projects to export. Default: every project the user is an
+        # active member of (mirrors the export view).
+        project_refs = args.get("project_ids") or []
+        if project_refs:
+            projects = []
+            for ref in project_refs:
+                project = _resolve_project(user, slug, str(ref))
+                if project is not None:
+                    projects.append(project)
+            if not projects:
+                return {"error": "No accessible projects matched"}
+        else:
+            projects = list(_accessible_projects(user, slug).filter(archived_at__isnull=True))
+            if not projects:
+                return {"error": "No projects to export"}
+
+        project_ids = [str(p.id) for p in projects]
+
+        # Build the filtered queryset, mirroring the export task's visibility
+        # rules plus the requested filters.
+        from plane.db.models import Issue as IssueModel
+
+        qs = IssueModel.objects.filter(
+            workspace__slug=slug,
+            project_id__in=project_ids,
+            project__archived_at__isnull=True,
+        )
+        query = (args.get("query") or "").strip()
+        if query:
+            qs = qs.filter(name__icontains=query)
+        if args.get("state_id"):
+            qs = qs.filter(state_id=args["state_id"])
+        if args.get("priority"):
+            qs = qs.filter(priority=args["priority"])
+        if args.get("assignee_id"):
+            qs = qs.filter(assignees__id=args["assignee_id"])
+        if args.get("label_id"):
+            qs = qs.filter(labels__id=args["label_id"])
+        qs = qs.select_related("project", "workspace", "state", "created_by").prefetch_related(
+            "labels", "assignees", "issue_comments", "issue_relation", "issue_related"
+        ).distinct()
+
+        exporter = DataExporter(IssueExportSerializer, format_type=provider)
+        filename, content = exporter.export(f"{slug}-export", qs)
+
+        # Record the export so it shows in the user's export history, then offer
+        # to save the file to the vault.
+        set_current_user(user)
+        try:
+            record = ExporterHistory.objects.create(
+                workspace=projects[0].workspace,
+                project=project_ids,
+                initiated_by=user,
+                provider=provider,
+                type="issue_exports",
+                status="completed",
+                name=filename,
+            )
+        finally:
+            set_current_user(None)
+
+        result = {
+            "id": str(record.id),
+            "filename": filename,
+            "provider": provider,
+            "count": qs.count(),
+            "projects": project_ids,
+        }
+
+        # Offer to save the file to the vault. When the caller asked for it (or
+        # by default), write the bytes into the first project's vault.
+        save_to_vault = args.get("save_to_vault", True)
+        if save_to_vault and projects:
+            from plane.utils import copilot_vault
+
+            saved = copilot_vault.vault_save_file(
+                projects[0],
+                "/",
+                filename,
+                user,
+                content=content if isinstance(content, bytes) else content.encode("utf-8"),
+                content_type="application/octet-stream",
+                description=f"Work item export ({provider})",
+            )
+            if "error" in saved:
+                result["vault"] = {"error": saved["error"]}
+            else:
+                result["vault"] = saved
+        return result
+
+    # ------------------------------------------------------------------
+    # Webhooks (workspace admins only)
+    # ------------------------------------------------------------------
+
+    if tool == "create_webhook":
+        from plane.app.serializers import WebhookSerializer
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        workspace = _resolve_workspace(slug)
+        if workspace is None:
+            return {"error": "Workspace not found or access denied"}
+
+        url = (args.get("url") or "").strip()
+        if not url:
+            return {"error": "A URL is required"}
+
+        payload = {"url": url}
+        for event in ("project", "issue", "module", "cycle", "issue_comment"):
+            if args.get(event) is not None:
+                payload[event] = bool(args[event])
+
+        serializer = WebhookSerializer(data=payload, context={"request": None, "show_secret_key": False})
+        if not serializer.is_valid():
+            return {"error": "Invalid webhook", "details": serializer.errors}
+
+        set_current_user(user)
+        try:
+            webhook = serializer.save(workspace_id=workspace.id)
+        finally:
+            set_current_user(None)
+
+        # The secret is never returned to the model or written to the chat.
+        return {
+            "id": str(webhook.id),
+            "url": webhook.url,
+            "is_active": webhook.is_active,
+            "project": webhook.project,
+            "issue": webhook.issue,
+            "module": webhook.module,
+            "cycle": webhook.cycle,
+            "issue_comment": webhook.issue_comment,
+        }
+
+    if tool == "update_webhook":
+        from plane.app.serializers import WebhookSerializer
+
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        if webhook is None:
+            return {"error": "Webhook not found or access denied"}
+
+        updates = {}
+        if args.get("url") is not None:
+            updates["url"] = args["url"]
+        for event in ("project", "issue", "module", "cycle", "issue_comment"):
+            if args.get(event) is not None:
+                updates[event] = bool(args[event])
+        if not updates:
+            return {"error": "Nothing to update"}
+
+        serializer = WebhookSerializer(webhook, data=updates, partial=True, context={"request": None})
+        if not serializer.is_valid():
+            return {"error": "Invalid webhook", "details": serializer.errors}
+        set_current_user(user)
+        try:
+            serializer.save()
+        finally:
+            set_current_user(None)
+        return {
+            "id": str(webhook.id),
+            "url": webhook.url,
+            "is_active": webhook.is_active,
+            "project": webhook.project,
+            "issue": webhook.issue,
+            "module": webhook.module,
+            "cycle": webhook.cycle,
+            "issue_comment": webhook.issue_comment,
+        }
+
+    if tool == "enable_webhook":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        if webhook is None:
+            return {"error": "Webhook not found or access denied"}
+        set_current_user(user)
+        try:
+            webhook.is_active = True
+            webhook.save(update_fields=["is_active", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(webhook.id), "url": webhook.url, "is_active": True}
+
+    if tool == "disable_webhook":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        if webhook is None:
+            return {"error": "Webhook not found or access denied"}
+        set_current_user(user)
+        try:
+            webhook.is_active = False
+            webhook.save(update_fields=["is_active", "updated_at"])
+        finally:
+            set_current_user(None)
+        return {"id": str(webhook.id), "url": webhook.url, "is_active": False}
+
+    if tool == "delete_webhook":
+        if not _is_workspace_admin(user, slug):
+            return {"error": "Workspace admins only"}
+        webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+        if webhook is None:
+            return {"error": "Webhook not found or access denied"}
+        webhook_id, url = str(webhook.id), webhook.url
+        set_current_user(user)
+        try:
+            webhook.delete()
+        finally:
+            set_current_user(None)
+        return {"id": webhook_id, "url": url, "deleted": True}
 
     return {"error": f"Unsupported action: {tool}"}
