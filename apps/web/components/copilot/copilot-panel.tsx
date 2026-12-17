@@ -23,6 +23,7 @@ import { useRouterParams } from "@/hooks/store/use-router-params";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
 import { CopilotReadResultChips } from "./copilot-result";
+import { copilotSuggestions } from "./copilot-suggestions";
 
 type Props = {
   workspaceSlug: string;
@@ -70,6 +71,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   } = useCopilot();
   const [input, setInput] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const location = useLocation();
   // Current project context: the panel is at the workspace layout, so read the
   // project from the route so the copilot knows where the user is looking.
@@ -107,6 +109,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     () => ({ ...context, ...routeEntityContext, ...entityContext, ...projectContext }),
     [context, routeEntityContext, entityContext, projectContext]
   );
+  // Example prompts for the empty state, contextual to the open entity so the
+  // blank chat hints at what the copilot can reach.
+  const suggestions = useMemo(() => copilotSuggestions(effectiveContext), [effectiveContext]);
 
   // Persisted history is per-workspace; load it when the panel opens for a
   // workspace it has not yet loaded (and reload if the workspace changes).
@@ -149,6 +154,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     if (!value || isStreaming) return;
     setInput("");
     await send(workspaceSlug, value, effectiveContext);
+  };
+
+  // A suggested prompt pre-fills the input (following the panel's own
+  // ``suggestedPrompt`` convention) and focuses it, so the user reviews the ask
+  // before it runs — the copilot still asks before it changes anything.
+  const applySuggestion = (suggestion: string) => {
+    setInput(suggestion);
+    inputRef.current?.focus();
   };
 
   const handleNewChat = async () => {
@@ -239,10 +252,27 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
           ) : (
             <>
               {turns.length === 0 && (
-                <p className="text-body-sm-regular text-tertiary">
-                  Ask about work items, summarize a project, or ask me to create something. I ask before changing
-                  anything.
-                </p>
+                <div className="flex flex-col gap-3">
+                  <p className="text-body-sm-regular text-tertiary">
+                    Ask about work items, summarize a project, or ask me to create something. I ask before changing
+                    anything.
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    {suggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => applySuggestion(suggestion)}
+                        className="group flex items-center justify-between gap-2 rounded-md border border-subtle bg-layer-1 px-3 py-2 text-left text-body-sm-regular text-secondary transition-colors hover:border-accent-strong hover:text-primary"
+                      >
+                        <span>{suggestion}</span>
+                        <span aria-hidden className="text-tertiary transition-colors group-hover:text-accent-primary">
+                          →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
               )}
 
               {turns.map((turn) => (
@@ -271,7 +301,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     )}
                     {turn.role === "assistant" ? (
                       <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
-                        <ReactMarkdown>{turn.content || (turn.state === "streaming" ? "…" : "")}</ReactMarkdown>
+                        <ReactMarkdown>
+                          {turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")}
+                        </ReactMarkdown>
                       </div>
                     ) : (
                       <span className="whitespace-pre-wrap">{turn.content}</span>
@@ -323,6 +355,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
           ) : (
             <>
               <textarea
+                ref={inputRef}
                 className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
                 placeholder="Ask the copilot…"
                 value={input}
