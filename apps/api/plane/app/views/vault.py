@@ -5,28 +5,42 @@
 """Project file vault: shared, nested folders and files for a project.
 
 Storage itself is the existing ``FileAsset`` + presigned-URL plumbing; these
-endpoints add the vault's organisation (folders, names, ordering) and the
-project-scoped permission checks around it.
+endpoints add the vault's organisation (folders, names, ordering), the
+project-scoped permission checks, the trash and the activity list. All mutating
+work is delegated to :mod:`plane.utils.vault_service`, so the Copilot's tools and
+this screen behave identically.
 """
 
 import uuid
 
 from django.http import HttpResponse, HttpResponseRedirect
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers.vault import (
+    ProjectVaultActivitySerializer,
     ProjectVaultFileSerializer,
     ProjectVaultFolderSerializer,
     ProjectVaultUploadSerializer,
 )
 from plane.db.models import FileAsset, Project, ProjectVaultFile, ProjectVaultFolder
+from plane.utils import vault_service
 from plane.utils.exception_logger import log_exception
 from plane.settings.storage import S3Storage, StorageUnavailable
 
 from .base import BaseAPIView
+
+
+def _project(slug: str, project_id: str) -> Project | None:
+    return Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+
+
+def _error(error: vault_service.VaultError) -> Response:
+    payload = {"error": error.message}
+    if error.field:
+        payload["field"] = error.field
+    return Response(payload, status=error.status)
 
 
 class ProjectVaultFolderEndpoint(BaseAPIView):
@@ -36,7 +50,7 @@ class ProjectVaultFolderEndpoint(BaseAPIView):
     def get(self, request, slug, project_id):
         folders = ProjectVaultFolder.objects.filter(
             project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
-        )
+        ).order_by("sort_order", "name")
         serializer = ProjectVaultFolderSerializer(
             folders, many=True, context={"project_id": project_id}
         )
@@ -47,42 +61,58 @@ class ProjectVaultFolderEndpoint(BaseAPIView):
         serializer = ProjectVaultFolderSerializer(data=request.data, context={"project_id": project_id})
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save(project_id=project_id)
+        folder = serializer.save(project_id=project_id)
+        project = _project(slug, project_id)
+        if project is not None:
+            vault_service.log_activity(
+                project,
+                request.user,
+                vault_service.ProjectVaultActivity.Verb.CREATED,
+                vault_service.ProjectVaultActivity.ItemType.FOLDER,
+                folder.id,
+                folder.name,
+                from_folder=folder.parent,
+            )
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def patch(self, request, slug, project_id, folder_id):
-        folder = ProjectVaultFolder.objects.filter(
-            id=folder_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
-        ).first()
-        if not folder:
-            return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        on_clash = request.data.get("on_clash", "error")
+        try:
+            if "parent_id" in request.data:
+                parent_id = request.data.get("parent_id")
+                vault_service.move_items(
+                    project, request.user, [{"type": "folder", "id": folder_id}], parent_id, on_clash
+                )
+            if "name" in request.data:
+                name = request.data.get("name")
+                if isinstance(name, str) and name.strip():
+                    vault_service.rename_item(
+                        project, request.user, "folder", folder_id, name.strip(), on_clash
+                    )
+        except vault_service.VaultError as exc:
+            return _error(exc)
 
-        serializer = ProjectVaultFolderSerializer(
-            folder, data=request.data, partial=True, context={"project_id": project_id}
-        )
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save()
+        folder = ProjectVaultFolder.objects.filter(
+            id=folder_id, project_id=project_id, deleted_at__isnull=True
+        ).first()
+        if folder is None:
+            return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
+        serializer = ProjectVaultFolderSerializer(folder, context={"project_id": project_id})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def delete(self, request, slug, project_id, folder_id):
-        folder = ProjectVaultFolder.objects.filter(
-            id=folder_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
-        ).first()
-        if not folder:
-            return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        # Remove the subtree explicitly with one shared timestamp: the model
-        # cascade would reach already-soft-deleted rows, and everything in a
-        # deleted folder must disappear together.
-        deleted_at = timezone.now()
-        folder_ids = [folder.id, *folder.descendant_ids()]
-        ProjectVaultFile.objects.filter(
-            project_id=project_id, folder_id__in=folder_ids, deleted_at__isnull=True
-        ).update(deleted_at=deleted_at)
-        ProjectVaultFolder.objects.filter(id__in=folder_ids, deleted_at__isnull=True).update(deleted_at=deleted_at)
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            vault_service.delete_items(project, request.user, [{"type": "folder", "id": folder_id}])
+        except vault_service.VaultError as exc:
+            return _error(exc)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -99,34 +129,62 @@ class ProjectVaultFileEndpoint(BaseAPIView):
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id):
-        serializer = ProjectVaultFileSerializer(data=request.data, context={"project_id": project_id})
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save()
+        asset_id = request.data.get("asset_id")
+        asset = FileAsset.objects.filter(
+            id=asset_id, project_id=project_id, entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT
+        ).first()
+        if asset is None:
+            return Response(
+                {"error": "Asset not found in this project's vault"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        name = (request.data.get("name") or "").strip() or (asset.attributes or {}).get("name") or "Untitled"
+        folder_id = request.data.get("folder_id")
+        on_clash = request.data.get("on_clash", "error")
+
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            result = vault_service.register_file(project, request.user, asset, name, folder_id, on_clash)
+        except vault_service.VaultError as exc:
+            return _error(exc)
+
+        file = result["file"]
+        if file is None:
+            # The caller chose to skip the clash; clean the orphaned asset.
+            asset.delete()
+            return Response({"skipped": True, "name": name}, status=status.HTTP_200_OK)
+
+        serializer = ProjectVaultFileSerializer(file, context={"project_id": project_id})
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def patch(self, request, slug, project_id, file_id):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        on_clash = request.data.get("on_clash", "error")
+        try:
+            if "folder_id" in request.data:
+                folder_id = request.data.get("folder_id")
+                vault_service.move_items(
+                    project, request.user, [{"type": "file", "id": file_id}], folder_id, on_clash
+                )
+            if "name" in request.data:
+                name = request.data.get("name")
+                if isinstance(name, str) and name.strip():
+                    vault_service.rename_item(project, request.user, "file", file_id, name.strip(), on_clash)
+        except vault_service.VaultError as exc:
+            return _error(exc)
+
         file = ProjectVaultFile.objects.filter(
             id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
         ).first()
-        if not file:
+        if file is None:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        # Only renaming and moving: the bytes are immutable once uploaded.
-        folder_id = request.data.get("folder_id", ...)
-        if folder_id is not ...:
-            if folder_id is not None and not ProjectVaultFolder.objects.filter(
-                id=folder_id, project_id=project_id, deleted_at__isnull=True
-            ).exists():
-                return Response({"error": "Folder not found in this project"}, status=status.HTTP_400_BAD_REQUEST)
-            file.folder_id = folder_id
-
-        name = request.data.get("name")
-        if isinstance(name, str) and name.strip():
-            file.name = name.strip()
-
-        file.save()
         serializer = ProjectVaultFileSerializer(file, context={"project_id": project_id})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -161,14 +219,13 @@ class ProjectVaultFileEndpoint(BaseAPIView):
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def delete(self, request, slug, project_id, file_id):
-        file = ProjectVaultFile.objects.filter(
-            id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
-        ).first()
-        if not file:
-            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        file.deleted_at = timezone.now()
-        file.save(update_fields=["deleted_at"])
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            vault_service.delete_items(project, request.user, [{"type": "file", "id": file_id}])
+        except vault_service.VaultError as exc:
+            return _error(exc)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -218,6 +275,196 @@ class ProjectVaultUploadEndpoint(BaseAPIView):
         return Response(
             {"upload_data": presigned_url, "asset_id": str(asset.id)},
             status=status.HTTP_200_OK,
+        )
+
+
+class ProjectVaultDuplicateEndpoint(BaseAPIView):
+    """Duplicate a vault file or folder."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, folder_id=None, file_id=None):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            if folder_id is not None:
+                result = vault_service.duplicate_folder(project, request.user, folder_id)
+                folder = ProjectVaultFolder.objects.filter(id=result["duplicated"]).first()
+                serializer = ProjectVaultFolderSerializer(folder, context={"project_id": project_id})
+            else:
+                result = vault_service.duplicate_file(project, request.user, file_id)
+                file = ProjectVaultFile.objects.filter(id=result["duplicated"]).first()
+                serializer = ProjectVaultFileSerializer(file, context={"project_id": project_id})
+        except vault_service.VaultError as exc:
+            return _error(exc)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class ProjectVaultBatchEndpoint(BaseAPIView):
+    """Run a list of move/rename/delete operations as one atomic unit."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        operations = request.data.get("operations", [])
+        if not isinstance(operations, list) or not operations:
+            return Response({"error": "No operations given"}, status=status.HTTP_400_BAD_REQUEST)
+
+        on_clash = request.data.get("on_clash", "error")
+        moved, renamed, deleted, skipped = 0, 0, 0, 0
+        from django.db import transaction
+
+        try:
+            with transaction.atomic():
+                for op in operations:
+                    action = op.get("action")
+                    if action == "move":
+                        result = vault_service.move_items(
+                            project, request.user, [op], op.get("folder_id"), on_clash
+                        )
+                        moved += result["moved"]
+                        skipped += result["skipped"]
+                    elif action == "rename":
+                        result = vault_service.rename_item(
+                            project, request.user, op.get("type"), str(op.get("id")), op.get("name", ""), on_clash
+                        )
+                        if result.get("renamed"):
+                            renamed += 1
+                        else:
+                            skipped += 1
+                    elif action == "delete":
+                        vault_service.delete_items(project, request.user, [op])
+                        deleted += 1
+                    else:
+                        raise vault_service.VaultError(f"Unknown operation: {action}")
+        except vault_service.VaultError as exc:
+            return _error(exc)
+
+        return Response({"moved": moved, "renamed": renamed, "deleted": deleted, "skipped": skipped})
+
+
+class ProjectVaultReorderEndpoint(BaseAPIView):
+    """Persist the client's "My order" for the children of one folder."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            result = vault_service.reorder_items(
+                project,
+                request.user,
+                request.data.get("folder_id"),
+                request.data.get("folder_ids", []),
+                request.data.get("file_ids", []),
+            )
+        except vault_service.VaultError as exc:
+            return _error(exc)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ProjectVaultTrashEndpoint(BaseAPIView):
+    """List the trash, or empty it."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(vault_service.trash_items(project), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def delete(self, request, slug, project_id):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(vault_service.empty_trash(project, request.user), status=status.HTTP_200_OK)
+
+
+class ProjectVaultTrashActionEndpoint(BaseAPIView):
+    """Restore or permanently delete trashed items."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, action):
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        items = request.data.get("items", [])
+        if not isinstance(items, list) or not items:
+            return Response({"error": "No items given"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            if action == "restore":
+                result = vault_service.restore_items(project, request.user, items)
+            elif action == "delete-forever":
+                result = vault_service.delete_forever_items(project, request.user, items)
+            else:
+                return Response({"error": "Unknown trash action"}, status=status.HTTP_404_NOT_FOUND)
+        except vault_service.VaultError as exc:
+            return _error(exc)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ProjectVaultActivityEndpoint(BaseAPIView):
+    """The vault's activity list: who did what, when."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id):
+        from plane.db.models import ProjectVaultActivity
+
+        activities = ProjectVaultActivity.objects.filter(
+            project_id=project_id, workspace__slug=slug
+        ).select_related("created_by")[:100]
+        serializer = ProjectVaultActivitySerializer(activities, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class ProjectVaultDownloadZipEndpoint(BaseAPIView):
+    """Stream a zip of the selected vault files."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id):
+        import io
+        import zipfile
+
+        file_ids = request.data.get("file_ids", [])
+        if not isinstance(file_ids, list) or not file_ids:
+            return Response({"error": "No files given"}, status=status.HTTP_400_BAD_REQUEST)
+
+        files = ProjectVaultFile.objects.filter(
+            project_id=project_id, workspace__slug=slug, deleted_at__isnull=True, id__in=file_ids
+        ).select_related("asset")
+
+        storage = S3Storage(request=request)
+        buffer = io.BytesIO()
+        used_names: set[str] = set()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for file in files:
+                try:
+                    content = storage.get_object_content(file.asset.asset.name)
+                except Exception as e:
+                    log_exception(e)
+                    continue
+                if content is None:
+                    continue
+                name = file.name
+                index = 2
+                while name in used_names:
+                    stem, _, ext = file.name.rpartition(".") if "." in file.name else (file.name, "", "")
+                    name = f"{stem} ({index})" + (f".{ext}" if ext else "")
+                    index += 1
+                used_names.add(name)
+                archive.writestr(name, content)
+
+        buffer.seek(0)
+        return HttpResponse(
+            buffer.getvalue(),
+            content_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="vault-download.zip"'},
         )
 
 

@@ -271,10 +271,17 @@ from .ai_copilot import (
 )
 
 from .vault import (
+    ProjectVaultActivityEndpoint,
+    ProjectVaultBatchEndpoint,
+    ProjectVaultContentEndpoint,
     ProjectVaultDownloadEndpoint,
+    ProjectVaultDownloadZipEndpoint,
+    ProjectVaultDuplicateEndpoint,
     ProjectVaultFileEndpoint,
     ProjectVaultFolderEndpoint,
-    ProjectVaultContentEndpoint,
+    ProjectVaultReorderEndpoint,
+    ProjectVaultTrashActionEndpoint,
+    ProjectVaultTrashEndpoint,
     ProjectVaultUploadEndpoint,
 )
 

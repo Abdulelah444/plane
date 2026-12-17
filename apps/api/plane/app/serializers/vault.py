@@ -4,7 +4,7 @@
 
 from rest_framework import serializers
 
-from plane.db.models import FileAsset, ProjectVaultFile, ProjectVaultFolder
+from plane.db.models import FileAsset, ProjectVaultActivity, ProjectVaultFile, ProjectVaultFolder
 
 from .base import BaseSerializer
 
@@ -89,6 +89,7 @@ class ProjectVaultFileSerializer(BaseSerializer):
             "name",
             "description",
             "folder_id",
+            "sort_order",
             "asset_id",
             "asset_uuid",
             "size",
@@ -169,3 +170,33 @@ class ProjectVaultUploadSerializer(serializers.Serializer):
         ).exists():
             raise serializers.ValidationError("Folder not found in this project")
         return value
+
+
+class ProjectVaultActivitySerializer(BaseSerializer):
+    """One entry in a project's vault activity list."""
+
+    actor = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProjectVaultActivity
+        fields = [
+            "id",
+            "verb",
+            "item_type",
+            "item_name",
+            "from_name",
+            "to_name",
+            "count",
+            "created_at",
+            "actor",
+        ]
+
+    def get_actor(self, obj: ProjectVaultActivity):
+        user = obj.created_by
+        if user is None:
+            return None
+        return {
+            "id": user.id,
+            "display_name": user.display_name or user.full_name or user.email,
+            "avatar_url": user.avatar_url,
+        }

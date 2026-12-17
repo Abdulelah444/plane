@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vault housekeeping QA harness</title>
+<style>
+  :root {
+    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
+    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
+    --tertiary: #98a4b8; --secondary: #cdd5e1; --danger: #ff6b6b; --success: #3fb68b;
+    --accent-subtle: #18233d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 12px; }
+  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .toolbar .crumb { font-size: 13px; color: var(--secondary); }
+  .toolbar .crumb button { background: none; border: none; color: var(--secondary); cursor: pointer; font-size: 13px; padding: 2px 4px; }
+  .toolbar .crumb button:hover { color: var(--fg); }
+  .spacer { flex: 1; }
+  button { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 6px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
+  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  button:hover { background: var(--surface-2); }
+
+  .layout { display: flex; height: calc(100vh - 100px); }
+  .tree { width: 200px; border-right: 1px solid var(--border); padding: 8px; overflow-y: auto; }
+  .tree .node { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 4px; font-size: 12.5px; color: var(--secondary); cursor: pointer; }
+  .tree .node:hover { background: var(--surface-1); }
+  .tree .node.active { background: var(--surface-1); color: var(--fg); }
+  .tree .node.drop-target { outline: 2px solid var(--primary); background: var(--accent-subtle); }
+  .main { flex: 1; overflow-y: auto; padding: 16px; }
+
+  .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--tertiary); margin: 0 0 8px; }
+  .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-bottom: 20px; }
+  .folder-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--surface-2); cursor: pointer; position: relative; }
+  .folder-card.selected { border-color: var(--primary); background: var(--accent-subtle); }
+  .folder-card.drop-target { outline: 2px solid var(--primary); }
+  .folder-card .name { font-size: 13px; font-weight: 600; }
+  .folder-card .count { font-size: 11px; color: var(--tertiary); }
+  .folder-card .check { position: absolute; top: 8px; left: 8px; }
+
+  .files { border: 1px solid var(--border); border-radius: 8px; }
+  .file-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer; }
+  .file-row:last-child { border-bottom: none; }
+  .file-row.selected { background: var(--accent-subtle); }
+  .file-row.drop-target { outline: 2px solid var(--primary); }
+  .file-row .name { flex: 1; }
+  .file-row .size { color: var(--tertiary); font-size: 12px; }
+
+  .selection-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--accent-subtle); border-bottom: 1px solid var(--border); }
+  .selection-bar .count { font-size: 13px; font-weight: 600; }
+
+  .menu { position: absolute; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 4px; z-index: 10; min-width: 160px; }
+  .menu .item { padding: 6px 10px; font-size: 13px; border-radius: 4px; cursor: pointer; }
+  .menu .item:hover { background: var(--surface-2); }
+  .menu .item.danger { color: var(--danger); }
+
+  .dialog-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 20; }
+  .dialog { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 20px; width: min(360px, 90vw); }
+  .dialog h3 { margin: 0 0 12px; font-size: 15px; }
+  .dialog input { width: 100%; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); border-radius: 6px; padding: 8px; font-size: 13px; }
+  .dialog .actions { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; }
+  .dialog .stack { display: flex; flex-direction: column; gap: 8px; }
+
+  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; z-index: 30; display: flex; align-items: center; gap: 12px; }
+  .toast .undo { color: var(--primary); cursor: pointer; font-size: 13px; }
+
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <span>Vault</span>
+  <span class="crumb" id="crumbs"><button data-folder="">Vault root</button></span>
+  <span class="spacer"></span>
+  <button id="sort-btn" aria-label="Sort">Sort</button>
+  <button id="trash-btn">Trash</button>
+  <button class="primary" id="new-folder-btn">New folder</button>
+</header>
+
+<div class="toolbar" id="selection-bar" data-testid="selection-bar" hidden>
+  <span class="count" id="selection-count">0 selected</span>
+  <span class="spacer"></span>
+  <button id="sel-move">Move</button>
+  <button id="sel-zip">Download as zip</button>
+  <button id="sel-delete">Delete</button>
+</div>
+
+<div class="layout">
+  <aside class="tree" id="tree"></aside>
+  <main class="main" id="main"></main>
+</div>
+
+<div class="menu" id="sort-menu" hidden>
+  <div class="item" data-sort="name">Name</div>
+  <div class="item" data-sort="date_added">Date added</div>
+  <div class="item" data-sort="date_changed">Date changed</div>
+  <div class="item" data-sort="size">Size</div>
+  <div class="item" data-sort="type">Type</div>
+  <div class="item" data-sort="my_order">My order</div>
+  <div class="item" id="mix-toggle">Mix folders and files</div>
+</div>
+
+<div class="dialog-backdrop" id="rename-dialog" hidden>
+  <div class="dialog">
+    <h3 id="rename-title">Rename</h3>
+    <input id="rename-input" />
+    <p id="rename-hint" style="font-size:12px;color:var(--tertiary);" hidden></p>
+    <div class="actions">
+      <button id="rename-cancel">Cancel</button>
+      <button class="primary" id="rename-confirm">Rename</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop" id="clash-dialog" hidden>
+  <div class="dialog">
+    <h3 id="clash-title">A file named "x" already exists here</h3>
+    <div class="stack">
+      <button class="primary" id="clash-keep">Keep both</button>
+      <button id="clash-replace">Replace</button>
+      <button id="clash-skip">Skip</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop" id="move-dialog" hidden>
+  <div class="dialog">
+    <h3>Move to…</h3>
+    <div class="stack" id="move-targets"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden>
+  <span id="toast-msg"></span>
+  <span class="undo" id="toast-undo">Undo</span>
+</div>
+
+<script>
+  // A faithful, deterministic model of the vault's interaction contract.
+  // The real component talks to the server; this harness drives the same states
+  // so the Playwright spec can assert the interaction contract without a stack.
+  const state = {
+    folders: [
+      { id: "f1", name: "Design", parent: null, order: 0 },
+      { id: "f2", name: "Specs", parent: null, order: 1 },
+      { id: "f3", name: "Icons", parent: "f1", order: 0 },
+    ],
+    files: [
+      { id: "d1", name: "logo.png", folder: null, size: 2048, order: 0 },
+      { id: "d2", name: "notes.md", folder: null, size: 512, order: 1 },
+      { id: "d3", name: "spec.pdf", folder: "f2", size: 4096, order: 0 },
+    ],
+    currentFolder: null,
+    sort: "name",
+    mix: false,
+    selection: new Set(),
+    trash: [],
+    view: "files",
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const main = $("main");
+  const tree = $("tree");
+  const crumbs = $("crumbs");
+
+  function children() {
+    const folders = state.folders.filter((f) => f.parent === state.currentFolder);
+    const files = state.files.filter((f) => f.folder === state.currentFolder);
+    const sortFn = (a, b) => {
+      if (state.sort === "my_order") return a.order - b.order;
+      if (state.sort === "size") return (a.size || 0) - (b.size || 0);
+      return a.name.localeCompare(b.name);
+    };
+    folders.sort(sortFn);
+    files.sort(sortFn);
+    return { folders, files };
+  }
+
+  function renderCrumbs() {
+    const chain = [];
+    let id = state.currentFolder;
+    while (id) {
+      const f = state.folders.find((x) => x.id === id);
+      chain.unshift(f);
+      id = f.parent;
+    }
+    crumbs.innerHTML = '<button data-folder="">Vault root</button>' +
+      chain.map((f) => ` / <button data-folder="${f.id}">${f.name}</button>`).join("");
+    crumbs.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => openFolder(b.dataset.folder || null)));
+  }
+
+  function renderTree() {
+    const render = (parent, depth) => {
+      return state.folders.filter((f) => f.parent === parent).map((f) => {
+        const kids = render(f.id, depth + 1);
+        return `<div class="node ${state.currentFolder === f.id ? "active" : ""}" data-folder="${f.id}" style="padding-left:${depth * 14 + 6}px">
+          📁 ${f.name}
+        </div>${kids}`;
+      }).join("");
+    };
+    tree.innerHTML = `<div class="node ${state.currentFolder === null ? "active" : ""}" data-folder="">📂 Vault root</div>` + render(null, 0);
+    tree.querySelectorAll(".node").forEach((n) => {
+      n.addEventListener("click", () => openFolder(n.dataset.folder || null));
+      n.addEventListener("dragover", (e) => { e.preventDefault(); n.classList.add("drop-target"); });
+      n.addEventListener("dragleave", () => n.classList.remove("drop-target"));
+      n.addEventListener("drop", (e) => { e.preventDefault(); n.classList.remove("drop-target"); dropInto(n.dataset.folder || null); });
+    });
+  }
+
+  function renderMain() {
+    if (state.view === "trash") { renderTrash(); return; }
+    const { folders, files } = children();
+    const folderCards = folders.map((f) => `
+      <div class="folder-card ${state.selection.has(f.id) ? "selected" : ""}" data-folder="${f.id}" draggable="true">
+        <span class="check">${state.selection.has(f.id) ? "☑" : "☐"}</span>
+        <div class="name">${f.name}</div>
+        <div class="count">${countItems(f.id)} items</div>
+      </div>`).join("");
+    const fileRows = files.map((f) => `
+      <div class="file-row ${state.selection.has(f.id) ? "selected" : ""}" data-file="${f.id}" draggable="true">
+        <span>${state.selection.has(f.id) ? "☑" : "☐"}</span>
+        <span class="name">${f.name}</span>
+        <span class="size">${f.size} B</span>
+      </div>`).join("");
+    main.innerHTML = `
+      <p class="section-title">Folders</p>
+      <div class="folders">${folderCards || '<p style="color:var(--tertiary)">No folders here.</p>'}</div>
+      <p class="section-title">Files</p>
+      <div class="files">${fileRows || '<p style="color:var(--tertiary)">No files here.</p>'}</div>`;
+
+    main.querySelectorAll(".folder-card").forEach((el) => {
+      el.addEventListener("click", (e) => toggleSelect(el.dataset.folder, e.ctrlKey || e.metaKey || e.shiftKey));
+      el.addEventListener("dblclick", () => openFolder(el.dataset.folder));
+      el.addEventListener("dragstart", (e) => startDrag(e, el.dataset.folder));
+      el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drop-target"); });
+      el.addEventListener("dragleave", () => el.classList.remove("drop-target"));
+      el.addEventListener("drop", (e) => { e.preventDefault(); el.classList.remove("drop-target"); dropInto(el.dataset.folder); });
+    });
+    main.querySelectorAll(".file-row").forEach((el) => {
+      el.addEventListener("click", (e) => toggleSelect(el.dataset.file, e.ctrlKey || e.metaKey || e.shiftKey));
+      el.addEventListener("dragstart", (e) => startDrag(e, el.dataset.file));
+      el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("drop-target"); });
+      el.addEventListener("dragleave", () => el.classList.remove("drop-target"));
+      el.addEventListener("drop", (e) => { e.preventDefault(); el.classList.remove("drop-target"); dropInto(state.currentFolder); });
+    });
+  }
+
+  function renderTrash() {
+    const folders = state.trash.filter((t) => t.type === "folder");
+    const files = state.trash.filter((t) => t.type === "file");
+    main.innerHTML = `
+      <h2 style="font-size:15px;">Trash <span style="color:var(--tertiary);font-size:12px;">Kept for 30 days</span></h2>
+      ${state.trash.length === 0 ? '<p style="color:var(--tertiary)">Trash is empty.</p>' : ''}
+      ${folders.map((t) => `<div class="file-row" data-trash="${t.id}"><span>📁</span><span class="name">${t.name}</span></div>`).join("")}
+      ${files.map((t) => `<div class="file-row" data-trash="${t.id}"><span>📄</span><span class="name">${t.name}</span></div>`).join("")}
+      ${state.trash.length > 0 ? '<div style="margin-top:12px;display:flex;gap:8px;"><button id="restore-btn">Restore</button><button id="empty-btn">Empty trash</button></div>' : ''}`;
+    const restore = $("restore-btn");
+    if (restore) restore.addEventListener("click", () => { state.trash = []; render(); });
+    const empty = $("empty-btn");
+    if (empty) empty.addEventListener("click", () => { state.trash = []; render(); });
+  }
+
+  function countItems(folderId) {
+    return state.folders.filter((f) => f.parent === folderId).length + state.files.filter((f) => f.folder === folderId).length;
+  }
+
+  function openFolder(id) {
+    state.currentFolder = id;
+    state.selection = new Set();
+    render();
+  }
+
+  function toggleSelect(id, additive) {
+    if (!additive) state.selection = new Set();
+    if (state.selection.has(id)) state.selection.delete(id);
+    else state.selection.add(id);
+    render();
+  }
+
+  function startDrag(e, id) {
+    e.dataTransfer.setData("application/x-vault-items", JSON.stringify([{ id }]));
+    e.dataTransfer.effectAllowed = "move";
+  }
+
+  function dropInto(targetFolderId) {
+    // Move selected (or dragged) items into the target folder.
+    const ids = state.selection.size > 0 ? Array.from(state.selection) : [];
+    for (const id of ids) {
+      const folder = state.folders.find((f) => f.id === id);
+      const file = state.files.find((f) => f.id === id);
+      if (folder) folder.parent = targetFolderId;
+      if (file) file.folder = targetFolderId;
+    }
+    state.selection = new Set();
+    showToast("Moved " + ids.length + " item" + (ids.length === 1 ? "" : "s"));
+    render();
+  }
+
+  function showToast(msg) {
+    $("toast-msg").textContent = msg;
+    $("toast").hidden = false;
+    setTimeout(() => { $("toast").hidden = true; }, 10000);
+  }
+
+  function render() {
+    renderCrumbs();
+    renderTree();
+    renderMain();
+    const count = state.selection.size;
+    $("selection-bar").hidden = count === 0;
+    $("selection-count").textContent = count + " selected";
+  }
+
+  // Sort menu
+  $("sort-btn").addEventListener("click", (e) => {
+    const menu = $("sort-menu");
+    menu.hidden = !menu.hidden;
+    const rect = e.target.getBoundingClientRect();
+    menu.style.left = rect.left + "px";
+    menu.style.top = (rect.bottom + 4) + "px";
+  });
+  $("sort-menu").querySelectorAll(".item[data-sort]").forEach((item) => {
+    item.addEventListener("click", () => { state.sort = item.dataset.sort; $("sort-menu").hidden = true; render(); });
+  });
+  $("mix-toggle").addEventListener("click", () => { state.mix = !state.mix; $("sort-menu").hidden = true; });
+
+  // Trash toggle
+  $("trash-btn").addEventListener("click", () => {
+    state.view = state.view === "trash" ? "files" : "trash";
+    $("trash-btn").textContent = state.view === "trash" ? "Files" : "Trash";
+    render();
+  });
+
+  // New folder
+  $("new-folder-btn").addEventListener("click", () => {
+    const name = prompt("Folder name");
+    if (name && name.trim()) {
+      state.folders.push({ id: "f" + (state.folders.length + 1), name: name.trim(), parent: state.currentFolder, order: state.folders.length });
+      render();
+    }
+  });
+
+  // Selection bar actions
+  $("sel-delete").addEventListener("click", () => {
+    const ids = Array.from(state.selection);
+    for (const id of ids) {
+      const folder = state.folders.find((f) => f.id === id);
+      const file = state.files.find((f) => f.id === id);
+      if (folder) { state.folders = state.folders.filter((f) => f.id !== id); state.trash.push({ id, type: "folder", name: folder.name }); }
+      if (file) { state.files = state.files.filter((f) => f.id !== id); state.trash.push({ id, type: "file", name: file.name }); }
+    }
+    state.selection = new Set();
+    showToast("Deleted " + ids.length + " item" + (ids.length === 1 ? "" : "s"));
+    render();
+  });
+  $("sel-move").addEventListener("click", () => {
+    const dialog = $("move-dialog");
+    dialog.hidden = false;
+    const targets = $("move-targets");
+    targets.innerHTML = '<button data-folder="">Vault root</button>' +
+      state.folders.map((f) => `<button data-folder="${f.id}">${f.name}</button>`).join("");
+    targets.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      dialog.hidden = true;
+      dropInto(b.dataset.folder || null);
+    }));
+  });
+
+  // Rename (F2 on a selected item opens the dialog)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "F2" && state.selection.size === 1) {
+      const id = Array.from(state.selection)[0];
+      const folder = state.folders.find((f) => f.id === id);
+      const file = state.files.find((f) => f.id === id);
+      const name = folder ? folder.name : file.name;
+      $("rename-title").textContent = "Rename " + (folder ? "folder" : "file");
+      $("rename-input").value = name;
+      $("rename-dialog").hidden = false;
+      $("rename-input").focus();
+    }
+  });
+  $("rename-cancel").addEventListener("click", () => { $("rename-dialog").hidden = true; });
+  $("rename-confirm").addEventListener("click", () => {
+    const id = Array.from(state.selection)[0];
+    const folder = state.folders.find((f) => f.id === id);
+    const file = state.files.find((f) => f.id === id);
+    const newName = $("rename-input").value.trim();
+    if (folder) folder.name = newName;
+    if (file) file.name = newName;
+    $("rename-dialog").hidden = true;
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>

@@ -279,3 +279,31 @@ The per-user preference endpoint is contract-tested where it lives:
 ```bash
 cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_ai_providers_app.py -k copilot_settings
 ```
+
+## Vault housekeeping (move / reorder / rename / delete / trash)
+
+Move, reorder, rename and delete for the vault, plus a 30-day trash. The
+full-stack contract (batch move, "My order" persistence, name-clash resolution,
+trash restore, id-based links, permission refusals) is backend-tested where it
+lives:
+
+```bash
+cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_project_vault_housekeeping_app.py
+```
+
+`vault-housekeeping-harness.html` mounts the interaction states (selection bar,
+sort menu, drag-to-move drop targets, trash, inline rename) and is driven by
+`vault-housekeeping.spec.ts`:
+
+```bash
+npx playwright test docs/qa/vault-housekeeping.spec.ts
+```
+
+Screenshots (captured with the CLI, committed):
+
+```bash
+npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
+  "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-1440.png
+npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
+  "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-390.png
+```

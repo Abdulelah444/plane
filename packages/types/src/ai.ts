@@ -312,6 +312,7 @@ export type TVaultFile = {
   name: string;
   description: string;
   folder_id: string | null;
+  sort_order: number;
   /** The FileAsset id, used to build the download URL. */
   asset_uuid: string;
   size: number;
@@ -319,6 +320,49 @@ export type TVaultFile = {
   created_at: string;
   updated_at: string;
 };
+
+/** A reference to a vault item, used by the batch and trash endpoints. */
+export type TVaultItemRef = { type: "file" | "folder"; id: string };
+
+/** A trashed folder, as returned by the trash list. */
+export type TVaultTrashFolder = {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  deleted_at: string | null;
+  files: number;
+  folders: number;
+};
+
+/** A trashed file, as returned by the trash list. */
+export type TVaultTrashFile = {
+  id: string;
+  name: string;
+  folder_id: string | null;
+  size: number;
+  deleted_at: string | null;
+};
+
+export type TVaultTrash = { folders: TVaultTrashFolder[]; files: TVaultTrashFile[] };
+
+/** One entry in the vault activity list. */
+export type TVaultActivity = {
+  id: string;
+  verb: string;
+  item_type: "file" | "folder";
+  item_name: string;
+  from_name: string;
+  to_name: string;
+  count: number;
+  created_at: string;
+  actor: { id: string; display_name: string; avatar_url: string | null } | null;
+};
+
+/** How a name clash is resolved on move/rename/upload. */
+export type TVaultClash = "error" | "keep_both" | "replace" | "skip";
+
+/** The sort order for a folder's contents. */
+export type TVaultSort = "name" | "date_added" | "date_changed" | "size" | "type" | "my_order";
 
 /** Response from requesting a presigned upload for a vault file. */
 export type TVaultUploadTicket = {

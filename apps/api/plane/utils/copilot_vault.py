@@ -259,6 +259,8 @@ def _storage_key(name: str) -> str:
 
 def vault_create_folder(project: Project, path: str, user) -> dict:
     """Create a folder, including any missing parents ("/Specs/Designs")."""
+    from plane.utils import vault_service
+
     cleaned = (path or "").strip().strip("/")
     if not cleaned:
         return {"error": "A folder path is required"}
@@ -275,6 +277,15 @@ def vault_create_folder(project: Project, path: str, user) -> dict:
                 parent=parent,
                 created_by=user,
                 updated_by=user,
+            )
+            vault_service.log_activity(
+                project,
+                user,
+                vault_service.ProjectVaultActivity.Verb.CREATED,
+                vault_service.ProjectVaultActivity.ItemType.FOLDER,
+                existing.id,
+                existing.name,
+                from_folder=existing.parent,
             )
         parent = existing
     return {"created": _folder_path(parent), "name": parent.name if parent else None}
@@ -351,6 +362,17 @@ def vault_save_file(
         created_by=user,
         updated_by=user,
     )
+    from plane.utils import vault_service
+
+    vault_service.log_activity(
+        project,
+        user,
+        vault_service.ProjectVaultActivity.Verb.UPLOADED,
+        vault_service.ProjectVaultActivity.ItemType.FILE,
+        vault_file.id,
+        vault_file.name,
+        from_folder=folder,
+    )
     return {
         "saved": f"{_folder_path(folder).rstrip('/')}/{vault_file.name}",
         "size": len(content),
@@ -360,6 +382,8 @@ def vault_save_file(
 
 def vault_rename(project: Project, path: str, new_name: str, user) -> dict:
     """Rename a file or folder in place."""
+    from plane.utils import vault_service
+
     new_name = (new_name or "").strip().strip("/")
     if not new_name:
         return {"error": "A new name is required"}
@@ -367,28 +391,29 @@ def vault_rename(project: Project, path: str, new_name: str, user) -> dict:
     cleaned = (path or "").strip().strip("/")
     file = _find_file(project, cleaned)
     if file is not None:
-        if _files(project).filter(folder=file.folder, name=new_name).exclude(pk=file.pk).exists():
-            return {"error": f"“{new_name}” already exists there."}
-        old = file.name
-        file.name = new_name[:255]
-        file.updated_by = user
-        file.save(update_fields=["name", "updated_by", "updated_at"])
-        return {"renamed": f"{old} → {file.name}", "path": f"{_folder_path(file.folder).rstrip('/')}/{file.name}"}
+        try:
+            result = vault_service.rename_item(project, user, "file", str(file.id), new_name)
+        except vault_service.VaultError as exc:
+            return {"error": exc.message}
+        return {
+            "renamed": f"{result['from']} → {result['to']}",
+            "path": f"{_folder_path(file.folder).rstrip('/')}/{result['to']}",
+        }
 
     folder = resolve_folder(project, cleaned)
     if isinstance(folder, str) or folder is None:
         return {"error": f"There is no file or folder “{cleaned}” in this project's vault."}
-    if _folders(project).filter(parent=folder.parent, name=new_name).exclude(pk=folder.pk).exists():
-        return {"error": f"A folder “{new_name}” already exists there."}
-    old = folder.name
-    folder.name = new_name[:255]
-    folder.updated_by = user
-    folder.save(update_fields=["name", "updated_by", "updated_at"])
-    return {"renamed": f"{old} → {folder.name}", "path": _folder_path(folder)}
+    try:
+        result = vault_service.rename_item(project, user, "folder", str(folder.id), new_name)
+    except vault_service.VaultError as exc:
+        return {"error": exc.message}
+    return {"renamed": f"{result['from']} → {result['to']}", "path": _folder_path(folder)}
 
 
 def vault_move(project: Project, path: str, folder_path: str, user) -> dict:
     """Move a file (or folder) into another folder."""
+    from plane.utils import vault_service
+
     cleaned = (path or "").strip().strip("/")
     destination = resolve_folder(project, folder_path)
     if isinstance(destination, str):
@@ -396,22 +421,23 @@ def vault_move(project: Project, path: str, folder_path: str, user) -> dict:
 
     file = _find_file(project, cleaned)
     if file is not None:
-        if _files(project).filter(folder=destination, name=file.name).exclude(pk=file.pk).exists():
-            return {"error": f"“{file.name}” already exists in that folder."}
-        file.folder = destination
-        file.updated_by = user
-        file.save(update_fields=["folder", "updated_by", "updated_at"])
+        try:
+            vault_service.move_items(
+                project, user, [{"type": "file", "id": str(file.id)}], destination.id if destination else None
+            )
+        except vault_service.VaultError as exc:
+            return {"error": exc.message}
         return {"moved": file.name, "to": _folder_path(destination)}
 
     folder = resolve_folder(project, cleaned)
     if isinstance(folder, str) or folder is None:
         return {"error": f"There is no file or folder “{cleaned}” in this project's vault."}
-    # A folder cannot be moved inside itself.
-    if destination is not None and (destination.id == folder.id or destination.id in folder.descendant_ids()):
-        return {"error": "A folder cannot be moved inside itself."}
-    folder.parent = destination
-    folder.updated_by = user
-    folder.save(update_fields=["parent", "updated_by", "updated_at"])
+    try:
+        vault_service.move_items(
+            project, user, [{"type": "folder", "id": str(folder.id)}], destination.id if destination else None
+        )
+    except vault_service.VaultError as exc:
+        return {"error": exc.message}
     return {"moved": folder.name, "to": _folder_path(destination)}
 
 
@@ -451,29 +477,28 @@ def vault_delete_preview(project: Project, path: str) -> dict:
 
 def vault_delete(project: Project, path: str, user) -> dict:
     """Delete a file or a folder subtree (soft delete, same as the UI)."""
-    from django.utils import timezone
+    from plane.utils import vault_service
 
     preview = vault_delete_preview(project, path)
     if "error" in preview:
         return preview
-    now = timezone.now()
 
     if preview["kind"] == "file":
         file = _find_file(project, preview["path"].strip("/"))
         if file is None:
             return {"error": "That file is no longer there."}
-        ProjectVaultFile.objects.filter(pk=file.pk).update(deleted_at=now, updated_by=user)
-        return {"deleted": preview["path"], "files": 1}
+        try:
+            result = vault_service.delete_items(project, user, [{"type": "file", "id": str(file.id)}])
+        except vault_service.VaultError as exc:
+            return {"error": exc.message}
+        return {"deleted": preview["path"], "files": result["files"]}
 
     folder = resolve_folder(project, preview["path"])
     if isinstance(folder, str) or folder is None:
         return {"error": "That folder is no longer there."}
+    try:
+        result = vault_service.delete_items(project, user, [{"type": "folder", "id": str(folder.id)}])
+    except vault_service.VaultError as exc:
+        return {"error": exc.message}
     folder_ids = [folder.id, *folder.descendant_ids()]
-    # One timestamp, as the UI does: everything in a deleted folder goes together.
-    removed = ProjectVaultFile.objects.filter(
-        project=project, folder_id__in=folder_ids, deleted_at__isnull=True
-    ).update(deleted_at=now, updated_by=user)
-    ProjectVaultFolder.objects.filter(id__in=folder_ids, deleted_at__isnull=True).update(
-        deleted_at=now, updated_by=user
-    )
-    return {"deleted": preview["path"], "files": removed, "folders": len(folder_ids)}
+    return {"deleted": preview["path"], "files": result["files"], "folders": len(folder_ids)}

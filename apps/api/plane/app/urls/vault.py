@@ -5,11 +5,18 @@
 from django.urls import path
 
 from plane.app.views import (
+    ProjectVaultActivityEndpoint,
+    ProjectVaultBatchEndpoint,
+    ProjectVaultContentEndpoint,
     ProjectVaultDownloadEndpoint,
+    ProjectVaultDownloadZipEndpoint,
+    ProjectVaultDuplicateEndpoint,
     ProjectVaultFileEndpoint,
     ProjectVaultFolderEndpoint,
+    ProjectVaultReorderEndpoint,
+    ProjectVaultTrashActionEndpoint,
+    ProjectVaultTrashEndpoint,
     ProjectVaultUploadEndpoint,
-    ProjectVaultContentEndpoint,
 )
 
 urlpatterns = [
@@ -24,6 +31,11 @@ urlpatterns = [
         ProjectVaultFolderEndpoint.as_view(),
         name="project-vault-folder",
     ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/folders/<uuid:folder_id>/duplicate/",
+        ProjectVaultDuplicateEndpoint.as_view(),
+        name="project-vault-folder-duplicate",
+    ),
     # Files
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/",
@@ -35,11 +47,51 @@ urlpatterns = [
         ProjectVaultFileEndpoint.as_view(),
         name="project-vault-file",
     ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/duplicate/",
+        ProjectVaultDuplicateEndpoint.as_view(),
+        name="project-vault-file-duplicate",
+    ),
     # Text content for client-side preview (HTML/Markdown/JSON/CSV/code)
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/content/",
         ProjectVaultContentEndpoint.as_view(),
         name="project-vault-file-content",
+    ),
+    # Batch move/rename/delete (atomic)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/batch/",
+        ProjectVaultBatchEndpoint.as_view(),
+        name="project-vault-batch",
+    ),
+    # "My order" reordering within one folder
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/reorder/",
+        ProjectVaultReorderEndpoint.as_view(),
+        name="project-vault-reorder",
+    ),
+    # Trash: list + empty on the collection, restore/delete-forever as actions
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/trash/",
+        ProjectVaultTrashEndpoint.as_view(),
+        name="project-vault-trash",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/trash/<str:action>/",
+        ProjectVaultTrashActionEndpoint.as_view(),
+        name="project-vault-trash-action",
+    ),
+    # Activity list
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/activity/",
+        ProjectVaultActivityEndpoint.as_view(),
+        name="project-vault-activity",
+    ),
+    # Download a zip of selected files
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/download-zip/",
+        ProjectVaultDownloadZipEndpoint.as_view(),
+        name="project-vault-download-zip",
     ),
     # Upload handshake: request a presigned POST, then confirm completion
     path(
