@@ -12,6 +12,9 @@ import type {
   TAICopilotCardStatus,
   TAICopilotDecisionOutcome,
   TAICopilotMessage,
+  TAICopilotSessionMessage,
+  TAICopilotSessionPayload,
+  TAICopilotSessionSummary,
   TAICopilotToolResult,
 } from "@plane/types";
 
@@ -61,6 +64,12 @@ export interface ICopilotStore {
   /** Which workspace the loaded/active conversation belongs to. */
   workspaceSlug: string | null;
   isLoadingSession: boolean;
+  /** The active session's identity and optimistic-concurrency token. */
+  sessionId: string | null;
+  sessionVersion: number;
+  /** The chat history list: past chats plus the active chat, newest first. */
+  sessions: TAICopilotSessionSummary[];
+  isLoadingHistory: boolean;
   /** The open entity the copilot is looking at (work item / page / module),
    * injected from the entity's "Ask copilot about this" entry point. */
   entityContext: Record<string, unknown> | undefined;
@@ -85,6 +94,10 @@ export interface ICopilotStore {
   repropose: (workspaceSlug: string, actionId: string) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
+  /** Load the chat history list for the workspace. */
+  listHistory: (workspaceSlug: string) => Promise<void>;
+  /** Reopen a past chat: it becomes the active session (the current one is archived). */
+  openSession: (workspaceSlug: string, sessionId: string) => Promise<void>;
 }
 
 export class CopilotStore implements ICopilotStore {
@@ -95,6 +108,10 @@ export class CopilotStore implements ICopilotStore {
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
+  sessionId: string | null = null;
+  sessionVersion = 0;
+  sessions: TAICopilotSessionSummary[] = [];
+  isLoadingHistory = false;
   entityContext: Record<string, unknown> | undefined = undefined;
   suggestedPrompt: string | undefined = undefined;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
@@ -110,6 +127,10 @@ export class CopilotStore implements ICopilotStore {
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
+      sessionId: observable,
+      sessionVersion: observable,
+      sessions: observable,
+      isLoadingHistory: observable,
       entityContext: observable.ref,
       suggestedPrompt: observable.ref,
       toggle: action,
@@ -124,6 +145,8 @@ export class CopilotStore implements ICopilotStore {
       repropose: action,
       loadSession: action,
       newChat: action,
+      listHistory: action,
+      openSession: action,
     });
     this.startExpiryTimer();
   }
@@ -169,6 +192,8 @@ export class CopilotStore implements ICopilotStore {
     this.turns = [];
     this.isStreaming = false;
     this.isApplyingDecision = false;
+    this.sessionId = null;
+    this.sessionVersion = 0;
     this.entityContext = undefined;
     this.suggestedPrompt = undefined;
   };
@@ -609,6 +634,49 @@ export class CopilotStore implements ICopilotStore {
     }));
 
   /**
+   * Replace the visible turns and active-session identity from a server payload.
+   * Shared by ``loadSession``, ``newChat`` and ``openSession`` so the message →
+   * turn mapping lives in one place.
+   */
+  private applySessionPayload = (session: TAICopilotSessionPayload) => {
+    this.sessionId = session.session_id;
+    this.sessionVersion = session.version;
+    this.turns = session.messages.map((message, index) => ({
+      id: `loaded-${index}-${message.role}`,
+      role: message.role,
+      content: message.content,
+      // A persisted failure reloads as an errored turn so its Retry action
+      // is still available instead of silently vanishing.
+      state: (message.error ? "error" : "complete") as TCopilotMessageState,
+      error: typeof message.error === "string" ? message.error : undefined,
+      actions: (message.cards ?? []).map((card) => {
+        const c = card as Record<string, unknown>;
+        return {
+          id: String(c.id ?? ""),
+          tool: String(c.tool ?? ""),
+          arguments: (c.arguments as Record<string, unknown>) ?? {},
+          description: String(c.description ?? ""),
+          status: (c.status as TAICopilotCardStatus) ?? "waiting",
+          proposed_at: typeof c.proposed_at === "string" ? c.proposed_at : undefined,
+          error: typeof c.error === "string" ? c.error : undefined,
+          result: c.result as Record<string, unknown> | undefined,
+          applied: c.applied === true,
+        };
+      }),
+      toolResults: (message.tool_results ?? []).map((entry: unknown) => {
+        const r = entry as Record<string, unknown>;
+        return {
+          id: String(r.id ?? ""),
+          tool: String(r.tool ?? ""),
+          result: (r.result as Record<string, unknown>) ?? {},
+          arguments: (r.arguments as Record<string, unknown>) ?? {},
+        };
+      }),
+      steps: [],
+    }));
+  };
+
+  /**
    * Load the persisted conversation for a workspace. Switches the panel to
    * that workspace's history (the copilot is per-workspace).
    */
@@ -618,47 +686,12 @@ export class CopilotStore implements ICopilotStore {
     this.isLoadingSession = true;
     try {
       const session = await copilotService.getCopilotSession(workspaceSlug);
-      runInAction(() => {
-        this.turns = session.messages.map((message, index) => {
-          const raw = message as TAICopilotMessage & { error?: string; cards?: unknown[]; tool_results?: unknown[] };
-          return {
-            id: `loaded-${index}-${message.role}`,
-            role: message.role,
-            content: message.content,
-            // A persisted failure reloads as an errored turn so its Retry action
-            // is still available instead of silently vanishing.
-            state: (raw.error ? "error" : "complete") as TCopilotMessageState,
-            error: typeof raw.error === "string" ? raw.error : undefined,
-            actions: (raw.cards ?? []).map((card) => {
-              const c = card as Record<string, unknown>;
-              return {
-                id: String(c.id ?? ""),
-                tool: String(c.tool ?? ""),
-                arguments: (c.arguments as Record<string, unknown>) ?? {},
-                description: String(c.description ?? ""),
-                status: (c.status as TAICopilotCardStatus) ?? "waiting",
-                proposed_at: typeof c.proposed_at === "string" ? c.proposed_at : undefined,
-                error: typeof c.error === "string" ? c.error : undefined,
-                result: c.result as Record<string, unknown> | undefined,
-                applied: c.applied === true,
-              };
-            }),
-            toolResults: (raw.tool_results ?? []).map((entry: unknown) => {
-              const r = entry as Record<string, unknown>;
-              return {
-                id: String(r.id ?? ""),
-                tool: String(r.tool ?? ""),
-                result: (r.result as Record<string, unknown>) ?? {},
-                arguments: (r.arguments as Record<string, unknown>) ?? {},
-              };
-            }),
-            steps: [],
-          };
-        });
-      });
+      runInAction(() => this.applySessionPayload(session));
     } catch {
       // A failed load must not block the chat; it just starts empty.
       runInAction(() => {
+        this.sessionId = null;
+        this.sessionVersion = 0;
         this.turns = [];
       });
     } finally {
@@ -676,6 +709,8 @@ export class CopilotStore implements ICopilotStore {
    * promise queue. Snapshotting the payload now and enqueueing it means two
    * rapid saves write in the order they were requested instead of overlapping,
    * so a slower earlier PUT cannot land after a later one and clobber it.
+   * Each queued save also carries the optimistic-concurrency version *current
+   * when it runs*, so consecutive saves in one queue never trip over each other.
    */
   private persistQueue: Promise<unknown> = Promise.resolve();
   private persist = (workspaceSlug: string) => {
@@ -684,21 +719,91 @@ export class CopilotStore implements ICopilotStore {
       .map(({ role, content, error, cards, tool_results }) => ({ role, content, error, cards, tool_results }));
     // Deep-copy the snapshot so a queued save writes exactly what was current
     // when it was requested, not whatever the card objects point to later.
-    const snapshot = JSON.parse(JSON.stringify(messages)) as typeof messages;
-    this.persistQueue = this.persistQueue
-      .then(() => copilotService.saveCopilotSession(workspaceSlug, { messages: snapshot }))
-      .catch(() => {
-        // Persistence is best-effort; a failed save must not disturb the chat.
+    const snapshot = JSON.parse(JSON.stringify(messages)) as TAICopilotSessionMessage[];
+    this.persistQueue = this.persistQueue.then(() => this.saveSnapshot(workspaceSlug, snapshot)).catch(() => {});
+  };
+
+  /** One queued snapshot save, carrying the version current when it runs. */
+  private saveSnapshot = async (workspaceSlug: string, snapshot: TAICopilotSessionMessage[]) => {
+    const version = this.sessionVersion;
+    try {
+      const saved = await copilotService.saveCopilotSession(workspaceSlug, { messages: snapshot, version });
+      runInAction(() => {
+        this.sessionId = saved.session_id;
+        this.sessionVersion = saved.version;
       });
+    } catch (error) {
+      // A stale save means another tab advanced this session; adopt its state.
+      if ((error as { code?: unknown }).code === "version_conflict") this.reconcile(workspaceSlug);
+    }
+  };
+
+  /**
+   * A stale save means another tab advanced this session. Adopt the server's
+   * version. Skipped while a turn is in flight so a reload never clobbers a
+   * streaming bubble; the settle-time save reconciles instead.
+   */
+  private reconcile = (workspaceSlug: string) => {
+    if (this.isStreaming || this.isApplyingDecision) return;
+    void this.loadSession(workspaceSlug);
   };
 
   newChat = async (workspaceSlug: string) => {
     this.abortController?.abort();
-    await copilotService.clearCopilotSession(workspaceSlug).catch(() => {});
-    runInAction(() => {
-      this.turns = [];
-      this.isStreaming = false;
-      this.isApplyingDecision = false;
-    });
+    try {
+      // Start a fresh chat: the server archives the active one non-destructively.
+      const session = await copilotService.createCopilotSession(workspaceSlug);
+      runInAction(() => {
+        this.applySessionPayload(session);
+        this.isStreaming = false;
+        this.isApplyingDecision = false;
+      });
+    } catch {
+      // Even if starting fails, the input clears; the next save lazily creates
+      // an active session.
+      runInAction(() => {
+        this.sessionId = null;
+        this.sessionVersion = 0;
+        this.turns = [];
+        this.isStreaming = false;
+        this.isApplyingDecision = false;
+      });
+    }
+  };
+
+  /** Load the workspace's chat history list (past chats plus the active chat). */
+  listHistory = async (workspaceSlug: string) => {
+    this.isLoadingHistory = true;
+    try {
+      const sessions = await copilotService.getCopilotSessions(workspaceSlug);
+      runInAction(() => {
+        this.sessions = sessions;
+      });
+    } catch {
+      runInAction(() => {
+        this.sessions = [];
+      });
+    } finally {
+      runInAction(() => {
+        this.isLoadingHistory = false;
+      });
+    }
+  };
+
+  /** Reopen a past chat: it becomes the active session (the current one is archived). */
+  openSession = async (workspaceSlug: string, sessionId: string) => {
+    this.abortController?.abort();
+    try {
+      const session = await copilotService.setCopilotSessionArchived(workspaceSlug, sessionId, false);
+      runInAction(() => {
+        this.applySessionPayload(session);
+        this.isStreaming = false;
+        this.isApplyingDecision = false;
+      });
+      // The previous active chat just moved into history.
+      await this.listHistory(workspaceSlug);
+    } catch {
+      // A failed switch leaves the current chat untouched.
+    }
   };
 }

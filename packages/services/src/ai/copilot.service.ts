@@ -11,6 +11,9 @@ import type {
   TAIProviderTestResult,
   TAICopilotDecision,
   TAICopilotMessage,
+  TAICopilotSessionMessage,
+  TAICopilotSessionPayload,
+  TAICopilotSessionSummary,
   TAICopilotStreamEvent,
   TAIProvider,
   TAIProviderInput,
@@ -198,11 +201,7 @@ export class AICopilotService extends APIService {
 
   // Copilot conversation persistence --------------------------------------
 
-  async getCopilotSession(workspaceSlug: string): Promise<{
-    session_id: string | null;
-    title: string;
-    messages: (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[];
-  }> {
+  async getCopilotSession(workspaceSlug: string): Promise<TAICopilotSessionPayload> {
     return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`)
       .then((response) => response?.data)
       .catch((error) => {
@@ -212,10 +211,8 @@ export class AICopilotService extends APIService {
 
   async saveCopilotSession(
     workspaceSlug: string,
-    data: {
-      messages: (TAICopilotMessage & { cards?: unknown[]; tool_results?: unknown[] })[];
-    }
-  ): Promise<{ session_id: string; title: string; messages: TAICopilotMessage[] }> {
+    data: { messages: TAICopilotSessionMessage[]; version: number }
+  ): Promise<TAICopilotSessionPayload> {
     return this.put(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`, data)
       .then((response) => response?.data)
       .catch((error) => {
@@ -223,8 +220,40 @@ export class AICopilotService extends APIService {
       });
   }
 
-  async clearCopilotSession(workspaceSlug: string): Promise<void> {
-    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/session/`)
+  async getCopilotSessions(workspaceSlug: string): Promise<TAICopilotSessionSummary[]> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/`)
+      .then((response) => response?.data?.sessions)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Start a new chat: archives the active session and returns a fresh empty one. */
+  async createCopilotSession(workspaceSlug: string): Promise<TAICopilotSessionPayload> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async getCopilotSessionById(workspaceSlug: string, sessionId: string): Promise<TAICopilotSessionPayload> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Archive (true) or reopen — switch to — (false) a past chat. */
+  async setCopilotSessionArchived(
+    workspaceSlug: string,
+    sessionId: string,
+    isArchived: boolean
+  ): Promise<TAICopilotSessionPayload> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`, {
+      is_archived: isArchived,
+    })
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

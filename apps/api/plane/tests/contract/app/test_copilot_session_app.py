@@ -5,8 +5,10 @@
 """Copilot conversation persistence.
 
 The client owns the transcript and saves a snapshot; this pins the store's
-behaviour: per (user, workspace), snapshots replace, invalid payloads are
-rejected, and one user cannot read another's conversation.
+behaviour: per (user, workspace) there is one *active* session and any number of
+archived past chats. Snapshots replace with optimistic concurrency (a stale
+version is rejected), invalid payloads are rejected, and one user cannot read
+another's conversation.
 """
 
 import pytest
@@ -19,6 +21,15 @@ from plane.db.models import CopilotMessage, CopilotSession
 @pytest.fixture
 def session_url(workspace):
     return reverse("copilot-session", kwargs={"slug": workspace.slug})
+
+
+@pytest.fixture
+def sessions_url(workspace):
+    return reverse("copilot-sessions", kwargs={"slug": workspace.slug})
+
+
+def detail_url(workspace, session_id):
+    return reverse("copilot-session-detail", kwargs={"slug": workspace.slug, "session_id": session_id})
 
 
 @pytest.mark.contract
@@ -135,6 +146,8 @@ class TestCopilotSessionEndpoint:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["session_id"] is None
+        assert response.data["version"] == 0
+        assert response.data["is_archived"] is False
         assert response.data["messages"] == []
 
     @pytest.mark.django_db
@@ -149,9 +162,11 @@ class TestCopilotSessionEndpoint:
         assert saved.status_code == status.HTTP_200_OK
         assert saved.data["messages"] == messages
         assert saved.data["title"] == "What work do we have?"
+        assert saved.data["version"] == 1
 
         read = session_client.get(session_url)
         assert read.data["session_id"] == saved.data["session_id"]
+        assert read.data["version"] == 1
         assert read.data["messages"] == messages
 
     @pytest.mark.django_db
@@ -182,16 +197,6 @@ class TestCopilotSessionEndpoint:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.django_db
-    def test_create_then_clear(self, session_client, create_user, workspace, session_url):
-        session_client.force_authenticate(user=create_user)
-        session_client.put(session_url, {"messages": [{"role": "user", "content": "hello"}]}, format="json")
-
-        cleared = session_client.delete(session_url)
-
-        assert cleared.status_code == status.HTTP_204_NO_CONTENT
-        assert CopilotSession.objects.filter(user=create_user).exists() is False
-
-    @pytest.mark.django_db
     def test_one_session_per_user_per_workspace(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
         session_client.put(session_url, {"messages": [{"role": "user", "content": "a"}]}, format="json")
@@ -217,3 +222,204 @@ class TestCopilotSessionEndpoint:
         read = session_client.get(reverse("copilot-session", kwargs={"slug": workspace.slug}))
 
         assert read.data["messages"] == []
+
+
+@pytest.mark.contract
+class TestOptimisticConcurrency:
+    @pytest.mark.django_db
+    def test_stale_version_is_rejected(self, session_client, create_user, workspace, session_url):
+        """A save carrying an out-of-date version is rejected; the version tracks each write."""
+        session_client.force_authenticate(user=create_user)
+        first = session_client.put(session_url, {"messages": [{"role": "user", "content": "one"}]}, format="json")
+        assert first.data["version"] == 1
+
+        stale = session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "two"}], "version": 0},
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_409_CONFLICT
+        assert stale.data["code"] == "version_conflict"
+        # The stored transcript is untouched by the stale save.
+        assert session_client.get(session_url).data["messages"] == [{"role": "user", "content": "one"}]
+
+        current = session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "two"}], "version": 1},
+            format="json",
+        )
+        assert current.status_code == status.HTTP_200_OK
+        assert current.data["version"] == 2
+
+    @pytest.mark.django_db
+    def test_conflict_reports_current_state(self, session_client, create_user, workspace, session_url):
+        """The 409 body carries the current transcript so a stale client can adopt it."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "one"}]}, format="json")
+        session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "two"}], "version": 1},
+            format="json",
+        )
+
+        stale = session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "three"}], "version": 1},
+            format="json",
+        )
+        assert stale.data["version"] == 2
+        assert stale.data["messages"] == [{"role": "user", "content": "two"}]
+
+    @pytest.mark.django_db
+    def test_save_without_version_is_accepted(self, session_client, create_user, workspace, session_url):
+        """A legacy client (no version) still replaces the snapshot unconditionally."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "one"}]}, format="json")
+        second = session_client.put(session_url, {"messages": [{"role": "user", "content": "two"}]}, format="json")
+        assert second.status_code == status.HTTP_200_OK
+        assert second.data["version"] == 2
+
+    @pytest.mark.django_db
+    def test_invalid_version_is_rejected(self, session_client, create_user, workspace, session_url):
+        session_client.force_authenticate(user=create_user)
+        response = session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "one"}], "version": "latest"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.contract
+class TestCopilotSessionHistory:
+    @pytest.mark.django_db
+    def test_new_chat_archives_not_deletes(self, session_client, create_user, workspace, session_url, sessions_url):
+        """Starting a new chat keeps the old one as an archived past chat."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "first chat"}]},
+            format="json",
+        )
+        first_id = session_client.get(session_url).data["session_id"]
+
+        created = session_client.post(sessions_url, format="json")
+        assert created.status_code == status.HTTP_201_CREATED
+        assert created.data["version"] == 0
+        assert created.data["messages"] == []
+
+        # The first session still exists, now archived.
+        archived = CopilotSession.objects.get(pk=first_id)
+        assert archived.is_archived is True
+        assert archived.messages.count() == 1
+        # The new session is the active one.
+        active = session_client.get(session_url).data
+        assert active["session_id"] == created.data["session_id"]
+        assert active["messages"] == []
+
+    @pytest.mark.django_db
+    def test_new_chat_drops_an_empty_active_session(self, session_client, create_user, workspace, sessions_url):
+        """An empty active chat has no history value, so it is dropped rather than archived."""
+        session_client.force_authenticate(user=create_user)
+        first = session_client.post(sessions_url, format="json").data["session_id"]
+
+        second = session_client.post(sessions_url, format="json").data["session_id"]
+
+        assert second != first
+        assert CopilotSession.objects.filter(pk=first).exists() is False
+        assert CopilotSession.objects.filter(user=create_user, workspace=workspace, is_archived=False).count() == 1
+
+    @pytest.mark.django_db
+    def test_list_returns_metadata_and_preview(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        session_client.put(
+            session_url,
+            {
+                "messages": [
+                    {"role": "user", "content": "What work do we have?"},
+                    {"role": "assistant", "content": "One project."},
+                ]
+            },
+            format="json",
+        )
+        archived_id = session_client.get(session_url).data["session_id"]
+        session_client.post(sessions_url, format="json")
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "second"}]}, format="json")
+
+        listed = session_client.get(sessions_url)
+        assert listed.status_code == status.HTTP_200_OK
+
+        by_id = {item["id"]: item for item in listed.data["sessions"]}
+        assert set(by_id) == {archived_id, session_client.get(session_url).data["session_id"]}
+
+        archived = by_id[archived_id]
+        assert archived["is_archived"] is True
+        assert archived["title"] == "What work do we have?"
+        assert archived["preview"] == "What work do we have?"
+        assert archived["message_count"] == 2
+
+    @pytest.mark.django_db
+    def test_switch_reopens_an_archived_session(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        """Activating a past chat archives the current one and restores the past transcript."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "first chat"}]},
+            format="json",
+        )
+        first_id = session_client.get(session_url).data["session_id"]
+        session_client.post(sessions_url, format="json")
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "second chat"}]}, format="json")
+        second_id = session_client.get(session_url).data["session_id"]
+
+        reopened = session_client.patch(detail_url(workspace, first_id), {"is_archived": False}, format="json")
+        assert reopened.status_code == status.HTTP_200_OK
+        assert reopened.data["session_id"] == first_id
+        assert reopened.data["messages"] == [{"role": "user", "content": "first chat"}]
+
+        # The previous active chat became a past chat.
+        assert CopilotSession.objects.get(pk=second_id).is_archived is True
+        # The reopened chat is now the active one.
+        assert session_client.get(session_url).data["session_id"] == first_id
+
+    @pytest.mark.django_db
+    def test_archive_via_patch_and_delete(self, session_client, create_user, workspace, session_url):
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "hello"}]}, format="json")
+        session_id = session_client.get(session_url).data["session_id"]
+
+        archived = session_client.patch(detail_url(workspace, session_id), {"is_archived": True}, format="json")
+        assert archived.status_code == status.HTTP_200_OK
+        assert archived.data["is_archived"] is True
+        # Messages survive archiving (non-destructive).
+        assert archived.data["messages"] == [{"role": "user", "content": "hello"}]
+
+        # Reopen, then archive again through DELETE on the detail route.
+        session_client.patch(detail_url(workspace, session_id), {"is_archived": False}, format="json")
+        removed = session_client.delete(detail_url(workspace, session_id))
+        assert removed.status_code == status.HTTP_204_NO_CONTENT
+        assert CopilotSession.objects.get(pk=session_id).is_archived is True
+
+    @pytest.mark.django_db
+    def test_detail_unknown_session_is_not_found(self, session_client, create_user, workspace):
+        session_client.force_authenticate(user=create_user)
+        unknown = "00000000-0000-0000-0000-000000000000"
+        response = session_client.get(detail_url(workspace, unknown))
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.mark.django_db
+    def test_user_cannot_read_another_users_session(self, session_client, create_user, workspace, session_url):
+        from plane.db.models import User, WorkspaceMember
+
+        other = User.objects.create(email="copilot-other2@example.com", username="copilotother2")
+        WorkspaceMember.objects.create(workspace=workspace, member=other, role=20, is_active=True)
+
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "private"}]}, format="json")
+        session_id = session_client.get(session_url).data["session_id"]
+
+        session_client.force_authenticate(user=other)
+        response = session_client.get(detail_url(workspace, session_id))
+        assert response.status_code == status.HTTP_404_NOT_FOUND

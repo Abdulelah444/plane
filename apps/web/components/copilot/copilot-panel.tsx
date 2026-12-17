@@ -10,9 +10,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
-import { AiStar1Outline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
+import {
+  AiStar1Outline,
+  ChevronLeftOutline,
+  CloseOutline,
+  HistoryOutline,
+  RefreshOutline,
+} from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
-import { cn } from "@plane/utils";
+import { cn, renderFormattedDate } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
@@ -66,11 +72,17 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     retry,
     loadSession,
     newChat,
+    listHistory,
+    openSession,
+    sessions,
+    isLoadingHistory,
     entityContext,
     suggestedPrompt,
     workspaceSlug: loadedFor,
   } = useCopilot();
   const [input, setInput] = useState("");
+  // Which pane the panel shows: the live chat or the past-chats history list.
+  const [view, setView] = useState<"chat" | "history">("chat");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const location = useLocation();
@@ -113,6 +125,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   // Example prompts for the empty state, contextual to the open entity so the
   // blank chat hints at what the copilot can reach.
   const suggestions = useMemo(() => copilotSuggestions(effectiveContext), [effectiveContext]);
+  // Past chats are the archived sessions; the active chat stays in the main view.
+  const pastChats = useMemo(() => sessions.filter((session) => session.is_archived), [sessions]);
 
   // Persisted history is per-workspace; load it when the panel opens for a
   // workspace it has not yet loaded (and reload if the workspace changes).
@@ -166,9 +180,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   };
 
   const handleNewChat = async () => {
-    if (turns.length > 0 && !window.confirm("Start a new chat? This conversation is cleared.")) return;
+    // Non-destructive: the current chat is archived, not cleared, so it stays
+    // in the history list and can be reopened.
     setInput("");
+    setView("chat");
     await newChat(workspaceSlug);
+    // Refresh history so the chat just archived appears on the next open.
+    void listHistory(workspaceSlug);
+  };
+
+  const handleOpenHistory = () => {
+    setView("history");
+    void listHistory(workspaceSlug);
+  };
+
+  const handleOpenPastChat = async (sessionId: string) => {
+    setInput("");
+    setView("chat");
+    await openSession(workspaceSlug, sessionId);
   };
 
   // All hooks above must run unconditionally; the membership gate only decides
@@ -210,33 +239,96 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         )}
       >
         <header className="flex items-center justify-between border-b border-subtle px-4 py-3">
-          <div className="flex items-center gap-2">
-            <AiStar1Outline className="size-4 text-accent-primary" />
-            <span className="text-body-sm-medium text-primary">Copilot</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void handleNewChat()}
-              className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-              aria-label="New chat"
-              title="New chat"
-            >
-              <RefreshOutline className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => toggle(false)}
-              className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-              aria-label="Close copilot"
-            >
-              <CloseOutline className="size-4" />
-            </button>
-          </div>
+          {view === "history" ? (
+            <>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setView("chat")}
+                  className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                  aria-label="Back to chat"
+                  title="Back to chat"
+                >
+                  <ChevronLeftOutline className="size-4" />
+                </button>
+                <span className="text-body-sm-medium text-primary">History</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggle(false)}
+                className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                aria-label="Close copilot"
+              >
+                <CloseOutline className="size-4" />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2">
+                <AiStar1Outline className="size-4 text-accent-primary" />
+                <span className="text-body-sm-medium text-primary">Copilot</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleOpenHistory}
+                  className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                  aria-label="Chat history"
+                  title="Chat history"
+                >
+                  <HistoryOutline className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleNewChat()}
+                  className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                  aria-label="New chat"
+                  title="New chat"
+                >
+                  <RefreshOutline className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggle(false)}
+                  className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                  aria-label="Close copilot"
+                >
+                  <CloseOutline className="size-4" />
+                </button>
+              </div>
+            </>
+          )}
         </header>
 
         <div ref={scrollRef} className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4">
-          {setupRequired ? (
+          {view === "history" ? (
+            <div className="flex flex-col gap-1.5">
+              {isLoadingHistory ? (
+                <p className="text-body-sm-regular text-tertiary">Loading past chats…</p>
+              ) : pastChats.length === 0 ? (
+                <p className="text-body-sm-regular text-tertiary">
+                  No past chats yet. Starting a new chat archives this one here, where you can reopen it any time.
+                </p>
+              ) : (
+                pastChats.map((session) => (
+                  <button
+                    key={session.id}
+                    type="button"
+                    onClick={() => void handleOpenPastChat(session.id)}
+                    className="flex flex-col gap-0.5 rounded-md border border-subtle bg-layer-1 px-3 py-2 text-left transition-colors hover:border-accent-strong"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-body-sm-medium text-primary">{session.title}</span>
+                      <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                        {renderFormattedDate(session.updated_at)}
+                      </span>
+                    </span>
+                    <span className="truncate text-body-sm-regular text-tertiary">{session.preview}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : setupRequired ? (
             <div className="flex grow flex-col items-center justify-center gap-3 py-8 text-center">
               <AiStar1Outline className="size-6 text-accent-primary" />
               <p className="text-body-sm-medium text-primary">The copilot needs your own AI provider.</p>
@@ -358,52 +450,54 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
           )}
         </div>
 
-        <div className="border-t border-subtle p-3">
-          {setupRequired ? (
-            <div className="flex items-center justify-between">
-              <span className="text-caption-sm-regular text-tertiary">Add a provider to start chatting.</span>
-              <Link
-                to="/settings/profile/ai-providers/"
-                className="text-body-sm-medium text-accent-primary hover:underline"
-              >
-                Open settings
-              </Link>
-            </div>
-          ) : (
-            <>
-              <textarea
-                ref={inputRef}
-                className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                placeholder="Ask the copilot…"
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-              />
-              <div className="mt-2 flex items-center justify-between">
-                <span className="text-caption-sm-regular text-tertiary">
-                  {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
-                </span>
-                {isStreaming || isApplyingDecision ? (
-                  <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
-                ) : (
-                  <Button
-                    variant="primary"
-                    size="md"
-                    stretch="auto"
-                    label="Send"
-                    onClick={() => void handleSend()}
-                    disabled={!input.trim()}
-                  />
-                )}
+        {view === "chat" && (
+          <div className="border-t border-subtle p-3">
+            {setupRequired ? (
+              <div className="flex items-center justify-between">
+                <span className="text-caption-sm-regular text-tertiary">Add a provider to start chatting.</span>
+                <Link
+                  to="/settings/profile/ai-providers/"
+                  className="text-body-sm-medium text-accent-primary hover:underline"
+                >
+                  Open settings
+                </Link>
               </div>
-            </>
-          )}
-        </div>
+            ) : (
+              <>
+                <textarea
+                  ref={inputRef}
+                  className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+                  placeholder="Ask the copilot…"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSend();
+                    }
+                  }}
+                />
+                <div className="mt-2 flex items-center justify-between">
+                  <span className="text-caption-sm-regular text-tertiary">
+                    {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
+                  </span>
+                  {isStreaming || isApplyingDecision ? (
+                    <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="md"
+                      stretch="auto"
+                      label="Send"
+                      onClick={() => void handleSend()}
+                      disabled={!input.trim()}
+                    />
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </aside>
     </>
   );

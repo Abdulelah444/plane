@@ -251,7 +251,9 @@ from .user.base import AccountEndpoint, ProfileEndpoint, UserSessionEndpoint
 from .timezone.base import TimezoneEndpoint
 
 from .ai import (
+    CopilotSessionDetailEndpoint,
     CopilotSessionEndpoint,
+    CopilotSessionListEndpoint,
     ProjectAISettingsEndpoint,
     UserAIProviderEndpoint,
     UserAIProviderModelsEndpoint,

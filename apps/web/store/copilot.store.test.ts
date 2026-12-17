@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   resumeCopilotTurn: vi.fn(),
   saveCopilotSession: vi.fn(),
   getCopilotSession: vi.fn(),
-  clearCopilotSession: vi.fn(),
+  createCopilotSession: vi.fn(),
+  getCopilotSessions: vi.fn(),
+  setCopilotSessionArchived: vi.fn(),
 }));
 
 vi.mock("@plane/services", () => ({
@@ -22,7 +24,9 @@ vi.mock("@plane/services", () => ({
     resumeCopilotTurn = mocks.resumeCopilotTurn;
     saveCopilotSession = mocks.saveCopilotSession;
     getCopilotSession = mocks.getCopilotSession;
-    clearCopilotSession = mocks.clearCopilotSession;
+    createCopilotSession = mocks.createCopilotSession;
+    getCopilotSessions = mocks.getCopilotSessions;
+    setCopilotSessionArchived = mocks.setCopilotSessionArchived;
   },
 }));
 
@@ -30,13 +34,24 @@ import { CopilotStore } from "./copilot.store";
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+const sessionPayload = (overrides: Partial<{ session_id: string | null; title: string; version: number }> = {}) => ({
+  session_id: "s1",
+  title: "",
+  version: 1,
+  is_archived: false,
+  messages: [],
+  ...overrides,
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.streamCopilotTurn.mockResolvedValue(undefined);
   mocks.resumeCopilotTurn.mockResolvedValue(undefined);
-  mocks.saveCopilotSession.mockResolvedValue(undefined);
-  mocks.getCopilotSession.mockResolvedValue({ session_id: null, title: "", messages: [] });
-  mocks.clearCopilotSession.mockResolvedValue(undefined);
+  mocks.saveCopilotSession.mockResolvedValue(sessionPayload());
+  mocks.getCopilotSession.mockResolvedValue(sessionPayload({ session_id: null, version: 0 }));
+  mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
+  mocks.getCopilotSessions.mockResolvedValue([]);
+  mocks.setCopilotSessionArchived.mockResolvedValue(sessionPayload());
 });
 
 describe("failed turns", () => {
@@ -139,5 +154,79 @@ describe("retrying a continuation", () => {
       { id: "c1", skipped: true },
       { id: "c2", approved: true, arguments: { name: "Pending" } },
     ]);
+  });
+});
+
+describe("session versioning", () => {
+  it("sends the version it last saw with each save", async () => {
+    mocks.streamCopilotTurn.mockResolvedValue(undefined);
+    mocks.getCopilotSession.mockResolvedValue(sessionPayload({ session_id: "s7", version: 7 }));
+    const store = new CopilotStore();
+
+    await store.loadSession("ws");
+    await store.send("ws", "hello");
+    await flush();
+
+    const { version } = mocks.saveCopilotSession.mock.calls.at(-1)![1] as { version: number };
+    expect(version).toBe(7);
+  });
+
+  it("adopts the server's state when a save comes back as a version conflict", async () => {
+    mocks.streamCopilotTurn.mockResolvedValue(undefined);
+    mocks.saveCopilotSession.mockRejectedValue({ code: "version_conflict" });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+    await flush();
+
+    // The stale local transcript is reconciled by reloading the server's version.
+    expect(mocks.getCopilotSession).toHaveBeenCalled();
+  });
+});
+
+describe("chat history", () => {
+  it("newChat asks the server for a fresh session and clears the panel", async () => {
+    mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
+    const store = new CopilotStore();
+    store.turns = [
+      { id: "u", role: "user", content: "old", state: "complete", actions: [], toolResults: [], steps: [] },
+    ];
+
+    await store.newChat("ws");
+
+    expect(mocks.createCopilotSession).toHaveBeenCalledWith("ws");
+    expect(store.turns).toHaveLength(0);
+    expect(store.sessionId).toBe("fresh");
+    expect(store.sessionVersion).toBe(0);
+  });
+
+  it("openSession adopts the reopened past chat as the active one", async () => {
+    mocks.setCopilotSessionArchived.mockResolvedValue(
+      sessionPayload({
+        session_id: "past",
+        title: "Old chat",
+        version: 3,
+      })
+    );
+    const store = new CopilotStore();
+
+    await store.openSession("ws", "past");
+
+    expect(mocks.setCopilotSessionArchived).toHaveBeenCalledWith("ws", "past", false);
+    expect(store.sessionId).toBe("past");
+    expect(store.sessionVersion).toBe(3);
+    expect(store.turns).toHaveLength(0);
+  });
+
+  it("listHistory populates the history list", async () => {
+    mocks.getCopilotSessions.mockResolvedValue([
+      { id: "a", title: "T", is_archived: true, version: 1, updated_at: "x", message_count: 2, preview: "T" },
+    ]);
+    const store = new CopilotStore();
+
+    await store.listHistory("ws");
+
+    expect(store.sessions).toHaveLength(1);
+    expect(store.sessions[0].id).toBe("a");
   });
 });

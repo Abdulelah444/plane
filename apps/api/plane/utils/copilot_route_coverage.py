@@ -45,8 +45,11 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project-ai-sections-generate": "copilot",
     "project-ai-sections-regenerate": "copilot",
     "copilot-session": "copilot",
+    "copilot-sessions": "copilot",
+    "copilot-session-detail": "copilot",
     "copilot-stream": "copilot",
     "copilot-execute": "copilot",
+    "copilot-resume": "copilot",
     # Work items.
     "project-issue": "entity:work_item",
     "project-issues-paginated": "entity:work_item",

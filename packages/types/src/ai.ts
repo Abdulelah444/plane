@@ -159,6 +159,33 @@ export type TAICopilotMessage = {
   content: string;
 };
 
+/** A persisted message, with the render-only fields the session store keeps off the transcript. */
+export type TAICopilotSessionMessage = TAICopilotMessage & {
+  error?: string;
+  cards?: unknown[];
+  tool_results?: unknown[];
+};
+
+/** The serialised shape of one copilot conversation from the session endpoints. */
+export type TAICopilotSessionPayload = {
+  session_id: string | null;
+  title: string;
+  version: number;
+  is_archived: boolean;
+  messages: TAICopilotSessionMessage[];
+};
+
+/** One entry in the chat history list. */
+export type TAICopilotSessionSummary = {
+  id: string;
+  title: string;
+  is_archived: boolean;
+  version: number;
+  updated_at: string;
+  message_count: number;
+  preview: string;
+};
+
 /** A write the copilot wants to perform, pending user approval. */
 export type TAICopilotAction = {
   id: string;

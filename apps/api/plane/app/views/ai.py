@@ -3,6 +3,8 @@
 # See the LICENSE file for details.
 
 from asgiref.sync import async_to_sync
+from django.db import IntegrityError, transaction
+from django.db.models import Count
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -422,19 +424,36 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
         return Response(self._payload(workspace), status=status.HTTP_200_OK)
 
 
-class CopilotSessionEndpoint(BaseAPIView):
-    """The current user's persisted copilot conversation in a workspace.
+class CopilotSessionView(BaseAPIView):
+    """Shared parsing and serialisation for the copilot session endpoints.
 
     The client owns the transcript and sends a full snapshot after each turn;
-    the server is a dumb store keyed by (user, workspace).
+    the server is a dumb store keyed by (user, workspace). A session is the
+    user's *active* chat (at most one per workspace) or an *archived* past chat
+    kept non-destructively for the history list.
     """
 
     MAX_MESSAGES = 200
     MAX_MESSAGE_LENGTH = 8000
+    TITLE_LENGTH = 120
     # Card and read-result payloads are bounded so a huge or malformed replay
     # from an old client cannot bloat the row.
     MAX_CARDS_PER_MESSAGE = 20
     MAX_TOOL_RESULTS_PER_MESSAGE = 40
+
+    def _scope(self, slug):
+        """Every session the current user owns in this workspace (live only)."""
+        return CopilotSession.objects.filter(
+            user=self.request.user,
+            workspace__slug=slug,
+            deleted_at__isnull=True,
+        )
+
+    def _live_session(self, slug):
+        return self._scope(slug).filter(is_archived=False).first()
+
+    def _owned_session(self, slug, session_id):
+        return self._scope(slug).filter(pk=session_id).first()
 
     def _sanitize_cards(self, raw) -> list[dict]:
         """Keep only the card fields the panel renders, with a bounded state.
@@ -472,6 +491,11 @@ class CopilotSessionEndpoint(BaseAPIView):
             result = entry.get("result")
             if isinstance(result, dict):
                 card["result"] = result
+            # Whether the server already applied this write; kept so a retry of
+            # a failed continuation never runs it twice.
+            applied = entry.get("applied")
+            if applied is True:
+                card["applied"] = applied
             if card["id"]:
                 cards.append(card)
         return cards
@@ -495,19 +519,38 @@ class CopilotSessionEndpoint(BaseAPIView):
                 results.append(record)
         return results
 
-    def _session(self, slug):
-        return CopilotSession.objects.filter(
-            user=self.request.user,
-            workspace__slug=slug,
-            deleted_at__isnull=True,
-        ).first()
+    def _sanitize_messages(self, raw):
+        """Validate and trim a full snapshot.
 
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
-    def get(self, request, slug):
-        session = self._session(slug)
-        if session is None:
-            return Response({"session_id": None, "title": "", "messages": []}, status=status.HTTP_200_OK)
+        Returns ``(sanitized, error_message)``: ``sanitized`` is a list of
+        ``(role, content, cards, tool_results, error)`` tuples, or ``None`` when
+        ``error_message`` describes why the payload is invalid.
+        """
+        if not isinstance(raw, list):
+            return None, "messages must be a list"
+        sanitized = []
+        for message in raw[-self.MAX_MESSAGES :]:
+            if not isinstance(message, dict):
+                return None, "messages must be a list of objects"
+            role = message.get("role")
+            content = message.get("content")
+            if role not in (CopilotMessage.ROLE_USER, CopilotMessage.ROLE_ASSISTANT):
+                return None, "Invalid message role"
+            if not isinstance(content, str):
+                return None, "Invalid message content"
+            error = message.get("error")
+            sanitized.append(
+                (
+                    role,
+                    content[: self.MAX_MESSAGE_LENGTH],
+                    self._sanitize_cards(message.get("cards")),
+                    self._sanitize_tool_results(message.get("tool_results")),
+                    error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
+                )
+            )
+        return sanitized, None
 
+    def _message_payloads(self, session) -> list[dict]:
         messages = []
         for message in session.messages.order_by("sequence", "created_at"):
             entry = {
@@ -521,53 +564,26 @@ class CopilotSessionEndpoint(BaseAPIView):
             if message.error:
                 entry["error"] = message.error
             messages.append(entry)
-        return Response(
-            {"session_id": str(session.id), "title": session.title, "messages": messages},
-            status=status.HTTP_200_OK,
-        )
+        return messages
 
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
-    def put(self, request, slug):
-        messages = request.data.get("messages")
-        if not isinstance(messages, list):
-            return Response({"error": "messages must be a list"}, status=status.HTTP_400_BAD_REQUEST)
+    def _session_payload(self, session) -> dict:
+        return {
+            "session_id": str(session.id),
+            "title": session.title,
+            "version": session.version,
+            "is_archived": session.is_archived,
+            "messages": self._message_payloads(session),
+        }
 
-        sanitized = []
-        for message in messages[-self.MAX_MESSAGES :]:
-            role = message.get("role") if isinstance(message, dict) else None
-            content = message.get("content") if isinstance(message, dict) else None
-            if role not in (CopilotMessage.ROLE_USER, CopilotMessage.ROLE_ASSISTANT):
-                return Response({"error": "Invalid message role"}, status=status.HTTP_400_BAD_REQUEST)
-            if not isinstance(content, str):
-                return Response({"error": "Invalid message content"}, status=status.HTTP_400_BAD_REQUEST)
-            error = message.get("error") if isinstance(message, dict) else None
-            sanitized.append(
-                (
-                    role,
-                    content[: self.MAX_MESSAGE_LENGTH],
-                    self._sanitize_cards(message.get("cards")),
-                    self._sanitize_tool_results(message.get("tool_results")),
-                    error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
-                )
-            )
-
-        workspace = Workspace.objects.filter(slug=slug).first()
-        if workspace is None:
-            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        session = self._session(slug)
-        if session is None:
-            session = CopilotSession.objects.create(workspace=workspace, user=self.request.user)
-
-        # Title from the first non-empty user message.
+    def _apply_snapshot(self, session, sanitized) -> None:
+        """Replace a session's messages and advance its concurrency version."""
+        # Title from the first non-empty user message, never overwritten.
         first_user = next(
             (content for role, content, *_ in sanitized if role == CopilotMessage.ROLE_USER and content.strip()),
             "",
         )
         if first_user and not session.title:
-            session.title = first_user[:120]
-
-        # Snapshot replace: delete the live rows, then recreate in order.
+            session.title = first_user[: self.TITLE_LENGTH]
         CopilotMessage.objects.filter(session=session).delete()
         CopilotMessage.objects.bulk_create(
             [
@@ -583,30 +599,166 @@ class CopilotSessionEndpoint(BaseAPIView):
                 for index, (role, content, cards, tool_results, error) in enumerate(sanitized)
             ]
         )
-        session.title = session.title or first_user[:120]
-        session.save(update_fields=["title", "updated_at"])
+        session.version += 1
+        session.save(update_fields=["title", "version", "updated_at"])
 
-        return Response(
-            {
-                "session_id": str(session.id),
-                "title": session.title,
-                "messages": [
-                    (
-                        {"role": role, "content": content, "cards": cards, "tool_results": tool_results, "error": error}
-                        if error
-                        else {"role": role, "content": content, "cards": cards, "tool_results": tool_results}
-                    )
-                    for role, content, cards, tool_results, error in sanitized
-                ],
-            },
-            status=status.HTTP_200_OK,
-        )
+    def _conflict_response(self, session):
+        """A stale save: the session advanced in another tab since the client read it."""
+        payload = self._session_payload(session)
+        payload["code"] = "version_conflict"
+        payload["error"] = "This conversation changed in another tab; the latest version was loaded instead."
+        return Response(payload, status=status.HTTP_409_CONFLICT)
+
+    def _create_active(self, slug, workspace) -> CopilotSession:
+        """Create the workspace's active session, adopting one if a race lost."""
+        try:
+            return CopilotSession.objects.create(workspace=workspace, user=self.request.user)
+        except IntegrityError:
+            # Another request created the active session simultaneously; adopt it.
+            session = self._scope(slug).filter(is_archived=False).select_for_update().first()
+            if session is None:
+                raise
+            return session
+
+
+class CopilotSessionEndpoint(CopilotSessionView):
+    """The current user's *active* copilot conversation in a workspace."""
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
-    def delete(self, request, slug):
-        session = self._session(slug)
-        if session is not None:
-            session.deleted_at = timezone.now()
-            session.save(update_fields=["deleted_at", "updated_at"])
-            CopilotMessage.objects.filter(session=session).delete()
+    def get(self, request, slug):
+        session = self._live_session(slug)
+        if session is None:
+            return Response(
+                {"session_id": None, "title": "", "version": 0, "is_archived": False, "messages": []},
+                status=status.HTTP_200_OK,
+            )
+        return Response(self._session_payload(session), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def put(self, request, slug):
+        sanitized, error = self._sanitize_messages(request.data.get("messages"))
+        if error:
+            return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Optimistic concurrency: the client sends the version it last read. A
+        # mismatched version means another tab wrote since, so this save is stale.
+        requested_version = request.data.get("version")
+        if requested_version is not None and not isinstance(requested_version, int):
+            return Response({"error": "version must be an integer"}, status=status.HTTP_400_BAD_REQUEST)
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            session = self._live_session(slug).select_for_update().first()
+            if session is None:
+                session = self._create_active(slug, workspace)
+            if requested_version is not None and requested_version != session.version:
+                return self._conflict_response(session)
+            self._apply_snapshot(session, sanitized)
+
+        return Response(self._session_payload(session), status=status.HTTP_200_OK)
+
+
+class CopilotSessionListEndpoint(CopilotSessionView):
+    """List past chats and start a new one, archiving the active session non-destructively."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        sessions = (
+            self._scope(slug)
+            .annotate(message_count=Count("messages"))
+            # An empty active session has nothing to show in history.
+            .filter(message_count__gt=0)
+            .order_by("-updated_at")
+        )
+        items = []
+        for session in sessions:
+            first_user = (
+                session.messages.filter(role=CopilotMessage.ROLE_USER, content__gt="")
+                .order_by("sequence")
+                .values_list("content", flat=True)
+                .first()
+            )
+            items.append(
+                {
+                    "id": str(session.id),
+                    "title": session.title or "Untitled",
+                    "is_archived": session.is_archived,
+                    "version": session.version,
+                    "updated_at": session.updated_at.isoformat(),
+                    "message_count": session.message_count,
+                    "preview": (first_user or "")[: self.TITLE_LENGTH],
+                }
+            )
+        return Response({"sessions": items}, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            live = self._live_session(slug).select_for_update().first()
+            if live is not None:
+                if live.messages.exists():
+                    # Non-destructive: the current chat becomes a past chat.
+                    live.is_archived = True
+                    live.save(update_fields=["is_archived", "updated_at"])
+                else:
+                    # An empty chat has nothing worth keeping; drop it outright.
+                    live.delete(soft=False)
+            session = CopilotSession.objects.create(workspace=workspace, user=self.request.user)
+
+        return Response(self._session_payload(session), status=status.HTTP_201_CREATED)
+
+
+class CopilotSessionDetailEndpoint(CopilotSessionView):
+    """One owned session: read its transcript, archive it, or reopen it (switch)."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug, session_id):
+        session = self._owned_session(slug, session_id)
+        if session is None:
+            return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self._session_payload(session), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def patch(self, request, slug, session_id):
+        session = self._owned_session(slug, session_id)
+        if session is None:
+            return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        is_archived = request.data.get("is_archived")
+        if not isinstance(is_archived, bool):
+            return Response({"error": "is_archived must be a boolean"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if is_archived:
+            if not session.is_archived:
+                session.is_archived = True
+                session.save(update_fields=["is_archived", "updated_at"])
+            return Response(self._session_payload(session), status=status.HTTP_200_OK)
+
+        # Reopen (switch): at most one active session per workspace, so archive the
+        # current active first, then make this past chat the active one.
+        with transaction.atomic():
+            live = self._live_session(slug).select_for_update().first()
+            if live is not None and live.id != session.id:
+                live.is_archived = True
+                live.save(update_fields=["is_archived", "updated_at"])
+            if session.is_archived:
+                session.is_archived = False
+                session.save(update_fields=["is_archived", "updated_at"])
+        return Response(self._session_payload(session), status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def delete(self, request, slug, session_id):
+        session = self._owned_session(slug, session_id)
+        if session is None:
+            return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not session.is_archived:
+            session.is_archived = True
+            session.save(update_fields=["is_archived", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)

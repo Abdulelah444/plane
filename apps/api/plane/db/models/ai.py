@@ -132,9 +132,16 @@ class CopilotAuditLog(BaseModel):
 class CopilotSession(BaseModel):
     """A user's copilot conversation in a workspace.
 
-    One active session per (user, workspace). Messages are stored as a flat
-    list; the frontend sends a full snapshot after each turn, so the server is
-    a dumb store and never has to reconcile appends.
+    A session is either the user's *active* chat (at most one per workspace) or
+    an *archived* past chat. "New chat" archives the active session instead of
+    destroying it, so past conversations stay openable from the panel's history
+    list. Messages are stored as a flat list; the frontend sends a full
+    snapshot after each turn, so the server is a dumb store and never has to
+    reconcile appends.
+
+    ``version`` is the optimistic-concurrency token: the client sends the
+    version it last saw, and a save with a stale version is rejected so two
+    tabs cannot silently clobber each other's transcript.
     """
 
     workspace = models.ForeignKey(
@@ -148,6 +155,10 @@ class CopilotSession(BaseModel):
         related_name="copilot_sessions",
     )
     title = models.CharField(max_length=255, blank=True)
+    # A past chat the user has closed. Archived sessions keep their messages
+    # (non-destructive), appear in the history list, and can be reopened.
+    is_archived = models.BooleanField(default=False)
+    version = models.PositiveIntegerField(default=0)
 
     class Meta:
         verbose_name = "Copilot Session"
@@ -155,9 +166,13 @@ class CopilotSession(BaseModel):
         db_table = "copilot_sessions"
         ordering = ("-updated_at",)
         constraints = [
+            # At most one *active* session per (workspace, user); archived (and
+            # soft-deleted) sessions do not participate, so the history list can
+            # hold any number of past chats while the panel still has exactly one
+            # live conversation.
             models.UniqueConstraint(
                 fields=["workspace", "user"],
-                condition=models.Q(deleted_at__isnull=True),
+                condition=models.Q(is_archived=False, deleted_at__isnull=True),
                 name="uniq_live_copilot_session_per_workspace_user",
             )
         ]

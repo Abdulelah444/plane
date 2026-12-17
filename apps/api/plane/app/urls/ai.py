@@ -15,7 +15,9 @@ from plane.app.views import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    CopilotSessionDetailEndpoint,
     CopilotSessionEndpoint,
+    CopilotSessionListEndpoint,
     WorkspaceAISettingsEndpoint,
 )
 
@@ -78,6 +80,18 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/session/",
         CopilotSessionEndpoint.as_view(),
         name="copilot-session",
+    ),
+    # Copilot chat history: list past chats and start a new one.
+    path(
+        "workspaces/<str:slug>/ai/copilot/sessions/",
+        CopilotSessionListEndpoint.as_view(),
+        name="copilot-sessions",
+    ),
+    # One persisted chat: read, archive, or reopen (switch) it.
+    path(
+        "workspaces/<str:slug>/ai/copilot/sessions/<uuid:session_id>/",
+        CopilotSessionDetailEndpoint.as_view(),
+        name="copilot-session-detail",
     ),
     # Copilot conversation
     path(
