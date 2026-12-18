@@ -17,10 +17,12 @@
     "check:lint": "turbo run check:lint",
     "check:format": "turbo run check:format",
     "check:types": "turbo run check:types",
+    "test:qa": "playwright test",
     "prepare": "husky",
     "doctor": "npx react-doctor@latest"
   },
   "devDependencies": {
+    "@playwright/test": "1.49.1",
     "husky": "catalog:",
     "lint-staged": "catalog:",
     "oxfmt": "catalog:",

@@ -195,6 +195,33 @@ runnable proof was executed from a throwaway copy in `/tmp`; the spec is portabl
 `docs/qa/README.md` records both the CLI screenshot command and the `npx playwright
 test` invocation for any box where the package is installed.
 
+## Vault HTML preview: a `blob:` frame cannot navigate its own fragment
+
+**Decision:** the preview loads the file from its own served URL
+(`/vault/files/<id>/document/`, `text/html`, on the API origin), never `srcdoc`
+and never a `blob:` URL. The server prepends an in-memory
+`localStorage`/`sessionStorage` stand-in before the document's own scripts.
+
+**Why (verified in the real app on this box, not a harness):**
+
+- A `blob:` document cannot take a fragment navigation. Clicking an in-document
+  `#tab` link logged `Not allowed to load local resource: blob:…#m-settings`; the
+  URL did not change, `hashchange` never fired, nothing switched. The same
+  document served over HTTP switched tabs normally. That was the live "buttons
+  and links do nothing" bug.
+- A sandboxed frame throws `SecurityError` on `localStorage`, `sessionStorage`,
+  `document.cookie` and `caches`. A single-file app that reads storage on start
+  died before binding handlers, so nothing worked even when the URL was fine.
+- `X-Frame-Options: DENY` (the app-wide default) and `frame-ancestors 'self'`
+  would both block the cross-origin frame, so the document endpoint sets
+  `xframe_options_exempt` and a `frame-ancestors` list of the web app's origin.
+
+**Consequence for tests:** stand-in harnesses prove nothing about this. The Vault
+preview spec drives the real app (`docs/qa/vault-preview-real.spec.ts`), and the
+harness it replaced was removed. The "full app cannot boot here" note above is
+out of date: Postgres, Redis, RabbitMQ, SeaweedFS, the API (:8000) and the web dev
+server (:3001) all run on this box.
+
 ## Infra reality — can a Playwright run happen on this box? (Phase 0)
 
 The brief (ground rule 0.2) requires a local run drivable by Playwright, seeded, with

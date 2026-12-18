@@ -256,6 +256,15 @@ export class VaultService extends APIService {
     return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/files/${fileId}/content/`;
   }
 
+  /**
+   * The HTML preview document's own URL. Served as ``text/html`` from the API's
+   * origin (cross-origin to the app), so the file's own ``#`` links, hashchange
+   * and history work inside the sandboxed frame. A ``blob:`` URL cannot do this.
+   */
+  documentUrl(workspaceSlug: string, projectId: string, fileId: string): string {
+    return `${this.baseURL}${vaultBase(workspaceSlug, projectId)}/files/${fileId}/document/`;
+  }
+
   async fetchContent(
     workspaceSlug: string,
     projectId: string,

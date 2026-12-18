@@ -497,6 +497,9 @@
       },
       "ai": {
         "title": "Copilot"
+      },
+      "about": {
+        "title": "O aplikácii"
       }
     },
     "empty_state": {

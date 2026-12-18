@@ -27,6 +27,7 @@ import { cn, renderFormattedDate } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
+import { BUILD_LABEL } from "@/app/build-info";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useUserPermissions } from "@/hooks/store/user";
@@ -728,6 +729,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
                         Debug: what the copilot sees
                       </summary>
+                      <p className="font-mono mt-1 text-caption-xs-regular text-tertiary" data-testid="build-commit">
+                        {BUILD_LABEL}
+                      </p>
                       <pre
                         className="font-mono mt-1 overflow-x-auto text-caption-xs-regular break-all whitespace-pre-wrap text-secondary"
                         data-testid="copilot-context-debug"

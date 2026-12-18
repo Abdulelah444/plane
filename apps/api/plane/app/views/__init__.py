@@ -274,6 +274,7 @@ from .vault import (
     ProjectVaultActivityEndpoint,
     ProjectVaultBatchEndpoint,
     ProjectVaultContentEndpoint,
+    ProjectVaultHtmlDocumentEndpoint,
     ProjectVaultDownloadEndpoint,
     ProjectVaultDownloadZipEndpoint,
     ProjectVaultDuplicateEndpoint,

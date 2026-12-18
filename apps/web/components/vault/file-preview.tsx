@@ -132,7 +132,13 @@ export const FilePreview = observer(function FilePreview(props: Props) {
       return (
         <div className="flex h-full min-h-0 flex-col">
           <div className="min-h-0 grow">
-            <HtmlPreview html={text ?? ""} fullscreen={fullscreen} />
+            <HtmlPreview
+              file={file}
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              source={text ?? ""}
+              fullscreen={fullscreen}
+            />
           </div>
         </div>
       );

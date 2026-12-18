@@ -1,29 +1,35 @@
 <!doctype html>
+<!--
+  Copyright (c) 2023-present Plane Software, Inc. and contributors
+  SPDX-License-Identifier: AGPL-3.0-only
+  See the LICENSE file for details.
+-->
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Single-file app</title>
+  <title>Ops Console (single-file app)</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 1rem; }
+    body { font-family: system-ui, sans-serif; margin: 1.5rem; color: #111; }
     nav a { margin-right: 0.75rem; }
     .tab { display: none; }
     .tab.active { display: block; }
-    .badge { font-weight: bold; color: #155e2b; }
+    .badge { font-weight: 700; color: #155e2b; }
+    #seen { color: #555; }
   </style>
 </head>
 <body>
-  <h1>Hash tab switcher</h1>
+  <h1>Ops Console</h1>
+  <p id="seen">localStorage: not read yet</p>
 
-  <!-- Anchor links: switching tabs purely through #... and hashchange. -->
+  <!-- Tabs driven purely by #... links + hashchange. -->
   <nav>
-    <a href="#m-notifications">Notifications</a>
-    <a href="#m-settings">Settings</a>
-    <a href="#m-about">About</a>
+    <a id="nav-notifications" href="#m-notifications">Notifications</a>
+    <a id="nav-settings" href="#m-settings">Settings</a>
+    <a id="nav-about" href="#m-about">About</a>
   </nav>
 
   <div id="m-notifications" class="tab">
     <h2>Notifications</h2>
-    <p>Clicked into the Notifications tab.</p>
     <p class="badge" id="tab-label">Notifications</p>
   </div>
   <div id="m-settings" class="tab">
@@ -37,17 +43,26 @@
     <span id="click-count">0</span>
   </div>
 
-  <!-- A form that submits within the document (never navigates the parent). -->
   <form id="note-form">
-    <input id="note-text" name="note" />
+    <input id="note-text" name="note" placeholder="note" />
     <button type="submit">Save note</button>
   </form>
   <p id="saved-note"></p>
 
-  <!-- An external link: opens in a separate tab, never the parent. -->
   <a id="external" href="https://example.com/" target="_blank" rel="noopener">External site</a>
 
   <script>
+    // Reads localStorage on start. In a sandboxed frame a bare access THROWS
+    // (SecurityError), which would kill every script below — the tab switcher
+    // included. The preview injects an in-memory stand-in so this runs.
+    try {
+      var visits = Number(localStorage.getItem("ops-visits") || "0") + 1;
+      localStorage.setItem("ops-visits", String(visits));
+      document.getElementById("seen").textContent = "localStorage: visits = " + visits;
+    } catch (e) {
+      document.getElementById("seen").textContent = "localStorage: ERROR " + e.name;
+    }
+
     function showHash() {
       var hash = location.hash || "#m-notifications";
       document.querySelectorAll(".tab").forEach(function (t) {

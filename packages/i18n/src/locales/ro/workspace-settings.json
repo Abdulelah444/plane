@@ -497,6 +497,9 @@
       },
       "ai": {
         "title": "Copilot"
+      },
+      "about": {
+        "title": "Despre"
       }
     },
     "empty_state": {

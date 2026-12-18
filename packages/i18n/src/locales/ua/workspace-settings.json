@@ -497,6 +497,9 @@
       },
       "ai": {
         "title": "Copilot"
+      },
+      "about": {
+        "title": "Про програму"
       }
     },
     "empty_state": {

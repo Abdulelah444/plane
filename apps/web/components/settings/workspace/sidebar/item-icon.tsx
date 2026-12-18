@@ -10,6 +10,7 @@ import {
   BillingsOutline,
   BuildingOutline,
   ExportOutline,
+  InfoOutline,
   MembersOutline,
   WebhooksOutline,
 } from "@makeplane/propel/icons";
@@ -24,4 +25,5 @@ export const WORKSPACE_SETTINGS_ICONS: Record<TWorkspaceSettingsTabs, IconGlyph 
   "billing-and-plans": BillingsOutline,
   webhooks: WebhooksOutline,
   ai: AiStar1Outline,
+  about: InfoOutline,
 };

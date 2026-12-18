@@ -120,3 +120,7 @@ packages/i18n/src/types/keys.generated.ts
 
 # Graphify code map (regenerated on demand; see the global graphify rules)
 graphify-out/
+
+# Playwright artifacts (traces, failure screenshots) from docs/qa specs
+test-results/
+playwright-report/

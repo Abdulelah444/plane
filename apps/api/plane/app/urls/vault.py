@@ -13,6 +13,7 @@ from plane.app.views import (
     ProjectVaultDuplicateEndpoint,
     ProjectVaultFileEndpoint,
     ProjectVaultFolderEndpoint,
+    ProjectVaultHtmlDocumentEndpoint,
     ProjectVaultReorderEndpoint,
     ProjectVaultTrashActionEndpoint,
     ProjectVaultTrashEndpoint,
@@ -57,6 +58,13 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/content/",
         ProjectVaultContentEndpoint.as_view(),
         name="project-vault-file-content",
+    ),
+    # The sandboxed HTML preview document, served as text/html on the preview
+    # origin so the file's own "#" links and hashchange work inside the frame.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/document/",
+        ProjectVaultHtmlDocumentEndpoint.as_view(),
+        name="project-vault-file-document",
     ),
     # Batch move/rename/delete (atomic)
     path(

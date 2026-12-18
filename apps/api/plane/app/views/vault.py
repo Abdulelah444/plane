@@ -11,6 +11,7 @@ work is delegated to :mod:`plane.utils.vault_service`, so the Copilot's tools an
 this screen behave identically.
 """
 
+import os
 import uuid
 
 from django.http import HttpResponse, HttpResponseRedirect
@@ -27,6 +28,7 @@ from plane.app.serializers.vault import (
 from plane.db.models import FileAsset, Project, ProjectVaultFile, ProjectVaultFolder
 from plane.utils import vault_service
 from plane.utils.exception_logger import log_exception
+from plane.utils.vault_preview import prepare_html_document, preview_csp
 from plane.settings.storage import S3Storage, StorageUnavailable
 
 from .base import BaseAPIView
@@ -51,9 +53,7 @@ class ProjectVaultFolderEndpoint(BaseAPIView):
         folders = ProjectVaultFolder.objects.filter(
             project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
         ).order_by("sort_order", "name")
-        serializer = ProjectVaultFolderSerializer(
-            folders, many=True, context={"project_id": project_id}
-        )
+        serializer = ProjectVaultFolderSerializer(folders, many=True, context={"project_id": project_id})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
@@ -90,15 +90,11 @@ class ProjectVaultFolderEndpoint(BaseAPIView):
             if "name" in request.data:
                 name = request.data.get("name")
                 if isinstance(name, str) and name.strip():
-                    vault_service.rename_item(
-                        project, request.user, "folder", folder_id, name.strip(), on_clash
-                    )
+                    vault_service.rename_item(project, request.user, "folder", folder_id, name.strip(), on_clash)
         except vault_service.VaultError as exc:
             return _error(exc)
 
-        folder = ProjectVaultFolder.objects.filter(
-            id=folder_id, project_id=project_id, deleted_at__isnull=True
-        ).first()
+        folder = ProjectVaultFolder.objects.filter(id=folder_id, project_id=project_id, deleted_at__isnull=True).first()
         if folder is None:
             return Response({"error": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
         serializer = ProjectVaultFolderSerializer(folder, context={"project_id": project_id})
@@ -170,9 +166,7 @@ class ProjectVaultFileEndpoint(BaseAPIView):
         try:
             if "folder_id" in request.data:
                 folder_id = request.data.get("folder_id")
-                vault_service.move_items(
-                    project, request.user, [{"type": "file", "id": file_id}], folder_id, on_clash
-                )
+                vault_service.move_items(project, request.user, [{"type": "file", "id": file_id}], folder_id, on_clash)
             if "name" in request.data:
                 name = request.data.get("name")
                 if isinstance(name, str) and name.strip():
@@ -196,9 +190,13 @@ class ProjectVaultFileEndpoint(BaseAPIView):
         nothing else sets ``is_uploaded`` for this entity type, so the client
         confirms here. The download endpoint refuses files that never did.
         """
-        file = ProjectVaultFile.objects.filter(
-            id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
-        ).select_related("asset").first()
+        file = (
+            ProjectVaultFile.objects.filter(
+                id=file_id, project_id=project_id, workspace__slug=slug, deleted_at__isnull=True
+            )
+            .select_related("asset")
+            .first()
+        )
         if not file:
             return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -260,9 +258,7 @@ class ProjectVaultUploadEndpoint(BaseAPIView):
 
         try:
             storage = S3Storage(request=request)
-            presigned_url = storage.generate_presigned_post(
-                object_name=asset_key, file_type=file_type, file_size=size
-            )
+            presigned_url = storage.generate_presigned_post(object_name=asset_key, file_type=file_type, file_size=size)
         except Exception as e:
             log_exception(e)
             # Leave no orphan asset row behind when the upload cannot start.
@@ -322,9 +318,7 @@ class ProjectVaultBatchEndpoint(BaseAPIView):
                 for op in operations:
                     action = op.get("action")
                     if action == "move":
-                        result = vault_service.move_items(
-                            project, request.user, [op], op.get("folder_id"), on_clash
-                        )
+                        result = vault_service.move_items(project, request.user, [op], op.get("folder_id"), on_clash)
                         moved += result["moved"]
                         skipped += result["skipped"]
                     elif action == "rename":
@@ -416,9 +410,9 @@ class ProjectVaultActivityEndpoint(BaseAPIView):
     def get(self, request, slug, project_id):
         from plane.db.models import ProjectVaultActivity
 
-        activities = ProjectVaultActivity.objects.filter(
-            project_id=project_id, workspace__slug=slug
-        ).select_related("created_by")[:100]
+        activities = ProjectVaultActivity.objects.filter(project_id=project_id, workspace__slug=slug).select_related(
+            "created_by"
+        )[:100]
         serializer = ProjectVaultActivitySerializer(activities, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -651,3 +645,98 @@ class ProjectVaultContentEndpoint(BaseAPIView):
                 **({"X-Content-Truncated": "true"} if truncated else {}),
             },
         )
+
+
+HTML_PREVIEW_EXTENSIONS = {"html", "htm"}
+HTML_PREVIEW_CAP = 5 * 1024 * 1024
+
+
+def _preview_ancestors() -> list[str]:
+    """The origins allowed to frame a preview document: the web app's own.
+
+    ``WEB_URL`` is the app's public origin. A dev server on another port
+    (``localhost:3001``) is also allowed so local QA works without weakening the
+    default.
+    """
+    origins: list[str] = []
+    for value in (os.environ.get("WEB_URL"), os.environ.get("PREVIEW_FRAME_ANCESTORS")):
+        for part in (value or "").split(","):
+            origin = part.strip().rstrip("/")
+            if origin and origin not in origins:
+                origins.append(origin)
+    return origins
+
+
+class ProjectVaultHtmlDocumentEndpoint(BaseAPIView):
+    """Serve a vault HTML file as the preview document, on its own origin.
+
+    The preview iframe needs a **real document URL** of its own: a ``blob:`` URL
+    cannot take a fragment navigation, so an in-document ``#tab`` link turns into
+    ``Not allowed to load local resource`` and ``hashchange`` never fires. This
+    endpoint serves the file as ``text/html`` (the API lives on its own origin, so
+    the document is cross-origin to the app) with a strict CSP, and prepends the
+    in-memory storage stand-in from :mod:`plane.utils.vault_preview` so documents
+    that read ``localStorage`` on start keep working in a sandboxed frame.
+
+    The path carries the file id; the body is what ``HtmlPreview`` loads in its
+    ``src``. It is never embedded by another site (``frame-ancestors 'self'``).
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id, file_id):
+        file = (
+            ProjectVaultFile.objects.filter(
+                id=file_id,
+                project_id=project_id,
+                workspace__slug=slug,
+                deleted_at__isnull=True,
+            )
+            .select_related("asset")
+            .first()
+        )
+        if file is None:
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not file.asset.is_uploaded:
+            return Response({"error": "The file has not finished uploading."}, status=status.HTTP_404_NOT_FOUND)
+
+        ext = (file.name.rsplit(".", 1)[-1] if "." in file.name else "").lower()
+        if ext not in HTML_PREVIEW_EXTENSIONS:
+            return Response(
+                {"error": "This file is not an HTML document."},
+                status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            )
+
+        storage = S3Storage(request=request)
+        try:
+            content = storage.get_object_content(file.asset.asset.name)
+        except StorageUnavailable:
+            return Response(
+                {"error": "Storage is unreachable. Please try again shortly."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        if content is None:
+            return Response({"error": "Could not read the file."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = content.decode("latin-1", errors="replace")
+
+        document = prepare_html_document(text)
+        response = HttpResponse(
+            document,
+            content_type="text/html; charset=utf-8",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": preview_csp(_preview_ancestors()),
+                # This document is a preview surface, not a page of the app.
+                "Referrer-Policy": "no-referrer",
+                "Cache-Control": "private, max-age=60",
+            },
+        )
+        # The preview iframe is embedded by the web app, which is a different
+        # origin. The default middleware answer would be DENY; this endpoint
+        # exists to be framed by the app and by nothing else (the CSP's
+        # frame-ancestors allow-list is the authoritative check).
+        response.xframe_options_exempt = True
+        return response

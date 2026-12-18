@@ -288,6 +288,10 @@ export const coreRoutes: RouteConfigEntry[] = [
             "./(all)/[workspaceSlug]/(settings)/settings/(workspace)/webhooks/[webhookId]/page.tsx"
           ),
           route(":workspaceSlug/settings/ai", "./(all)/[workspaceSlug]/(settings)/settings/(workspace)/ai/page.tsx"),
+          route(
+            ":workspaceSlug/settings/about",
+            "./(all)/[workspaceSlug]/(settings)/settings/(workspace)/about/page.tsx"
+          ),
         ]),
 
         // --------------------------------------------------------------------

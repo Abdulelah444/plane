@@ -336,43 +336,66 @@ for w in 1900 1440 1280 1024 390; do
 done
 ```
 
-## Vault: preview sizing, HTML links, launcher, tree reorder
+## Vault: HTML preview links (the blob-URL bug) and the shared preview component
 
-Four regressions, fixed and covered here:
+**What was actually broken (found in the real app, not a harness).** The preview
+loaded the file from a `blob:` URL. Chromium will not navigate the fragment of a
+`blob:` document, so clicking an in-document `#tab` link produced
 
-- **HTML preview links**: the document now loads from a `blob:` URL (its own
-  document URL) instead of `srcdoc`, and no `<base target>` is injected, so
-  `#anchor` links, `location.hash`, `hashchange` and `history` all work _inside_
-  the frame and never touch the parent page's URL or router. The sandbox is
-  `allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox` —
-  never `allow-same-origin` or `allow-top-navigation`. Blob URLs are revoked on
-  close / file change.
-- **Preview size**: the preview pane takes all remaining width (flex-grow) after
-  the tree and the (narrowed) file list; the list narrows to names-only on open.
-- **Launcher**: positioned against the viewport only; opening/closing a preview
-  no longer moves it.
-- **Tree reorder**: folders reorder among their siblings in the tree (a drop
-  line shows before/after; dropping ON a folder moves it inside).
-
-The HTML fixture (anchor links, a hash tab switcher, a button with an inline
-script, a form, an external link) lives at
-`apps/web/components/vault/__tests__/fixtures/single-file-app.html` and is
-asserted by `apps/web/components/vault/__tests__/html-preview.test.ts`
-(no `<base>`, charset handling, links preserved) and the Playwright spec
-(parent URL never changes, program runs, form submits, blob URL, launcher
-position, preview no-gap, tree reorder).
-
-```bash
-cd apps/web && pnpm exec vitest run components/vault
-npx playwright test docs/qa/vault-housekeeping.spec.ts
+```
+Not allowed to load local resource: blob:http://localhost:3001/<uuid>#m-settings
 ```
 
-Screenshots at 1900, 1440, 1280, 1024 and 390:
+the document's `hashchange` never fired, nothing switched, and the URL bar kept
+the page's own `...&file=<id>`. A sandboxed frame also _throws_ on
+`localStorage`/`sessionStorage`/`document.cookie`, so a single-file app that reads
+storage on start died before binding a single handler.
+
+**The fix**
+
+- One shared component, `apps/web/components/vault/html-preview.tsx`, used by the
+  side panel and by full screen (the only `<iframe>` in the app).
+- The document loads from **its own served URL**,
+  `…/vault/files/<id>/document/` on the API's origin — a real URL navigates its own
+  fragment normally. Sandbox stays `allow-scripts allow-forms allow-popups
+allow-popups-to-escape-sandbox`; never `allow-same-origin`, never
+  `allow-top-navigation`; no `<base>` is injected.
+- The endpoint (`ProjectVaultHtmlDocumentEndpoint`) serves the file as `text/html`
+  with a strict CSP (`default-src 'none'`, `frame-ancestors` limited to the web
+  app's origin) and prepends an **in-memory `localStorage`/`sessionStorage`
+  stand-in** ahead of the document's own scripts, so documents that persist state
+  keep working in a sandboxed frame.
+
+**Tests (real app only — no stand-in harness)**
+
+`docs/qa/vault-preview-real.spec.ts` signs in as the seeded QA user, uploads
+`docs/qa/fixtures/ops-console.html` through the vault's own endpoints, then opens
+it in the Vault's side panel and in full screen. It clicks a `#` tab link, a
+script button and a form, and asserts the document changes each time and the
+parent URL never moves.
 
 ```bash
-for w in 1900 1440 1280 1024 390; do
-  h=900; [ "$w" = "390" ] && h=844
-  npx --yes playwright@1.49.1 screenshot --viewport-size=${w},${h} \
-    "file://$PWD/docs/qa/vault-housekeeping-harness.html?preview=html" docs/qa/vault-housekeeping-${w}.png
-done
+# API on :8000, web on :3001, then:
+PLAPP_PASSWORD=… npx playwright test docs/qa/vault-preview-real.spec.ts
 ```
+
+Before/after of a tab switch inside the real preview (Notifications → Settings,
+parent URL unchanged, `localStorage: visits = 1` from the shim):
+
+- `docs/qa/vault-html-preview-before-<commit>.png`
+- `docs/qa/vault-html-preview-after-<commit>.png`
+- `docs/qa/vault-html-preview-tab-switch-<commit>.webm`
+
+The server side (real `text/html`, the stand-in before the first script, no
+`<base>`, the CSP and the permission gates) is contract-tested where it lives:
+
+```bash
+cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_project_vault_document_app.py
+```
+
+## Which build is live
+
+The commit is frozen into the web bundle at build time (`build-info-plugin.ts`
+injects `__BUILD_COMMIT__`; `APP_COMMIT_SHA`/`GIT_COMMIT` override git). It is
+shown in **Settings > About** (`/settings/about`) and in the help-menu version
+footer, so "is the fix live?" is answered by the running app.
