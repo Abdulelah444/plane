@@ -121,11 +121,12 @@ export function HtmlPreview(props: Props) {
         <div ref={ref} className="min-h-0 grow bg-white">
           <iframe
             title="HTML preview"
-            // Scripts and forms run; links to other sites open in a new tab via
-            // allow-popups. No allow-same-origin (opaque origin) and no
-            // allow-top-navigation / allow-popups-to-escape-sandbox, so nothing
-            // inside the frame can change the parent page's URL or router.
-            sandbox="allow-scripts allow-forms allow-popups"
+            // Scripts and forms run; links to another site open in a real new
+            // tab via allow-popups + allow-popups-to-escape-sandbox. No
+            // allow-same-origin (the frame keeps an opaque origin) and no
+            // allow-top-navigation, so nothing inside the frame can change the
+            // parent page's URL or trigger the app's router.
+            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
             src={documentUrl ?? undefined}
             className="h-full w-full border-0"
             style={iframeStyle}
