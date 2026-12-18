@@ -335,3 +335,43 @@ for w in 1890 1440 1280 1024 820 390; do
     "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-${w}.png
 done
 ```
+
+## Vault: preview sizing, HTML links, launcher, tree reorder
+
+Four regressions, fixed and covered here:
+
+- **HTML preview links**: the document now loads from a `blob:` URL (its own
+  document URL) instead of `srcdoc`, and no `<base target>` is injected, so
+  `#anchor` links, `location.hash`, `hashchange` and `history` all work _inside_
+  the frame and never touch the parent page's URL or router. The sandbox is
+  `allow-scripts allow-forms allow-popups` — never `allow-same-origin` or
+  `allow-top-navigation`. Blob URLs are revoked on close / file change.
+- **Preview size**: the preview pane takes all remaining width (flex-grow) after
+  the tree and the (narrowed) file list; the list narrows to names-only on open.
+- **Launcher**: positioned against the viewport only; opening/closing a preview
+  no longer moves it.
+- **Tree reorder**: folders reorder among their siblings in the tree (a drop
+  line shows before/after; dropping ON a folder moves it inside).
+
+The HTML fixture (anchor links, a hash tab switcher, a button with an inline
+script, a form, an external link) lives at
+`apps/web/components/vault/__tests__/fixtures/single-file-app.html` and is
+asserted by `apps/web/components/vault/__tests__/html-preview.test.ts`
+(no `<base>`, charset handling, links preserved) and the Playwright spec
+(parent URL never changes, program runs, form submits, blob URL, launcher
+position, preview no-gap, tree reorder).
+
+```bash
+cd apps/web && pnpm exec vitest run components/vault
+npx playwright test docs/qa/vault-housekeeping.spec.ts
+```
+
+Screenshots at 1900, 1440, 1280, 1024 and 390:
+
+```bash
+for w in 1900 1440 1280 1024 390; do
+  h=900; [ "$w" = "390" ] && h=844
+  npx --yes playwright@1.49.1 screenshot --viewport-size=${w},${h} \
+    "file://$PWD/docs/qa/vault-housekeeping-harness.html" docs/qa/vault-housekeeping-${w}.png
+done
+```

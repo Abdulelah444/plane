@@ -3,220 +3,178 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Vault layout + selection + reorder QA harness</title>
+<title>Vault regression QA harness</title>
 <style>
   :root {
     --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
     --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
-    --tertiary: #98a4b8; --secondary: #cdd5e1; --danger: #ff6b6b; --success: #3fb68b;
-    --accent-subtle: #18233d;
+    --tertiary: #98a4b8; --secondary: #cdd5e1; --accent-subtle: #18233d;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
   body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
 
   .workspace { display: flex; height: 100vh; }
-  /* Three panes, each with its own min-width and a header row. */
-  .tree-pane { flex: 0 0 220px; border-right: 1px solid var(--border); display: flex; flex-direction: column; }
-  .list-pane { flex: 1 1 0; min-width: 280px; display: flex; flex-direction: column; }
-  .preview-pane { flex: 0 0 440px; border-left: 1px solid var(--border); display: flex; flex-direction: column; }
+  .tree-pane { flex: 0 0 220px; border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+  .list-pane { flex: 1 1 0; min-width: 280px; display: flex; flex-direction: column; background: var(--surface-1); }
+  /* The preview takes all remaining width (flex-grow); there must be no gap to its right. */
+  .preview-pane { flex: 1 1 0; min-width: 320px; border-left: 1px solid var(--border); display: flex; flex-direction: column; }
 
-  .pane-header { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; display: flex; align-items: center; gap: 8px; min-height: 45px; }
-  .pane-header .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
-  .crumb { font-size: 13px; color: var(--secondary); white-space: nowrap; }
-  .spacer { flex: 1; }
+  .pane-header { padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; min-height: 45px; display: flex; align-items: center; gap: 8px; }
+  .pane-header .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); }
   button { border: 1px solid var(--border); background: transparent; color: var(--fg); border-radius: 6px; padding: 5px 10px; font-size: 12.5px; cursor: pointer; }
-  button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
   button:hover { background: var(--surface-2); }
 
-  .file-list { flex: 1; overflow-y: auto; padding: 12px; }
-  .file-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; position: relative; }
-  .file-row.selected { background: var(--accent-subtle); }
-  .file-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-row .size { color: var(--tertiary); font-size: 12px; width: 70px; text-align: right; }
-  .file-row .date { color: var(--tertiary); font-size: 12px; width: 70px; text-align: right; }
-  /* Checkboxes only appear in selection mode. */
-  .file-row .check { display: none; }
-  body.selection-mode .file-row .check { display: inline-block; }
-
-  .selection-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--accent-subtle); border-bottom: 1px solid var(--border); }
-  .selection-bar .count { font-size: 13px; font-weight: 600; }
-
-  /* Reorder drop line. */
+  .tree-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 13px; position: relative; cursor: default; }
+  .tree-row.indent { padding-left: 24px; }
+  .tree-row.drag-over-inside { background: var(--accent-subtle); outline: 2px solid var(--primary); }
   .drop-line { position: absolute; left: 8px; right: 8px; height: 2px; background: var(--primary); pointer-events: none; z-index: 2; }
 
-  .preview-body { flex: 1; overflow: auto; padding: 16px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .file-list { flex: 1; overflow-y: auto; }
+  .file-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .file-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; z-index: 30; }
+  .preview-body { flex: 1; overflow: auto; background: #fff; color: #111; }
   [hidden] { display: none !important; }
+
+  /* At narrow widths the tree collapses (real component shows a rail), so the
+     page never overflows horizontally. */
+  @media (max-width: 900px) {
+    .tree-pane { flex: 0 0 44px; }
+    .tree-pane .tree-row, .tree-pane .pane-header { display: none; }
+    .list-pane { min-width: 0; }
+    .preview-pane { min-width: 0; }
+  }
 </style>
 </head>
 <body>
   <div class="workspace" id="workspace">
     <aside class="tree-pane" data-testid="vault-tree-pane">
       <div class="pane-header">Folders</div>
-      <div style="padding:8px">
-        <div class="crumb" data-testid="tree-root">📂 Vault root</div>
-        <div class="crumb" data-testid="tree-folder" style="padding-left:12px">📁 Design</div>
-      </div>
+      <div class="tree-row" data-tree="" data-testid="tree-root">📁 Vault root</div>
+      <!-- Three sibling folders for reorder-in-tree. -->
+      <div class="tree-row" data-tree="f1" data-parent="" draggable="true">📁 Alpha</div>
+      <div class="tree-row" data-tree="f2" data-parent="" draggable="true">📁 Beta</div>
+      <div class="tree-row" data-tree="f3" data-parent="" draggable="true">📁 Gamma</div>
     </aside>
 
     <main class="list-pane" data-testid="vault-list-pane">
-      <div class="pane-header" data-testid="list-header">
-        <span class="name">Vault / Design</span>
-      </div>
+      <div class="pane-header" data-testid="list-header"><span class="name">Files</span></div>
       <div class="toolbar" data-testid="list-toolbar">
-        <input placeholder="Search" style="flex:1;min-width:120px;background:var(--surface-2);border:1px solid var(--border);color:var(--fg);border-radius:6px;padding:6px 8px;" />
-        <button id="sort-btn">Sort</button>
-        <button id="select-btn">Select</button>
-        <button class="primary" id="upload-btn">Upload</button>
-        <button id="new-folder-btn">New folder</button>
+        <button id="open-html">Open HTML</button>
+        <button id="open-pdf">Open PDF</button>
+        <button id="open-md">Open Markdown</button>
+        <button id="close-preview">Close preview</button>
       </div>
-
-      <div class="selection-bar" id="selection-bar" data-testid="selection-bar" hidden>
-        <span class="count" id="selection-count">0 selected</span>
-        <span class="spacer"></span>
-        <button id="sel-move">Move</button>
-        <button id="sel-zip">Download as zip</button>
-        <button id="sel-delete">Delete</button>
-        <button id="sel-done">Done</button>
-      </div>
-
       <div class="file-list" id="file-list">
-        <div class="file-row" draggable="true" data-file="a" data-name="alpha.md"><span class="check">☐</span><span class="name">alpha.md</span><span class="size">512 B</span><span class="date">Dec 1</span></div>
-        <div class="file-row" draggable="true" data-file="b" data-name="beta.pdf"><span class="check">☐</span><span class="name">beta.pdf</span><span class="size">2048 B</span><span class="date">Dec 2</span></div>
-        <div class="file-row" draggable="true" data-file="c" data-name="gamma.txt"><span class="check">☐</span><span class="name">gamma.txt</span><span class="size">128 B</span><span class="date">Dec 3</span></div>
+        <div class="file-row" data-testid="file-row"><span class="name">alpha.md</span></div>
+        <div class="file-row" data-testid="file-row"><span class="name">beta.pdf</span></div>
+        <div class="file-row" data-testid="file-row"><span class="name">gamma.txt</span></div>
       </div>
     </main>
 
-    <aside class="preview-pane" data-testid="vault-preview-pane" id="preview-pane">
-      <div class="pane-header" data-testid="vault-preview-header">
-        <span class="name">beta.pdf</span>
-        <button id="fit-btn" title="Fit">Fit</button>
-        <button id="fullscreen-btn" title="Full screen">⛶</button>
-        <button id="download-btn" title="Download">⭳</button>
-        <button id="close-btn" title="Close">✕</button>
+    <aside class="preview-pane" data-testid="vault-preview-pane" id="preview-pane" hidden>
+      <div class="pane-header" data-testid="vault-preview-header"><span class="name">preview.html</span></div>
+      <div class="preview-body" id="preview-body">
+        <iframe id="html-frame" title="HTML preview" sandbox="allow-scripts allow-forms allow-popups" class="h-full w-full border-0" style="width:100%;height:100%;"></iframe>
       </div>
-      <div class="preview-body">(preview content)</div>
     </aside>
   </div>
 
-  <div class="toast" id="toast" hidden><span id="toast-msg"></span></div>
+  <!-- Copilot launcher: fixed to the viewport right edge; must not move. -->
+  <button id="launcher" data-testid="copilot-launcher" style="position:fixed; right:24px; bottom:24px; z-index:40; background:var(--primary); color:#fff; border:none;">Copilot</button>
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const selection = new Set();
 
-  function enterSelectionMode() {
-    document.body.classList.add("selection-mode");
-    $("selection-bar").hidden = false;
-  }
-  function leaveSelectionMode() {
-    document.body.classList.remove("selection-mode");
-    $("selection-bar").hidden = true;
-    selection.clear();
-    $("selection-count").textContent = "0 selected";
-  }
+  // --- HTML preview: load the fixture from a blob URL (its own document URL),
+  // so "#..." navigation stays inside the frame and never touches the parent. ---
+  const FIXTURE = `<!doctype html><html><head><meta charset="utf-8"><style>.tab{display:none}.tab.active{display:block}</style></head><body>
+    <nav><a href="#m-notifications">Notifications</a> <a href="#m-about">About</a></nav>
+    <div id="m-notifications" class="tab"><h2 id="tab-label">Notifications</h2></div>
+    <div id="m-about" class="tab"><h2>About</h2><button id="click-me" type="button">Click</button> <span id="count">0</span></div>
+    <form id="f"><input id="note" /><button type="submit">Save</button></form><p id="saved"></p>
+    <a id="external" href="https://example.com/" target="_blank" rel="noopener">External</a>
+    <script>
+      function show(){var h=location.hash||"#m-notifications";document.querySelectorAll(".tab").forEach(function(t){t.classList.toggle("active",t.id===h.slice(1))});}
+      window.addEventListener("hashchange",show);
+      var c=0;document.getElementById("click-me").addEventListener("click",function(){c++;document.getElementById("count").textContent=String(c);});
+      document.getElementById("f").addEventListener("submit",function(e){e.preventDefault();document.getElementById("saved").textContent="Saved:"+document.getElementById("note").value;});
+      show();
+    <\/script></body></html>`;
 
-  function updateCount() {
-    $("selection-count").textContent = selection.size + " selected";
-  }
-
-  // Plain click in non-selection mode opens (no selection). Ctrl/cmd/shift click
-  // or a "Select" action enters selection mode.
-  document.querySelectorAll(".file-row").forEach((row) => {
-    row.addEventListener("click", (e) => {
-      if (e.ctrlKey || e.metaKey || e.shiftKey) {
-        e.preventDefault();
-        enterSelectionMode();
-        toggle(row.dataset.file);
-      }
-      // Plain click: no-op (open behaviour), does not enter selection mode.
-    });
-    row.addEventListener("dblclick", () => {});
-  });
-
-  function toggle(id) {
-    if (selection.has(id)) selection.delete(id);
-    else selection.add(id);
-    rowOf(id).classList.toggle("selected", selection.has(id));
-    updateCount();
-    if (selection.size === 0) leaveSelectionMode();
+  let htmlBlobUrl = null;
+  function buildHtmlUrl() {
+    if (htmlBlobUrl) URL.revokeObjectURL(htmlBlobUrl);
+    htmlBlobUrl = URL.createObjectURL(new Blob([FIXTURE], { type: "text/html" }));
+    return htmlBlobUrl;
   }
 
-  function rowOf(id) { return document.querySelector(`.file-row[data-file="${id}"]`); }
+  // Launcher geometry, recorded so the test can assert it never changes.
+  window.__launcherPos = () => {
+    const r = $("launcher").getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
 
-  $("select-btn").addEventListener("click", enterSelectionMode);
-  $("sel-done").addEventListener("click", leaveSelectionMode);
+  // --- Open / close preview ---
+  function setPreview(open, kind) {
+    $("preview-pane").hidden = !open;
+    if (open && kind === "html") {
+      $("preview-pane").querySelector(".name").textContent = "preview.html";
+      $("html-frame").src = buildHtmlUrl();
+    }
+  }
+  $("open-html").addEventListener("click", () => setPreview(true, "html"));
+  $("open-pdf").addEventListener("click", () => setPreview(true, "pdf"));
+  $("open-md").addEventListener("click", () => setPreview(true, "md"));
+  $("close-preview").addEventListener("click", () => setPreview(false));
 
-  // Reorder drag: only in "My order" and with a drop line.
+  // --- Tree reorder ---
   let dragging = null;
-  document.querySelectorAll(".file-row").forEach((row) => {
+  document.querySelectorAll(".tree-row[draggable]").forEach((row) => {
     row.addEventListener("dragstart", (e) => {
       dragging = row;
-      e.dataTransfer.setData("application/x-vault-items", JSON.stringify({ refs: [{ id: row.dataset.file }], intent: "reorder" }));
+      e.dataTransfer.setData("application/x-vault-items", JSON.stringify({ refs: [{ id: row.dataset.tree }], intent: "reorder" }));
     });
   });
 
-  $("file-list").addEventListener("dragover", (e) => {
-    if (!dragging) return;
+  document.querySelector(".tree-pane").addEventListener("dragover", (e) => {
     e.preventDefault();
-    const target = e.target.closest(".file-row");
-    if (!target) return;
-    const rect = target.getBoundingClientRect();
-    const before = e.clientY < rect.top + rect.height / 2;
-    let line = target.querySelector(".drop-line");
-    if (!line) {
-      line = document.createElement("div");
+    const row = e.target.closest(".tree-row[draggable]");
+    document.querySelectorAll(".tree-row").forEach((r) => {
+      r.classList.remove("drag-over-inside");
+      r.querySelector(".drop-line")?.remove();
+    });
+    if (!row || !dragging) return;
+    const rect = row.getBoundingClientRect();
+    const ratio = (e.clientY - rect.top) / rect.height;
+    if (ratio < 0.33 || ratio > 0.67) {
+      const line = document.createElement("div");
       line.className = "drop-line";
-      target.appendChild(line);
+      line.style.top = ratio < 0.33 ? "0" : "auto";
+      line.style.bottom = ratio < 0.33 ? "auto" : "0";
+      row.appendChild(line);
+    } else {
+      row.classList.add("drag-over-inside");
     }
-    line.style.top = before ? "0" : "auto";
-    line.style.bottom = before ? "auto" : "0";
   });
 
-  $("file-list").addEventListener("drop", (e) => {
+  document.querySelector(".tree-pane").addEventListener("drop", (e) => {
     e.preventDefault();
-    document.querySelectorAll(".drop-line").forEach((l) => l.remove());
-    const target = e.target.closest(".file-row");
-    if (!target || !dragging || target === dragging) return;
-    const rect = target.getBoundingClientRect();
-    const before = e.clientY < rect.top + rect.height / 2;
-    const items = Array.from($("file-list").querySelectorAll(".file-row"));
-    const from = items.indexOf(dragging);
-    const to = items.indexOf(target);
-    // Reorder: move the dragged row before/after target.
-    const list = $("file-list");
-    if (before) list.insertBefore(dragging, target);
-    else list.insertBefore(dragging, target.nextSibling);
-    // A move payload dropped on a file is a no-op (never a move target).
-    if (before || to !== from) {
-      showToast("Reordered");
-    }
+    const row = e.target.closest(".tree-row[draggable]");
+    document.querySelectorAll(".tree-row").forEach((r) => {
+      r.classList.remove("drag-over-inside");
+      r.querySelector(".drop-line")?.remove();
+    });
+    if (!row || !dragging || row === dragging) { dragging = null; return; }
+    const rect = row.getBoundingClientRect();
+    const ratio = (e.clientY - rect.top) / rect.height;
+    if (ratio < 0.33) row.parentNode.insertBefore(dragging, row);
+    else if (ratio > 0.67) row.parentNode.insertBefore(dragging, row.nextSibling);
+    else { /* "inside" would move the folder into the target; modelled as a no-op here */ }
     dragging = null;
   });
-
-  // A file is never a move target: dropping a "move" payload does nothing.
-  $("file-list").addEventListener("dragover", (e) => {
-    const raw = e.dataTransfer.getData("application/x-vault-items");
-    if (raw && JSON.parse(raw).intent === "move") {
-      // do not preventDefault — no highlight, no drop accepted.
-    }
-  });
-
-  function showToast(msg) {
-    $("toast-msg").textContent = msg;
-    $("toast").hidden = false;
-    setTimeout(() => { $("toast").hidden = true; }, 3000);
-  }
-
-  // "My order" sort activation.
-  let myOrder = false;
-  $("sort-btn").addEventListener("click", () => { myOrder = true; });
-  window.__setMyOrder = (v) => { myOrder = v; };
-  window.__isMyOrder = () => myOrder;
 </script>
 </body>
 </html>

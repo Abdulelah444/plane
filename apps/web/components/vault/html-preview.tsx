@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 // local imports
 import { useElementSize } from "./use-element-size";
 
@@ -40,10 +40,37 @@ function Toggle(props: { options: string[]; value: number; onChange: (i: number)
 }
 
 /**
+ * Prepare the sandboxed document's HTML: add a charset when missing, and — the
+ * key part — never inject a ``<base>``. A ``<base target>`` rewrites every
+ * relative link (and ``#x``) against the injected target, which is what made
+ * ``#anchor`` navigation escape the preview and rewrite the parent page's URL.
+ */
+export function prepareHtml(html: string): string {
+  const hasCharset = /<meta[^>]+charset=/i.test(html);
+  const doctype = html.match(/^\s*(<!doctype[^>]*>)/i);
+  const head = doctype ? doctype[0] : "";
+  const rest = doctype ? html.slice(doctype[0].length) : html;
+  return `${head}${hasCharset ? "" : '<meta charset="utf-8" />'}${rest}`;
+}
+
+/**
+ * Build the object URL for the sandboxed document's HTML. A ``blob:`` URL gives
+ * the document an address of its own, so ``#anchor`` links, ``location.hash``,
+ * ``hashchange`` and ``history`` all resolve *inside* the frame instead of
+ * against the parent page's URL. The URL is revoked when the preview closes or
+ * the file changes.
+ */
+function buildDocumentUrl(html: string): string {
+  const documentHtml = prepareHtml(html);
+  return URL.createObjectURL(new Blob([documentHtml], { type: "text/html" }));
+}
+
+/**
  * Sandboxed HTML preview. The document renders at a virtual desktop width and is
- * scaled to fit the panel; links open out of the sandbox and inline/CDN scripts
- * run. The frame has an opaque origin (no allow-same-origin), so it cannot touch
- * the app's cookies or DOM.
+ * scaled to fit the panel; its own ``#``-only navigation works inside the frame
+ * (loaded from a blob URL), and only links to another site open in a new tab.
+ * The frame keeps an opaque origin (no ``allow-same-origin``) so it can never
+ * touch the app's cookies or DOM.
  */
 export function HtmlPreview(props: Props) {
   const { html, fullscreen } = props;
@@ -56,19 +83,13 @@ export function HtmlPreview(props: Props) {
   const effectiveFit = fit && !fullscreen;
   const scale = effectiveFit && width > 0 ? Math.min(1, width / VIRTUAL_WIDTH) : 1;
 
-  const srcdoc = useMemo(() => {
-    const hasBase = /<base\b/i.test(html);
-    const hasCharset = /<meta[^>]+charset=/i.test(html);
-    if (hasBase && hasCharset) return html;
-
-    // Insert after the doctype (if present) so the document stays valid.
-    const doctype = html.match(/^\s*(<!doctype[^>]*>)/i);
-    const splitAt = doctype ? doctype[0].length : 0;
-    const head = doctype ? doctype[0] : "";
-    const rest = doctype ? html.slice(splitAt) : html;
-
-    const injections = `${hasCharset ? "" : '<meta charset="utf-8" />'}${hasBase ? "" : '<base target="_blank" />'}`;
-    return `${head}${injections}${rest}`;
+  // The document's own URL, rebuilt when the file changes and revoked when the
+  // preview closes or the file swaps.
+  const [documentUrl, setDocumentUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const url = buildDocumentUrl(html);
+    setDocumentUrl(url);
+    return () => URL.revokeObjectURL(url);
   }, [html]);
 
   const iframeStyle: React.CSSProperties = effectiveFit
@@ -100,8 +121,12 @@ export function HtmlPreview(props: Props) {
         <div ref={ref} className="min-h-0 grow bg-white">
           <iframe
             title="HTML preview"
-            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-            srcDoc={srcdoc}
+            // Scripts and forms run; links to other sites open in a new tab via
+            // allow-popups. No allow-same-origin (opaque origin) and no
+            // allow-top-navigation / allow-popups-to-escape-sandbox, so nothing
+            // inside the frame can change the parent page's URL or router.
+            sandbox="allow-scripts allow-forms allow-popups"
+            src={documentUrl ?? undefined}
             className="h-full w-full border-0"
             style={iframeStyle}
           />

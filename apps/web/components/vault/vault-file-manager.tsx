@@ -71,29 +71,34 @@ const LAYOUT_KEY = "plane-vault-layout";
 const TREE_MIN = 180;
 const TREE_DEFAULT = 224;
 const TREE_MAX = 360;
+// The list's fixed width while the preview is open (names only); it grows to
+// take the rest when no preview is open.
 const LIST_MIN = 280;
+const LIST_DEFAULT = 320;
+const LIST_MAX = 520;
 const PREVIEW_MIN = 320;
-const PREVIEW_DEFAULT = 480;
 const TREE_RAIL_WIDTH = 44;
 
-type TLayout = { treeWidth: number; previewWidth: number | null };
+type TLayout = { treeWidth: number; listWidth: number };
 
 const readLayout = (): TLayout => {
-  if (typeof window === "undefined") return { treeWidth: TREE_DEFAULT, previewWidth: null };
+  if (typeof window === "undefined") return { treeWidth: TREE_DEFAULT, listWidth: LIST_DEFAULT };
   try {
     const raw = window.localStorage.getItem(LAYOUT_KEY);
-    if (!raw) return { treeWidth: TREE_DEFAULT, previewWidth: null };
+    if (!raw) return { treeWidth: TREE_DEFAULT, listWidth: LIST_DEFAULT };
     const parsed = JSON.parse(raw) as Partial<TLayout>;
     return {
       treeWidth:
         typeof parsed.treeWidth === "number" && parsed.treeWidth >= TREE_MIN
           ? Math.min(parsed.treeWidth, TREE_MAX)
           : TREE_DEFAULT,
-      previewWidth:
-        typeof parsed.previewWidth === "number" && parsed.previewWidth >= PREVIEW_MIN ? parsed.previewWidth : null,
+      listWidth:
+        typeof parsed.listWidth === "number" && parsed.listWidth >= LIST_MIN
+          ? Math.min(parsed.listWidth, LIST_MAX)
+          : LIST_DEFAULT,
     };
   } catch {
-    return { treeWidth: TREE_DEFAULT, previewWidth: null };
+    return { treeWidth: TREE_DEFAULT, listWidth: LIST_DEFAULT };
   }
 };
 
@@ -265,14 +270,13 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
   // Widths of the three panes. The preview is only present when a file is open.
   const previewOpen = !!selectedFile && !fullscreenPreview;
   const treeWidth = treeRail ? TREE_RAIL_WIDTH : layout.treeWidth;
-  const previewWidth = previewOpen
-    ? layout.previewWidth !== null
-      ? layout.previewWidth
-      : Math.min(PREVIEW_DEFAULT, Math.max(PREVIEW_MIN, Math.round(containerWidth * 0.4)))
-    : 0;
-  // The list gets whatever is left. Column dropping keys off this, so a narrow
-  // list drops the date column before the size column, and keeps the name.
-  const listWidth = Math.max(0, containerWidth - treeWidth - previewWidth - (previewOpen ? 6 : 0));
+  // When the preview is open the list narrows to its fixed (draggable, remembered)
+  // width and the preview takes ALL remaining width. When it is closed the list
+  // grows to fill whatever the tree leaves.
+  const listWidth = previewOpen ? layout.listWidth : 0;
+  // Column dropping keys off the list width, so a narrow list drops the date
+  // column then the size column, and keeps the name.
+  const effectiveListWidth = previewOpen ? listWidth : Math.max(LIST_MIN, containerWidth - treeWidth);
 
   // Persist layout changes.
   useEffect(() => {
@@ -488,25 +492,8 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     items: vaultItems,
   });
 
-  // Keep the Copilot launcher clear of the preview: push it left of the preview
-  // whenever the preview panel is open. Written to a CSS var the launcher reads,
-  // and a resize event nudges the launcher to re-constrain itself.
-  useEffect(() => {
-    const root = document.documentElement;
-    if (previewOpen) {
-      root.style.setProperty("--vault-preview-width", `${previewWidth}px`);
-      document.body.dataset.vaultPreviewOpen = "true";
-    } else {
-      root.style.removeProperty("--vault-preview-width");
-      delete document.body.dataset.vaultPreviewOpen;
-    }
-    // Let the launcher re-constrain against the new preview width.
-    window.dispatchEvent(new Event("resize"));
-    return () => {
-      root.style.removeProperty("--vault-preview-width");
-      delete document.body.dataset.vaultPreviewOpen;
-    };
-  }, [previewOpen, previewWidth]);
+  // The launcher is positioned against the viewport by its own component and is
+  // never nudged here. Opening or closing the preview must not move it.
 
   // --- URL-backed navigation ----------------------------------------------
 
@@ -757,11 +744,15 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     await moveItems(moveTarget, targetFolderId);
   };
 
-  /** Persist "My order" for the current folder, moving one item to a new slot. */
+  /** Persist "My order" for one folder's contents, moving one item to a new slot. */
   const reorderInto = useCallback(
-    async (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => {
-      const folderIds = children.childFolders.map((folder) => folder.id);
-      const fileIds = children.childFiles.map((file) => file.id);
+    async (folderId: string | null, ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => {
+      // The sibling set lives in folderId: folders that are children of it, and
+      // files whose folder is it.
+      const siblingFolders = folderList.filter((f) => f.parent_id === folderId);
+      const siblingFiles = fileList.filter((f) => f.folder_id === folderId);
+      const folderIds = siblingFolders.map((folder) => folder.id);
+      const fileIds = siblingFiles.map((file) => file.id);
       const order = kind === "folder" ? folderIds : fileIds;
       const from = order.indexOf(ref.id);
       if (from === -1) return;
@@ -773,7 +764,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         await vaultService.reorder(
           workspaceSlug,
           projectId,
-          currentFolderId,
+          folderId,
           kind === "folder" ? next : folderIds,
           kind === "file" ? next : fileIds
         );
@@ -783,7 +774,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         setToast({ type: "error", title: "Reorder failed", message: error?.error ?? "Could not save the order." });
       }
     },
-    [children, currentFolderId, projectId, refresh, workspaceSlug]
+    [fileList, folderList, projectId, refresh, workspaceSlug]
   );
 
   // --- Drag sources / targets ---------------------------------------------
@@ -808,16 +799,32 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
     [moveItems]
   );
 
-  // Dropping onto a row (file or folder card) in "My order" reorders.
+  // Dropping onto a row (file or folder card) in "My order" reorders that card's
+  // contents within the current folder.
   const dropReorder = useCallback(
     (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => {
       if (sort === "my_order") {
-        void reorderInto(ref, kind, before);
+        void reorderInto(currentFolderId, ref, kind, before);
       } else {
         setAskSwitchToMyOrder(true);
       }
     },
-    [reorderInto, sort]
+    [currentFolderId, reorderInto, sort]
+  );
+
+  // Dropping BETWEEN folders in the tree reorders the dragged folder among its
+  // own siblings (its parent's children), which may differ from the open folder.
+  const reorderTreeSibling = useCallback(
+    (folderId: string, beforeId: string | null) => {
+      const dragged = folderList.find((f) => f.id === folderId);
+      if (!dragged) return;
+      if (sort === "my_order") {
+        void reorderInto(dragged.parent_id, { type: "folder", id: folderId }, "folder", beforeId);
+      } else {
+        setAskSwitchToMyOrder(true);
+      }
+    },
+    [folderList, reorderInto, sort]
   );
 
   const visibleFiles = children.childFiles;
@@ -955,6 +962,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
             onDropItems={dropIntoFolder}
             onDragStart={startItemDrag}
             buildItems={buildFolderItems}
+            onReorderSibling={reorderTreeSibling}
           />
         </aside>
       )}
@@ -985,8 +993,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
             onDragStart={startItemDrag}
             buildItems={buildFolderItems}
             onCollapse={() => setTreeRail(true)}
-            onReorder={dropReorder}
-            sort={sort}
+            onReorderSibling={reorderTreeSibling}
           />
         )}
       </aside>
@@ -1003,10 +1010,11 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         />
       )}
 
-      {/* List pane — its own header row. */}
+      {/* List pane — its own header row. Narrow and fixed while the preview is
+          open (names only); flexes to fill when it is closed. */}
       <div
         className="flex min-w-0 flex-col"
-        style={{ width: previewOpen ? undefined : "auto", flex: previewOpen ? "none" : 1 }}
+        style={previewOpen ? { width: listWidth, flex: "none" } : { flex: 1 }}
         data-testid="vault-list-pane"
       >
         <div className="flex items-center gap-2 border-b border-subtle px-4 py-2">
@@ -1191,7 +1199,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                         onReorder={(before) => dropReorder({ type: "folder", id: folder.id }, "folder", before)}
                         onDragStart={startItemDrag}
                         buildItems={buildFolderItems(folder)}
-                        listWidth={listWidth}
+                        listWidth={effectiveListWidth}
                       />
                     ))}
                   </div>
@@ -1214,7 +1222,7 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
                         checked={selection.files.has(file.id)}
                         selectionMode={selectionMode}
                         canEdit={canEdit}
-                        listWidth={listWidth}
+                        listWidth={effectiveListWidth}
                         onOpen={() => openFile(selectedFile?.id === file.id ? null : file.id)}
                         onFullscreen={() => {
                           openFile(file.id);
@@ -1245,29 +1253,26 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         </div>
       </div>
 
-      {/* List | preview divider. */}
+      {/* List | preview divider: resizes the list; the preview always takes the rest. */}
       {previewOpen && (
         <PaneDivider
           onChange={(delta) =>
             setLayout((prev) => ({
               ...prev,
-              previewWidth: Math.max(
-                PREVIEW_MIN,
-                Math.min(containerWidth - TREE_MIN - LIST_MIN, (prev.previewWidth ?? PREVIEW_DEFAULT) - delta)
-              ),
+              listWidth: Math.min(LIST_MAX, Math.max(LIST_MIN, prev.listWidth + delta)),
             }))
           }
-          onReset={() => setLayout((prev) => ({ ...prev, previewWidth: PREVIEW_DEFAULT }))}
+          onReset={() => setLayout((prev) => ({ ...prev, listWidth: LIST_DEFAULT }))}
         />
       )}
 
-      {/* Preview pane — its own header row. */}
+      {/* Preview pane — its own header row; takes all the width the tree and
+          the (now narrow) list leave behind. */}
       {previewOpen && selectedFile && (
         <PreviewPane
           file={selectedFile}
           workspaceSlug={workspaceSlug}
           projectId={projectId}
-          width={previewWidth}
           onClose={() => openFile(null)}
           onToggleFullscreen={() => setFullscreenPreview(true)}
         />
@@ -2027,19 +2032,14 @@ function PreviewPane(props: {
   file: TVaultFile;
   workspaceSlug: string;
   projectId: string;
-  width: number;
   onClose: () => void;
   onToggleFullscreen: () => void;
 }) {
-  const { file, workspaceSlug, projectId, width, onClose, onToggleFullscreen } = props;
+  const { file, workspaceSlug, projectId, onClose, onToggleFullscreen } = props;
   const [zoom, setZoom] = useState(1);
 
   return (
-    <aside
-      className="flex shrink-0 flex-col border-l border-subtle bg-surface-1"
-      style={{ width, minWidth: PREVIEW_MIN }}
-      data-testid="vault-preview-pane"
-    >
+    <aside className="flex min-w-0 grow flex-col border-l border-subtle bg-surface-1" data-testid="vault-preview-pane">
       <PreviewToolbar
         file={file}
         workspaceSlug={workspaceSlug}
@@ -2162,8 +2162,8 @@ function VaultTree(props: {
   onDragStart: (event: React.DragEvent, ref: TVaultItemRef) => void;
   buildItems: (folder: TVaultFolder) => TContextMenuItem[];
   onCollapse?: () => void;
-  onReorder?: (ref: TVaultItemRef, kind: "folder" | "file", before: string | null) => void;
-  sort?: TVaultSort;
+  /** Reorder the dragged folder among its siblings, before ``beforeId`` (null = end). */
+  onReorderSibling?: (folderId: string, beforeId: string | null) => void;
 }) {
   const {
     folders,
@@ -2175,12 +2175,13 @@ function VaultTree(props: {
     onDragStart,
     buildItems,
     onCollapse,
-    onReorder,
-    sort,
+    onReorderSibling,
   } = props;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dragOver, setDragOver] = useState<string | null>(null);
-  const [reorderBefore, setReorderBefore] = useState<string | null>(null);
+  // Which folder is the drop target and where on it: "before" (top third),
+  // "inside" (middle third), or "after" (bottom third).
+  const [dropTarget, setDropTarget] = useState<{ id: string; edge: "before" | "inside" | "after" } | null>(null);
 
   const toggle = (id: string) =>
     setCollapsed((prev) => {
@@ -2190,47 +2191,78 @@ function VaultTree(props: {
       return next;
     });
 
+  // The sibling after `folderId` under the same parent, or null if it is last.
+  const nextSiblingId = (folder: TVaultFolder): string | null => {
+    const siblings = childrenOf.get(folder.parent_id) ?? [];
+    const index = siblings.findIndex((s) => s.id === folder.id);
+    const next = siblings[index + 1];
+    return next ? next.id : null;
+  };
+
   const renderFolder = (folder: TVaultFolder, depth: number) => {
     const kids = childrenOf.get(folder.id) ?? [];
     const isCollapsed = collapsed.has(folder.id);
+    const target = dropTarget?.id === folder.id ? dropTarget : null;
     return (
       <div key={folder.id}>
         <div
           draggable={canEdit}
-          className={cn("relative flex items-center", dragOver === folder.id && "bg-accent-subtle")}
+          className={cn(
+            "relative flex items-center",
+            target?.edge === "inside"
+              ? "border-accent-strong bg-accent-subtle ring-2 ring-accent-strong"
+              : dragOver === folder.id && "bg-accent-subtle"
+          )}
           style={{ paddingLeft: `${depth * 14 + 8}px` }}
           onDragStart={(e) => onDragStart(e, { type: "folder", id: folder.id })}
           onDragOver={(e) => {
             const payload = readDragData(e);
             if (!payload) return;
             e.preventDefault();
-            if (payload.intent === "reorder" && onReorder) {
-              setReorderBefore(folder.id);
+            if (payload.intent === "reorder" && onReorderSibling) {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              const ratio = (e.clientY - rect.top) / rect.height;
+              const edge = ratio < 0.33 ? "before" : ratio > 0.67 ? "after" : "inside";
+              setDropTarget({ id: folder.id, edge });
             } else {
               setDragOver(folder.id);
             }
           }}
           onDragLeave={() => {
             setDragOver((v) => (v === folder.id ? null : v));
-            setReorderBefore((v) => (v === folder.id ? null : v));
+            setDropTarget((v) => (v?.id === folder.id ? null : v));
           }}
           onDrop={(e) => {
             e.preventDefault();
             const payload = readDragData(e);
+            const edge = dropTarget?.id === folder.id ? dropTarget.edge : null;
             setDragOver(null);
-            setReorderBefore(null);
+            setDropTarget(null);
             if (!payload) return;
-            if (payload.intent === "reorder" && onReorder) {
-              onReorder({ type: "folder", id: folder.id }, "folder", folder.id);
+            if (payload.intent === "reorder" && onReorderSibling) {
+              const draggedId = payload.refs[0]?.id;
+              if (!draggedId || draggedId === folder.id) return;
+              if (edge === "inside") {
+                // Dropping ON a folder moves the dragged folder inside it.
+                onDropItems(payload.refs, folder.id);
+              } else if (edge === "before") {
+                onReorderSibling(draggedId, folder.id);
+              } else if (edge === "after") {
+                onReorderSibling(draggedId, nextSiblingId(folder));
+              }
             } else {
               onDropItems(payload.refs, folder.id);
             }
           }}
         >
-          {reorderBefore === folder.id && (
+          {target && target.edge !== "inside" && (
             <span
               aria-hidden
-              className="bg-accent-strong pointer-events-none absolute inset-x-1 top-0 h-0.5 rounded-full"
+              className={cn(
+                "bg-accent-strong pointer-events-none absolute inset-x-1 h-0.5 rounded-full",
+                target.edge === "before" ? "top-0" : "bottom-0"
+              )}
+              data-testid="vault-tree-drop-line"
             />
           )}
           {kids.length > 0 ? (
@@ -2339,7 +2371,6 @@ function VaultTree(props: {
         <span>Vault root</span>
       </button>
       {folders.filter((folder) => folder.parent_id === null).map((folder) => renderFolder(folder, 0))}
-      {sort && <span className="hidden">{sort}</span>}
     </>
   );
 }
