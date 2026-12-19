@@ -20,6 +20,7 @@ import json
 from typing import Generator, Optional
 from uuid import uuid4
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from openai import OpenAI
@@ -148,6 +149,7 @@ MUTATING_TOOLS = {
     "add_module_link",
     "remove_module_link",
     "remove_work_items_from_module",
+    "move_work_items",
     "restore_module",
     # Saved views: create and edit (filters, display options, grouping).
     "create_view",
@@ -1891,6 +1893,57 @@ def _tool_schemas() -> list[dict]:
                         },
                     },
                     "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "move_work_items",
+                "description": (
+                    "Propose moving work items from one module to another in a single step. "
+                    "With only the module ids given, moves every work item in the source module. "
+                    "Target a subset with `identifiers` or a `scope` (a saved view or matching "
+                    "filters) resolved on the server. The move is atomic: each item is removed "
+                    "from the source and added to the target together. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "source_module_id": {"type": "string", "description": "The module to move work items from"},
+                        "target_module_id": {"type": "string", "description": "The module to move work items to"},
+                        "identifiers": {"type": "array", "items": {"type": "string"}},
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "required": ["project_id", "source_module_id", "target_module_id"],
                 },
             },
         },
@@ -4220,6 +4273,25 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
             return f"Remove {count} work item(s) from module{suffix}"
         count = len(args.get("identifiers") or [])
         return f"Remove {count} work item(s) from module"
+    if name == "move_work_items":
+        # The card must name both modules and how many items move, so resolve
+        # each module to its name and work out the count up front.
+        project = _resolve_project(user, slug, args.get("project_id", ""))
+        project_id = str(project.id) if project is not None else ""
+        source = _resolve_module(user, slug, project_id, args.get("source_module_id") or "") if project_id else None
+        target = _resolve_module(user, slug, project_id, args.get("target_module_id") or "") if project_id else None
+        from_name = source.name if source else (args.get("source_module_id") or "…")
+        to_name = target.name if target else (args.get("target_module_id") or "…")
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+            count = resolved["count"] if resolved is not None else 0
+        elif args.get("identifiers"):
+            count = len(args.get("identifiers") or [])
+        elif source is not None:
+            count = ModuleIssue.objects.filter(module=source, deleted_at__isnull=True).count()
+        else:
+            count = 0
+        return f"Move {count} work item(s) from “{from_name}” to “{to_name}”"
     if name == "restore_module":
         return f"Restore module {args.get('module_id', '')} from the archive"
     if name == "archive_module":
@@ -4424,6 +4496,7 @@ _PROJECT_AREA_TOOLS = {
     "add_module_link",
     "remove_module_link",
     "remove_work_items_from_module",
+    "move_work_items",
     "restore_module",
     "archive_module",
     "delete_module",
@@ -6588,6 +6661,67 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 continue
             removed += ModuleIssue.objects.filter(module=module, issue=issue, deleted_at__isnull=True).delete()
         return {"module_id": str(module.id), "removed": removed, "missing": missing}
+
+    if tool == "move_work_items":
+        source = _resolve_module(user, slug, project_id, args.get("source_module_id") or "")
+        if source is None:
+            return {"error": "Source module not found or access denied"}
+        target = _resolve_module(user, slug, project_id, args.get("target_module_id") or "")
+        if target is None:
+            return {"error": "Target module not found or access denied"}
+        if source.id == target.id:
+            return {"error": "The source and target modules are the same"}
+
+        # With no identifiers and no scope, move every work item in the source.
+        missing = []
+        if args.get("identifiers") or args.get("scope"):
+            error, identifiers = _bulk_targets(user, slug, project_id, args)
+            if error:
+                return {"error": error}
+            issue_ids = []
+            seen = set()
+            for identifier in identifiers:
+                issue = _resolve_issue(user, slug, project_id, str(identifier))
+                if issue is None:
+                    missing.append(str(identifier))
+                elif issue.id not in seen:
+                    seen.add(issue.id)
+                    issue_ids.append(issue.id)
+        else:
+            issue_ids = list(
+                ModuleIssue.objects.filter(module=source, deleted_at__isnull=True).values_list("issue_id", flat=True)
+            )
+
+        if not issue_ids:
+            if missing:
+                return {"error": "None of the work items were found in this project"}
+            return {"error": "The source module has no work items to move"}
+
+        moved = 0
+        set_current_user(user)
+        try:
+            # Remove-from-A and add-to-B happen in one transaction, so the move
+            # is atomic: either every item lands in B or none do.
+            with transaction.atomic():
+                for issue_id in issue_ids:
+                    ModuleIssue.objects.get_or_create(
+                        module=target,
+                        issue_id=issue_id,
+                        project_id=project_id,
+                        workspace_id=project.workspace_id,
+                    )
+                    moved += ModuleIssue.objects.filter(
+                        module=source, issue_id=issue_id, deleted_at__isnull=True
+                    ).delete()
+        finally:
+            set_current_user(None)
+
+        return {
+            "moved": moved,
+            "source_module_id": str(source.id),
+            "target_module_id": str(target.id),
+            "missing": missing,
+        }
 
     if tool == "restore_module":
         module = _resolve_module(user, slug, project_id, args.get("module_id") or "", include_archived=True)

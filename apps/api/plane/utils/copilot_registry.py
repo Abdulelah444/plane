@@ -319,6 +319,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "remove_module_link",
             "add_work_items_to_module",
             "remove_work_items_from_module",
+            "move_work_items",
             "restore_module",
             "archive_module",
             "delete_module",

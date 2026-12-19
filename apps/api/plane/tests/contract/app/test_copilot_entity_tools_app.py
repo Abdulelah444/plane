@@ -37,6 +37,7 @@ from plane.utils.ai_copilot import (
     DESTRUCTIVE_TOOLS,
     MUTATING_TOOLS,
     READ_TOOLS,
+    describe_action,
     execute_action,
     is_destructive,
     run_read_tool,
@@ -127,6 +128,7 @@ class TestToolRegistry:
             "add_module_link",
             "remove_module_link",
             "remove_work_items_from_module",
+            "move_work_items",
             "restore_module",
             "create_view",
             "update_view",
@@ -404,6 +406,144 @@ class TestModuleLinksAndItems:
         assert result["removed"] == 1
         assert ModuleIssue.objects.filter(module=module, issue=a, deleted_at__isnull=True).exists() is False
         assert ModuleIssue.objects.filter(module=module, issue=b, deleted_at__isnull=True).exists() is True
+
+
+@pytest.mark.contract
+class TestMoveWorkItems:
+    @pytest.mark.django_db
+    def test_all_work_items_move_between_modules(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        b = Issue.objects.create(project=project, workspace=project.workspace, name="Two", created_by=create_user)
+        ModuleIssue.objects.create(module=source, issue=a, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=source, issue=b, project=project, workspace=project.workspace)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(source.id), "target_module_id": str(target.id)},
+        )
+        assert "error" not in result, result
+        assert result["moved"] == 2
+        assert ModuleIssue.objects.filter(module=source, deleted_at__isnull=True).count() == 0
+        assert ModuleIssue.objects.filter(module=target, deleted_at__isnull=True).count() == 2
+
+    @pytest.mark.django_db
+    def test_a_subset_moves_by_identifiers(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        b = Issue.objects.create(project=project, workspace=project.workspace, name="Two", created_by=create_user)
+        ModuleIssue.objects.create(module=source, issue=a, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=source, issue=b, project=project, workspace=project.workspace)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {
+                "project_id": str(project.id),
+                "source_module_id": str(source.id),
+                "target_module_id": str(target.id),
+                "identifiers": [str(a.id)],
+            },
+        )
+        assert "error" not in result, result
+        assert result["moved"] == 1
+        assert ModuleIssue.objects.filter(module=source, issue=a, deleted_at__isnull=True).exists() is False
+        assert ModuleIssue.objects.filter(module=target, issue=a, deleted_at__isnull=True).exists() is True
+        # The untouched item stays behind in the source.
+        assert ModuleIssue.objects.filter(module=source, issue=b, deleted_at__isnull=True).exists() is True
+
+    @pytest.mark.django_db
+    def test_a_subset_moves_by_scope(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        b = Issue.objects.create(project=project, workspace=project.workspace, name="Two", created_by=create_user)
+        ModuleIssue.objects.create(module=source, issue=a, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=source, issue=b, project=project, workspace=project.workspace)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {
+                "project_id": str(project.id),
+                "source_module_id": str(source.id),
+                "target_module_id": str(target.id),
+                "scope": {"query": "One"},
+            },
+        )
+        assert "error" not in result, result
+        assert result["moved"] == 1
+        assert ModuleIssue.objects.filter(module=target, issue=a, deleted_at__isnull=True).exists() is True
+        assert ModuleIssue.objects.filter(module=source, issue=b, deleted_at__isnull=True).exists() is True
+
+    @pytest.mark.django_db
+    def test_same_source_and_target_is_refused(self, project, create_user):
+        module = _module(project, create_user)
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(module.id), "target_module_id": str(module.id)},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_missing_module_is_not_found(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(source.id), "target_module_id": str(uuid.uuid4())},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_empty_source_module_reports_nothing_to_move(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(source.id), "target_module_id": str(target.id)},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_move(self, project, create_user, stranger):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        result = execute_action(
+            stranger,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(source.id), "target_module_id": str(target.id)},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_the_card_names_both_modules_and_the_count(self, project, create_user):
+        source = _module(project, create_user, "Source")
+        target = _module(project, create_user, "Target")
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        ModuleIssue.objects.create(module=source, issue=a, project=project, workspace=project.workspace)
+
+        description = describe_action(
+            create_user,
+            project.workspace.slug,
+            "move_work_items",
+            {"project_id": str(project.id), "source_module_id": str(source.id), "target_module_id": str(target.id)},
+        )
+        assert "Move 1 work item" in description
+        assert "Source" in description
+        assert "Target" in description
 
 
 @pytest.mark.contract
