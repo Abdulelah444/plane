@@ -12,6 +12,7 @@ import { Link } from "react-router";
 import { Button } from "@makeplane/propel/components/button";
 import {
   AiStar1Outline,
+  AttachOutline,
   ChevronLeftOutline,
   CloseOutline,
   CopyOutline,
@@ -24,7 +25,7 @@ import {
 } from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn, renderFormattedDate } from "@plane/utils";
-import type { TAICopilotToolResult } from "@plane/types";
+import type { TAICopilotToolResult, TCopilotAttachment } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { BUILD_LABEL } from "@/app/build-info";
@@ -115,6 +116,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     isStreaming,
     isApplyingDecision,
     send,
+    uploadAttachment,
     cancel,
     retry,
     loadSession,
@@ -128,10 +130,15 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const [input, setInput] = useState("");
+  // Files dropped into the chat, uploaded and referenced by attachment id.
+  const [attachments, setAttachments] = useState<TCopilotAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
   // Which pane the panel shows: the live chat or the past-chats history list.
   const [view, setView] = useState<"chat" | "history">("chat");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
@@ -218,12 +225,48 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
   const handleSend = async () => {
     const value = input.trim();
-    if (!value || isStreaming) return;
+    if ((!value && attachments.length === 0) || isStreaming) return;
     setInput("");
-    const contextPayload = contextStore.payload;
+    const contextPayload = {
+      ...contextStore.payload,
+      attachments: attachments.map((attachment) => ({
+        id: attachment.attachment_id,
+        name: attachment.name,
+        type: attachment.type,
+        size: attachment.size,
+        characters: attachment.characters,
+      })),
+    };
     contextStore.clearRemoved();
     contextStore.clearTextSelection();
+    setAttachments([]);
+    setAttachmentError(null);
     await send(workspaceSlug, value, contextPayload);
+  };
+
+  const uploadFiles = async (files: File[]) => {
+    setAttachmentError(null);
+    setIsUploading(true);
+    const results = await Promise.allSettled(files.map((file) => uploadAttachment(workspaceSlug, file)));
+    const uploaded: TCopilotAttachment[] = [];
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        uploaded.push(result.value);
+      } else {
+        const caught = result.reason;
+        setAttachmentError(
+          typeof caught === "object" && caught && "error" in caught
+            ? String((caught as { error: unknown }).error)
+            : "The file could not be uploaded."
+        );
+      }
+    }
+    setAttachments((prev) => [...prev, ...uploaded]);
+    setIsUploading(false);
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    setAttachments((prev) => prev.filter((attachment) => attachment.attachment_id !== attachmentId));
   };
 
   const applySuggestion = (suggestion: string) => {
@@ -237,6 +280,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
   const handleNewChat = async () => {
     setInput("");
+    setAttachments([]);
+    setAttachmentError(null);
     setView("chat");
     await newChat(workspaceSlug);
     void listHistory(workspaceSlug);
@@ -741,10 +786,54 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     </details>
                   )}
 
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json"
+                    onChange={(e) => {
+                      const files = e.target.files ? Array.from(e.target.files) : [];
+                      if (files.length) void uploadFiles(files);
+                      e.target.value = "";
+                    }}
+                  />
+
+                  {attachments.length > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5" data-testid="copilot-attachments">
+                      {attachments.map((attachment) => (
+                        <span
+                          key={attachment.attachment_id}
+                          className="flex items-center gap-1 rounded-full border border-subtle bg-layer-2 py-0.5 pr-1 pl-2 text-caption-sm-regular text-secondary"
+                        >
+                          <span className="max-w-44 truncate">{attachment.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeAttachment(attachment.attachment_id)}
+                            aria-label={"Remove " + attachment.name}
+                            className="grid size-5 place-items-center rounded-full text-tertiary hover:text-danger-primary"
+                          >
+                            <CloseOutline className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                      {isUploading && <span className="text-caption-sm-regular text-tertiary">Uploading…</span>}
+                    </div>
+                  )}
+                  {attachmentError && (
+                    <p className="mb-2 text-caption-sm-regular text-danger-primary">{attachmentError}</p>
+                  )}
+
                   <textarea
                     ref={inputRef}
                     className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                    placeholder="Ask the copilot…"
+                    placeholder="Ask the copilot, paste text, or drop a file…"
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+                      if (files.length) void uploadFiles(files);
+                    }}
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -754,8 +843,17 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       }
                     }}
                   />
-                  <div className="mt-2 flex items-center justify-between">
-                    <span className="text-caption-sm-regular text-tertiary">
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1 hover:text-primary"
+                      aria-label="Attach a file"
+                      title="Attach a file"
+                    >
+                      <AttachOutline className="size-4" />
+                    </button>
+                    <span className="grow text-caption-sm-regular text-tertiary">
                       {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
                     </span>
                     {isStreaming || isApplyingDecision ? (
@@ -767,7 +865,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         stretch="auto"
                         label="Send"
                         onClick={() => void handleSend()}
-                        disabled={!input.trim()}
+                        disabled={!input.trim() && attachments.length === 0}
                       />
                     )}
                   </div>

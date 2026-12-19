@@ -47,6 +47,9 @@ class FileAsset(BaseModel):
         DRAFT_ISSUE_DESCRIPTION = "DRAFT_ISSUE_DESCRIPTION"
         # A file stored in a project's shared vault, not attached to an entity.
         PROJECT_VAULT = "PROJECT_VAULT"
+        # A file the user dropped into the Copilot chat, read by the assistant and
+        # (with approval) saved to the vault or attached to a work item.
+        COPILOT_ATTACHMENT = "COPILOT_ATTACHMENT"
 
     attributes = models.JSONField(default=dict)
     asset = models.FileField(upload_to=get_upload_path, max_length=800)

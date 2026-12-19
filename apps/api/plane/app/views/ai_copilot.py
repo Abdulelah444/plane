@@ -6,11 +6,12 @@ import json
 
 from django.http import StreamingHttpResponse
 from rest_framework import status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
-from plane.db.models import Project, Workspace
+from plane.db.models import FileAsset, Project, Workspace
 from plane.utils.ai_copilot import (
     disabled_tools_for,
     execute_action,
@@ -22,6 +23,7 @@ from plane.utils.ai_copilot import (
 from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.exception_logger import log_exception
+from plane.utils.source_extraction import MAX_UPLOAD_BYTES, ExtractionError, extract_text
 
 from .base import BaseAPIView
 
@@ -301,6 +303,86 @@ class CopilotActionEndpoint(BaseAPIView):
         if result.get("error"):
             return Response(result, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)
+
+
+class CopilotAttachmentEndpoint(BaseAPIView):
+    """Upload a file dropped into the Copilot chat.
+
+    Stores it as a workspace-scoped ``FileAsset`` owned by the uploader and
+    returns its ``attachment_id`` (and extracted size) so the panel can hand the
+    reference to the turn's context. The copilot then reads the file's text
+    through ``read_attachment``, and can save or attach it with approval.
+    """
+
+    parser_classes = (JSONParser, MultiPartParser, FormParser)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        from uuid import uuid4
+
+        from django.core.files.base import ContentFile
+
+        from plane.utils.path_validator import sanitize_filename
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        upload = request.FILES.get("file")
+        if upload is None:
+            return Response({"error": "A file is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if upload.size > MAX_UPLOAD_BYTES:
+            return Response(
+                {
+                    "error": f"This file is {upload.size / 1024 / 1024:.1f} MB; "
+                    f"the limit is {MAX_UPLOAD_BYTES // 1024 // 1024} MB."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        content = upload.read()
+        try:
+            text, truncated = extract_text(name=upload.name, data=content)
+        except ExtractionError as exc:
+            return Response({"error": exc.message}, status=status.HTTP_400_BAD_REQUEST)
+
+        name = sanitize_filename(upload.name) or "attachment"
+        content_type = (upload.content_type or "").split(";")[0].strip()
+
+        asset = FileAsset.objects.create(
+            attributes={"name": upload.name, "type": content_type, "size": len(content)},
+            asset=f"{uuid4().hex}-{name}",
+            size=len(content),
+            user=request.user,
+            created_by=request.user,
+            updated_by=request.user,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            workspace=workspace,
+        )
+        try:
+            asset.asset.save(name, ContentFile(content), save=False)
+            asset.is_uploaded = True
+            asset.save(update_fields=["asset", "is_uploaded"])
+        except Exception as exc:  # noqa: BLE001 - storage failure becomes a sentence
+            log_exception(exc)
+            asset.delete()
+            return Response(
+                {"error": "The file could not be written to storage."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        return Response(
+            {
+                "attachment_id": str(asset.id),
+                "name": upload.name,
+                "type": content_type,
+                "size": len(content),
+                "characters": len(text),
+                "truncated_on_extract": truncated,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ProjectSectionGenerateEndpoint(BaseAPIView):

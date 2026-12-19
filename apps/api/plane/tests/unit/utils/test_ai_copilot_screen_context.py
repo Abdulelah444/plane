@@ -53,7 +53,6 @@ def _list_entry():
     }
 
 
-
 @pytest.mark.unit
 class TestRenderScreenContext:
     def test_renders_an_ordered_list_with_identifier(self):
@@ -98,6 +97,34 @@ class TestBuildSystemPrompt:
         system = ai_copilot._build_system_prompt(set(), None)
         assert "most specific first" not in system
         assert "currently inside" not in system
+
+
+@pytest.mark.unit
+class TestRenderAttachments:
+    def test_renders_attachment_ids(self):
+        text = ai_copilot._render_attachments(
+            {
+                "attachments": [
+                    {"id": "att-1", "name": "architecture.pdf", "type": "application/pdf", "characters": 1234}
+                ]
+            }
+        )
+        assert text is not None
+        assert "architecture.pdf" in text
+        assert "att-1" in text
+        assert "read_attachment" in text
+
+    def test_none_without_attachments(self):
+        assert ai_copilot._render_attachments({}) is None
+        assert ai_copilot._render_attachments({"attachments": []}) is None
+        assert ai_copilot._render_attachments(None) is None
+
+    def test_prompt_includes_attachments(self):
+        system = ai_copilot._build_system_prompt(
+            set(), {"attachments": [{"id": "att-1", "name": "architecture.pdf", "characters": 10}]}
+        )
+        assert "Files attached to the chat" in system
+        assert "architecture.pdf" in system
 
 
 @pytest.mark.unit

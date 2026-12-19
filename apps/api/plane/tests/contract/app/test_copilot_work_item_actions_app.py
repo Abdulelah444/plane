@@ -353,14 +353,75 @@ class TestAttachments:
         assert "error" in result
 
     @pytest.mark.django_db
-    def test_a_chat_attachment_is_clearly_unavailable(self, project, item, create_user):
+    def test_a_chat_attachment_is_attached(self, project, item, create_user):
+        chat_asset = FileAsset.objects.create(
+            attributes={"name": "architecture.md", "type": "text/markdown", "size": 10},
+            asset="tests/architecture.md",
+            size=10,
+            user=create_user,
+            created_by=create_user,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            workspace=project.workspace,
+            is_uploaded=True,
+        )
         result = execute_action(
             create_user,
             project.workspace.slug,
             "add_work_item_attachment",
-            {"project_id": str(project.id), "identifier": str(item.id), "source": "chat", "attachment_id": "x"},
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "source": "chat",
+                "attachment_id": str(chat_asset.id),
+            },
         )
-        assert "not available" in result["error"]
+        assert "error" not in result, result
+        attachment = FileAsset.objects.get(entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT, issue=item)
+        assert attachment.asset.name == "tests/architecture.md"
+        assert attachment.is_uploaded is True
+
+    @pytest.mark.django_db
+    def test_a_missing_chat_attachment_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_attachment",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "source": "chat",
+                "attachment_id": str(uuid.uuid4()),
+            },
+        )
+        assert "error" in result
+        assert "could not be found" in result["error"]
+
+    @pytest.mark.django_db
+    def test_someone_elses_chat_attachment_is_refused(self, project, item, create_user):
+        other = User.objects.create(email="other@example.com", username="other-member")
+        chat_asset = FileAsset.objects.create(
+            attributes={"name": "private.md", "type": "text/markdown", "size": 10},
+            asset="tests/private.md",
+            size=10,
+            user=other,
+            created_by=other,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            workspace=project.workspace,
+            is_uploaded=True,
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_item_attachment",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "source": "chat",
+                "attachment_id": str(chat_asset.id),
+            },
+        )
+        assert "error" in result
+        assert "could not be found" in result["error"]
 
 
 @pytest.mark.contract

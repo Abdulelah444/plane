@@ -16,6 +16,7 @@ import type {
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
   TAICopilotToolResult,
+  TCopilotAttachment,
   TCopilotDockSide,
   TCopilotWindowMode,
 } from "@plane/types";
@@ -136,6 +137,8 @@ export interface ICopilotStore {
   /** Abort the in-flight model turn, keeping whatever text arrived. */
   cancel: () => void;
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
+  /** Upload a file dropped into the chat; returns its attachment reference. */
+  uploadAttachment: (workspaceSlug: string, file: File) => Promise<TCopilotAttachment>;
   /** Re-run a failed assistant turn, replaying its user message or continuation. */
   retry: (workspaceSlug: string, turnId: string) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
@@ -490,19 +493,21 @@ export class CopilotStore implements ICopilotStore {
   };
 
   send = async (workspaceSlug: string, content: string, context?: Record<string, unknown>) => {
-    if (this.isStreaming || !content.trim()) return;
+    const attachments = Array.isArray(context?.attachments) ? (context.attachments as unknown[]) : [];
+    const message = content.trim() || "Read the attached file(s) and tell me what they say.";
+    if (this.isStreaming || (!message && attachments.length === 0)) return;
 
     const userTurn: TCopilotTurn = {
       id: `user-${Date.now()}`,
       role: "user",
-      content: content.trim(),
+      content: message,
       state: "complete",
       actions: [],
       toolResults: [],
       steps: [],
       contextLabel: copilotScreenLabel(context),
     };
-    const history = [...this.history(), { role: "user" as const, content: content.trim() }];
+    const history = [...this.history(), { role: "user" as const, content: message }];
     const read_memory = this.readMemory();
 
     const assistantTurn: TCopilotTurn = {
@@ -521,6 +526,10 @@ export class CopilotStore implements ICopilotStore {
 
     await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
   };
+
+  /** Upload a file dropped into the chat; returns its attachment reference. */
+  uploadAttachment = async (workspaceSlug: string, file: File): Promise<TCopilotAttachment> =>
+    copilotService.uploadAttachment(workspaceSlug, file);
 
   /** A human-visible failure message from a thrown error, never sent upstream. */
   private errorMessage = (caught: unknown, fallback: string): string =>

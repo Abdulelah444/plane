@@ -84,6 +84,8 @@ READ_TOOLS = {
     "vault_search",
     "vault_file_info",
     "vault_read_file",
+    # A file the user dropped into the chat, read like a vault file.
+    "read_attachment",
     # A work item's change history, version snapshots, and the archived /
     # deleted shelves.
     "list_work_item_activity",
@@ -834,6 +836,36 @@ def _tool_schemas() -> list[dict]:
                     "type": "object",
                     "properties": {"project_id": {"type": "string"}},
                     "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "read_attachment",
+                "description": (
+                    "Read a file the user dropped into the chat by its attachment "
+                    "id, as clean Markdown/plain text (md, txt, html, csv, json, "
+                    "pdf, docx). Returns an `outline` of every heading with its id "
+                    "and size, and a page of text. When `truncated` is true, pass "
+                    "`section` (a heading id or a unique name) or `cursor` to continue; "
+                    "never claim something is absent from a truncated result."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "attachment_id": {"type": "string", "description": "A file attached to this conversation"},
+                        "section": {
+                            "type": "string",
+                            "description": "Optional heading id (h1, h2…) or unique name from the outline",
+                        },
+                        "cursor": {
+                            "type": "string",
+                            "description": "Cursor returned by a previous truncated page",
+                        },
+                        "offset": {"type": "integer", "description": "Character offset to continue from"},
+                    },
+                    "required": ["attachment_id"],
                 },
             },
         },
@@ -2553,6 +2585,24 @@ def _resolve_project(user, slug: str, project_ref: str) -> Optional[Project]:
     return project
 
 
+def _chat_attachment_bytes(user, slug: str, attachment_id: str) -> Optional[tuple[bytes, str, str]]:
+    """Stored bytes, content type and name of a chat attachment, or ``None``.
+
+    Resolves against the acting user's own uploads in this workspace and reads
+    through the internal storage client — never a public URL.
+    """
+    from plane.utils import copilot_attachment
+
+    attachment = copilot_attachment.resolve(user, slug, attachment_id)
+    if attachment is None:
+        return None
+    content = copilot_attachment.read_bytes(attachment)
+    if content is None:
+        return None
+    attributes = attachment.attributes or {}
+    return content, (attributes.get("type") or ""), (attributes.get("name") or "attachment")
+
+
 def _issue_identifier(issue: Issue) -> str:
     """The human work-item identifier, e.g. ``OWNIT-12``.
 
@@ -3212,6 +3262,18 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             cursor=args.get("cursor"),
         )
 
+    if name == "read_attachment":
+        from plane.utils import copilot_attachment
+
+        return copilot_attachment.read_attachment(
+            user,
+            slug,
+            args.get("attachment_id") or "",
+            section=args.get("section"),
+            cursor=args.get("cursor"),
+            offset=args.get("offset") or 0,
+        )
+
     if name in ("vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"):
         from plane.utils import copilot_vault
 
@@ -3223,25 +3285,27 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return copilot_vault.vault_create_folder(vault_project, args.get("path") or "", user)
 
         if name == "vault_save_file":
-            text = args.get("text")
-            content = None
-            content_type = None
             attachment_id = args.get("attachment_id")
             if attachment_id:
-                # Chat attachments are not built yet: say so plainly rather than
-                # saving an empty file or failing obscurely.
-                return {
-                    "error": "Saving a chat attachment is not available yet. "
-                    "Write the contents with `text`, or save a vault file instead."
-                }
+                resolved = _chat_attachment_bytes(user, slug, attachment_id)
+                if resolved is None:
+                    return {"error": "That chat attachment could not be found or read."}
+                content, content_type, fallback_name = resolved
+                return copilot_vault.vault_save_file(
+                    vault_project,
+                    args.get("folder") or "",
+                    args.get("name") or fallback_name,
+                    user,
+                    content=content,
+                    content_type=content_type,
+                    description=args.get("description") or "",
+                )
             return copilot_vault.vault_save_file(
                 vault_project,
                 args.get("folder") or "",
                 args.get("name") or "",
                 user,
-                text=text,
-                content=content,
-                content_type=content_type,
+                text=args.get("text"),
                 description=args.get("description") or "",
             )
 
@@ -4128,6 +4192,49 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
     return f"\n\nOn screen, most specific first:\n{body}\n\n{instruction}"
 
 
+def _render_attachments(context: Optional[dict]) -> Optional[str]:
+    """Render the files the user dropped into the chat for the model.
+
+    Arrives as ``context["attachments"]`` — one compact entry per file with its
+    id, name, type and extracted size. Rendered as a short list plus an
+    instruction, so the model knows to read a file's full paged text with
+    ``read_attachment`` before answering about it.
+    """
+    if not isinstance(context, dict):
+        return None
+    attachments = context.get("attachments")
+    if not isinstance(attachments, list) or not attachments:
+        return None
+
+    lines: list[str] = []
+    for entry in attachments:
+        if not isinstance(entry, dict):
+            continue
+        attachment_id = str(entry.get("id") or entry.get("attachment_id") or "")
+        name = str(entry.get("name") or "a file")
+        details = []
+        for key in ("type", "size", "characters"):
+            value = entry.get(key)
+            if value is None or value == "":
+                continue
+            details.append("{}={}".format(key, value))
+        suffix = " ({})".format("; ".join(details)) if details else ""
+        if attachment_id:
+            lines.append("{}{} (attachment id: {})".format(name, suffix, attachment_id))
+        else:
+            lines.append("{}{}".format(name, suffix))
+    if not lines:
+        return None
+
+    body = "\n".join("- {}".format(line) for line in lines)
+    instruction = (
+        "The user attached these files to the chat, in addition to anything pasted in their message. "
+        "Read a file by calling `read_attachment` with its attachment id; the text comes back paged, "
+        "so continue with `cursor` or `section` when `truncated` is true. Never invent a file's contents."
+    )
+    return "\n\nFiles attached to the chat:\n{}\n\n{}".format(body, instruction)
+
+
 def _compact_context_value(value) -> str:
     """A tight one-line rendering of a nested context value (dict or list)."""
     if isinstance(value, dict):
@@ -4208,7 +4315,10 @@ def _build_system_prompt(
         screen = _render_screen_context(context)
         if screen:
             system += screen
-        else:
+        attachments = _render_attachments(context)
+        if attachments:
+            system += attachments
+        if not screen:
             project = context.get("project") if isinstance(context, dict) else None
             if isinstance(project, dict):
                 name = project.get("name") or "this project"
@@ -4222,7 +4332,7 @@ def _build_system_prompt(
                     "assume they mean this project unless they say otherwise. Prefer its own "
                     f"{'identifier' if identifier else 'id'} when calling a tool.\n"
                 )
-            else:
+            elif not attachments:
                 system += f"\n\nContext supplied by the app:\n{json.dumps(context, default=str)[:4000]}"
     # Append the resume instruction last so it is always the most recent
     # guidance the model reads.
@@ -5541,7 +5651,31 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 set_current_user(None)
             return {"id": str(asset.id), "identifier": _issue_identifier(issue), "attached": info["name"]}
         if source == "chat":
-            return {"error": "Attaching a file from the chat is not available yet. Attach it from the vault instead."}
+            from plane.utils import copilot_attachment
+
+            info = copilot_attachment.attachment_asset(user, slug, args.get("attachment_id") or "")
+            if info.get("error"):
+                return info
+            if not info.get("asset_key"):
+                return {"error": "That chat attachment has no stored file."}
+            set_current_user(user)
+            try:
+                asset = FileAsset.objects.create(
+                    attributes={"name": info["name"], "type": info["type"], "size": info["size"]},
+                    asset=info["asset_key"],
+                    size=info["size"] or 0,
+                    user=user,
+                    created_by=user,
+                    updated_by=user,
+                    entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT,
+                    project=project,
+                    workspace=project.workspace,
+                    issue=issue,
+                    is_uploaded=True,
+                )
+            finally:
+                set_current_user(None)
+            return {"id": str(asset.id), "identifier": _issue_identifier(issue), "attached": info["name"]}
         return {"error": "source must be 'vault' or 'chat'"}
 
     if tool == "add_work_item_reaction":
@@ -6949,10 +7083,19 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             if tool == "vault_save_file":
                 attachment_id = args.get("attachment_id")
                 if attachment_id:
-                    return {
-                        "error": "Saving a chat attachment is not available yet. "
-                        "Write the contents with `text`, or save a vault file instead."
-                    }
+                    resolved = _chat_attachment_bytes(user, slug, attachment_id)
+                    if resolved is None:
+                        return {"error": "That chat attachment could not be found or read."}
+                    content, content_type, fallback_name = resolved
+                    return copilot_vault.vault_save_file(
+                        project,
+                        args.get("folder") or "",
+                        args.get("name") or fallback_name,
+                        user,
+                        content=content,
+                        content_type=content_type,
+                        description=args.get("description") or "",
+                    )
                 return copilot_vault.vault_save_file(
                     project,
                     args.get("folder") or "",

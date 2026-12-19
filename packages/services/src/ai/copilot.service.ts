@@ -18,6 +18,7 @@ import type {
   TAIProvider,
   TAIProviderInput,
   TAISectionGenerationResult,
+  TCopilotAttachment,
   TProjectAISettings,
   TWorkspaceAISettings,
   TWorkspaceAISettingsUpdate,
@@ -279,6 +280,20 @@ export class AICopilotService extends APIService {
   }
 
   // Copilot ----------------------------------------------------------------
+
+  /** Upload a file dropped into the chat; returns its attachment reference. */
+  async uploadAttachment(workspaceSlug: string, file: File): Promise<TCopilotAttachment> {
+    const form = new FormData();
+    form.append("file", file);
+
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/attachments/`, form, {
+      headers: { "Content-Type": "multipart/form-data" },
+    })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The file could not be uploaded." };
+      });
+  }
 
   async executeAction(
     workspaceSlug: string,

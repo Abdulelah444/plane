@@ -159,6 +159,16 @@ export type TAICopilotMessage = {
   content: string;
 };
 
+/** A file the user dropped into the Copilot chat, as returned by the upload endpoint. */
+export type TCopilotAttachment = {
+  attachment_id: string;
+  name: string;
+  type: string;
+  size: number;
+  characters: number;
+  truncated_on_extract: boolean;
+};
+
 /** A persisted message, with the render-only fields the session store keeps off the transcript. */
 export type TAICopilotSessionMessage = TAICopilotMessage & {
   error?: string;
