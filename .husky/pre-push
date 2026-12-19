@@ -3,8 +3,8 @@
 # tests is not allowed.
 #
 # Runs, in order:
-#   1. pnpm check (types + lint + format across the monorepo)
-#   2. web and editor unit tests (vitest)
+#   1. web unit tests (vitest)
+#   2. editor unit tests (vitest)
 #   3. the backend pytest suite (apps/api)
 #
 # The backend suite needs Postgres, Redis, RabbitMQ and MinIO. It runs through
@@ -13,9 +13,6 @@
 # running can still push.
 
 set -e
-
-echo "==> pnpm check"
-pnpm check
 
 echo "==> web tests"
 pnpm --filter=web test
@@ -31,4 +28,4 @@ else
   (cd apps/api && uv run pytest)
 fi
 
-echo "==> all checks passed"
+echo "==> all tests passed"

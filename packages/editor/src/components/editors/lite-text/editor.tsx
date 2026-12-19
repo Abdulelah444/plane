@@ -52,10 +52,7 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
             />
           )}
           {selectionActions?.onCommentThreadClick && (
-            <CommentThreadClickHandler
-              editor={editor}
-              onCommentThreadClick={selectionActions.onCommentThreadClick}
-            />
+            <CommentThreadClickHandler editor={editor} onCommentThreadClick={selectionActions.onCommentThreadClick} />
           )}
         </>
       )}
