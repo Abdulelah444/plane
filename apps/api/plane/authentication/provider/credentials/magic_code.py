@@ -9,6 +9,7 @@ import secrets
 
 
 # Module imports
+from django.conf import settings
 from plane.authentication.adapter.credential import CredentialAdapter
 from plane.license.utils.instance_value import get_configuration_value
 from plane.settings.redis import redis_instance
@@ -56,7 +57,9 @@ class MagicCodeProvider(CredentialAdapter):
     def __init__(self, request, key, code=None, callback=None):
         (EMAIL_HOST, ENABLE_MAGIC_LINK_LOGIN) = get_configuration_value(
             [
-                {"key": "EMAIL_HOST", "default": os.environ.get("EMAIL_HOST")},
+                # The Django setting is the canonical source; the env var is
+                # only a fallback for a deployment that sets it directly.
+                {"key": "EMAIL_HOST", "default": os.environ.get("EMAIL_HOST") or settings.EMAIL_HOST},
                 {
                     "key": "ENABLE_MAGIC_LINK_LOGIN",
                     "default": os.environ.get("ENABLE_MAGIC_LINK_LOGIN", "1"),

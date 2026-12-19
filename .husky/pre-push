@@ -1,0 +1,34 @@
+#!/usr/bin/env sh
+# Pre-push: the full test suite must pass before a push. A push with failing
+# tests is not allowed.
+#
+# Runs, in order:
+#   1. pnpm check (types + lint + format across the monorepo)
+#   2. web and editor unit tests (vitest)
+#   3. the backend pytest suite (apps/api)
+#
+# The backend suite needs Postgres, Redis, RabbitMQ and MinIO. It runs through
+# docker-compose-test.yml when Docker is available, and falls back to the local
+# uv environment (uv run pytest) otherwise, so a developer with the local stack
+# running can still push.
+
+set -e
+
+echo "==> pnpm check"
+pnpm check
+
+echo "==> web tests"
+pnpm --filter=web test
+
+echo "==> editor tests"
+pnpm --filter=@plane/editor test
+
+echo "==> backend tests"
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  docker compose -f docker-compose-test.yml up --build --abort-on-container-exit --exit-code-from api-tests
+else
+  # Local fallback: uv + the local Postgres/Redis/RabbitMQ/MinIO stack.
+  (cd apps/api && uv run pytest)
+fi
+
+echo "==> all checks passed"

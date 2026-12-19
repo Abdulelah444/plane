@@ -162,7 +162,7 @@ class CopilotResumeEndpoint(BaseAPIView):
 
         turn = request.data.get("turn") if isinstance(request.data.get("turn"), dict) else None
         decision = request.data.get("decision") if isinstance(request.data.get("decision"), dict) else None
-        if not turn or decision is None:
+        if turn is None or decision is None:
             return Response({"error": "turn and decision are required"}, status=status.HTTP_400_BAD_REQUEST)
         outcomes = decision.get("outcomes")
         if not isinstance(outcomes, list):

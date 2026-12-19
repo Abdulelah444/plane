@@ -153,7 +153,7 @@ class TestGenerateRendersTypedBlocks:
 
         requests = by_heading["Requests"]
         # Cards render as an h3 with a code-assigned id + a field table, not bullets.
-        assert "<h3>R1. Create invoice</h3>" in requests["html"], requests["html"]
+        assert "<h3 data-card-id=\"R1\">R1. Create invoice</h3>" in requests["html"], requests["html"]
         assert "<th>Who may call</th>" in requests["html"]
         assert "<li>no permission</li>" in requests["html"]
 

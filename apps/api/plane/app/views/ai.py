@@ -504,7 +504,13 @@ class CopilotSessionView(BaseAPIView):
         )
 
     def _live_session(self, slug):
-        return self._scope(slug).filter(is_archived=False).first()
+        """The queryset for the workspace's active session (at most one row).
+
+        Returns a queryset, not a model instance, so callers can add
+        ``select_for_update()`` inside a transaction. Call ``.first()`` to get
+        the session itself.
+        """
+        return self._scope(slug).filter(is_archived=False)
 
     def _owned_session(self, slug, session_id):
         return self._scope(slug).filter(pk=session_id).first()
@@ -610,9 +616,16 @@ class CopilotSessionView(BaseAPIView):
             entry = {
                 "role": message.role,
                 "content": message.content,
-                "cards": self._sanitize_cards(message.cards),
-                "tool_results": self._sanitize_tool_results(message.tool_results),
             }
+            # Only non-empty cards / tool results are serialised, mirroring the
+            # ``error`` key below: a plain message round-trips exactly, and the
+            # client already treats a missing key as an empty list.
+            cards = self._sanitize_cards(message.cards)
+            if cards:
+                entry["cards"] = cards
+            tool_results = self._sanitize_tool_results(message.tool_results)
+            if tool_results:
+                entry["tool_results"] = tool_results
             # Only a non-empty failure is serialised, so messages never carry an
             # ``error`` key unless the turn actually failed.
             if message.error:
@@ -680,7 +693,7 @@ class CopilotSessionEndpoint(CopilotSessionView):
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def get(self, request, slug):
-        session = self._live_session(slug)
+        session = self._live_session(slug).first()
         if session is None:
             return Response(
                 {"session_id": None, "title": "", "version": 0, "is_archived": False, "messages": []},

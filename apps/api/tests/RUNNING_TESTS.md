@@ -77,6 +77,38 @@ Test-time env overrides live in the compose file itself (`DJANGO_SETTINGS_MODULE
 
 - **`./apps/api/.env: no such file or directory`** — run `./setup.sh` from the repo root.
 - **Port already in use** — none of the test services publish host ports; if you see this it's coming from a different compose stack. Stop the local stack (`docker compose -f docker-compose-local.yml down`).
-- **Stale image after `Dockerfile.dev` changes** — rebuild explicitly: `docker compose -f docker-compose-test.yml build --no-cache api-tests`.
+- **Stale image after `Dockerfile.dev` changes`** — rebuild explicitly: `docker compose -f docker-compose-test.yml build --no-cache api-tests`.
 - **MinIO bucket missing** — the `test-minio` entrypoint creates the bucket named by `AWS_S3_BUCKET_NAME` (default `uploads`). Change the value in `apps/api/.env` and re-run.
 - **Database state leaking between runs** — confirm you ran `down -v` (not just `down`). The tmpfs mounts are torn down with the container; `-v` also clears the anonymous volumes the images create.
+
+## Running without Docker (local uv environment)
+
+When Docker is not available, the suite can run directly against a local stack
+(Postgres, Redis, RabbitMQ, MinIO) with the `uv` environment in `apps/api`:
+
+```bash
+cd apps/api
+uv sync
+uv run pytest
+```
+
+The test settings (`plane.settings.test`) are self-contained: they default
+`APP_BASE_URL`/`WEB_URL` to `http://localhost:3000` and object storage to the
+local MinIO (`access-key`/`secret-key` on `127.0.0.1:9000`), so no real AWS
+credentials or a live frontend are required. Override any of these through the
+environment when your stack differs.
+
+**The test database must be UTF-8.** A Postgres cluster initialised with
+`SQL_ASCII` cannot store the emoji and other Unicode that some contract tests
+write, and those tests fail with `UntranslatableCharacter`. The Docker stack
+uses `postgres:15.7-alpine` (UTF-8 by default), so this only bites a hand-rolled
+local Postgres. If your local cluster is `SQL_ASCII`, recreate the test database
+as UTF-8 once:
+
+```bash
+psql -U postgres -h 127.0.0.1 -p 5432 -c "DROP DATABASE IF EXISTS test_plane"
+psql -U postgres -h 127.0.0.1 -p 5432 -c "CREATE DATABASE test_plane ENCODING 'UTF8' TEMPLATE template0"
+```
+
+(`test_plane` is the database pytest-django creates from `DATABASE_URL`; with
+`--reuse-db` in `pytest.ini` it is kept between runs.)

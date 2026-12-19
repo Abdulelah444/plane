@@ -14,6 +14,7 @@ this screen behave identically.
 import os
 import uuid
 
+from django.conf import settings
 from django.http import HttpResponse, HttpResponseRedirect
 from rest_framework import status
 from rest_framework.response import Response
@@ -659,7 +660,7 @@ def _preview_ancestors() -> list[str]:
     default.
     """
     origins: list[str] = []
-    for value in (os.environ.get("WEB_URL"), os.environ.get("PREVIEW_FRAME_ANCESTORS")):
+    for value in (settings.WEB_URL, os.environ.get("PREVIEW_FRAME_ANCESTORS")):
         for part in (value or "").split(","):
             origin = part.strip().rstrip("/")
             if origin and origin not in origins:

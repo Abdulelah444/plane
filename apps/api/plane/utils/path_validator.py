@@ -181,6 +181,12 @@ def get_safe_redirect_url(base_url: str, next_path: str = "", params: dict = {})
     # Validate the next path
     validated_path = validate_next_path(next_path)
 
+    # A missing base URL (APP_BASE_URL/WEB_URL unset) must not crash the
+    # redirect: fall back to the configured app origin, and only then to a
+    # bare relative path so the caller still gets a usable redirect.
+    if not base_url:
+        base_url = settings.APP_BASE_URL or settings.WEB_URL or ""
+
     # Add the next path to the parameters
     base_url = base_url.rstrip("/")
 
