@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Skúšobná verzia končí za {days, plural, one {# deň} few {# dni} other {# dní}}",
       "start_subscription": "Začať predplatné",
       "explore_business_features": "Preskúmať funkcie Business"
+    },
+    "my_issues": {
+      "assigned_title": "Priradené mne",
+      "created_title": "Vytvorené mnou",
+      "empty_state": "Zatiaľ tu nemáte žiadne pracovné položky.",
+      "tabs": {
+        "pending": "Čakajúce",
+        "upcoming": "Nadchádzajúce",
+        "overdue": "Po termíne",
+        "completed": "Dokončené"
+      }
     }
   }
 }

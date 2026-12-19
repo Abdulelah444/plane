@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Proefperiode eindigt over {days, plural, one {# dag} other {# dagen}}",
       "start_subscription": "Abonnement starten",
       "explore_business_features": "Business-functies ontdekken"
+    },
+    "my_issues": {
+      "assigned_title": "Aan mij toegewezen",
+      "created_title": "Door mij aangemaakt",
+      "empty_state": "Je hebt hier nog geen werkitems.",
+      "tabs": {
+        "pending": "In behandeling",
+        "upcoming": "Aankomend",
+        "overdue": "Achterstallig",
+        "completed": "Voltooid"
+      }
     }
   }
 }

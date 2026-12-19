@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Trial ends in {days, plural, one {# day} other {# days}}",
       "start_subscription": "Start subscription",
       "explore_business_features": "Explore Business features"
+    },
+    "my_issues": {
+      "assigned_title": "ჩემზე მინიჭებული",
+      "created_title": "ჩემ მიერ შექმნილი",
+      "empty_state": "აქ ჯერ არ გაქვთ სამუშაო ელემენტები.",
+      "tabs": {
+        "pending": "მომლოდინე",
+        "upcoming": "მომავალი",
+        "overdue": "ვადაგადაცილებული",
+        "completed": "დასრულებული"
+      }
     }
   }
 }

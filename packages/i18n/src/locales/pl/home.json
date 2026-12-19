@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Okres próbny kończy się za {days, plural, one {# dzień} few {# dni} other {# dni}}",
       "start_subscription": "Rozpocznij subskrypcję",
       "explore_business_features": "Poznaj funkcje Business"
+    },
+    "my_issues": {
+      "assigned_title": "Przypisane do mnie",
+      "created_title": "Utworzone przeze mnie",
+      "empty_state": "Nie masz tu jeszcze żadnych elementów pracy.",
+      "tabs": {
+        "pending": "Oczekujące",
+        "upcoming": "Nadchodzące",
+        "overdue": "Zaległe",
+        "completed": "Zakończone"
+      }
     }
   }
 }

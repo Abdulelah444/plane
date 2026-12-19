@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Uji coba berakhir dalam {days} hari",
       "start_subscription": "Mulai berlangganan",
       "explore_business_features": "Jelajahi fitur Business"
+    },
+    "my_issues": {
+      "assigned_title": "Ditugaskan kepada saya",
+      "created_title": "Dibuat oleh saya",
+      "empty_state": "Anda belum memiliki item kerja di sini.",
+      "tabs": {
+        "pending": "Tertunda",
+        "upcoming": "Mendatang",
+        "overdue": "Terlambat",
+        "completed": "Selesai"
+      }
     }
   }
 }

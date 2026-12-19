@@ -13,6 +13,8 @@ export type THomeWidgetKeys =
   | "recents"
   | "my_stickies"
   | "overview_stats"
+  | "assigned_issues"
+  | "created_issues"
   | "quick_tutorial"
   | "new_at_plane";
 

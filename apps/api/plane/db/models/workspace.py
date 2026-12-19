@@ -410,6 +410,8 @@ class WorkspaceHomePreference(BaseModel):
         RECENTS = "recents", "Recents"
         MY_STICKIES = "my_stickies", "My Stickies"
         OVERVIEW_STATS = "overview_stats", "Overview Stats"
+        ASSIGNED_ISSUES = "assigned_issues", "Assigned Issues"
+        CREATED_ISSUES = "created_issues", "Created Issues"
         NEW_AT_PLANE = "new_at_plane", "New at Plane"
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
 

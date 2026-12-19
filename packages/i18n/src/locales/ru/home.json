@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Пробный период заканчивается через {days, plural, one {# день} few {# дня} other {# дней}}",
       "start_subscription": "Оформить подписку",
       "explore_business_features": "Изучить функции Business"
+    },
+    "my_issues": {
+      "assigned_title": "Назначено мне",
+      "created_title": "Создано мной",
+      "empty_state": "У вас пока нет рабочих элементов здесь.",
+      "tabs": {
+        "pending": "Ожидание",
+        "upcoming": "Предстоящие",
+        "overdue": "Просрочено",
+        "completed": "Завершено"
+      }
     }
   }
 }

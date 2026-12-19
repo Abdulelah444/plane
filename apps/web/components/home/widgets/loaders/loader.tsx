@@ -5,6 +5,7 @@
  */
 
 // components
+import { MyIssuesWidgetLoader } from "./my-issues";
 import { OverviewStatsWidgetLoader } from "./overview-stats";
 import { QuickLinksWidgetLoader } from "./quick-links";
 import { RecentActivityWidgetLoader } from "./recent-activity";
@@ -19,6 +20,7 @@ export enum EWidgetKeys {
   RECENT_ACTIVITY = "recent_activity",
   QUICK_LINKS = "quick_links",
   OVERVIEW_STATS = "overview_stats",
+  MY_ISSUES = "my_issues",
 }
 
 export function WidgetLoader(props: Props) {
@@ -28,6 +30,7 @@ export function WidgetLoader(props: Props) {
     [EWidgetKeys.RECENT_ACTIVITY]: <RecentActivityWidgetLoader />,
     [EWidgetKeys.QUICK_LINKS]: <QuickLinksWidgetLoader />,
     [EWidgetKeys.OVERVIEW_STATS]: <OverviewStatsWidgetLoader />,
+    [EWidgetKeys.MY_ISSUES]: <MyIssuesWidgetLoader />,
   };
 
   return loaders[widgetKey];

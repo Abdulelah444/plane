@@ -19,6 +19,10 @@ import { StickiesWidget } from "../stickies/widget";
 import { HomeLoader, NoProjectsEmptyState, OverviewStatsWidget, RecentActivityWidget } from "./widgets";
 import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
+import { MyIssuesWidget } from "./widgets/my-issues";
+
+const AssignedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="assigned" />;
+const CreatedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="created" />;
 
 export const HOME_WIDGETS_LIST: {
   [key in THomeWidgetKeys]: {
@@ -46,6 +50,16 @@ export const HOME_WIDGETS_LIST: {
     component: OverviewStatsWidget,
     fullWidth: false,
     title: "home.overview_stats.title",
+  },
+  assigned_issues: {
+    component: AssignedIssuesWidget,
+    fullWidth: false,
+    title: "home.my_issues.assigned_title",
+  },
+  created_issues: {
+    component: CreatedIssuesWidget,
+    fullWidth: false,
+    title: "home.my_issues.created_title",
   },
   new_at_plane: {
     component: null,

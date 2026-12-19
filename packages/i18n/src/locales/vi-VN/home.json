@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Bản dùng thử kết thúc sau {days} ngày",
       "start_subscription": "Bắt đầu đăng ký",
       "explore_business_features": "Khám phá tính năng Business"
+    },
+    "my_issues": {
+      "assigned_title": "Được giao cho tôi",
+      "created_title": "Do tôi tạo",
+      "empty_state": "Bạn chưa có mục công việc nào ở đây.",
+      "tabs": {
+        "pending": "Đang chờ xử lý",
+        "upcoming": "Sắp tới",
+        "overdue": "Quá hạn",
+        "completed": "Đã hoàn thành"
+      }
     }
   }
 }

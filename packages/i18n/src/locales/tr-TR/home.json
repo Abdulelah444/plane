@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Deneme {days} gün içinde sona eriyor",
       "start_subscription": "Aboneliği başlat",
       "explore_business_features": "Business özelliklerini keşfet"
+    },
+    "my_issues": {
+      "assigned_title": "Bana atanan",
+      "created_title": "Benim oluşturduğum",
+      "empty_state": "Burada henüz hiç iş öğeniz yok.",
+      "tabs": {
+        "pending": "Beklemede",
+        "upcoming": "Yaklaşan",
+        "overdue": "Gecikmiş",
+        "completed": "Tamamlandı"
+      }
     }
   }
 }

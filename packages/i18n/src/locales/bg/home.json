@@ -80,6 +80,17 @@
       "trial_ends_in_days": "Пробният период изтича след {days, plural, one {# ден} other {# дни}}",
       "start_subscription": "Започни абонамент",
       "explore_business_features": "Разгледайте функциите на Business"
+    },
+    "my_issues": {
+      "assigned_title": "Възложени на мен",
+      "created_title": "Създадени от мен",
+      "empty_state": "Все още нямате работни елементи тук.",
+      "tabs": {
+        "pending": "Изчакващо",
+        "upcoming": "Предстоящи",
+        "overdue": "Просрочени",
+        "completed": "Завършено"
+      }
     }
   }
 }

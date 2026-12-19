@@ -60,6 +60,17 @@
       "pending": "Pending",
       "empty_state": "You don't have any work items yet."
     },
+    "my_issues": {
+      "assigned_title": "Assigned to me",
+      "created_title": "Created by me",
+      "empty_state": "You don't have any work items here yet.",
+      "tabs": {
+        "pending": "Pending",
+        "upcoming": "Upcoming",
+        "overdue": "Overdue",
+        "completed": "Completed"
+      }
+    },
     "new_at_plane": {
       "title": "New at Plane"
     },

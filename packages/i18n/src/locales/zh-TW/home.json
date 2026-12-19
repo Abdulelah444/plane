@@ -80,6 +80,17 @@
       "trial_ends_in_days": "試用將在{days}天後結束",
       "start_subscription": "開始訂閱",
       "explore_business_features": "探索Business功能"
+    },
+    "my_issues": {
+      "assigned_title": "指派給我",
+      "created_title": "由我建立",
+      "empty_state": "您在這裡還沒有任何工作事項。",
+      "tabs": {
+        "pending": "待處理",
+        "upcoming": "即將發生",
+        "overdue": "已逾期",
+        "completed": "已完成"
+      }
     }
   }
 }

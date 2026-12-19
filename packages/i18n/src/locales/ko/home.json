@@ -80,6 +80,17 @@
       "trial_ends_in_days": "체험판 종료까지 {days}일 남음",
       "start_subscription": "구독 시작",
       "explore_business_features": "Business 기능 살펴보기"
+    },
+    "my_issues": {
+      "assigned_title": "나에게 할당됨",
+      "created_title": "내가 생성함",
+      "empty_state": "여기에 아직 작업 항목이 없습니다.",
+      "tabs": {
+        "pending": "보류 중",
+        "upcoming": "예정된",
+        "overdue": "기한 초과",
+        "completed": "완료됨"
+      }
     }
   }
 }

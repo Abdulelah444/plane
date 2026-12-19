@@ -5,6 +5,7 @@
  */
 
 export * from "./links";
+export * from "./my-issues";
 export * from "./no-projects";
 export * from "./overview-stats";
 export * from "./recents";

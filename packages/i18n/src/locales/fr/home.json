@@ -80,6 +80,17 @@
       "trial_ends_in_days": "L'essai se termine dans {days, plural, one {# jour} other {# jours}}",
       "start_subscription": "Démarrer l'abonnement",
       "explore_business_features": "Explorer les fonctionnalités Business"
+    },
+    "my_issues": {
+      "assigned_title": "Assigné à moi",
+      "created_title": "Créé par moi",
+      "empty_state": "Vous n'avez encore aucun élément de travail ici.",
+      "tabs": {
+        "pending": "En attente",
+        "upcoming": "À venir",
+        "overdue": "En retard",
+        "completed": "Terminé"
+      }
     }
   }
 }

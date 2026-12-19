@@ -80,6 +80,17 @@
       "trial_ends_in_days": "La prova scade tra {days, plural, one {# giorno} other {# giorni}}",
       "start_subscription": "Avvia abbonamento",
       "explore_business_features": "Esplora funzionalità Business"
+    },
+    "my_issues": {
+      "assigned_title": "Assegnato a me",
+      "created_title": "Creato da me",
+      "empty_state": "Non hai ancora elementi di lavoro qui.",
+      "tabs": {
+        "pending": "In sospeso",
+        "upcoming": "In arrivo",
+        "overdue": "In ritardo",
+        "completed": "Completato"
+      }
     }
   }
 }
