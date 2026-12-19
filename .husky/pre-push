@@ -9,7 +9,8 @@
 #
 # The backend suite needs Postgres, Redis, RabbitMQ and MinIO. It runs through
 # docker-compose-test.yml when Docker is available, and falls back to the local
-# uv environment (uv run pytest) otherwise, so a developer with the local stack
+# uv environment otherwise. The local fallback sources apps/api/.env (created by
+# ./setup.sh) for the connection variables, so a developer with the local stack
 # running can still push.
 
 set -e
@@ -24,7 +25,13 @@ echo "==> backend tests"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   docker compose -f docker-compose-test.yml up --build --abort-on-container-exit --exit-code-from api-tests
 else
-  # Local fallback: uv + the local Postgres/Redis/RabbitMQ/MinIO stack.
+  # Local fallback: uv + the local Postgres/Redis/RabbitMQ/MinIO stack. The
+  # connection variables come from apps/api/.env (run ./setup.sh to create it).
+  if [ -f apps/api/.env ]; then
+    set -a
+    . ./apps/api/.env
+    set +a
+  fi
   (cd apps/api && uv run pytest)
 fi
 
