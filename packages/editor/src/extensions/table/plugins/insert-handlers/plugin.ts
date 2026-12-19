@@ -52,6 +52,11 @@ export const TableInsertPlugin = (editor: Editor): Plugin => {
   };
 
   const updateAllTables = () => {
+    // A timer scheduled in view() can fire after the editor is destroyed
+    // (unmounted); accessing editor.view.dom then throws. Guard against it.
+    if (editor.isDestroyed) {
+      return;
+    }
     if (!editor.isEditable) {
       // Clean up all tables if editor is not editable
       tableMap.forEach((_, tableElement) => {
@@ -82,7 +87,7 @@ export const TableInsertPlugin = (editor: Editor): Plugin => {
     key: TABLE_INSERT_PLUGIN_KEY,
 
     view() {
-      setTimeout(updateAllTables, 0);
+      const timer = setTimeout(updateAllTables, 0);
 
       return {
         update(view, prevState) {
@@ -92,7 +97,9 @@ export const TableInsertPlugin = (editor: Editor): Plugin => {
           }
         },
         destroy() {
-          // Clean up all tables
+          // Cancel the pending timer so it cannot fire after unmount, then
+          // clean up all tables.
+          clearTimeout(timer);
           tableMap.forEach((_, tableElement) => {
             cleanupTable(tableElement);
           });
