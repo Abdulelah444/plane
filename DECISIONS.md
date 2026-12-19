@@ -2,6 +2,40 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Mass-tool scope — "everything in module A / state X / saved view Y" (Copilot)
+
+The bulk write tools (`update_work_items`, `add_work_items_to_module`,
+`remove_work_items_from_module`) no longer force the model to hand-paginate a
+`list` result to collect ids. Each takes an optional `scope` object alongside the
+existing `identifiers` array; the scope is resolved server-side to a concrete id
+list, and the approval card names the matches with a count.
+
+- **The resolver reuses the existing filter engine.** `_resolve_scope`
+  (`apps/api/plane/utils/ai_copilot.py`) builds an `Issue` queryset and feeds it
+  through `apply_issue_filters` (`copilot_registry.py`) — the same flat filter
+  form the list layer captures. A saved view by id/name is a shortcut for its
+  stored `.filters` (legacy flat form). `_view_filter_payload` translates the
+  semantic `*_ids` names (`module_ids`, `state_ids`, …) that `create_view`
+  already accepts, so a scope can use either shape, plus a `query` free-text.
+- **`apply_issue_filters`' module branch was wrong and is fixed.** It filtered
+  `Issue.modules__overlap` (a column that does not exist on `Issue`). It now
+  filters the `ModuleIssue` through-model (`issue_module__module_id__in` /
+  `issue_module__module__name__in`, excluding soft-deleted rows), matching
+  `IssueFilterSet.filter_module_id_in`, and accepts module UUIDs or names.
+- **Scoped to the caller's project.** `_resolve_scope` resolves the project
+  through `_resolve_project` first, so a scope can only ever name items the
+  acting user could already see. Scope ids are prepended to explicit
+  identifiers and de-duplicated by resolved id, so a merged target set updates
+  each work item once.
+- **The card shows count + names.** `describe_action` resolves the scope and
+  formats `Update 12 work items (priority) (CAP-1, CAP-4, …)` — the first few
+  identifiers, ellipsised past eight, mirroring `vault_delete`'s file preview.
+
+Verification: `apps/api/plane/tests/contract/app/test_copilot_work_item_actions_app.py`
+(`TestBulkScope`) and `test_copilot_entity_tools_app.py` cover module, state and
+saved-view scopes, scope+identifier merging, an unresolvable scope, and the
+count+names card.
+
 ## Multiple quotes into one comment — several highlights, one composer (Task 8)
 
 The pending quote was a single object, so selecting a second passage replaced the

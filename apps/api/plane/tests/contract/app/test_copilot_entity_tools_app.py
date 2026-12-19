@@ -367,6 +367,44 @@ class TestModuleLinksAndItems:
         assert ModuleIssue.objects.filter(module=module, issue=a, deleted_at__isnull=True).exists() is False
         assert ModuleIssue.objects.filter(module=module, issue=b, deleted_at__isnull=True).exists() is True
 
+    @pytest.mark.django_db
+    def test_work_items_are_added_to_a_module_by_scope(self, project, create_user):
+        target = _module(project, create_user, "Target")
+        source = _module(project, create_user, "Source")
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        b = Issue.objects.create(project=project, workspace=project.workspace, name="Two", created_by=create_user)
+        ModuleIssue.objects.create(module=source, issue=a, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=source, issue=b, project=project, workspace=project.workspace)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "add_work_items_to_module",
+            {"project_id": str(project.id), "module_id": str(target.id), "scope": {"module_ids": [str(source.id)]}},
+        )
+        assert "error" not in result, result
+        assert result["added"] == 2
+        assert ModuleIssue.objects.filter(module=target, deleted_at__isnull=True).count() == 2
+
+    @pytest.mark.django_db
+    def test_work_items_are_removed_from_a_module_by_scope(self, project, create_user):
+        module = _module(project, create_user)
+        a = Issue.objects.create(project=project, workspace=project.workspace, name="One", created_by=create_user)
+        b = Issue.objects.create(project=project, workspace=project.workspace, name="Two", created_by=create_user)
+        ModuleIssue.objects.create(module=module, issue=a, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=b, project=project, workspace=project.workspace)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "remove_work_items_from_module",
+            {"project_id": str(project.id), "module_id": str(module.id), "scope": {"query": "One"}},
+        )
+        assert "error" not in result, result
+        assert result["removed"] == 1
+        assert ModuleIssue.objects.filter(module=module, issue=a, deleted_at__isnull=True).exists() is False
+        assert ModuleIssue.objects.filter(module=module, issue=b, deleted_at__isnull=True).exists() is True
+
 
 @pytest.mark.contract
 class TestModuleLifecycle:

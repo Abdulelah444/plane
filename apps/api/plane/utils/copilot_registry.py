@@ -623,7 +623,14 @@ def apply_issue_filters(qs, filters: Optional[dict]):
 
     module = _as_list(filters.get("module"))
     if module:
-        qs = qs.filter(modules__overlap=module)
+        # ``Issue`` has no ``modules`` array column: a work item's module lives in
+        # the ``ModuleIssue`` through-model, so filter that relation (matching
+        # ``IssueFilterSet.filter_module_id_in``). Values may be module UUIDs or
+        # module names.
+        if all(_is_uuid(v) for v in module):
+            qs = qs.filter(issue_module__module_id__in=module, issue_module__deleted_at__isnull=True)
+        else:
+            qs = qs.filter(issue_module__module__name__in=module, issue_module__deleted_at__isnull=True)
 
     order_by = filters.get("order_by")
     key = order_by if isinstance(order_by, str) and order_by in _ORDER_BY_MAP else "-updated_at"

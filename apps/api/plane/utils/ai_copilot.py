@@ -1246,15 +1246,47 @@ def _tool_schemas() -> list[dict]:
             "type": "function",
             "function": {
                 "name": "add_work_items_to_module",
-                "description": "Propose adding existing work items to a module. Requires approval.",
+                "description": (
+                    "Propose adding existing work items to a module. Target them by explicit "
+                    "identifiers or by a scope (everything in a module, state, saved view, or "
+                    "matching filters) resolved on the server. Requires approval."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "project_id": {"type": "string"},
                         "module_id": {"type": "string"},
                         "identifiers": {"type": "array", "items": {"type": "string"}},
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
                     },
-                    "required": ["project_id", "module_id", "identifiers"],
+                    "required": ["project_id", "module_id"],
                 },
             },
         },
@@ -1343,7 +1375,9 @@ def _tool_schemas() -> list[dict]:
                 "description": (
                     "Propose applying one change to several work items at once (bulk edit). "
                     "Fields left out are left unchanged; assignee_ids/label_ids replace the "
-                    "whole set on the item. Requires approval."
+                    "whole set on the item. Target the items by explicit identifiers, or by a "
+                    "scope (everything in a module, state, saved view, or matching filters) "
+                    "resolved on the server. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1353,6 +1387,35 @@ def _tool_schemas() -> list[dict]:
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
+                        },
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
+                                "it resolves to every match at once, so you never hand-paginate a list."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
                         },
                         "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
                         "state_id": {"type": "string"},
@@ -1365,7 +1428,7 @@ def _tool_schemas() -> list[dict]:
                         "cycle_id": {"type": "string"},
                         "estimate_point": {"type": "string"},
                     },
-                    "required": ["project_id", "identifiers"],
+                    "required": ["project_id"],
                 },
             },
         },
@@ -1788,7 +1851,9 @@ def _tool_schemas() -> list[dict]:
                 "name": "remove_work_items_from_module",
                 "description": (
                     "Propose removing existing work items from a module (they are not "
-                    "deleted). Requires approval."
+                    "deleted). Target them by explicit identifiers or by a scope (everything "
+                    "in a module, state, saved view, or matching filters) resolved on the "
+                    "server. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1796,8 +1861,36 @@ def _tool_schemas() -> list[dict]:
                         "project_id": {"type": "string"},
                         "module_id": {"type": "string"},
                         "identifiers": {"type": "array", "items": {"type": "string"}},
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
                     },
-                    "required": ["project_id", "module_id", "identifiers"],
+                    "required": ["project_id", "module_id"],
                 },
             },
         },
@@ -3214,6 +3307,134 @@ def _view_filter_payload(filters) -> tuple[dict, dict]:
     return legacy, rich_filters
 
 
+# ---------------------------------------------------------------------------
+# Mass-tool scope. The bulk write tools take a ``scope`` object — "everything in
+# module A / state X / saved view Y" — alongside explicit identifiers, and this
+# resolves it to a concrete ID list on the server, so the model never paginates
+# hundreds of items by hand. ``apply_issue_filters`` (copilot_registry) is the
+# engine; ``_view_filter_payload`` translates the semantic ``*_ids`` names that
+# ``create_view`` already accepts.
+# ---------------------------------------------------------------------------
+
+_SCOPE_PREVIEW = 8
+
+
+def _scope_filters(scope: dict) -> dict:
+    """Normalize a scope object into the flat filter form ``apply_issue_filters``
+    consumes. Accepts the semantic ``*_ids`` names (translated by
+    ``_view_filter_payload``) and the flat names the list layer sends
+    (``module``, ``state``, ``label``, ``assignee``, ``cycle``, ...).
+    """
+    scope = scope if isinstance(scope, dict) else {}
+    legacy, _ = _view_filter_payload(scope)
+    # Flat keys ``_view_filter_payload`` does not already translate — merge them
+    # verbatim so a scope can say ``{"module": [<id>], "state": [<name>]}``.
+    for key in (
+        "state",
+        "state_group",
+        "priority",
+        "label",
+        "labels",
+        "assignee",
+        "assignees",
+        "created_by",
+        "cycle",
+        "module",
+    ):
+        value = scope.get(key)
+        if isinstance(value, (list, tuple)):
+            if value:
+                legacy.setdefault(key, list(value))
+        elif value not in (None, ""):
+            legacy.setdefault(key, [value])
+    # ``query`` is a single free-text search string, not a list.
+    query = scope.get("query")
+    if query not in (None, ""):
+        if isinstance(query, (list, tuple)):
+            query = query[0] if query else ""
+        legacy.setdefault("query", str(query))
+    return legacy
+
+
+def _resolve_scope(user, slug: str, project_ref: str, scope) -> Optional[dict]:
+    """Resolve a mass-tool scope object into a concrete work-item list.
+
+    ``scope`` is either a saved view by id/name (``{"view_id": …}``) or a dict of
+    work-item filters. Returns ``{"ids": [...], "entries": [{"id", "identifier",
+    "name"}], "count": N}``; ``None`` when the scope does not resolve (a named
+    view that is missing). The scope is scoped to the caller's project, so it can
+    only ever resolve items the acting user could already see.
+    """
+    if not isinstance(scope, dict):
+        return None
+
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+
+    view_ref = scope.get("view_id") or scope.get("view")
+    if view_ref:
+        view = _resolve_view(user, slug, str(view_ref), str(project.id))
+        if view is None:
+            return None
+        filters = view.filters if isinstance(view.filters, dict) else {}
+    else:
+        filters = _scope_filters(scope)
+
+    queryset = Issue.issue_objects.select_related("project").filter(
+        workspace__slug=slug, project_id=project.id
+    )
+    queryset = apply_issue_filters(queryset, filters)
+
+    entries = [
+        {"id": str(pk), "identifier": f"{project_identifier}-{sequence_id}", "name": name}
+        for pk, project_identifier, sequence_id, name in queryset.values_list(
+            "id", "project__identifier", "sequence_id", "name"
+        )
+    ]
+    return {"ids": [entry["id"] for entry in entries], "entries": entries, "count": len(entries)}
+
+
+def _scope_ids(user, slug: str, project_ref: str, scope) -> tuple[Optional[str], list]:
+    """Resolve a scope to its concrete work-item UUIDs.
+
+    Returns ``(error, ids)``: ``error`` is set when the scope could not be
+    resolved (a named view that is missing), otherwise ``ids`` holds the matched
+    work-item UUIDs.
+    """
+    if not isinstance(scope, dict):
+        return None, []
+    resolved = _resolve_scope(user, slug, project_ref, scope)
+    if resolved is None:
+        return "The scope (saved view or filters) could not be resolved", []
+    return None, resolved["ids"]
+
+
+def _bulk_targets(user, slug: str, project_ref: str, args: dict) -> tuple[Optional[str], list]:
+    """Merge a bulk write's ``scope`` and explicit ``identifiers`` into one ordered
+    id list (scope UUIDs first). Returns ``(error, identifiers)``; ``error`` is set
+    only when a scope was supplied but could not be resolved.
+    """
+    explicit = args.get("identifiers") or []
+    if not isinstance(explicit, list):
+        explicit = []
+    scope = args.get("scope")
+    if not scope:
+        return None, list(explicit)
+    error, scope_ids = _scope_ids(user, slug, project_ref, scope)
+    if error:
+        return error, []
+    return None, scope_ids + list(explicit)
+
+
+def _scope_card_label(entries: list[dict]) -> tuple[int, str]:
+    """``(count, names)`` for the approval card — ``names`` is a comma list of the
+    first few identifiers, ellipsised when there are more."""
+    names = [entry["identifier"] for entry in entries[:_SCOPE_PREVIEW]]
+    listed = ", ".join(names) + ("…" if len(entries) > _SCOPE_PREVIEW else "")
+    return len(entries), listed
+
+
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     """Execute a read-only tool. Returns a JSON-serializable payload."""
     if name in GENERAL_TOOLS:
@@ -3869,6 +4090,13 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "create_page":
         return f"Create page “{args.get('name', '')}”"
     if name == "add_work_items_to_module":
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+            if resolved is None:
+                return "Add work items to module (scope could not be resolved)"
+            count, names = _scope_card_label(resolved["entries"])
+            suffix = f" ({names})" if names else ""
+            return f"Add {count} work item(s) to module{suffix}"
         count = len(args.get("identifiers") or [])
         return f"Add {count} work item(s) to module"
     if name == "vault_delete":
@@ -3916,7 +4144,6 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "resolve_thread":
         return f"Resolve a comment thread on {args.get('identifier', 'the work item')}"
     if name == "update_work_items":
-        count = len(args.get("identifiers") or [])
         fields = [
             field
             for field in (
@@ -3933,7 +4160,16 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
             )
             if args.get(field)
         ]
-        return f"Update {count} work item(s) ({', '.join(fields) or 'no fields'})"
+        detail = f" ({', '.join(fields) or 'no fields'})"
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+            if resolved is None:
+                return f"Update work items{detail} (scope could not be resolved)"
+            count, names = _scope_card_label(resolved["entries"])
+            suffix = f" ({names})" if names else ""
+            return f"Update {count} work item(s){suffix}{detail}"
+        count = len(args.get("identifiers") or [])
+        return f"Update {count} work item(s){detail}"
     if name == "add_work_item_relation":
         relation = args.get("relation_type", "relates to")
         count = len(args.get("identifiers") or [])
@@ -3975,6 +4211,13 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "remove_module_link":
         return f"Remove a link from module {args.get('module_id', '')}"
     if name == "remove_work_items_from_module":
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+            if resolved is None:
+                return "Remove work items from module (scope could not be resolved)"
+            count, names = _scope_card_label(resolved["entries"])
+            suffix = f" ({names})" if names else ""
+            return f"Remove {count} work item(s) from module{suffix}"
         count = len(args.get("identifiers") or [])
         return f"Remove {count} work item(s) from module"
     if name == "restore_module":
@@ -5660,8 +5903,14 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         if module is None:
             return {"error": "Module not found in this project"}
 
+        error, identifiers = _bulk_targets(user, slug, project_id, args)
+        if error:
+            return {"error": error}
+        if not identifiers:
+            return {"error": "No work items were given to add to the module"}
+
         added, missing = 0, []
-        for identifier in args.get("identifiers") or []:
+        for identifier in identifiers:
             issue = _resolve_issue(user, slug, project_id, identifier)
             if issue is None:
                 missing.append(identifier)
@@ -5702,16 +5951,19 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         return {"identifier": _issue_identifier(issue), "restored": True}
 
     if tool == "update_work_items":
-        identifiers = args.get("identifiers") or []
-        if not isinstance(identifiers, list) or not identifiers:
+        error, identifiers = _bulk_targets(user, slug, project_id, args)
+        if error:
+            return {"error": error}
+        if not identifiers:
             return {"error": "No work items were given to update"}
 
-        issues, missing = [], []
+        issues, missing, seen = [], [], set()
         for raw in identifiers:
             issue = _resolve_issue(user, slug, project_id, str(raw))
             if issue is None:
                 missing.append(str(raw))
-            else:
+            elif issue.id not in seen:
+                seen.add(issue.id)
                 issues.append(issue)
         if not issues:
             return {"error": "None of the work items were found in this project"}
@@ -6321,8 +6573,15 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
         if module is None:
             return {"error": "Module not found or access denied"}
+
+        error, identifiers = _bulk_targets(user, slug, project_id, args)
+        if error:
+            return {"error": error}
+        if not identifiers:
+            return {"error": "No work items were given to remove from the module"}
+
         removed, missing = 0, []
-        for identifier in args.get("identifiers") or []:
+        for identifier in identifiers:
             issue = _resolve_issue(user, slug, project_id, str(identifier))
             if issue is None:
                 missing.append(str(identifier))

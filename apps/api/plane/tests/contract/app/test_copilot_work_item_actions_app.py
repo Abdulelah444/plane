@@ -19,9 +19,12 @@ from plane.db.models import (
     IssueRelation,
     IssueSubscriber,
     IssueVersion,
+    Module,
+    ModuleIssue,
     Project,
     ProjectMember,
     ProjectVaultFile,
+    State,
     User,
 )
 from plane.utils.ai_copilot import (
@@ -29,6 +32,7 @@ from plane.utils.ai_copilot import (
     DESTRUCTIVE_TOOLS,
     MUTATING_TOOLS,
     READ_TOOLS,
+    describe_action,
     execute_action,
     is_destructive,
     run_read_tool,
@@ -183,6 +187,138 @@ class TestBulkEdit:
         assert "error" in result
         item.refresh_from_db()
         assert item.priority != "urgent"
+
+
+@pytest.mark.contract
+class TestBulkScope:
+    """A ``scope`` object resolves server-side, so the model targets "everything in
+    module A / state X / saved view Y" without hand-paginating a list."""
+
+    @pytest.mark.django_db
+    def test_a_module_scope_updates_every_item_in_the_module(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = _other_item(project, create_user, "Inside")
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+        outside = _other_item(project, create_user, "Outside")
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"module_ids": [str(module.id)]}, "priority": "urgent"},
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        item.refresh_from_db()
+        inside.refresh_from_db()
+        outside.refresh_from_db()
+        assert item.priority == "urgent" and inside.priority == "urgent"
+        assert outside.priority != "urgent"
+
+    @pytest.mark.django_db
+    def test_a_state_scope_updates_only_matching_items(self, project, item, create_user):
+        started = State.objects.create(
+            project=project, workspace=project.workspace, name="Doing", group="started", color="#000"
+        )
+        backlog = State.objects.create(
+            project=project, workspace=project.workspace, name="Todo", group="backlog", color="#000"
+        )
+        item.state = started
+        item.save(update_fields=["state", "updated_at"])
+        other = _other_item(project, create_user, "Other")
+        other.state = backlog
+        other.save(update_fields=["state", "updated_at"])
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"state_ids": [str(started.id)]}, "priority": "low"},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        other.refresh_from_db()
+        assert item.priority == "low"
+        assert other.priority != "low"
+
+    @pytest.mark.django_db
+    def test_a_saved_view_scope_is_resolved(self, project, item, create_user):
+        from plane.db.models import IssueView
+
+        second = _other_item(project, create_user, "Second")
+        item.priority = "high"
+        item.save(update_fields=["priority", "updated_at"])
+        view = IssueView.objects.create(
+            workspace=project.workspace,
+            project=project,
+            owned_by=create_user,
+            name="High only",
+            filters={"priority": ["high"]},
+        )
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"view_id": str(view.id)}, "priority": "urgent"},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        second.refresh_from_db()
+        assert item.priority == "urgent"
+        assert second.priority != "urgent"
+
+    @pytest.mark.django_db
+    def test_a_scope_merges_with_explicit_identifiers(self, project, item, create_user):
+        second = _other_item(project, create_user, "Second")
+        third = _other_item(project, create_user, "Third")
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": str(project.id),
+                "identifiers": [str(item.id)],
+                "scope": {"query": "Third"},
+                "priority": "high",
+            },
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        item.refresh_from_db()
+        third.refresh_from_db()
+        second.refresh_from_db()
+        assert item.priority == "high" and third.priority == "high"
+        assert second.priority != "high"
+
+    @pytest.mark.django_db
+    def test_an_unresolvable_scope_is_an_error(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"view_id": str(uuid.uuid4())}, "priority": "urgent"},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_the_card_names_the_scope_with_a_count(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = _other_item(project, create_user, "Inside")
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+
+        description = describe_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"module_ids": [str(module.id)]}, "priority": "urgent"},
+        )
+        assert "2 work item" in description
+        assert "CAP-" in description
+        assert "(priority)" in description
 
 
 @pytest.mark.contract
