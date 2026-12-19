@@ -276,6 +276,12 @@ export function summarizeActionResult(tool: string, result: Record<string, unkno
       return `Removed ${plural(typeof result.removed === "number" ? result.removed : 0, "module link")}`;
     case "remove_work_items_from_module":
       return `Removed ${plural(typeof result.removed === "number" ? result.removed : 0, "work item")} from the module`;
+    case "move_work_items": {
+      const moved = typeof result.moved === "number" ? result.moved : 0;
+      const missing = Array.isArray(result.missing) ? result.missing.length : 0;
+      const base = `Moved ${plural(moved, "work item")} to the module`;
+      return missing ? `${base} · ${plural(missing, "item")} not found` : base;
+    }
     case "restore_module":
       return name ? `Restored module “${name}”` : genericSummary(result);
     case "archive_module":

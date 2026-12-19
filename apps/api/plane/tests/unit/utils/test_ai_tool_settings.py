@@ -252,3 +252,47 @@ class TestDestructiveToolsOptIn:
         assert response.status_code == status.HTTP_200_OK
         workspace.refresh_from_db()
         assert "delete_work_item" not in disabled_tools_for(workspace)
+
+    @pytest.mark.django_db
+    def test_bulk_destroy_is_off_until_enabled(self, workspace):
+        """The bulk archive/delete cards are destructive, so they start off and
+        need the same explicit opt-in as the single-item deletes."""
+        from plane.utils.ai_copilot import disabled_tools_for
+
+        off = disabled_tools_for(workspace)
+        assert "archive_work_items" in off
+        assert "delete_work_items" in off
+        # The ordinary bulk tools are not swept up with them.
+        assert "update_work_items" not in off
+        assert "move_work_items" not in off
+        assert "create_work_items" not in off
+
+    @pytest.mark.django_db
+    def test_bulk_destroy_requires_opt_in_in_the_payload(self, session_client, create_user, workspace):
+        """The settings screen reports the bulk destroy cards as requiring opt-in."""
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.get(reverse("workspace-ai-settings", kwargs={"slug": workspace.slug}))
+
+        assert response.status_code == status.HTTP_200_OK
+        by_key = {tool["key"]: tool for tool in response.data["tools"]}
+        assert by_key["archive_work_items"]["requires_opt_in"] is True
+        assert by_key["delete_work_items"]["requires_opt_in"] is True
+        # Ordinary bulk tools are on and need no opt-in.
+        assert by_key["update_work_items"]["requires_opt_in"] is False
+        assert by_key["move_work_items"]["requires_opt_in"] is False
+
+    @pytest.mark.django_db
+    def test_an_admin_can_enable_bulk_destroy(self, session_client, create_user, workspace):
+        from plane.utils.ai_copilot import ALL_TOOLS, disabled_tools_for
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.patch(
+            reverse("workspace-ai-settings", kwargs={"slug": workspace.slug}),
+            {"enabled_tools": list(ALL_TOOLS)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        workspace.refresh_from_db()
+        assert "archive_work_items" not in disabled_tools_for(workspace)
+        assert "delete_work_items" not in disabled_tools_for(workspace)

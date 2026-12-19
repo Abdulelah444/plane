@@ -177,6 +177,15 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
           />
         ) : pending[0].tool === "create_modules" ? (
           <CreateModulesCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+        ) : pending[0].tool === "move_work_items" ? (
+          <MoveWorkItemsCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+        ) : pending[0].tool === "update_work_items" ? (
+          <UpdateWorkItemsCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+          />
         ) : pending[0].tool === "archive_work_items" || pending[0].tool === "delete_work_items" ? (
           <BulkDestroyWorkItemsCard
             workspaceSlug={workspaceSlug}
@@ -754,6 +763,194 @@ const CreateModulesCard = observer(function CreateModulesCard(props: {
           disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
           onClick={approveAll}
         />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `move_work_items` — one card naming the source and target modules, with the
+ * target editable before approval. The description already carries the resolved
+ * count and module names; the card lets the user redirect the move to a
+ * different module without re-asking the model.
+ */
+const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
+  const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
+  const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
+  const [targetModuleId, setTargetModuleId] = useState<string>(
+    typeof action.arguments.target_module_id === "string" ? action.arguments.target_module_id : ""
+  );
+
+  useEffect(() => {
+    if (projectId && workspaceSlug) void fetchModules(workspaceSlug, projectId);
+  }, [projectId, workspaceSlug, fetchModules]);
+
+  const sourceModuleId = typeof action.arguments.source_module_id === "string" ? action.arguments.source_module_id : "";
+  const sourceLabel = getModuleNameById(sourceModuleId) || sourceModuleId || "…";
+
+  const approve = () => {
+    onApprove(workspaceSlug, action.id, { ...action.arguments, target_module_id: targetModuleId });
+  };
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <div className="mt-2 flex flex-col gap-2">
+        <p className="text-caption-sm-regular text-tertiary">
+          From <span className="text-secondary">{sourceLabel}</span>
+        </p>
+        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+          To
+          <select
+            value={targetModuleId}
+            onChange={(event) => setTargetModuleId(event.target.value)}
+            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+          >
+            {!moduleIds.includes(targetModuleId) && targetModuleId && (
+              <option value={targetModuleId}>{getModuleNameById(targetModuleId) || targetModuleId}</option>
+            )}
+            {moduleIds
+              .filter((moduleId) => moduleId !== sourceModuleId)
+              .map((moduleId) => (
+                <option key={moduleId} value={moduleId}>
+                  {getModuleNameById(moduleId) || moduleId}
+                </option>
+              ))}
+          </select>
+        </label>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve"
+          disabled={!targetModuleId || targetModuleId === sourceModuleId}
+          onClick={approve}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `update_work_items` — one card showing the single change applied to every
+ * matching work item, with the fields editable before approval. The description
+ * already carries the resolved count and identifiers; the card lets the user
+ * adjust the change without re-asking the model.
+ */
+const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
+  const { fetchProjectStates, getProjectStates } = useProjectState();
+  const states = getProjectStates(projectId || null);
+  const [priority, setPriority] = useState<string>(
+    typeof action.arguments.priority === "string" ? action.arguments.priority : ""
+  );
+  const [stateId, setStateId] = useState<string>(
+    typeof action.arguments.state_id === "string" ? action.arguments.state_id : ""
+  );
+  const [startDate, setStartDate] = useState<string>(
+    typeof action.arguments.start_date === "string" ? action.arguments.start_date : ""
+  );
+  const [targetDate, setTargetDate] = useState<string>(
+    typeof action.arguments.target_date === "string" ? action.arguments.target_date : ""
+  );
+
+  useEffect(() => {
+    if (projectId && workspaceSlug) void fetchProjectStates(workspaceSlug, projectId);
+  }, [projectId, workspaceSlug, fetchProjectStates]);
+
+  const approve = () => {
+    const next: Record<string, unknown> = { ...action.arguments };
+    if (priority) next.priority = priority;
+    else delete next.priority;
+    if (stateId) next.state_id = stateId;
+    else delete next.state_id;
+    if (startDate) next.start_date = startDate;
+    else delete next.start_date;
+    if (targetDate) next.target_date = targetDate;
+    else delete next.target_date;
+    onApprove(workspaceSlug, action.id, next);
+  };
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+          Priority
+          <select
+            value={priority}
+            onChange={(event) => setPriority(event.target.value)}
+            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+          >
+            <option value="">Unchanged</option>
+            {PRIORITIES.map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+          State
+          <select
+            value={stateId}
+            onChange={(event) => setStateId(event.target.value)}
+            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+          >
+            <option value="">Unchanged</option>
+            {(states ?? []).map((state) => (
+              <option key={state.id} value={state.id}>
+                {state.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+          Start date
+          <input
+            type="date"
+            value={startDate}
+            aria-label="Start date"
+            onChange={(event) => setStartDate(event.target.value)}
+            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+          />
+        </label>
+        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+          Target date
+          <input
+            type="date"
+            value={targetDate}
+            aria-label="Target date"
+            onChange={(event) => setTargetDate(event.target.value)}
+            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+          />
+        </label>
+      </div>
+      <div className="mt-2 flex items-center gap-2">
+        <Button variant="primary" size="md" stretch="auto" label="Approve" onClick={approve} />
         <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">

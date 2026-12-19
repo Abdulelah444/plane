@@ -3836,7 +3836,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         else:
             return {"error": "Name a document: `identifier`, `path`, or `attachment_id`."}
 
-        if not text.strip():
+        if not text.strip() and not tasks_block:
             return {"error": "The document has no readable text."}
 
         structure = extract_document_structure(text, tasks_block)

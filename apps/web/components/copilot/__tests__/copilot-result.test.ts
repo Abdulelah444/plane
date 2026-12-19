@@ -105,6 +105,18 @@ describe("summarizeActionResult", () => {
     );
   });
 
+  it("summarises a bulk move with a count", () => {
+    expect(summarizeActionResult("move_work_items", { moved: 4, missing: [] })).toBe(
+      "Moved 4 work items to the module"
+    );
+  });
+
+  it("surfaces a partial-failure count on a bulk move", () => {
+    expect(summarizeActionResult("move_work_items", { moved: 3, missing: ["CAP-9"] })).toBe(
+      "Moved 3 work items to the module · 1 item not found"
+    );
+  });
+
   it("surfaces a partial-failure warning on a created item", () => {
     expect(
       summarizeActionResult("create_work_item", { id: "iss-1", identifier: "OWNIT-12", warning: "module missing" })
