@@ -161,7 +161,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
 
   const handleDelete = async (template: TProjectTemplate) => {
     if (!window.confirm(`Delete “${template.name}”?`)) return;
-    await templateService.delete(workspaceSlug, projectId, template.id);
+    await templateService.destroy(workspaceSlug, projectId, template.id);
     void mutate();
   };
 

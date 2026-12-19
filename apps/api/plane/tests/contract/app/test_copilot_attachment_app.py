@@ -42,6 +42,12 @@ class _Storage:
     def get_object_content(self, name):
         return b"# Architecture\n\nMembers own invitations."
 
+    def generate_filename(self, name):
+        return name
+
+    def save(self, name, content, max_length=None):
+        return name
+
 
 @pytest.mark.contract
 class TestReadAttachment:

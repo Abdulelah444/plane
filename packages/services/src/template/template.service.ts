@@ -47,7 +47,7 @@ export class TemplateService extends APIService {
       });
   }
 
-  async delete(workspaceSlug: string, projectId: string, templateId: string): Promise<void> {
+  async destroy(workspaceSlug: string, projectId: string, templateId: string): Promise<void> {
     return this.delete(`${this.base(workspaceSlug, projectId)}/${templateId}/`)
       .then((response) => response?.data)
       .catch((error) => {

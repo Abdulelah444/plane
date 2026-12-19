@@ -640,7 +640,35 @@ class CopilotSessionView(BaseAPIView):
             "version": session.version,
             "is_archived": session.is_archived,
             "messages": self._message_payloads(session),
+            "attachments": self._attachment_payloads(session),
         }
+
+    def _attachment_payloads(self, session) -> list[dict]:
+        """The session's chat attachments, as ``{id, name, type, size}`` entries.
+
+        Kept on the session so the panel can restore the attachment chips and the
+        "Files in this chat" list after a reload, and so a new chat starts empty.
+        """
+        from plane.db.models import FileAsset
+
+        assets = FileAsset.objects.filter(
+            session=session,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            is_deleted=False,
+            is_uploaded=True,
+        ).order_by("created_at")
+        entries = []
+        for asset in assets:
+            attributes = asset.attributes or {}
+            entries.append(
+                {
+                    "id": str(asset.id),
+                    "name": attributes.get("name") or "attachment",
+                    "type": attributes.get("type") or "",
+                    "size": asset.size or 0,
+                }
+            )
+        return entries
 
     def _apply_snapshot(self, session, sanitized) -> None:
         """Replace a session's messages and advance its concurrency version."""

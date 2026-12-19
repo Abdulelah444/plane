@@ -44,7 +44,33 @@ type Props = {
 };
 
 /** Under this viewport width the Copilot opens full screen (not a window). */
+/** A "Thinking…" line with elapsed time, shown while a turn works. */
+function ThinkingLine(props: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - props.startedAt) / 1000));
+  const label = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  return (
+    <span className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
+      <span aria-hidden className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary" />
+      Thinking… <span className="tabular-nums">{label}</span>
+    </span>
+  );
+}
+
 const MOBILE_BREAKPOINT = 820;
+
+/** A compact human size, e.g. "1.2 KB". */
+function formatBytes(bytes: number): string {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const value = bytes / 1024 ** index;
+  return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
+}
 
 const TOOL_LABELS: Record<string, string> = {
   search_work_items: "searched work items",
@@ -119,6 +145,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     uploadAttachment,
     cancel,
     retry,
+    continueTurn,
     loadSession,
     newChat,
     listHistory,
@@ -127,6 +154,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     isLoadingHistory,
     suggestedPrompt,
     workspaceSlug: loadedFor,
+    sessionAttachments,
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const [input, setInput] = useState("");
@@ -136,6 +164,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [isUploading, setIsUploading] = useState(false);
   // Which pane the panel shows: the live chat or the past-chats history list.
   const [view, setView] = useState<"chat" | "history">("chat");
+  // Whether the "Files in this chat" list is open in the header.
+  const [showFiles, setShowFiles] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -487,6 +517,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setShowFiles((value) => !value)}
+                    className={cn(
+                      "relative grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1",
+                      showFiles && "bg-layer-1 text-primary"
+                    )}
+                    aria-label="Files in this chat"
+                    title="Files in this chat"
+                    data-testid="copilot-files-toggle"
+                  >
+                    <AttachOutline className="size-4" />
+                    {sessionAttachments.length > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-accent-primary text-[8px] font-medium text-white">
+                        {sessionAttachments.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleNewChat()}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
                     aria-label="New chat"
@@ -551,6 +599,31 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               </>
             )}
           </header>
+
+          {showFiles && (
+            <div className="shrink-0 border-b border-subtle px-4 py-2" data-testid="copilot-files-list">
+              <p className="mb-1 text-caption-sm-medium text-tertiary">Files in this chat</p>
+              {sessionAttachments.length === 0 ? (
+                <p className="text-caption-sm-regular text-tertiary">No files attached yet.</p>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {sessionAttachments.map((attachment) => (
+                    <li
+                      key={attachment.id}
+                      className="flex items-center gap-1.5 text-caption-sm-regular text-secondary"
+                    >
+                      <AttachOutline className="size-3.5 shrink-0 text-tertiary" />
+                      <span className="min-w-0 truncate">{attachment.name}</span>
+                      <span className="shrink-0 text-tertiary">
+                        {attachment.type ? `${attachment.type} · ` : ""}
+                        {formatBytes(attachment.size)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           <div ref={scrollRef} className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4">
             {view === "history" ? (
@@ -656,6 +729,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                             ))}
                           </ul>
                         )}
+                        {turn.role === "assistant" &&
+                          turn.state === "streaming" &&
+                          turn.steps.length === 0 &&
+                          turn.startedAt && <ThinkingLine startedAt={turn.startedAt} />}
                         {turn.role === "assistant" ? (
                           <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
                             <ReactMarkdown>
@@ -678,6 +755,22 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                             stretch="auto"
                             label="Retry"
                             onClick={() => void retry(workspaceSlug, turn.id)}
+                            disabled={isStreaming || isApplyingDecision}
+                          />
+                        </div>
+                      )}
+
+                      {turn.role === "assistant" && turn.budgetExhausted && turn.state === "complete" && (
+                        <div className="flex w-full items-center gap-2 rounded-md border border-subtle bg-layer-1/50 px-3 py-2">
+                          <p className="grow text-caption-sm-regular text-tertiary">
+                            The copilot ran out of steps before finishing.
+                          </p>
+                          <Button
+                            variant="secondary"
+                            size="md"
+                            stretch="auto"
+                            label="Continue"
+                            onClick={() => void continueTurn(workspaceSlug, turn.id)}
                             disabled={isStreaming || isApplyingDecision}
                           />
                         </div>

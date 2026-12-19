@@ -68,7 +68,17 @@ class TestCopilotResumeEndpoint:
         monkeypatch.setattr(view_module, "log_copilot_action", fake_log)
 
         def fake_resume_turn(
-            provider, user, slug, messages, *, context=None, disabled_tools=None, memory=None, turn=None, decision=None
+            provider,
+            user,
+            slug,
+            messages,
+            *,
+            context=None,
+            disabled_tools=None,
+            memory=None,
+            turn=None,
+            decision=None,
+            session_attachments=None,
         ):
             recorder["resume"] = {"turn": turn, "decision": decision, "disabled_tools": disabled_tools}
             yield {"type": "text_delta", "text": "Done."}

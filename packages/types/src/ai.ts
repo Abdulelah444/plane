@@ -169,6 +169,14 @@ export type TCopilotAttachment = {
   truncated_on_extract: boolean;
 };
 
+/** A chat attachment as stored on the session: id, name, type and size. */
+export type TCopilotSessionAttachment = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+};
+
 /** A persisted message, with the render-only fields the session store keeps off the transcript. */
 export type TAICopilotSessionMessage = TAICopilotMessage & {
   error?: string;
@@ -183,6 +191,7 @@ export type TAICopilotSessionPayload = {
   version: number;
   is_archived: boolean;
   messages: TAICopilotSessionMessage[];
+  attachments: TCopilotSessionAttachment[];
 };
 
 /** One entry in the chat history list. */

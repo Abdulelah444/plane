@@ -11,7 +11,7 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
-from plane.db.models import FileAsset, Project, Workspace
+from plane.db.models import CopilotSession, FileAsset, Project, Workspace
 from plane.utils.ai_copilot import (
     disabled_tools_for,
     execute_action,
@@ -19,6 +19,7 @@ from plane.utils.ai_copilot import (
     log_copilot_action,
     propose_turn,
     resume_turn,
+    session_attachments,
 )
 from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
@@ -109,9 +110,23 @@ class CopilotStreamEndpoint(BaseAPIView):
         # and the server trims it again defensively.
         memory = _sanitize_read_memory(request.data.get("read_memory"))
 
+        # The conversation's attachments, listed on every turn so the model
+        # always knows which files exist, even when the client did not re-send
+        # them in this turn's context.
+        attachments = session_attachments(user, slug)
+
         def event_stream():
             try:
-                for event in propose_turn(provider, user, slug, sanitized, context, disabled_tools, memory=memory):
+                for event in propose_turn(
+                    provider,
+                    user,
+                    slug,
+                    sanitized,
+                    context,
+                    disabled_tools,
+                    memory=memory,
+                    session_attachments=attachments,
+                ):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
                 log_exception(e)
@@ -180,6 +195,7 @@ class CopilotResumeEndpoint(BaseAPIView):
         workspace = Workspace.objects.filter(slug=slug).first()
         disabled_tools = disabled_tools_for(workspace)
         memory = _sanitize_read_memory(request.data.get("read_memory"))
+        attachments = session_attachments(user, slug)
 
         # Index the proposed writes by id so an outcome can recover the action's
         # tool and original arguments without trusting the decision to carry them.
@@ -248,6 +264,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                     memory=memory,
                     turn=turn,
                     decision=decision,
+                    session_attachments=attachments,
                 ):
                     yield f"data: {json.dumps(event, default=str)}\n\n"
             except Exception as e:
@@ -350,6 +367,15 @@ class CopilotAttachmentEndpoint(BaseAPIView):
         name = sanitize_filename(upload.name) or "attachment"
         content_type = (upload.content_type or "").split(";")[0].strip()
 
+        # Link the attachment to the user's active session in this workspace, so
+        # it belongs to the conversation for its whole life and is listed on every
+        # turn. Create the session if the user has not started one yet.
+        session = CopilotSession.objects.filter(
+            user=request.user, workspace=workspace, is_archived=False, deleted_at__isnull=True
+        ).first()
+        if session is None:
+            session = CopilotSession.objects.create(workspace=workspace, user=request.user)
+
         asset = FileAsset.objects.create(
             attributes={"name": upload.name, "type": content_type, "size": len(content)},
             asset=f"{uuid4().hex}-{name}",
@@ -359,6 +385,7 @@ class CopilotAttachmentEndpoint(BaseAPIView):
             updated_by=request.user,
             entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
             workspace=workspace,
+            session=session,
         )
         try:
             asset.asset.save(name, ContentFile(content), save=False)

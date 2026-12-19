@@ -65,8 +65,11 @@ from plane.utils.copilot_text import (
 )
 from plane.utils.exception_logger import log_exception
 
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 60
 MAX_CONTEXT_ITEMS = 30
+# The fraction of the step budget at which the model is warned it is running
+# low, so it can wrap up instead of being cut off mid-plan.
+STEP_BUDGET_WARN_FRACTION = 0.8
 
 # Tools that only read. Everything else is proposed and approved.
 READ_TOOLS = {
@@ -4967,6 +4970,42 @@ def _append_vault_file(lines: list[str], index: int, entry: dict, title: str, su
         lines.append(f"  {index}.page: {page[:3000]}{note}")
 
 
+def session_attachments(user, slug: str) -> list[dict]:
+    """The active session's chat attachments, as compact ``{id, name, type, size}`` entries.
+
+    A file dropped into the chat belongs to the conversation for its whole life,
+    so every turn lists it here regardless of what the client sent in context.
+    """
+    from plane.db.models import CopilotSession, FileAsset
+
+    session = (
+        CopilotSession.objects.filter(
+            user=user, workspace__slug=slug, is_archived=False, deleted_at__isnull=True
+        )
+        .first()
+    )
+    if session is None:
+        return []
+    assets = FileAsset.objects.filter(
+        session=session,
+        entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+        is_deleted=False,
+        is_uploaded=True,
+    ).order_by("created_at")
+    entries = []
+    for asset in assets:
+        attributes = asset.attributes or {}
+        entries.append(
+            {
+                "id": str(asset.id),
+                "name": attributes.get("name") or "attachment",
+                "type": attributes.get("type") or "",
+                "size": asset.size or 0,
+            }
+        )
+    return entries
+
+
 def _render_attachments(context: Optional[dict]) -> Optional[str]:
     """Render the files the user dropped into the chat for the model.
 
@@ -5071,6 +5110,7 @@ def _build_system_prompt(
     disabled_tools: set[str],
     context: Optional[dict] = None,
     memory: Optional[list[dict]] = None,
+    session_attachments: Optional[list[dict]] = None,
 ) -> str:
     """Assemble the system prompt shared by ``propose_turn`` and ``resume_turn``."""
     system = SYSTEM_PROMPT
@@ -5086,6 +5126,13 @@ def _build_system_prompt(
             + ", ".join(sorted(disabled_tools))
             + ". If a request needs one, say plainly that it is disabled in workspace settings."
         )
+    # The conversation's attachments, injected on every turn so the model always
+    # knows which files exist and can read them with read_attachment, even when
+    # the client did not re-send them in this turn's context.
+    if session_attachments:
+        rendered = _render_attachments({"attachments": session_attachments})
+        if rendered:
+            system += rendered
     if context:
         screen = _render_screen_context(context)
         if screen:
@@ -5123,6 +5170,7 @@ def propose_turn(
     context: Optional[dict] = None,
     disabled_tools: Optional[set[str]] = None,
     memory: Optional[list[dict]] = None,
+    session_attachments: Optional[list[dict]] = None,
 ) -> Generator[dict, None, None]:
     """Stream one assistant turn.
 
@@ -5139,8 +5187,104 @@ def propose_turn(
             context=context,
             disabled_tools=disabled_tools,
             memory=memory,
+            session_attachments=session_attachments,
             cap=cap,
         )
+
+
+def _announces_action(text: str) -> bool:
+    """Whether the model's text announces an action it has not yet taken.
+
+    A model that writes "I'll create…", "let me read…" or "okay, I'll…" without
+    calling a tool has not finished: the loop must continue so the announced
+    action actually happens, instead of ending the turn with a promise and no
+    result.
+    """
+    lowered = text.lower()
+    markers = (
+        "i'll ",
+        "i will ",
+        "let me ",
+        "let's ",
+        "i'm going to ",
+        "i am going to ",
+        "okay, ",
+        "ok, ",
+        "sure, ",
+        "got it, ",
+        "on it",
+        "i'll create",
+        "i'll read",
+        "i'll look",
+        "i'll search",
+        "i'll fetch",
+        "i'll check",
+        "i'll find",
+        "i'll add",
+        "i'll update",
+        "i'll move",
+        "i'll archive",
+        "i'll delete",
+    )
+    return any(marker in lowered for marker in markers)
+
+
+def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
+    """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5"."""
+    if tool in ("search_work_items", "get_work_item", "read_work_item"):
+        target = args.get("identifier") or args.get("project_id") or "work items"
+        return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    if tool in ("vault_read_file", "read_attachment"):
+        target = args.get("path") or args.get("attachment_id") or "the file"
+        return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    if tool in ("list", "search", "get", "describe"):
+        entity = args.get("entity") or "items"
+        return f"Looking up {entity}"
+    if tool == "list_projects":
+        return "Listing projects"
+    if tool == "get_project_context":
+        return "Reading the project's context"
+    if tool == "search_pages":
+        return "Searching pages"
+    if tool == "extract_document_structure":
+        return "Extracting the document's structure"
+    if tool == "list_threads":
+        return "Listing comment threads"
+    if tool == "list_work_item_comments":
+        return "Reading comments"
+    if tool == "list_templates":
+        return "Listing templates"
+    if tool == "get_template":
+        return "Reading a template"
+    if tool == "list_template_flags":
+        return "Reading a document's flags"
+    if tool == "vault_list":
+        return "Listing the vault"
+    if tool == "vault_search":
+        return "Searching the vault"
+    if tool == "vault_file_info":
+        return "Reading a vault file's details"
+    if tool == "list_notifications":
+        return "Listing notifications"
+    if tool == "unread_notifications":
+        return "Summarising unread notifications"
+    if tool == "get_notification":
+        return "Reading a notification"
+    if tool == "list_webhooks":
+        return "Listing webhooks"
+    if tool == "list_webhook_deliveries":
+        return "Reading webhook deliveries"
+    if tool == "list_work_item_activity":
+        return "Reading activity history"
+    if tool == "list_work_item_versions":
+        return "Reading version history"
+    if tool == "list_archived_work_items":
+        return "Listing archived work items"
+    if tool == "list_deleted_work_items":
+        return "Listing deleted work items"
+    if tool == "list_page_versions":
+        return "Listing page versions"
+    return f"Reading {tool.replace('_', ' ')}"
 
 
 def _propose_turn(
@@ -5151,17 +5295,31 @@ def _propose_turn(
     context: Optional[dict] = None,
     disabled_tools: Optional[set[str]] = None,
     memory: Optional[list[dict]] = None,
+    session_attachments: Optional[list[dict]] = None,
     *,
     cap: int,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
     disabled_tools = disabled_tools or set()
-    system = _build_system_prompt(disabled_tools, context, memory)
+    system = _build_system_prompt(disabled_tools, context, memory, session_attachments)
     conversation: list[dict] = [{"role": "system", "content": system}, *messages]
     proposed: list[dict] = []
+    warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
-    for _ in range(MAX_TOOL_ROUNDS):
+    for round_index in range(MAX_TOOL_ROUNDS):
+        # Warn the model it is running low on steps, so it wraps up instead of
+        # being cut off mid-plan.
+        if round_index == warn_at:
+            conversation.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "You are running low on steps. Wrap up now: finish with a final answer, "
+                        "a question, or an approval card. Do not start a new multi-step plan."
+                    ),
+                }
+            )
         try:
             stream = client.chat.completions.create(
                 model=provider.model,
@@ -5203,6 +5361,24 @@ def _propose_turn(
             return
 
         if not tool_calls:
+            # The model wrote text but called no tool. If that text announces an
+            # action ("I'll create…", "let me read…") the turn is not finished:
+            # continue the loop so the announced action actually happens. A plain
+            # answer, a question, or a wrap-up ends the turn.
+            text = "".join(assistant_text).strip()
+            if text and _announces_action(text):
+                conversation.append({"role": "assistant", "content": text})
+                conversation.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "You said you would do something but did not call a tool. "
+                            "Do it now: call the tool, or finish with a final answer, a "
+                            "question, or an approval card."
+                        ),
+                    }
+                )
+                continue
             break
 
         # Some providers (Ollama and several local servers) do not stream a
@@ -5235,6 +5411,12 @@ def _propose_turn(
                 args = {}
 
             if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
+                # A specific activity line, so the panel never shows a generic
+                # "Looking something up" while a real read is in flight.
+                yield {
+                    "type": "step",
+                    "text": _activity_line(call["name"], args, round_index + 1, MAX_TOOL_ROUNDS),
+                }
                 # A failing tool must not kill the whole turn: surface the
                 # error as a tool result so the model can explain or retry,
                 # rather than leaking a bare exception to the client.
@@ -5296,6 +5478,13 @@ def _propose_turn(
         if proposed:
             # Stop after proposing: the user decides before anything mutates.
             break
+    else:
+        # The step budget ran out without a final answer, question or card. Tell
+        # the client so it can offer a Continue button instead of a dead end.
+        yield {
+            "type": "budget_exhausted",
+            "message": "The copilot ran out of steps before finishing. Continue to let it keep going.",
+        }
 
     yield {"type": "done", "proposed": proposed}
 
@@ -5311,6 +5500,7 @@ def resume_turn(
     memory: Optional[list[dict]] = None,
     turn: Optional[dict] = None,
     decision: Optional[dict] = None,
+    session_attachments: Optional[list[dict]] = None,
 ) -> Generator[dict, None, None]:
     """Continue a turn after the user acted on an approval card.
 
@@ -5335,6 +5525,7 @@ def resume_turn(
             memory=memory,
             turn=turn,
             decision=decision,
+            session_attachments=session_attachments,
             cap=cap,
         )
 
@@ -5350,11 +5541,12 @@ def _resume_turn(
     memory: Optional[list[dict]],
     turn: Optional[dict],
     decision: Optional[dict],
+    session_attachments: Optional[list[dict]],
     cap: int,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
     disabled_tools = disabled_tools or set()
-    system = _build_system_prompt(disabled_tools, context, memory)
+    system = _build_system_prompt(disabled_tools, context, memory, session_attachments)
 
     # The last assistant message is the turn being continued: it arrives in
     # ``messages`` as plain text, but is rebuilt below with its tool calls, so

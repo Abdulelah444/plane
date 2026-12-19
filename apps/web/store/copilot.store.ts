@@ -18,6 +18,7 @@ import type {
   TAICopilotToolResult,
   TCopilotAttachment,
   TCopilotDockSide,
+  TCopilotSessionAttachment,
   TCopilotWindowMode,
 } from "@plane/types";
 
@@ -88,6 +89,11 @@ export type TCopilotTurn = TAICopilotMessage & {
   toolResults: TAICopilotToolResult[];
   /** Compact activity lines shown while the turn works. */
   steps: TCopilotStep[];
+  /** True when the step budget ran out before the turn finished; the panel
+   * offers a Continue button to let the model keep going. */
+  budgetExhausted?: boolean;
+  /** When the turn started streaming, for the elapsed-time "Thinking…" line. */
+  startedAt?: number;
 };
 
 /** How long a proposed card stays actionable before it expires. */
@@ -106,6 +112,8 @@ export interface ICopilotStore {
   /** The active session's identity and optimistic-concurrency token. */
   sessionId: string | null;
   sessionVersion: number;
+  /** The conversation's chat attachments, restored from the session on load. */
+  sessionAttachments: TCopilotSessionAttachment[];
   /** The chat history list: past chats plus the active chat, newest first. */
   sessions: TAICopilotSessionSummary[];
   isLoadingHistory: boolean;
@@ -141,6 +149,8 @@ export interface ICopilotStore {
   uploadAttachment: (workspaceSlug: string, file: File) => Promise<TCopilotAttachment>;
   /** Re-run a failed assistant turn, replaying its user message or continuation. */
   retry: (workspaceSlug: string, turnId: string) => Promise<void>;
+  /** Continue a turn that ran out of steps, replaying the conversation. */
+  continueTurn: (workspaceSlug: string, turnId: string) => Promise<void>;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
   reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
   /** Mark a proposed write as passed over, so the model hears "skipped". */
@@ -181,6 +191,7 @@ export class CopilotStore implements ICopilotStore {
   isLoadingSession = false;
   sessionId: string | null = null;
   sessionVersion = 0;
+  sessionAttachments: TCopilotSessionAttachment[] = [];
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
   suggestedPrompt: string | undefined = undefined;
@@ -207,6 +218,7 @@ export class CopilotStore implements ICopilotStore {
       isLoadingSession: observable,
       sessionId: observable,
       sessionVersion: observable,
+      sessionAttachments: observable,
       sessions: observable,
       isLoadingHistory: observable,
       suggestedPrompt: observable.ref,
@@ -224,6 +236,7 @@ export class CopilotStore implements ICopilotStore {
       cancel: action,
       send: action,
       retry: action,
+      continueTurn: action,
       approve: action,
       reject: action,
       skip: action,
@@ -394,6 +407,7 @@ export class CopilotStore implements ICopilotStore {
     this.isApplyingDecision = false;
     this.sessionId = null;
     this.sessionVersion = 0;
+    this.sessionAttachments = [];
     this.suggestedPrompt = undefined;
   };
 
@@ -452,6 +466,9 @@ export class CopilotStore implements ICopilotStore {
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
+    } else if (e.type === "step" && e.text) {
+      // A specific activity line from the server ("Reading X, part 2 of 5").
+      this.pushStep(turn, e.text);
     } else if (e.type === "tool_call_proposed" && e.action) {
       turn.actions.push({ ...e.action, status: "waiting", proposed_at: new Date().toISOString() });
       this.pushStep(turn, "Proposing a change");
@@ -463,6 +480,9 @@ export class CopilotStore implements ICopilotStore {
         arguments: e.arguments ?? {},
       });
       this.pushStep(turn, "Looking something up");
+    } else if (e.type === "budget_exhausted") {
+      // The step budget ran out; mark the turn so the panel can offer Continue.
+      turn.budgetExhausted = true;
     } else if (e.type === "card_status" && e.id) {
       // The resume endpoint reports each executed write's real outcome before
       // the continuation, so a card that failed stops pretending it applied.
@@ -518,6 +538,7 @@ export class CopilotStore implements ICopilotStore {
       actions: [],
       toolResults: [],
       steps: [],
+      startedAt: Date.now(),
     };
 
     this.turns = [...this.turns, userTurn, assistantTurn];
@@ -626,6 +647,25 @@ export class CopilotStore implements ICopilotStore {
       turn.content = "";
       turn.actions = [];
       turn.toolResults = [];
+      turn.steps = [];
+    });
+    this.pushStep(turn, "Thinking…");
+
+    const history = this.history();
+    const read_memory = this.readMemory();
+    await this.streamAssistantTurn(workspaceSlug, turn, history, read_memory, this.lastContext);
+  };
+
+  /** Continue a turn that ran out of steps: replay the conversation with a
+   * "Continue." nudge so the model picks up where it left off. */
+  continueTurn = async (workspaceSlug: string, turnId: string) => {
+    if (this.isStreaming || this.isApplyingDecision) return;
+    const turn = this.findTurn(turnId);
+    if (!turn || turn.role !== "assistant" || !turn.budgetExhausted) return;
+
+    runInAction(() => {
+      turn.budgetExhausted = false;
+      turn.state = "streaming";
       turn.steps = [];
     });
     this.pushStep(turn, "Thinking…");
@@ -851,6 +891,7 @@ export class CopilotStore implements ICopilotStore {
   private applySessionPayload = (session: TAICopilotSessionPayload) => {
     this.sessionId = session.session_id;
     this.sessionVersion = session.version;
+    this.sessionAttachments = session.attachments ?? [];
     this.turns = session.messages.map((message, index) => ({
       id: `loaded-${index}-${message.role}`,
       role: message.role,

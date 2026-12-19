@@ -60,6 +60,9 @@ class FileAsset(BaseModel):
     issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, null=True, related_name="assets")
     comment = models.ForeignKey("db.IssueComment", on_delete=models.CASCADE, null=True, related_name="assets")
     page = models.ForeignKey("db.Page", on_delete=models.CASCADE, null=True, related_name="assets")
+    # A Copilot chat attachment belongs to the conversation it was dropped into,
+    # so it survives across turns and reloads and is listed on every turn.
+    session = models.ForeignKey("db.CopilotSession", on_delete=models.CASCADE, null=True, related_name="attachments")
     entity_type = models.CharField(max_length=255, null=True, blank=True)
     entity_identifier = models.CharField(max_length=255, null=True, blank=True)
     is_deleted = models.BooleanField(default=False)

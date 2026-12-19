@@ -152,3 +152,21 @@ class TestNewToolsInTheCatalogue:
         from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
 
         assert COPILOT_TOOL_CATALOGUE["extract_document_structure"]["kind"] == "read"
+
+
+@pytest.mark.unit
+class TestAgentLoop:
+    def test_step_budget_is_at_least_sixty(self):
+        assert ai_copilot.MAX_TOOL_ROUNDS >= 60
+
+    def test_announcement_detection(self):
+        assert ai_copilot._announces_action("I'll create a module for each section.")
+        assert ai_copilot._announces_action("Let me read the attached file first.")
+        assert ai_copilot._announces_action("Okay, I'll search for that.")
+        assert not ai_copilot._announces_action("Here is the answer: three work items.")
+        assert not ai_copilot._announces_action("Would you like me to create that?")
+
+    def test_activity_lines_are_specific(self):
+        line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)
+        assert line == "Reading OWNIT-4, part 2 of 5"
+        assert ai_copilot._activity_line("list_projects", {}, 1, 1) == "Listing projects"

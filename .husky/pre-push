@@ -1,11 +1,12 @@
 #!/usr/bin/env sh
-# Pre-push: the full test suite must pass before a push. A push with failing
-# tests is not allowed.
+# Pre-push: the full test suite and the type/lint/format checks must pass before
+# a push. A push with failing tests or checks is not allowed.
 #
 # Runs, in order:
-#   1. web unit tests (vitest)
-#   2. editor unit tests (vitest)
-#   3. the backend pytest suite (apps/api)
+#   1. pnpm check (types + lint + format across the monorepo)
+#   2. web unit tests (vitest)
+#   3. editor unit tests (vitest)
+#   4. the backend pytest suite (apps/api)
 #
 # The backend suite needs Postgres, Redis, RabbitMQ and MinIO. It runs through
 # docker-compose-test.yml when Docker is available, and falls back to the local
@@ -14,6 +15,9 @@
 # running can still push.
 
 set -e
+
+echo "==> pnpm check"
+pnpm check
 
 echo "==> web tests"
 pnpm --filter=web test
@@ -35,4 +39,4 @@ else
   (cd apps/api && uv run pytest)
 fi
 
-echo "==> all tests passed"
+echo "==> all checks passed"
