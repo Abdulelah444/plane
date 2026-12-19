@@ -52,6 +52,14 @@
         "issues": "작업 항목"
       }
     },
+    "overview_stats": {
+      "title": "나의 작업",
+      "assigned": "할당됨",
+      "completed": "완료됨",
+      "created": "생성됨",
+      "pending": "보류 중",
+      "empty_state": "아직 작업 항목이 없습니다."
+    },
     "new_at_plane": {
       "title": "Plane의 새로운 기능"
     },

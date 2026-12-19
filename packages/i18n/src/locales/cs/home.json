@@ -52,6 +52,14 @@
         "issues": "Úkoly"
       }
     },
+    "overview_stats": {
+      "title": "Vaše práce",
+      "assigned": "Přiřazeno",
+      "completed": "Dokončeno",
+      "created": "Vytvořeno",
+      "pending": "Čekající",
+      "empty_state": "Zatím nemáte žádné pracovní položky."
+    },
     "new_at_plane": {
       "title": "Novinky v Plane"
     },

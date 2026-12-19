@@ -52,6 +52,14 @@
         "issues": "Pracovné položky"
       }
     },
+    "overview_stats": {
+      "title": "Vaša práca",
+      "assigned": "Priradené",
+      "completed": "Dokončené",
+      "created": "Vytvorené",
+      "pending": "Čakajúce",
+      "empty_state": "Zatiaľ nemáte žiadne pracovné položky."
+    },
     "new_at_plane": {
       "title": "Novinky v Plane"
     },

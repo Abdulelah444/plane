@@ -52,6 +52,14 @@
         "issues": "Elementy pracy"
       }
     },
+    "overview_stats": {
+      "title": "Twoja praca",
+      "assigned": "Przypisane",
+      "completed": "Zakończone",
+      "created": "Utworzone",
+      "pending": "Oczekujące",
+      "empty_state": "Nie masz jeszcze żadnych elementów pracy."
+    },
     "new_at_plane": {
       "title": "Co nowego w Plane"
     },

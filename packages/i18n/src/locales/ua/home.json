@@ -52,6 +52,14 @@
         "issues": "Робочі одиниці"
       }
     },
+    "overview_stats": {
+      "title": "Ваша робота",
+      "assigned": "Призначено",
+      "completed": "Завершено",
+      "created": "Створено",
+      "pending": "Очікує",
+      "empty_state": "У вас поки немає робочих одиниць."
+    },
     "new_at_plane": {
       "title": "Новинки в Plane"
     },

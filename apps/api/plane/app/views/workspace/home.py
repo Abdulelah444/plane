@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
+# Django imports
+from django.db.models import Q
+
 # Module imports
 from ..base import BaseAPIView
 from plane.db.models.workspace import WorkspaceHomePreference
 from plane.app.permissions import allow_permission, ROLE
-from plane.db.models import Workspace
+from plane.db.models import Issue, Workspace
 from plane.app.serializers.workspace import WorkspaceHomePreferenceSerializer
+from plane.app.views.workspace.user import _visible_issues_q
 
 # Third party imports
 from rest_framework.response import Response
@@ -77,3 +81,56 @@ class WorkspaceHomePreferenceViewSet(BaseAPIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         return Response({"detail": "Preference not found"}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class WorkspaceOverviewStatsEndpoint(BaseAPIView):
+    """Per-user workspace-wide counts for the overview stats home widget."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")
+    def get(self, request, slug):
+        Workspace.objects.get(slug=slug)
+        user_id = request.user.id
+
+        assigned_issues_count = (
+            Issue.issue_objects.filter(
+                Q(assignees__in=[user_id]) & Q(issue_assignee__deleted_at__isnull=True),
+                _visible_issues_q(request.user),
+                workspace__slug=slug,
+            ).count()
+        )
+
+        completed_issues_count = (
+            Issue.issue_objects.filter(
+                Q(assignees__in=[user_id]) & Q(issue_assignee__deleted_at__isnull=True),
+                _visible_issues_q(request.user),
+                workspace__slug=slug,
+                state__group="completed",
+            ).count()
+        )
+
+        created_issues_count = (
+            Issue.issue_objects.filter(
+                _visible_issues_q(request.user),
+                workspace__slug=slug,
+                created_by_id=user_id,
+            ).count()
+        )
+
+        pending_issues_count = (
+            Issue.issue_objects.filter(
+                ~Q(state__group__in=["completed", "cancelled"]),
+                Q(assignees__in=[user_id]) & Q(issue_assignee__deleted_at__isnull=True),
+                _visible_issues_q(request.user),
+                workspace__slug=slug,
+            ).count()
+        )
+
+        return Response(
+            {
+                "assigned_issues_count": assigned_issues_count,
+                "completed_issues_count": completed_issues_count,
+                "created_issues_count": created_issues_count,
+                "pending_issues_count": pending_issues_count,
+            },
+            status=status.HTTP_200_OK,
+        )

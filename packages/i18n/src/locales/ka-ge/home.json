@@ -52,6 +52,14 @@
         "issues": "სამუშაო ელემენტები"
       }
     },
+    "overview_stats": {
+      "title": "თქვენი სამუშაო",
+      "assigned": "მინიჭებული",
+      "completed": "დასრულებული",
+      "created": "შექმნილი",
+      "pending": "მომლოდინე",
+      "empty_state": "ჯერ არ გაქვთ სამუშაო ელემენტები."
+    },
     "new_at_plane": {
       "title": "ახალი Plane-ში"
     },

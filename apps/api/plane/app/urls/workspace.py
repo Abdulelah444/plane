@@ -34,6 +34,7 @@ from plane.app.views import (
     QuickLinkViewSet,
     UserRecentVisitViewSet,
     WorkspaceHomePreferenceViewSet,
+    WorkspaceOverviewStatsEndpoint,
     WorkspaceStickyViewSet,
     WorkspaceUserPreferenceViewSet,
 )
@@ -235,6 +236,11 @@ urlpatterns = [
         "workspaces/<str:slug>/home-preferences/<str:key>/",
         WorkspaceHomePreferenceViewSet.as_view(),
         name="workspace-home-preference",
+    ),
+    path(
+        "workspaces/<str:slug>/overview-stats/",
+        WorkspaceOverviewStatsEndpoint.as_view(),
+        name="workspace-overview-stats",
     ),
     path(
         "workspaces/<str:slug>/recent-visits/",

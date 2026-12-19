@@ -6,4 +6,5 @@
 
 export * from "./empty-states";
 export * from "./loaders";
+export * from "./overview-stats";
 export * from "./recents";

@@ -52,6 +52,14 @@
         "issues": "Werkitems"
       }
     },
+    "overview_stats": {
+      "title": "Jouw werk",
+      "assigned": "Toegewezen",
+      "completed": "Voltooid",
+      "created": "Aangemaakt",
+      "pending": "In behandeling",
+      "empty_state": "Je hebt nog geen werkitems."
+    },
     "new_at_plane": {
       "title": "Nieuw bij Plane"
     },

@@ -52,6 +52,14 @@
         "issues": "工作项"
       }
     },
+    "overview_stats": {
+      "title": "我的工作",
+      "assigned": "已分配",
+      "completed": "已完成",
+      "created": "已创建",
+      "pending": "待处理",
+      "empty_state": "您还没有任何工作项。"
+    },
     "new_at_plane": {
       "title": "Plane新功能"
     },

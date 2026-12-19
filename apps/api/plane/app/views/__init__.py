@@ -45,7 +45,7 @@ from .workspace.base import (
 
 from .workspace.draft import WorkspaceDraftIssueViewSet
 
-from .workspace.home import WorkspaceHomePreferenceViewSet
+from .workspace.home import WorkspaceHomePreferenceViewSet, WorkspaceOverviewStatsEndpoint
 
 from .workspace.favorite import (
     WorkspaceFavoriteEndpoint,

@@ -52,6 +52,14 @@
         "issues": "Работни елементи"
       }
     },
+    "overview_stats": {
+      "title": "Вашата работа",
+      "assigned": "Възложени",
+      "completed": "Завършено",
+      "created": "Създадени",
+      "pending": "Изчакващо",
+      "empty_state": "Все още нямате работни елементи."
+    },
     "new_at_plane": {
       "title": "Ново в Plane"
     },

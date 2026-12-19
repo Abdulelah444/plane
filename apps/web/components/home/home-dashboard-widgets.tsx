@@ -16,7 +16,7 @@ import { useProject } from "@/hooks/store/use-project";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { StickiesWidget } from "../stickies/widget";
-import { HomeLoader, NoProjectsEmptyState, RecentActivityWidget } from "./widgets";
+import { HomeLoader, NoProjectsEmptyState, OverviewStatsWidget, RecentActivityWidget } from "./widgets";
 import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
 
@@ -41,6 +41,11 @@ export const HOME_WIDGETS_LIST: {
     component: StickiesWidget,
     fullWidth: false,
     title: "stickies.title",
+  },
+  overview_stats: {
+    component: OverviewStatsWidget,
+    fullWidth: false,
+    title: "home.overview_stats.title",
   },
   new_at_plane: {
     component: null,

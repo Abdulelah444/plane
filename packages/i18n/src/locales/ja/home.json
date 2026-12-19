@@ -52,6 +52,14 @@
         "issues": "作業項目"
       }
     },
+    "overview_stats": {
+      "title": "あなたの作業",
+      "assigned": "割り当て済み",
+      "completed": "完了",
+      "created": "作成済み",
+      "pending": "保留中",
+      "empty_state": "作業項目はまだありません。"
+    },
     "new_at_plane": {
       "title": "Planeの新機能"
     },

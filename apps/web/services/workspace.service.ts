@@ -25,6 +25,7 @@ import type {
   TActivityEntityData,
   IWorkspaceSidebarNavigationItem,
   IWorkspaceSidebarNavigation,
+  TOverviewStatsWidgetResponse,
   IWorkspaceUserPropertiesResponse,
 } from "@plane/types";
 // services
@@ -368,6 +369,14 @@ export class WorkspaceService extends APIService {
     data: Partial<TWidgetEntityData>
   ): Promise<TWidgetEntityData> {
     return this.patch(`/api/workspaces/${workspaceSlug}/home-preferences/${widgetKey}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response;
+      });
+  }
+
+  async fetchWorkspaceOverviewStats(workspaceSlug: string): Promise<TOverviewStatsWidgetResponse> {
+    return this.get(`/api/workspaces/${workspaceSlug}/overview-stats/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response;

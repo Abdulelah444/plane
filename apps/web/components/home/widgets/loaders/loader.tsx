@@ -5,6 +5,7 @@
  */
 
 // components
+import { OverviewStatsWidgetLoader } from "./overview-stats";
 import { QuickLinksWidgetLoader } from "./quick-links";
 import { RecentActivityWidgetLoader } from "./recent-activity";
 
@@ -17,6 +18,7 @@ type Props = {
 export enum EWidgetKeys {
   RECENT_ACTIVITY = "recent_activity",
   QUICK_LINKS = "quick_links",
+  OVERVIEW_STATS = "overview_stats",
 }
 
 export function WidgetLoader(props: Props) {
@@ -25,6 +27,7 @@ export function WidgetLoader(props: Props) {
   const loaders = {
     [EWidgetKeys.RECENT_ACTIVITY]: <RecentActivityWidgetLoader />,
     [EWidgetKeys.QUICK_LINKS]: <QuickLinksWidgetLoader />,
+    [EWidgetKeys.OVERVIEW_STATS]: <OverviewStatsWidgetLoader />,
   };
 
   return loaders[widgetKey];

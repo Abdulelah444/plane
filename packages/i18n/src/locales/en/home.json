@@ -52,6 +52,14 @@
         "issues": "Work items"
       }
     },
+    "overview_stats": {
+      "title": "Your work",
+      "assigned": "Assigned",
+      "completed": "Completed",
+      "created": "Created",
+      "pending": "Pending",
+      "empty_state": "You don't have any work items yet."
+    },
     "new_at_plane": {
       "title": "New at Plane"
     },

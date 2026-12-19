@@ -6,5 +6,6 @@
 
 export * from "./links";
 export * from "./no-projects";
+export * from "./overview-stats";
 export * from "./recents";
 export * from "./stickies";

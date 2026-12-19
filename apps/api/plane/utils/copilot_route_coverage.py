@@ -262,6 +262,7 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "project-deploy-board": "Deploy board integrations, never the Copilot's data surface.",
     "workspace-availability": "Workspace slug availability check, never the Copilot's data surface.",
     "workspace-home-preference": "Per-user UI preference, never the Copilot's data surface.",
+    "workspace-overview-stats": "Per-user home dashboard stats, never the Copilot's data surface.",
     "workspace-recent-visits": "Per-user UI preference (recent visits), never the Copilot's data surface.",
     "workspace-themes": "Per-user UI preference (themes), never the Copilot's data surface.",
     "workspace-user-filters": "Per-user UI preference (filters), never the Copilot's data surface.",

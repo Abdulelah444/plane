@@ -52,6 +52,14 @@
         "issues": "Mục công việc"
       }
     },
+    "overview_stats": {
+      "title": "Công việc của tôi",
+      "assigned": "Đã phân công",
+      "completed": "Đã hoàn thành",
+      "created": "Đã tạo",
+      "pending": "Đang chờ xử lý",
+      "empty_state": "Bạn chưa có mục công việc nào."
+    },
     "new_at_plane": {
       "title": "Tính năng mới của Plane"
     },

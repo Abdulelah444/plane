@@ -52,6 +52,14 @@
         "issues": "İş öğeleri"
       }
     },
+    "overview_stats": {
+      "title": "Sizin İşleriniz",
+      "assigned": "Atanan",
+      "completed": "Tamamlandı",
+      "created": "Oluşturulan",
+      "pending": "Beklemede",
+      "empty_state": "Henüz hiç iş öğeniz yok."
+    },
     "new_at_plane": {
       "title": "Plane'de Yenilikler"
     },

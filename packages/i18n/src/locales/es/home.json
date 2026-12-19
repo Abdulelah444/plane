@@ -52,6 +52,14 @@
         "issues": "Elementos de trabajo"
       }
     },
+    "overview_stats": {
+      "title": "Tu trabajo",
+      "assigned": "Asignado",
+      "completed": "Completado",
+      "created": "Creado",
+      "pending": "Pendiente",
+      "empty_state": "Todavía no tienes elementos de trabajo."
+    },
     "new_at_plane": {
       "title": "Nuevo en Plane"
     },

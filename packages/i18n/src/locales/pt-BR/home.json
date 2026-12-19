@@ -52,6 +52,14 @@
         "issues": "Itens de trabalho"
       }
     },
+    "overview_stats": {
+      "title": "Seu trabalho",
+      "assigned": "Atribuído",
+      "completed": "Concluído",
+      "created": "Criado",
+      "pending": "Pendente",
+      "empty_state": "Você ainda não tem nenhum item de trabalho."
+    },
     "new_at_plane": {
       "title": "Novidades no Plane"
     },

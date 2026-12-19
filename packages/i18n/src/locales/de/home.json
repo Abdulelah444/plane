@@ -52,6 +52,14 @@
         "issues": "Arbeitselemente"
       }
     },
+    "overview_stats": {
+      "title": "Ihre Arbeit",
+      "assigned": "Zugewiesen",
+      "completed": "Abgeschlossen",
+      "created": "Erstellt",
+      "pending": "Ausstehend",
+      "empty_state": "Sie haben noch keine Arbeitselemente."
+    },
     "new_at_plane": {
       "title": "Neu in Plane"
     },

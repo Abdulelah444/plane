@@ -52,6 +52,14 @@
         "issues": "Item kerja"
       }
     },
+    "overview_stats": {
+      "title": "Pekerjaan Anda",
+      "assigned": "Ditetapkan",
+      "completed": "Selesai",
+      "created": "Dibuat",
+      "pending": "Tertunda",
+      "empty_state": "Anda belum memiliki item kerja apa pun."
+    },
     "new_at_plane": {
       "title": "Baru di Plane"
     },

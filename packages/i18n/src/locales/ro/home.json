@@ -52,6 +52,14 @@
         "issues": "Activități"
       }
     },
+    "overview_stats": {
+      "title": "Munca ta",
+      "assigned": "Responsabil",
+      "completed": "Finalizat",
+      "created": "Creat",
+      "pending": "În așteptare",
+      "empty_state": "Nu ai încă nicio activitate."
+    },
     "new_at_plane": {
       "title": "Noutăți în Plane"
     },
