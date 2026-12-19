@@ -60,6 +60,14 @@
       "pending": "待处理",
       "empty_state": "您还没有任何工作项。"
     },
+    "issues_by_priority": {
+      "title": "按优先级分类的工作项",
+      "empty_state": "您还没有任何工作项。"
+    },
+    "issues_by_state_groups": {
+      "title": "按状态组分类的工作项",
+      "empty_state": "您还没有任何工作项。"
+    },
     "new_at_plane": {
       "title": "Plane新功能"
     },

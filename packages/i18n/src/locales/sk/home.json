@@ -60,6 +60,14 @@
       "pending": "Čakajúce",
       "empty_state": "Zatiaľ nemáte žiadne pracovné položky."
     },
+    "issues_by_priority": {
+      "title": "Položky podľa priority",
+      "empty_state": "Zatiaľ nemáte žiadne pracovné položky."
+    },
+    "issues_by_state_groups": {
+      "title": "Položky podľa skupiny stavov",
+      "empty_state": "Zatiaľ nemáte žiadne pracovné položky."
+    },
     "new_at_plane": {
       "title": "Novinky v Plane"
     },

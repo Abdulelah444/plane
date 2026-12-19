@@ -60,6 +60,14 @@
       "pending": "In sospeso",
       "empty_state": "Non hai ancora elementi di lavoro."
     },
+    "issues_by_priority": {
+      "title": "Elementi di lavoro per priorità",
+      "empty_state": "Non hai ancora elementi di lavoro."
+    },
+    "issues_by_state_groups": {
+      "title": "Elementi di lavoro per gruppo di stati",
+      "empty_state": "Non hai ancora elementi di lavoro."
+    },
     "new_at_plane": {
       "title": "Novità su Plane"
     },

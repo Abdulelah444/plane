@@ -60,6 +60,14 @@
       "pending": "În așteptare",
       "empty_state": "Nu ai încă nicio activitate."
     },
+    "issues_by_priority": {
+      "title": "Activități după prioritate",
+      "empty_state": "Nu ai încă nicio activitate."
+    },
+    "issues_by_state_groups": {
+      "title": "Activități după grup de stări",
+      "empty_state": "Nu ai încă nicio activitate."
+    },
     "new_at_plane": {
       "title": "Noutăți în Plane"
     },

@@ -3,7 +3,7 @@
 # See the LICENSE file for details.
 
 # Django imports
-from django.db.models import Q
+from django.db.models import Case, Count, F, IntegerField, Q, Value, When
 
 # Module imports
 from ..base import BaseAPIView
@@ -131,6 +131,53 @@ class WorkspaceOverviewStatsEndpoint(BaseAPIView):
                 "completed_issues_count": completed_issues_count,
                 "created_issues_count": created_issues_count,
                 "pending_issues_count": pending_issues_count,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class WorkspaceIssuesDistributionEndpoint(BaseAPIView):
+    """Counts of the signed-in user's assigned issues grouped by state group and priority."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")
+    def get(self, request, slug):
+        Workspace.objects.get(slug=slug)
+        user_id = request.user.id
+
+        assigned_q = Q(assignees__in=[user_id]) & Q(issue_assignee__deleted_at__isnull=True)
+        base_queryset = Issue.issue_objects.filter(
+            assigned_q,
+            _visible_issues_q(request.user),
+            workspace__slug=slug,
+        )
+
+        state_groups = (
+            base_queryset.annotate(state_group=F("state__group"))
+            .values("state_group")
+            .annotate(count=Count("state_group"))
+            .order_by("state_group")
+        )
+        state_groups = [{"state": row["state_group"], "count": row["count"]} for row in state_groups]
+
+        priority_order = ["urgent", "high", "medium", "low", "none"]
+        priorities = (
+            base_queryset.values("priority")
+            .annotate(
+                count=Count("priority"),
+                priority_order=Case(
+                    *[When(priority=priority, then=Value(index)) for index, priority in enumerate(priority_order)],
+                    default=Value(len(priority_order)),
+                    output_field=IntegerField(),
+                ),
+            )
+            .order_by("priority_order")
+        )
+        priorities = [{"priority": row["priority"], "count": row["count"]} for row in priorities]
+
+        return Response(
+            {
+                "state_groups": state_groups,
+                "priorities": priorities,
             },
             status=status.HTTP_200_OK,
         )

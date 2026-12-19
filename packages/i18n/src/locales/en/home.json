@@ -60,6 +60,14 @@
       "pending": "Pending",
       "empty_state": "You don't have any work items yet."
     },
+    "issues_by_priority": {
+      "title": "Work items by priority",
+      "empty_state": "You don't have any work items yet."
+    },
+    "issues_by_state_groups": {
+      "title": "Work items by state group",
+      "empty_state": "You don't have any work items yet."
+    },
     "my_issues": {
       "assigned_title": "Assigned to me",
       "created_title": "Created by me",

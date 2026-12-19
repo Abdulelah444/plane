@@ -60,6 +60,14 @@
       "pending": "In behandeling",
       "empty_state": "Je hebt nog geen werkitems."
     },
+    "issues_by_priority": {
+      "title": "Werkitems per prioriteit",
+      "empty_state": "Je hebt nog geen werkitems."
+    },
+    "issues_by_state_groups": {
+      "title": "Werkitems per statusgroep",
+      "empty_state": "Je hebt nog geen werkitems."
+    },
     "new_at_plane": {
       "title": "Nieuw bij Plane"
     },

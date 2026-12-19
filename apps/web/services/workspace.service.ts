@@ -27,6 +27,7 @@ import type {
   IWorkspaceSidebarNavigation,
   TOverviewStatsWidgetResponse,
   IWorkspaceUserPropertiesResponse,
+  TIssuesDistributionWidgetResponse,
 } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
@@ -377,6 +378,14 @@ export class WorkspaceService extends APIService {
 
   async fetchWorkspaceOverviewStats(workspaceSlug: string): Promise<TOverviewStatsWidgetResponse> {
     return this.get(`/api/workspaces/${workspaceSlug}/overview-stats/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response;
+      });
+  }
+
+  async fetchWorkspaceIssuesDistribution(workspaceSlug: string): Promise<TIssuesDistributionWidgetResponse> {
+    return this.get(`/api/workspaces/${workspaceSlug}/issues-distribution/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response;

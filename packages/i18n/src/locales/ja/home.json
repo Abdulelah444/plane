@@ -60,6 +60,14 @@
       "pending": "保留中",
       "empty_state": "作業項目はまだありません。"
     },
+    "issues_by_priority": {
+      "title": "優先度別作業項目",
+      "empty_state": "作業項目はまだありません。"
+    },
+    "issues_by_state_groups": {
+      "title": "ステータスグループ別作業項目",
+      "empty_state": "作業項目はまだありません。"
+    },
     "new_at_plane": {
       "title": "Planeの新機能"
     },

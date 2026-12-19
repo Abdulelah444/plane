@@ -60,6 +60,14 @@
       "pending": "Tertunda",
       "empty_state": "Anda belum memiliki item kerja apa pun."
     },
+    "issues_by_priority": {
+      "title": "Item kerja berdasarkan prioritas",
+      "empty_state": "Anda belum memiliki item kerja apa pun."
+    },
+    "issues_by_state_groups": {
+      "title": "Item kerja berdasarkan kelompok status",
+      "empty_state": "Anda belum memiliki item kerja apa pun."
+    },
     "new_at_plane": {
       "title": "Baru di Plane"
     },

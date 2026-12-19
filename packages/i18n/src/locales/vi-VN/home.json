@@ -60,6 +60,14 @@
       "pending": "Đang chờ xử lý",
       "empty_state": "Bạn chưa có mục công việc nào."
     },
+    "issues_by_priority": {
+      "title": "Mục công việc theo mức độ ưu tiên",
+      "empty_state": "Bạn chưa có mục công việc nào."
+    },
+    "issues_by_state_groups": {
+      "title": "Mục công việc theo nhóm trạng thái",
+      "empty_state": "Bạn chưa có mục công việc nào."
+    },
     "new_at_plane": {
       "title": "Tính năng mới của Plane"
     },

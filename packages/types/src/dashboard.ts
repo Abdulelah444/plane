@@ -147,6 +147,11 @@ export type TIssuesByPriorityWidgetResponse = {
   priority: TIssuePriorities;
 };
 
+export type TIssuesDistributionWidgetResponse = {
+  state_groups: TIssuesByStateGroupsWidgetResponse[];
+  priorities: TIssuesByPriorityWidgetResponse[];
+};
+
 export type TRecentActivityWidgetResponse = IIssueActivity;
 
 export type TRecentProjectsWidgetResponse = string[];

@@ -15,6 +15,8 @@ export type THomeWidgetKeys =
   | "overview_stats"
   | "assigned_issues"
   | "created_issues"
+  | "issues_by_state_groups"
+  | "issues_by_priority"
   | "quick_tutorial"
   | "new_at_plane";
 

@@ -20,6 +20,7 @@ import { HomeLoader, NoProjectsEmptyState, OverviewStatsWidget, RecentActivityWi
 import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
 import { MyIssuesWidget } from "./widgets/my-issues";
+import { IssuesByPriorityWidget, IssuesByStateGroupsWidget } from "./widgets/issues-distribution";
 
 const AssignedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="assigned" />;
 const CreatedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="created" />;
@@ -60,6 +61,16 @@ export const HOME_WIDGETS_LIST: {
     component: CreatedIssuesWidget,
     fullWidth: false,
     title: "home.my_issues.created_title",
+  },
+  issues_by_state_groups: {
+    component: IssuesByStateGroupsWidget,
+    fullWidth: false,
+    title: "home.issues_by_state_groups.title",
+  },
+  issues_by_priority: {
+    component: IssuesByPriorityWidget,
+    fullWidth: false,
+    title: "home.issues_by_priority.title",
   },
   new_at_plane: {
     component: null,

@@ -60,6 +60,14 @@
       "pending": "Oczekujące",
       "empty_state": "Nie masz jeszcze żadnych elementów pracy."
     },
+    "issues_by_priority": {
+      "title": "Elementy według priorytetu",
+      "empty_state": "Nie masz jeszcze żadnych elementów pracy."
+    },
+    "issues_by_state_groups": {
+      "title": "Elementy według grupy stanów",
+      "empty_state": "Nie masz jeszcze żadnych elementów pracy."
+    },
     "new_at_plane": {
       "title": "Co nowego w Plane"
     },

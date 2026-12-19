@@ -60,6 +60,14 @@
       "pending": "Очікує",
       "empty_state": "У вас поки немає робочих одиниць."
     },
+    "issues_by_priority": {
+      "title": "Одиниці за пріоритетом",
+      "empty_state": "У вас поки немає робочих одиниць."
+    },
+    "issues_by_state_groups": {
+      "title": "Одиниці за групою станів",
+      "empty_state": "У вас поки немає робочих одиниць."
+    },
     "new_at_plane": {
       "title": "Новинки в Plane"
     },

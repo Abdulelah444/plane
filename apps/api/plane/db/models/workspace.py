@@ -412,6 +412,8 @@ class WorkspaceHomePreference(BaseModel):
         OVERVIEW_STATS = "overview_stats", "Overview Stats"
         ASSIGNED_ISSUES = "assigned_issues", "Assigned Issues"
         CREATED_ISSUES = "created_issues", "Created Issues"
+        ISSUES_BY_STATE_GROUPS = "issues_by_state_groups", "Issues by State Group"
+        ISSUES_BY_PRIORITY = "issues_by_priority", "Issues by Priority"
         NEW_AT_PLANE = "new_at_plane", "New at Plane"
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
 

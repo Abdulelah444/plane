@@ -60,6 +60,14 @@
       "pending": "Pendente",
       "empty_state": "Você ainda não tem nenhum item de trabalho."
     },
+    "issues_by_priority": {
+      "title": "Itens de trabalho por prioridade",
+      "empty_state": "Você ainda não tem nenhum item de trabalho."
+    },
+    "issues_by_state_groups": {
+      "title": "Itens de trabalho por grupo de estado",
+      "empty_state": "Você ainda não tem nenhum item de trabalho."
+    },
     "new_at_plane": {
       "title": "Novidades no Plane"
     },

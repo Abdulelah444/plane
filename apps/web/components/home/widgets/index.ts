@@ -7,5 +7,6 @@
 export * from "./empty-states";
 export * from "./loaders";
 export * from "./my-issues";
+export * from "./issues-distribution";
 export * from "./overview-stats";
 export * from "./recents";

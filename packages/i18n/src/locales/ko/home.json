@@ -60,6 +60,14 @@
       "pending": "보류 중",
       "empty_state": "아직 작업 항목이 없습니다."
     },
+    "issues_by_priority": {
+      "title": "우선순위별 작업 항목",
+      "empty_state": "아직 작업 항목이 없습니다."
+    },
+    "issues_by_state_groups": {
+      "title": "상태 그룹별 작업 항목",
+      "empty_state": "아직 작업 항목이 없습니다."
+    },
     "new_at_plane": {
       "title": "Plane의 새로운 기능"
     },
