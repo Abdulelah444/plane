@@ -2,6 +2,28 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## Bulk assign/labels — the through-model, not `M2M.set` (Copilot, DocOps 8)
+
+`update_work_items` (and the single `update_work_item`) assigned and labelled by
+calling `issue.assignees.set(...)` / `issue.labels.set(...)`. Those M2Ms use the
+`IssueAssignee` / `IssueLabel` through models, whose `project`/`workspace`
+columns are NOT NULL — the `.set()` shortcut writes only `issue_id` and the FK
+id, so the first bulk assign/label raised `IntegrityError: null value in column
+"project_id"`. "Assign everything in module A to Bob" therefore did not work at
+all, even though the scope itself resolved.
+
+- **Create the rows explicitly**, matching `apps/api/plane/app/serializers/issue.py`:
+  `_set_issue_assignees` / `_set_issue_labels` (`ai_copilot.py`) delete the
+  existing rows and `bulk_create` new `IssueAssignee`/`IssueLabel` rows with
+  `project_id`, `workspace_id`, `created_by_id` and `updated_by_id`, plus
+  `ignore_conflicts=True` (a retry is a no-op). Both the single and bulk update
+  paths route through them.
+- The scope (card 6) already reached `update_work_items`, so this was the only
+  thing standing between "scope alone drives the change" and a working card.
+
+Verification: `test_copilot_work_item_actions_app.py` — `TestSingleEdit`
+(assign one), and `TestBulkScope`'s assign-a-module and label+date tests.
+
 ## Mass-tool scope — "everything in module A / state X / saved view Y" (Copilot)
 
 The bulk write tools (`update_work_items`, `add_work_items_to_module`,

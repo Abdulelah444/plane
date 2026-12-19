@@ -19,6 +19,7 @@ from plane.db.models import (
     IssueRelation,
     IssueSubscriber,
     IssueVersion,
+    Label,
     Module,
     ModuleIssue,
     Project,
@@ -134,6 +135,23 @@ class TestEstimateValue:
 
 
 @pytest.mark.contract
+class TestSingleEdit:
+    @pytest.mark.django_db
+    def test_an_assignee_can_be_set(self, project, item, create_user):
+        # The single-item path shares the same through-model fix as the bulk
+        # path: plain ``assignees.set`` would drop the NOT NULL project column.
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "assignee_ids": [str(create_user.id)]},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert list(item.assignees.values_list("id", flat=True)) == [create_user.id]
+
+
+@pytest.mark.contract
 class TestBulkEdit:
     @pytest.mark.django_db
     def test_one_change_applies_to_every_item(self, project, item, create_user):
@@ -215,6 +233,68 @@ class TestBulkScope:
         outside.refresh_from_db()
         assert item.priority == "urgent" and inside.priority == "urgent"
         assert outside.priority != "urgent"
+
+    @pytest.mark.django_db
+    def test_a_module_scope_assigns_a_member_to_every_item(self, project, item, create_user):
+        # "Assign everything in module A to Bob" is one card: the scope names the
+        # module and assignee_ids names the member, with no explicit id list.
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = _other_item(project, create_user, "Inside")
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+        outside = _other_item(project, create_user, "Outside")
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": str(project.id),
+                "scope": {"module_ids": [str(module.id)]},
+                "assignee_ids": [str(create_user.id)],
+            },
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        item.refresh_from_db()
+        inside.refresh_from_db()
+        outside.refresh_from_db()
+        assert list(item.assignees.values_list("id", flat=True)) == [create_user.id]
+        assert list(inside.assignees.values_list("id", flat=True)) == [create_user.id]
+        assert outside.assignees.count() == 0
+
+    @pytest.mark.django_db
+    def test_a_module_scope_replaces_labels_and_dates(self, project, item, create_user):
+        # The same scope drives the non-assignee bulk changes too: labels and
+        # dates, exercised through the through-model fix shared with assignees.
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = _other_item(project, create_user, "Inside")
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+        outside = _other_item(project, create_user, "Outside")
+        label = Label.objects.create(name="Bug", project=project, workspace=project.workspace, color="#f00")
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": str(project.id),
+                "scope": {"module_ids": [str(module.id)]},
+                "label_ids": [str(label.id)],
+                "target_date": "2026-12-31",
+            },
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        item.refresh_from_db()
+        inside.refresh_from_db()
+        outside.refresh_from_db()
+        assert list(item.labels.values_list("id", flat=True)) == [label.id]
+        assert list(inside.labels.values_list("id", flat=True)) == [label.id]
+        assert item.target_date.isoformat() == "2026-12-31"
+        assert inside.target_date.isoformat() == "2026-12-31"
+        assert outside.labels.count() == 0
 
     @pytest.mark.django_db
     def test_a_state_scope_updates_only_matching_items(self, project, item, create_user):

@@ -3488,6 +3488,61 @@ def _scope_card_label(entries: list[dict]) -> tuple[int, str]:
     return len(entries), listed
 
 
+def _set_issue_assignees(issue, assignee_ids) -> None:
+    """Replace an issue's assignees through ``IssueAssignee``.
+
+    The ``assignees`` M2M uses a through model (``IssueAssignee``) whose
+    ``project``/``workspace`` columns are NOT NULL, so the plain
+    ``issue.assignees.set(...)`` shortcut leaves them empty and raises an
+    ``IntegrityError``. Create the rows explicitly, like the issue serializer.
+    """
+    from plane.db.models import IssueAssignee
+
+    IssueAssignee.objects.filter(issue=issue).delete()
+    if not assignee_ids:
+        return
+    IssueAssignee.objects.bulk_create(
+        [
+            IssueAssignee(
+                assignee_id=assignee_id,
+                issue=issue,
+                project_id=issue.project_id,
+                workspace_id=issue.workspace_id,
+                created_by_id=issue.created_by_id,
+                updated_by_id=issue.updated_by_id,
+            )
+            for assignee_id in assignee_ids
+        ],
+        batch_size=10,
+        ignore_conflicts=True,
+    )
+
+
+def _set_issue_labels(issue, labels) -> None:
+    """Replace an issue's labels through ``IssueLabel`` (same NOT NULL through-model
+    columns as assignees, so ``issue.labels.set(...)`` is not safe either)."""
+    from plane.db.models import IssueLabel
+
+    IssueLabel.objects.filter(issue=issue).delete()
+    if not labels:
+        return
+    IssueLabel.objects.bulk_create(
+        [
+            IssueLabel(
+                label_id=label.id,
+                issue=issue,
+                project_id=issue.project_id,
+                workspace_id=issue.workspace_id,
+                created_by_id=issue.created_by_id,
+                updated_by_id=issue.updated_by_id,
+            )
+            for label in labels
+        ],
+        batch_size=10,
+        ignore_conflicts=True,
+    )
+
+
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     """Execute a read-only tool. Returns a JSON-serializable payload."""
     if name in GENERAL_TOOLS:
@@ -5690,12 +5745,12 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 allowed = ProjectMember.objects.filter(project_id=project_id, member_id__in=assignees).values_list(
                     "member_id", flat=True
                 )
-                issue.assignees.set([str(member_id) for member_id in allowed])
+                _set_issue_assignees(issue, list(allowed))
             if labels is not None:
                 from plane.db.models import Label
 
                 valid = Label.objects.filter(pk__in=labels, project_id=project_id)
-                issue.labels.set(valid)
+                _set_issue_labels(issue, list(valid))
             if module_id:
                 ModuleIssue.objects.get_or_create(
                     module_id=module_id,
@@ -6098,9 +6153,9 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                     setattr(issue, field, value)
                 issue.save()
                 if assignees is not None:
-                    issue.assignees.set([str(member_id) for member_id in valid_assignees])
+                    _set_issue_assignees(issue, valid_assignees)
                 if labels is not None:
-                    issue.labels.set(valid_labels)
+                    _set_issue_labels(issue, valid_labels)
                 if module_id:
                     ModuleIssue.objects.get_or_create(
                         module_id=module_id,
