@@ -112,6 +112,15 @@ export function writeResultEntities(tool: string, result: Record<string, unknown
     return refs;
   }
 
+  if (tool === "create_modules") {
+    const created = result.created;
+    if (!Array.isArray(created)) return [];
+    return created.flatMap((item) => {
+      const ref = namedRef("module", asRecord(item) ?? {});
+      return ref ? [ref] : [];
+    });
+  }
+
   const kind = NAMED_ENTITY_KINDS[tool];
   if (kind) {
     const ref = namedRef(kind, result);
@@ -241,6 +250,12 @@ export function summarizeActionResult(tool: string, result: Record<string, unkno
     case "create_module":
       if (asString(result.message)) return asString(result.message);
       return name ? `Created module “${name}”` : genericSummary(result);
+    case "create_modules": {
+      if (asString(result.message)) return asString(result.message);
+      const created = Array.isArray(result.created) ? result.created : [];
+      if (created.length) return `Created ${plural(created.length, "module")}`;
+      return genericSummary(result);
+    }
     case "update_module":
       return name ? `Updated module “${name}”` : genericSummary(result);
     case "add_module_link":

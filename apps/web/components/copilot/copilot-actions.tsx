@@ -12,6 +12,7 @@ import { cn } from "@plane/utils";
 import type { TAICopilotCardStatus } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
+import { useMember } from "@/hooks/store/use-member";
 import { useProjectState } from "@/hooks/store/use-project-state";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CARD_EXPIRY_MS } from "@/store/copilot.store";
@@ -39,6 +40,7 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "delete_webhook",
 ]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+const MODULE_STATUSES = ["backlog", "planned", "in-progress", "paused", "completed", "cancelled"] as const;
 
 /** One proposed work item in a `create_work_items` batch, as edited on the card. */
 type WorkItemDraft = {
@@ -60,6 +62,42 @@ function itemDrafts(action: Action): WorkItemDraft[] {
         name: typeof record.name === "string" ? record.name : "",
         priority: typeof record.priority === "string" ? record.priority : "none",
         state_id: typeof record.state_id === "string" ? record.state_id : "",
+        include: true,
+      };
+    })
+    .filter((draft) => draft.name.trim().length > 0);
+}
+
+/** One proposed module in a `create_modules` batch, as edited on the card. */
+type ModuleDraft = {
+  id: string;
+  name: string;
+  description: string;
+  status: string;
+  lead_id: string;
+  member_ids: string[];
+  start_date: string;
+  target_date: string;
+  include: boolean;
+};
+
+function moduleDrafts(action: Action): ModuleDraft[] {
+  const raw = action.arguments.items;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item, index) => {
+      const record = (item ?? {}) as Record<string, unknown>;
+      return {
+        id: `module-${index}`,
+        name: typeof record.name === "string" ? record.name : "",
+        description: typeof record.description === "string" ? record.description : "",
+        status: typeof record.status === "string" ? record.status : "planned",
+        lead_id: typeof record.lead_id === "string" ? record.lead_id : "",
+        member_ids: Array.isArray(record.member_ids)
+          ? record.member_ids.filter((member): member is string => typeof member === "string")
+          : [],
+        start_date: typeof record.start_date === "string" ? record.start_date : "",
+        target_date: typeof record.target_date === "string" ? record.target_date : "",
         include: true,
       };
     })
@@ -130,6 +168,8 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
             onApprove={approve}
             onReject={reject}
           />
+        ) : pending[0].tool === "create_modules" ? (
+          <CreateModulesCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
         ) : (
           <SimpleActionCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
         ))}
@@ -417,6 +457,190 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
                   ))}
                 </select>
               </label>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve all"
+          disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
+          onClick={approveAll}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `create_modules` — one card listing every proposed module, with editable
+ * name, description, status, lead, members and dates per module. Approving
+ * sends the edits along, so the card is the confirmation: no second
+ * "shall I go ahead?" is asked.
+ */
+const CreateModulesCard = observer(function CreateModulesCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
+  const {
+    getUserDetails,
+    project: { getProjectMemberIds, fetchProjectMembers },
+  } = useMember();
+  const [drafts, setDrafts] = useState<ModuleDraft[]>(() => moduleDrafts(action));
+
+  useEffect(() => {
+    if (projectId && workspaceSlug) void fetchProjectMembers(workspaceSlug, projectId);
+  }, [projectId, workspaceSlug, fetchProjectMembers]);
+
+  const memberIds = projectId ? (getProjectMemberIds(projectId, false) ?? []) : [];
+  const memberLabel = (id: string) => getUserDetails(id)?.display_name ?? id;
+
+  const updateDraft = (id: string, patch: Partial<ModuleDraft>) =>
+    setDrafts((previous) => previous.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)));
+
+  const toggleMember = (id: string, memberId: string, selected: boolean) =>
+    setDrafts((previous) =>
+      previous.map((draft) =>
+        draft.id === id
+          ? {
+              ...draft,
+              member_ids: selected
+                ? Array.from(new Set([...draft.member_ids, memberId]))
+                : draft.member_ids.filter((existing) => existing !== memberId),
+            }
+          : draft
+      )
+    );
+
+  const approveAll = () => {
+    const items = drafts
+      .filter((draft) => draft.include && draft.name.trim().length > 0)
+      .map((draft) => {
+        const item: Record<string, unknown> = {
+          name: draft.name.trim(),
+          description: draft.description,
+          status: draft.status,
+          member_ids: draft.member_ids,
+        };
+        if (draft.lead_id) item.lead_id = draft.lead_id;
+        if (draft.start_date) item.start_date = draft.start_date;
+        if (draft.target_date) item.target_date = draft.target_date;
+        return item;
+      });
+    onApprove(workspaceSlug, action.id, { ...action.arguments, items });
+  };
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+
+      <ul className="mt-2 flex flex-col gap-2">
+        {drafts.map((draft) => (
+          <li key={draft.id} className={cn("rounded-sm border border-subtle p-2", !draft.include && "opacity-50")}>
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={draft.include}
+                onChange={(event) => updateDraft(draft.id, { include: event.target.checked })}
+              />
+              <input
+                type="text"
+                value={draft.name}
+                aria-label="Title"
+                onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
+                className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+              />
+            </div>
+            <div className="mt-1 flex flex-col gap-2">
+              <label className="flex flex-col gap-1 text-caption-sm-regular text-tertiary">
+                Description
+                <textarea
+                  value={draft.description}
+                  aria-label="Description"
+                  rows={2}
+                  onChange={(event) => updateDraft(draft.id, { description: event.target.value })}
+                  className="w-full rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                  Status
+                  <select
+                    value={draft.status}
+                    onChange={(event) => updateDraft(draft.id, { status: event.target.value })}
+                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                  >
+                    {MODULE_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                  Lead
+                  <select
+                    value={draft.lead_id}
+                    onChange={(event) => updateDraft(draft.id, { lead_id: event.target.value })}
+                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                  >
+                    <option value="">None</option>
+                    {memberIds.map((memberId) => (
+                      <option key={memberId} value={memberId}>
+                        {memberLabel(memberId)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                  Start date
+                  <input
+                    type="date"
+                    value={draft.start_date}
+                    aria-label="Start date"
+                    onChange={(event) => updateDraft(draft.id, { start_date: event.target.value })}
+                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                  />
+                </label>
+                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                  Target date
+                  <input
+                    type="date"
+                    value={draft.target_date}
+                    aria-label="Target date"
+                    onChange={(event) => updateDraft(draft.id, { target_date: event.target.value })}
+                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                  />
+                </label>
+              </div>
+              {memberIds.length > 0 && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {memberIds.map((memberId) => (
+                    <label key={memberId} className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                      <input
+                        type="checkbox"
+                        checked={draft.member_ids.includes(memberId)}
+                        onChange={(event) => toggleMember(draft.id, memberId, event.target.checked)}
+                      />
+                      {memberLabel(memberId)}
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
           </li>
         ))}

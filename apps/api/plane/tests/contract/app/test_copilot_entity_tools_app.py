@@ -122,6 +122,7 @@ class TestToolRegistry:
     def test_writes_are_mutating(self):
         for tool in (
             "create_module",
+            "create_modules",
             "update_module",
             "add_module_link",
             "remove_module_link",
@@ -206,6 +207,73 @@ class TestCreateModule:
     def test_a_stranger_cannot_create(self, project, stranger):
         result = execute_action(
             stranger, project.workspace.slug, "create_module", {"project_id": str(project.id), "name": "Nope"}
+        )
+        assert "error" in result
+
+
+@pytest.mark.contract
+class TestCreateModules:
+    @pytest.mark.django_db
+    def test_multiple_modules_are_created_in_one_call(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_modules",
+            {
+                "project_id": str(project.id),
+                "items": [
+                    {"name": "Payments", "status": "planned"},
+                    {"name": "Onboarding", "description": "Get users set up"},
+                ],
+            },
+        )
+        assert "error" not in result, result
+        assert len(result["created"]) == 2
+        ids = {entry["id"] for entry in result["created"]}
+        modules = Module.objects.filter(pk__in=ids)
+        assert {module.name for module in modules} == {"Payments", "Onboarding"}
+
+    @pytest.mark.django_db
+    def test_lead_members_and_dates_are_set(self, project, create_user, project_member):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_modules",
+            {
+                "project_id": str(project.id),
+                "items": [
+                    {
+                        "name": "Payments",
+                        "status": "in-progress",
+                        "lead_id": str(create_user.id),
+                        "member_ids": [str(project_member.id)],
+                        "start_date": "2026-01-01",
+                        "target_date": "2026-03-31",
+                    }
+                ],
+            },
+        )
+        assert "error" not in result, result
+        module = Module.objects.get(pk=result["created"][0]["id"])
+        assert module.status == "in-progress"
+        assert module.lead_id == create_user.id
+        assert set(module.members.values_list("id", flat=True)) == {project_member.id}
+        assert str(module.start_date) == "2026-01-01"
+        assert str(module.target_date) == "2026-03-31"
+
+    @pytest.mark.django_db
+    def test_no_items_is_refused(self, project, create_user):
+        result = execute_action(create_user, project.workspace.slug, "create_modules", {"project_id": str(project.id)})
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_duplicate_name_is_refused(self, project, create_user):
+        _module(project, create_user, "Payments")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_modules",
+            {"project_id": str(project.id), "items": [{"name": "Payments"}]},
         )
         assert "error" in result
 

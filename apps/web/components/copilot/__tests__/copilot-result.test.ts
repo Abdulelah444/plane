@@ -64,6 +64,20 @@ describe("writeResultEntities", () => {
     ]);
   });
 
+  it("links every module in a created batch", () => {
+    expect(
+      writeResultEntities("create_modules", {
+        created: [
+          { id: "mod-1", name: "Payments" },
+          { id: "mod-2", name: "Refunds" },
+        ],
+      })
+    ).toEqual([
+      { kind: "module", id: "mod-1", label: "Payments" },
+      { kind: "module", id: "mod-2", label: "Refunds" },
+    ]);
+  });
+
   it("returns nothing for a result whose id is not the entity id", () => {
     // add_work_item_comment's `id` is the comment, not the issue.
     expect(writeResultEntities("add_work_item_comment", { id: "comment-1", identifier: "OWNIT-12" })).toEqual([]);
@@ -82,6 +96,12 @@ describe("summarizeActionResult", () => {
   it("summarises a batch with a count", () => {
     expect(summarizeActionResult("create_work_items", { created: [{ id: "a" }, { id: "b" }, { id: "c" }] })).toBe(
       "Created 3 work items"
+    );
+  });
+
+  it("summarises a module batch with a count", () => {
+    expect(summarizeActionResult("create_modules", { created: [{ id: "m1" }, { id: "m2" }] })).toBe(
+      "Created 2 modules"
     );
   });
 

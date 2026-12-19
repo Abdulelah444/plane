@@ -143,6 +143,7 @@ MUTATING_TOOLS = {
     # Modules: create, edit, status, lead, members, links, and managing the
     # work items they hold.
     "create_module",
+    "create_modules",
     "update_module",
     "add_module_link",
     "remove_module_link",
@@ -305,6 +306,10 @@ Rules:
 - To create work items from a document, propose them in one `create_work_items`
   call (one call for all of them, never one call per item). The user chooses on
   the card whether they become sub-items of the source or separate items.
+- To create several modules at once (for example, one module per chapter or
+  heading of a document), propose them in one `create_modules` call (one call
+  for all of them, never one call per module). The user can edit each module's
+  name, description, status, lead, members and dates on the card.
 - When a change you proposed is approved and applied, end with ONE or TWO short
   sentences naming what was created or changed, and link every item. Link a work
   item as `[IDENTIFIER](/projects/{project_id}/issues/{id})`, a module as
@@ -1633,6 +1638,58 @@ def _tool_schemas() -> list[dict]:
                         },
                     },
                     "required": ["project_id", "name"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "create_modules",
+                "description": (
+                    "Propose creating several modules in a project at once, in a single call "
+                    "(one call for all of them). The user can edit each module's name, description, "
+                    "status, lead, members and dates on the approval card. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "items": {
+                            "type": "array",
+                            "description": "The modules to create, in order.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "description": {"type": "string", "description": "Optional plain-text description"},
+                                    "status": {
+                                        "type": "string",
+                                        "enum": [
+                                            "backlog",
+                                            "planned",
+                                            "in-progress",
+                                            "paused",
+                                            "completed",
+                                            "cancelled",
+                                        ],
+                                    },
+                                    "lead_id": {
+                                        "type": "string",
+                                        "description": "Optional user UUID, from get_project_context",
+                                    },
+                                    "member_ids": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                        "description": "User UUIDs",
+                                    },
+                                    "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                                    "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                                },
+                                "required": ["name"],
+                            },
+                        },
+                    },
+                    "required": ["project_id", "items"],
                 },
             },
         },
@@ -3853,6 +3910,9 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         items = args.get("items") or []
         suffix = f" with {len(items)} work item(s)" if items else ""
         return f"Create module “{args.get('name', '')}”{suffix}"
+    if name == "create_modules":
+        items = args.get("items") or []
+        return f"Create {len(items)} module(s)"
     if name == "update_module":
         fields = [
             field
@@ -4066,6 +4126,7 @@ _PROJECT_AREA_TOOLS = {
     "list_deleted_work_items",
     "list_page_versions",
     "create_module",
+    "create_modules",
     "update_module",
     "add_module_link",
     "remove_module_link",
@@ -6010,6 +6071,64 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             "message": f"Created module “{module.name}”"
             + (f" with {len(created_items)} work item(s)" if created_items else "")
             + ".",
+        }
+
+    if tool == "create_modules":
+        from rest_framework import serializers
+
+        from plane.app.serializers import ModuleWriteSerializer
+
+        items = args.get("items") or []
+        if not isinstance(items, list) or not items:
+            return {"error": "There are no modules to create"}
+
+        valid_statuses = {"backlog", "planned", "in-progress", "paused", "completed", "cancelled"}
+        active_members = _active_workspace_member_ids(slug)
+        created = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+
+            payload = {"name": name}
+            if item.get("description") is not None:
+                payload["description"] = item["description"]
+            if item.get("status") and item["status"] in valid_statuses:
+                payload["status"] = item["status"]
+            lead_id = item.get("lead_id")
+            if lead_id:
+                if str(lead_id) not in active_members:
+                    return {
+                        "error": f"Lead “{str(lead_id)}” is not an active workspace member for “{name}”",
+                        "created": created,
+                    }
+                payload["lead_id"] = lead_id
+            member_ids = item.get("member_ids")
+            if isinstance(member_ids, list):
+                payload["member_ids"] = [mid for mid in member_ids if str(mid) in active_members]
+            for date_field in ("start_date", "target_date"):
+                if item.get(date_field):
+                    payload[date_field] = item[date_field]
+
+            serializer = ModuleWriteSerializer(data=payload, context={"project": project})
+            if not serializer.is_valid():
+                return {"error": f"Invalid module “{name}”", "details": serializer.errors, "created": created}
+
+            set_current_user(user)
+            try:
+                module = serializer.save()
+            except serializers.ValidationError as error:
+                return {"error": f"Invalid module “{name}”", "details": error.detail, "created": created}
+            finally:
+                set_current_user(None)
+
+            created.append({"id": str(module.id), "name": module.name})
+
+        return {
+            "created": created,
+            "message": f"Created {len(created)} module(s).",
         }
 
     if tool == "update_module":

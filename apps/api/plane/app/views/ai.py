@@ -281,6 +281,7 @@ COPILOT_TOOL_CATALOGUE = {
     "list_page_versions": {"label": "List a page's saved versions", "kind": "read"},
     # Modules
     "create_module": {"label": "Create modules", "kind": "write"},
+    "create_modules": {"label": "Create several modules at once", "kind": "write"},
     "update_module": {"label": "Edit modules (status, lead, members)", "kind": "write"},
     "add_module_link": {"label": "Add links to modules", "kind": "write"},
     "remove_module_link": {"label": "Remove a link from a module", "kind": "write"},
