@@ -236,6 +236,39 @@ def vault_read_file(
     )
 
 
+def vault_read_full_text(project: Project, path: str) -> Optional[str]:
+    """A file's full extracted text, unpaged, for structure extraction.
+
+    Returns ``None`` when the file cannot be found or read; the caller turns
+    that into its own error. Unlike :func:`vault_read_file`, this never pages,
+    so a caller that needs every heading (not just the first page) gets it.
+    """
+    from plane.settings.storage import S3Storage, StorageUnavailable
+
+    cleaned = (path or "").strip().strip("/")
+    if not cleaned:
+        return None
+    folder_path, _, name = cleaned.rpartition("/")
+    folder = resolve_folder(project, folder_path)
+    if isinstance(folder, str):
+        return None
+    file = _files(project).filter(folder=folder, name=name).first()
+    if file is None or not file.asset.is_uploaded:
+        return None
+    try:
+        storage = S3Storage(request=None)
+        content = storage.get_object_content(file.asset.asset.name)
+    except StorageUnavailable:
+        return None
+    if content is None:
+        return None
+    try:
+        text, _ = extract_text(name=file.name, data=content)
+    except ExtractionError:
+        return None
+    return text
+
+
 # --------------------------------------------------------------------------
 # Writes. These change the vault, so they are proposed and approved like every
 # other write; the destructive ones get their own red card.

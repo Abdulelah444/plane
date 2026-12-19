@@ -112,3 +112,25 @@ def read_attachment(
         offset=None if cursor else int(offset or 0),
         cap=current_result_cap(),
     )
+
+
+def read_attachment_full_text(user, slug: str, attachment_id: str) -> Optional[str]:
+    """An attachment's full extracted text, unpaged, for structure extraction.
+
+    Returns ``None`` when the attachment cannot be found or read; the caller
+    turns that into its own error. Unlike :func:`read_attachment`, this never
+    pages, so a caller that needs every heading gets the whole document.
+    """
+    asset = resolve(user, slug, attachment_id)
+    if asset is None:
+        return None
+    content = read_bytes(asset)
+    if content is None:
+        return None
+    attributes = asset.attributes or {}
+    name = attributes.get("name") or "attachment"
+    try:
+        text, _ = extract_text(name=name, data=content)
+    except ExtractionError:
+        return None
+    return text

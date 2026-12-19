@@ -458,6 +458,22 @@ def outline_of(text: str) -> list[dict]:
     ]
 
 
+def sections_of(text: str) -> list[dict]:
+    """Every heading section with its id, name, level and body text.
+
+    Unlike :func:`outline_of`, this keeps the section's ``body`` (the text
+    between the heading line and the next heading of equal or higher level) so a
+    caller can map content — paragraphs, bullets, tables — to the heading it
+    belongs under, without re-parsing the document. The ``start``, ``line_end``
+    and ``end`` offsets are kept too, so a caller can trim a parent's body to
+    its own content (excluding nested headings).
+    """
+    sections = _sections_of(text or "")
+    for section in sections:
+        section["body"] = text[section["line_end"] : section["end"]]
+    return sections
+
+
 _SECTION_ID_RE = re.compile(r"^h[0-9]+$", re.IGNORECASE)
 
 

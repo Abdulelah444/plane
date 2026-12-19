@@ -228,3 +228,30 @@ def _escape(value: str) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
+
+def tasks_of_block(block: Optional[dict]) -> list[dict]:
+    """The task rows of a tasks-table block, as ``{title, row, done_when?}``.
+
+    Reuses the same column resolution as :func:`create_from_tasks_table`, so a
+    caller that only wants to *read* the table (not create items) sees exactly
+    the tasks that would be created. A row without a task cell is skipped.
+    """
+    if not block:
+        return []
+    rows = block.get("rows") or []
+    columns = [str((column or {}).get("key") or "") for column in block.get("columns") or []]
+    task_column = "task" if "task" in columns else (columns[0] if columns else "task")
+    done_column = next((column for column in columns if column in ("done_when", "done")), "")
+
+    tasks: list[dict] = []
+    for index in range(len(rows)):
+        cells = _cells(block, index)
+        title = cells.get(task_column) or cells.get(columns[0] if columns else "") or ""
+        if not title:
+            continue
+        task: dict = {"title": title, "row": _row_id(block, index)}
+        if done_column and cells.get(done_column):
+            task["done_when"] = cells[done_column]
+        tasks.append(task)
+    return tasks

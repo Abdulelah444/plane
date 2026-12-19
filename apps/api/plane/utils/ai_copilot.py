@@ -77,6 +77,8 @@ READ_TOOLS = {
     # Ingesting a work item whole, before suggesting a structure or a change.
     "read_work_item",
     "list_work_item_comments",
+    # A document reduced to candidate modules and tasks, before proposing.
+    "extract_document_structure",
     # Comment threads: grouped by thread_id, separate from the document text.
     "list_threads",
     # The project's file vault: list, search, inspect, read.
@@ -576,6 +578,42 @@ def _tool_schemas() -> list[dict]:
                         "identifier": {"type": "string"},
                     },
                     "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "extract_document_structure",
+                "description": (
+                    "Reduce a document to the structure the copilot proposes from: "
+                    "candidate modules (its headings, nested by level, each with a "
+                    "one-line summary) and candidate tasks (the bullets under each "
+                    "heading, plus any tasks table). Use this before proposing "
+                    "modules or work items from a spec, plan or architecture doc, so "
+                    "the proposal follows the document's own structure. Ephemeral: "
+                    "nothing is created or saved. The source is a work item "
+                    "(`project_id` + `identifier`), a vault file (`project_id` + "
+                    "`path`), or a chat attachment (`attachment_id`)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "Project id (UUID) or identifier, e.g. OWNIT"},
+                        "identifier": {
+                            "type": "string",
+                            "description": "A work item to read, e.g. TENANCY-4 or a UUID",
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "A vault file path, e.g. /Specs/Architecture.md",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "A file attached to this conversation",
+                        },
+                    },
+                    "required": ["project_id"],
                 },
             },
         },
@@ -3218,6 +3256,51 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         payload["comments"] = list(reversed(payload.get("comments", [])))
         return {"identifier": payload["identifier"], "comments": payload["comments"]}
 
+    if name == "extract_document_structure":
+        from plane.utils.copilot_document_structure import extract_document_structure
+        from plane.utils.copilot_tasks_table import read_tasks_block
+
+        # Resolve the document to its Markdown text, from whichever source the
+        # caller named: a work item, a vault file, or a chat attachment.
+        text = ""
+        tasks_block = None
+        if args.get("identifier"):
+            issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
+            if issue is None:
+                return {"error": "Work item not found or access denied"}
+            text = markdown_of_html(issue.description_html)
+            tasks_block = read_tasks_block(issue)
+        elif args.get("path"):
+            from plane.utils import copilot_vault
+
+            vault_project = _resolve_project(user, slug, args.get("project_id"))
+            if vault_project is None:
+                return {"error": "Project not found or access denied"}
+            # Read the whole file, not a page: structure needs every heading.
+            text = copilot_vault.vault_read_full_text(vault_project, args.get("path") or "") or ""
+        elif args.get("attachment_id"):
+            from plane.utils import copilot_attachment
+
+            text = (
+                copilot_attachment.read_attachment_full_text(
+                    user, slug, args.get("attachment_id") or ""
+                )
+                or ""
+            )
+        else:
+            return {"error": "Name a document: `identifier`, `path`, or `attachment_id`."}
+
+        if not text.strip():
+            return {"error": "The document has no readable text."}
+
+        structure = extract_document_structure(text, tasks_block)
+        structure["source"] = {
+            "identifier": args.get("identifier"),
+            "path": args.get("path"),
+            "attachment_id": args.get("attachment_id"),
+        }
+        return structure
+
     if name == "list_threads":
         issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
         if issue is None:
@@ -3938,6 +4021,7 @@ _PROJECT_AREA_TOOLS = {
     "get_work_item",
     "read_work_item",
     "list_work_item_comments",
+    "extract_document_structure",
     "get_project_context",
     "search_pages",
     "vault_list",
