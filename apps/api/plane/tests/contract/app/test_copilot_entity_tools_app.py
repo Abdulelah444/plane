@@ -269,15 +269,19 @@ class TestCreateModules:
         assert "error" in result
 
     @pytest.mark.django_db
-    def test_duplicate_name_is_refused(self, project, create_user):
+    def test_duplicate_name_is_skipped_not_fatal(self, project, create_user):
+        """A duplicate name is skipped (with a note) so the rest of the batch still
+        creates, instead of one duplicate failing the whole card."""
         _module(project, create_user, "Payments")
         result = execute_action(
             create_user,
             project.workspace.slug,
             "create_modules",
-            {"project_id": str(project.id), "items": [{"name": "Payments"}]},
+            {"project_id": str(project.id), "items": [{"name": "Payments"}, {"name": "Refunds"}]},
         )
-        assert "error" in result
+        assert "error" not in result, result
+        assert [m["name"] for m in result["created"]] == ["Refunds"]
+        assert result["skipped"] == ["Payments"]
 
 
 @pytest.mark.contract

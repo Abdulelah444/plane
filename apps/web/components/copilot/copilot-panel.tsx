@@ -61,6 +61,30 @@ function ThinkingLine(props: { startedAt: number }) {
   );
 }
 
+/** Collapse consecutive paged reads of the same file into one entry, so a
+ * document read in 24 pages shows as one "read the file" line, not 24. */
+function collapseToolResults(results: TAICopilotToolResult[]): TAICopilotToolResult[] {
+  const collapsed: TAICopilotToolResult[] = [];
+  for (const result of results) {
+    const previous = collapsed[collapsed.length - 1];
+    const paged = result.tool === "read_attachment" || result.tool === "vault_read_file";
+    const sameFile =
+      previous &&
+      paged &&
+      previous.tool === result.tool &&
+      (previous.arguments?.attachment_id ?? previous.arguments?.path) ===
+        (result.arguments?.attachment_id ?? result.arguments?.path);
+    if (sameFile) {
+      // Keep the first entry but count the pages read.
+      const count = (previous as { pageCount?: number }).pageCount ?? 1;
+      (previous as { pageCount?: number }).pageCount = count + 1;
+    } else {
+      collapsed.push({ ...result });
+    }
+  }
+  return collapsed;
+}
+
 const MOBILE_BREAKPOINT = 820;
 
 /** A compact human size, e.g. "1.2 KB". */
@@ -78,11 +102,46 @@ const TOOL_LABELS: Record<string, string> = {
   list_projects: "listed the projects",
   get_project_context: "read the project's context",
   search_pages: "searched pages",
+  read_work_item: "read a work item",
+  read_attachment: "read the attached file",
+  extract_document_structure: "extracted the document's structure",
+  list_work_item_comments: "read comments",
+  list_threads: "listed comment threads",
+  vault_list: "listed the vault",
+  vault_search: "searched the vault",
+  vault_file_info: "read a vault file's details",
+  vault_read_file: "read a vault file",
+  list_templates: "listed templates",
+  get_template: "read a template",
+  list_template_flags: "read a document's flags",
+  list_notifications: "listed notifications",
+  unread_notifications: "summarised unread notifications",
+  get_notification: "read a notification",
+  list_webhooks: "listed webhooks",
+  list_webhook_deliveries: "read webhook deliveries",
+  list_work_item_activity: "read activity history",
+  list_work_item_versions: "read version history",
+  list_archived_work_items: "listed archived work items",
+  list_deleted_work_items: "listed deleted work items",
+  list_page_versions: "listed page versions",
 };
 
 /** A short human summary of a read-tool result, e.g. "3 work items". */
-function summarizeResult(result: Record<string, unknown>): string {
+function summarizeResult(tool: string, result: Record<string, unknown>): string {
   if (result.error) return String(result.error);
+  // A paged read of a file: name the file and the section/page being read.
+  if (tool === "read_attachment" || tool === "vault_read_file") {
+    const name = typeof result.name === "string" ? result.name : "";
+    const section = typeof result.section === "string" ? result.section : "";
+    const page = typeof result.page === "number" ? `page ${result.page}` : "";
+    const parts = [name, section, page].filter(Boolean);
+    return parts.length ? parts.join(" · ") : "read the file";
+  }
+  if (tool === "extract_document_structure") {
+    const modules = Array.isArray(result.modules) ? result.modules.length : 0;
+    const tasks = Array.isArray(result.tasks) ? result.tasks.length : 0;
+    return `${modules} module${modules === 1 ? "" : "s"}, ${tasks} task${tasks === 1 ? "" : "s"}`;
+  }
   for (const key of ["projects", "work_items", "pages", "modules", "states"]) {
     const value = result[key];
     if (Array.isArray(value)) return `${value.length} ${key.replace("_", " ")}`;
@@ -91,7 +150,7 @@ function summarizeResult(result: Record<string, unknown>): string {
   if (typeof project === "object" && project !== null && "name" in project) {
     return `context for ${String((project as Record<string, unknown>).name)}`;
   }
-  return "looked it up";
+  return "done";
 }
 
 /** The "Now on" divider label for a user turn when its context changed since the
@@ -143,6 +202,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     isApplyingDecision,
     send,
     uploadAttachment,
+    addSessionAttachment,
     cancel,
     retry,
     continueTurn,
@@ -282,6 +342,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     for (const result of results) {
       if (result.status === "fulfilled") {
         uploaded.push(result.value);
+        // Show it in "Files in this chat" immediately, not after a reload.
+        addSessionAttachment(result.value);
       } else {
         const caught = result.reason;
         setAttachmentError(
@@ -782,11 +844,15 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                             Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
                           </summary>
                           <ul className="mt-1 flex flex-col gap-1 pl-1">
-                            {turn.toolResults.map((result: TAICopilotToolResult) => (
+                            {collapseToolResults(turn.toolResults).map((result) => (
                               <li key={result.id} className="text-caption-sm-regular text-secondary">
                                 {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
                                 <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
-                                  {summarizeResult(result.result)}
+                                  {summarizeResult(result.tool, result.result)}
+                                  {(result as { pageCount?: number }).pageCount &&
+                                  (result as { pageCount?: number }).pageCount! > 1
+                                    ? ` (${(result as { pageCount?: number }).pageCount} pages)`
+                                    : ""}
                                 </span>
                                 <CopilotReadResultChips
                                   workspaceSlug={workspaceSlug}

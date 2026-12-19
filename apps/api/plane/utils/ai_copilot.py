@@ -6919,11 +6919,19 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         valid_statuses = {"backlog", "planned", "in-progress", "paused", "completed", "cancelled"}
         active_members = _active_workspace_member_ids(slug)
         created = []
+        skipped = []
         for item in items:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name") or "").strip()
             if not name:
+                continue
+
+            # A name that already exists in this project is skipped (with a note)
+            # rather than failing the whole batch, so one duplicate does not stop
+            # the other modules from being created.
+            if Module.objects.filter(name=name, project=project).exists():
+                skipped.append(name)
                 continue
 
             payload = {"name": name}
@@ -6960,10 +6968,14 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
 
             created.append({"id": str(module.id), "name": module.name})
 
-        return {
+        result = {
             "created": created,
             "message": f"Created {len(created)} module(s).",
         }
+        if skipped:
+            result["skipped"] = skipped
+            result["message"] += f" Skipped {len(skipped)} that already exist: {', '.join(skipped)}."
+        return result
 
     if tool == "update_module":
         from rest_framework import serializers

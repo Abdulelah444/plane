@@ -147,6 +147,8 @@ export interface ICopilotStore {
   send: (workspaceSlug: string, content: string, context?: Record<string, unknown>) => Promise<void>;
   /** Upload a file dropped into the chat; returns its attachment reference. */
   uploadAttachment: (workspaceSlug: string, file: File) => Promise<TCopilotAttachment>;
+  /** Record a freshly-uploaded attachment in the session list immediately. */
+  addSessionAttachment: (attachment: TCopilotAttachment) => void;
   /** Re-run a failed assistant turn, replaying its user message or continuation. */
   retry: (workspaceSlug: string, turnId: string) => Promise<void>;
   /** Continue a turn that ran out of steps, replaying the conversation. */
@@ -237,6 +239,7 @@ export class CopilotStore implements ICopilotStore {
       send: action,
       retry: action,
       continueTurn: action,
+      addSessionAttachment: action,
       approve: action,
       reject: action,
       skip: action,
@@ -542,7 +545,6 @@ export class CopilotStore implements ICopilotStore {
     };
 
     this.turns = [...this.turns, userTurn, assistantTurn];
-    this.pushStep(assistantTurn, "Thinking…");
     this.lastContext = context;
 
     await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
@@ -551,6 +553,20 @@ export class CopilotStore implements ICopilotStore {
   /** Upload a file dropped into the chat; returns its attachment reference. */
   uploadAttachment = async (workspaceSlug: string, file: File): Promise<TCopilotAttachment> =>
     copilotService.uploadAttachment(workspaceSlug, file);
+
+  /** Record a freshly-uploaded attachment in the session list, so the "Files in
+   * this chat" list updates immediately instead of waiting for a reload. */
+  addSessionAttachment = (attachment: TCopilotAttachment) => {
+    const entry: TCopilotSessionAttachment = {
+      id: attachment.attachment_id,
+      name: attachment.name,
+      type: attachment.type,
+      size: attachment.size,
+    };
+    if (!this.sessionAttachments.some((existing) => existing.id === entry.id)) {
+      this.sessionAttachments = [...this.sessionAttachments, entry];
+    }
+  };
 
   /** A human-visible failure message from a thrown error, never sent upstream. */
   private errorMessage = (caught: unknown, fallback: string): string =>
@@ -648,8 +664,8 @@ export class CopilotStore implements ICopilotStore {
       turn.actions = [];
       turn.toolResults = [];
       turn.steps = [];
+      turn.startedAt = Date.now();
     });
-    this.pushStep(turn, "Thinking…");
 
     const history = this.history();
     const read_memory = this.readMemory();
@@ -667,8 +683,8 @@ export class CopilotStore implements ICopilotStore {
       turn.budgetExhausted = false;
       turn.state = "streaming";
       turn.steps = [];
+      turn.startedAt = Date.now();
     });
-    this.pushStep(turn, "Thinking…");
 
     const history = this.history();
     const read_memory = this.readMemory();
