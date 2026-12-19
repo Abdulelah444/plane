@@ -56,6 +56,7 @@ import { VaultService } from "@plane/services";
 import type { TVaultClash, TVaultFile, TVaultFolder, TVaultItemRef, TVaultSort } from "@plane/types";
 import { cn } from "@plane/utils";
 // hooks
+import { useVaultFileScreenContext } from "@/hooks/copilot/use-vault-file-screen-context";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { classifyFile, FilePreview } from "./file-preview";
@@ -226,19 +227,23 @@ export const VaultFileManager = observer(function VaultFileManager(props: Props)
         }
       : null
   );
-  useCopilotContext(
-    selectedFile
-      ? {
-          type: "vault_file",
-          id: selectedFile.id,
-          title: selectedFile.name,
-          name: selectedFile.name,
-          size: selectedFile.size,
-          file_type: selectedFile.file_type,
-          folder_id: selectedFile.folder_id,
-        }
-      : null
-  );
+  // The open file's parent-folder path, walked up the tree like ``folderPath``
+  // but from the file's own folder, so the vault path stays correct even when
+  // a fullscreen preview is open.
+  const fileFolderPath = useMemo(() => {
+    if (!selectedFile) return "/";
+    const parts: string[] = [];
+    let cursor: TVaultFolder | null = folderList.find((folder) => folder.id === selectedFile.folder_id) ?? null;
+    while (cursor) {
+      parts.unshift(cursor.name);
+      cursor = cursor.parent_id ? (folderList.find((folder) => folder.id === cursor?.parent_id) ?? null) : null;
+    }
+    return `/${parts.join("/")}`;
+  }, [selectedFile, folderList]);
+  // The open file as a Copilot context layer: vault path + project id, plus the
+  // document outline and first page (fetched here once, for text-like files).
+  const vaultFileContext = useVaultFileScreenContext(selectedFile, workspaceSlug, projectId, fileFolderPath);
+  useCopilotContext(vaultFileContext);
 
   const [query, setQuery] = useState("");
   const [isUploading, setIsUploading] = useState(false);

@@ -292,6 +292,14 @@ Rules:
   truncated result: fetch the section or continue with `cursor` first. An
   `empty` heading has no content — when the user asks for the tasks under a
   heading, skip empty headings and answer from the one that has content.
+- The screen context can include a document the user pinned: a vault file kept
+  across turns (it survives navigation), shown with its `path`, `project_id`, an
+  outline of its headings and a first page of text. Its heading `id`s line up
+  with `vault_read_file`, so read more of it with `vault_read_file` by passing
+  that `path` and `project_id` and paging with `section` (a heading id or a
+  unique name) or `cursor`. When the user says "…in it", "…per <X> in it" or
+  refers back to "the document" / "that file" after pinning one, "it" is that
+  pinned document.
 - To create work items from a document, propose them in one `create_work_items`
   call (one call for all of them, never one call per item). The user chooses on
   the card whether they become sub-items of the source or separate items.
@@ -4110,7 +4118,9 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
     rows, text selection …). It is rendered as a short numbered list with a
     pronoun hint, so "this", "it", "here" and "these" resolve to the right
     layer, and a "list" entry carries its counts and first rows so a count
-    question answers without a tool call.
+    question answers without a tool call. A "vault_file" entry (a document the
+    user opened, possibly pinned) carries its ``path``, ``project_id``, heading
+    outline and first page so "it" resolves to that document across turns.
     """
     if not isinstance(context, dict):
         return None
@@ -4126,6 +4136,14 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
         title = str(entry.get("title") or entry.get("id") or "")
         summary = entry.get("summary")
         summary = summary if isinstance(summary, dict) else {}
+
+        # A vault file carries its own document (outline + first page) and the
+        # paging keys the model needs, so "it" resolves to the document the user
+        # pinned — even several turns later. Rendered as its own block.
+        if entry.get("type") == "vault_file":
+            _append_vault_file(lines, index, entry, title, summary)
+            continue
+
         identifier = summary.get("identifier")
         label = identifier if isinstance(identifier, str) else str(entry.get("id") or "")
 
@@ -4187,9 +4205,67 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
         "A 'list' layer already carries how many items are in each group and up to the first rows in "
         "screen order; if the user asks for more than what is shown (its 'shown' is less than its "
         "'count'), list the rest with the `list` tool, passing the list's own filters and cursor. "
+        "A 'document' or 'pinned document' layer is a vault file, shown with its `path` and `project_id`, "
+        "the outline of its headings (each with an id like 'h2', its size and an 'empty' flag) and a "
+        "first page of text. It stays available across turns once pinned; when the user refers back to "
+        '"the document", "that file", or says "…in it" / "…per <X> in it" after pinning one, "it" is that '
+        "document — page any of its headings with `vault_read_file` using its `project_id` and `path`, "
+        "passing `section` (a heading id or a unique name) or `cursor`, and never claim something is "
+        "absent from a truncated document. "
         "If two equally specific layers could both fit, ask one short question to pick."
     )
     return f"\n\nOn screen, most specific first:\n{body}\n\n{instruction}"
+
+
+def _append_vault_file(lines: list[str], index: int, entry: dict, title: str, summary: dict) -> None:
+    """Render a vault-file context layer: path, project, outline and first page.
+
+    A vault file the user opened (and may have pinned) carries, in addition to
+    its name, the keys needed to page it with ``vault_read_file`` and a first
+    read of the document — the outline of its headings and its first page of
+    text — so "it" resolves to the right document without a re-ask, even several
+    turns after the user pinned it.
+    """
+    pinned = bool(entry.get("pinned"))
+    meta: list[str] = []
+    path = summary.get("path")
+    if isinstance(path, str) and path:
+        meta.append("path=" + path)
+    project_id = summary.get("project_id")
+    if isinstance(project_id, str) and project_id:
+        meta.append("project_id=" + project_id)
+    suffix = " (" + "; ".join(meta) + ")" if meta else ""
+    kind = "pinned document" if pinned else "document"
+    lines.append(f"{index}. {kind}: {title}{suffix}")
+
+    outline = summary.get("outline")
+    if isinstance(outline, list) and outline:
+        headings: list[str] = []
+        for item in outline[:40]:
+            if not isinstance(item, dict):
+                continue
+            section_id = str(item.get("id") or "?")
+            heading = str(item.get("heading") or item.get("name") or "?").strip() or "?"
+            size = item.get("size")
+            empty = bool(item.get("empty"))
+            piece = f"{section_id} “{heading}”"
+            if isinstance(size, int):
+                piece += f" ({size} chars)"
+            if empty:
+                piece += " [empty]"
+            headings.append(piece)
+        if headings:
+            lines.append(f"  {index}.outline: {'; '.join(headings)}")
+
+    text = summary.get("text")
+    if isinstance(text, str) and text.strip():
+        page = " ".join(text.strip().split())
+        total = summary.get("total_chars")
+        truncated = bool(summary.get("truncated"))
+        note = ""
+        if truncated:
+            note = f" (first page of {total} chars)" if isinstance(total, int) else " (first page)"
+        lines.append(f"  {index}.page: {page[:3000]}{note}")
 
 
 def _render_attachments(context: Optional[dict]) -> Optional[str]:

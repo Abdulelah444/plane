@@ -75,6 +75,8 @@ export type TCopilotContextItem = {
   id: string;
   title: string;
   summary: Record<string, unknown>;
+  /** True when the user pinned this layer, so it persists across turns. */
+  pinned?: boolean;
 };
 
 /** The payload shape sent to the Copilot as the turn's ``context``. */
@@ -135,9 +137,11 @@ export const applyBudget = (
       used += size;
       continue;
     }
-    // A list can shrink to fit (rows first, never counts/filters); a non-list
-    // that does not fit means we have run out of room for any less-specific one.
-    if (item.type === "list" && budget - used > 0) {
+    // A list can shrink to fit (rows first, never counts/filters); a pinned
+    // layer or a document the user kept in context is trimmed instead of
+    // dropped, so pinning survives a budget squeeze. Any other non-list that
+    // does not fit means we have run out of room for less-specific layers.
+    if ((item.type === "list" || item.type === "vault_file" || item.pinned) && budget - used > 0) {
       const trimmed = trimToBudget(item, budget - used);
       kept.push(trimmed);
       used += encodeItem(trimmed).length;
@@ -186,6 +190,30 @@ const trimToBudget = (item: TCopilotContextItem, budget: number): TCopilotContex
     if (JSON.stringify({ ...base, ...summary }).length <= budget) {
       return { ...item, summary };
     }
+  }
+
+  // A pinned document (vault_file) keeps its paging fields — path, project id,
+  // outline — and sheds only the first-page text when the budget is tight, so a
+  // pinned file stays addressable even when its text cannot all ship.
+  if (item.type === "vault_file") {
+    const summary: Record<string, unknown> = {};
+    let used = JSON.stringify(base).length;
+    for (const key of ["path", "project_id", "name", "file_type", "size", "outline", "total_chars", "truncated"]) {
+      const value = item.summary[key];
+      if (value === undefined) continue;
+      const encoded = JSON.stringify({ [key]: value }).length;
+      if (used + encoded <= budget) {
+        summary[key] = value;
+        used = JSON.stringify({ ...base, ...summary }).length;
+      }
+    }
+    const text = item.summary.text;
+    if (typeof text === "string" && text.length > 0) {
+      const suffix = JSON.stringify({ text: "" }).length;
+      const room = Math.max(0, budget - used - suffix);
+      if (room > 0) summary.text = text.slice(0, room);
+    }
+    return { ...item, summary };
   }
 
   const summary: Record<string, unknown> = {};
@@ -348,7 +376,10 @@ export class CopilotContextStore implements ICopilotContextStore {
     }
 
     const removed = new Set(this.removed);
-    const items = [...merged.values()].filter((item) => !removed.has(keyOf(item)));
+    const items = [...merged.values()]
+      .filter((item) => !removed.has(keyOf(item)))
+      // oxlint-disable-next-line no-map-spread -- copy-on-write: never mutate the store's live/pinned items.
+      .map((item) => ({ ...item, pinned: Boolean(this.pinned[keyOf(item)]) }));
     return applyBudget(orderItems(items));
   }
 

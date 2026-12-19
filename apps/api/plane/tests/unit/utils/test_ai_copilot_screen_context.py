@@ -151,3 +151,54 @@ class TestRenderListContext:
         text = ai_copilot._render_screen_context({"screen": [_list_entry()]})
         assert "OWNIT-1 Fix login" in text
         assert "state group=backlog" in text
+
+
+def _vault_file_entry(**extra):
+    entry = {
+        "type": "vault_file",
+        "id": "f-1",
+        "title": "architecture.md",
+        "summary": {
+            "name": "architecture.md",
+            "path": "/Specs/architecture.md",
+            "project_id": "OWNIT",
+            "file_type": "text/markdown",
+            "outline": [
+                {"id": "h1", "heading": "Overview", "level": 1, "size": 120, "empty": False},
+                {"id": "h2", "heading": "Modules", "level": 2, "size": 40, "empty": False},
+                {"id": "h3", "heading": "Empty", "level": 2, "size": 0, "empty": True},
+            ],
+            "text": "# Overview\nThis is the first page of the pinned document.",
+            "total_chars": 5000,
+            "truncated": True,
+        },
+    }
+    entry.update(extra)
+    return entry
+
+
+@pytest.mark.unit
+class TestRenderVaultFileContext:
+    def test_renders_path_and_project_for_paging(self):
+        text = ai_copilot._render_screen_context({"screen": [_vault_file_entry()]})
+        assert text is not None
+        assert "path=/Specs/architecture.md" in text
+        assert "project_id=OWNIT" in text
+
+    def test_renders_the_outline_with_sizes_and_empty_flag(self):
+        text = ai_copilot._render_screen_context({"screen": [_vault_file_entry()]})
+        assert "h1 “Overview” (120 chars)" in text
+        assert "h2 “Modules” (40 chars)" in text
+        assert "h3 “Empty” (0 chars) [empty]" in text
+
+    def test_renders_the_first_page_and_paging_instruction(self):
+        text = ai_copilot._render_screen_context({"screen": [_vault_file_entry()]})
+        assert "first page" in text
+        assert "vault_read_file" in text
+        assert "first page of 5000 chars" in text
+
+    def test_marks_a_pinned_document(self):
+        entry = _vault_file_entry()
+        entry["pinned"] = True
+        text = ai_copilot._render_screen_context({"screen": [entry]})
+        assert "pinned document" in text

@@ -21,6 +21,22 @@ const project = (id = "p-1") => ({
   summary: { name: "Ownit", identifier: "OWNIT" },
 });
 
+const vaultFile = (id = "f-1", extra: Record<string, unknown> = {}) => ({
+  type: "vault_file" as const,
+  id,
+  title: "architecture.md",
+  summary: {
+    name: "architecture.md",
+    project_id: "OWNIT",
+    path: "/Specs/architecture.md",
+    outline: [{ id: "h1", heading: "Overview", level: 1, size: 120, empty: false }],
+    text: "x".repeat(COPILOT_CONTEXT_CHAR_BUDGET),
+    total_chars: 100000,
+    truncated: true,
+    ...extra,
+  },
+});
+
 describe("orderItems", () => {
   it("sorts most specific first", () => {
     const ordered = orderItems([{ ...project() }, { ...workItem() }]).map((item) => item.type);
@@ -45,6 +61,27 @@ describe("applyBudget", () => {
     const kept = applyBudget([oversized]);
     expect(kept).toHaveLength(1);
     expect(kept[0].id).toBe("wi-1");
+  });
+
+  it("keeps a vault_file's path, project and outline while shedding its page text", () => {
+    const kept = applyBudget([vaultFile()]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0].summary.path).toBe("/Specs/architecture.md");
+    expect(kept[0].summary.project_id).toBe("OWNIT");
+    expect(kept[0].summary.outline).toEqual(vaultFile().summary.outline);
+    expect(String(kept[0].summary.text).length).toBeLessThan(COPILOT_CONTEXT_CHAR_BUDGET);
+  });
+
+  it("trims a pinned item instead of dropping it when the budget is tight", () => {
+    const mostSpecific = workItem();
+    const pinnedProject = {
+      ...project(),
+      pinned: true,
+      summary: { name: "Ownit", identifier: "OWNIT", description: "x".repeat(COPILOT_CONTEXT_CHAR_BUDGET) },
+    };
+    const kept = applyBudget([mostSpecific, pinnedProject]);
+    expect(kept.map((item) => item.type)).toEqual(["work_item", "project"]);
+    expect(String(kept[1].summary.description).length).toBeLessThan(COPILOT_CONTEXT_CHAR_BUDGET);
   });
 });
 
@@ -82,6 +119,13 @@ describe("CopilotContextStore", () => {
     store.pinItem("work_item:wi-1");
     store.unregister("work_item:wi-1");
     expect(store.payload.screen.map((item) => item.type)).toContain("work_item");
+  });
+
+  it("marks a pinned item in the payload so the server knows it persists", () => {
+    store.register(workItem());
+    store.pinItem("work_item:wi-1");
+    store.unregister("work_item:wi-1");
+    expect(store.payload.screen[0].pinned).toBe(true);
   });
 
   it("excludes a removed chip from the next message and clears after", () => {
