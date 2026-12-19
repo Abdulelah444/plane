@@ -6,7 +6,7 @@
 
 import { observer } from "mobx-react";
 import ReactMarkdown from "react-markdown";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Link } from "react-router";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
@@ -227,6 +227,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   // Whether the "Files in this chat" list is open in the header.
   const [showFiles, setShowFiles] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // True while the user is at (or near) the bottom of the transcript. Scrolling
+  // up clears it so streaming content stops yanking the view; scrolling back to
+  // the bottom re-arms it. Reset whenever the transcript is replaced (a new turn
+  // or a newly opened session) so fresh content is always followed.
+  const stickToBottom = useRef(true);
+  const lastTurnsRef = useRef(turns);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -305,13 +311,27 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     }
   };
 
-  // Follow the stream unless the user has scrolled up to read something.
-  useEffect(() => {
+  // Follow the stream unless the user has scrolled up to read something. Runs on
+  // every render (text deltas mutate turn content in place, so a dependency on
+  // ``turns`` would not re-fire) and scrolls synchronously before paint.
+  useLayoutEffect(() => {
+    if (lastTurnsRef.current !== turns) {
+      lastTurnsRef.current = turns;
+      stickToBottom.current = true;
+    }
+    const element = scrollRef.current;
+    if (!element || !stickToBottom.current) return;
+    element.scrollTo({ top: element.scrollHeight });
+  });
+
+  // A manual scroll decides whether the stream keeps following: scrolling up
+  // pauses the follow, scrolling back to the bottom resumes it.
+  const handleScroll = () => {
     const element = scrollRef.current;
     if (!element) return;
     const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
-    if (nearBottom) element.scrollTo({ top: element.scrollHeight });
-  }, [turns, isStreaming]);
+    stickToBottom.current = nearBottom;
+  };
 
   const handleSend = async () => {
     const value = input.trim();
@@ -687,7 +707,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             </div>
           )}
 
-          <div ref={scrollRef} className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4"
+          >
             {view === "history" ? (
               <div className="flex flex-col gap-1.5">
                 {isLoadingHistory ? (
