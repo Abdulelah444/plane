@@ -307,6 +307,8 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "restore_work_item",
             "archive_work_item",
             "delete_work_item",
+            "archive_work_items",
+            "delete_work_items",
         }
     ),
     "comment": frozenset({"add_work_item_comment", "add_anchored_comment", "resolve_thread"}),

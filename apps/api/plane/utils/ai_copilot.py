@@ -199,6 +199,8 @@ MUTATING_TOOLS = {
 DESTRUCTIVE_TOOLS = {
     "archive_work_item",
     "delete_work_item",
+    "archive_work_items",
+    "delete_work_items",
     "vault_delete",
     "archive_module",
     "delete_module",
@@ -1352,6 +1354,114 @@ def _tool_schemas() -> list[dict]:
                         "identifier": {"type": "string"},
                     },
                     "required": ["project_id", "identifier"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "archive_work_items",
+                "description": (
+                    "Archive several work items in one destructive action (reversible: they "
+                    "leave the active views and can be restored). Target them by explicit "
+                    "identifiers, or by a scope (everything in a module, state, saved view, or "
+                    "matching filters) resolved on the server. Requires a separate destructive "
+                    "approval that names every item."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
+                        },
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
+                                "it resolves to every match at once, so you never hand-paginate a list."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "delete_work_items",
+                "description": (
+                    "Delete several work items permanently in one destructive action. Cannot be "
+                    "undone (a soft delete; the rows are recoverable in the database but gone from "
+                    "the app). Target them by explicit identifiers, or by a scope (everything in a "
+                    "module, state, saved view, or matching filters) resolved on the server. Requires "
+                    "a separate destructive approval that names every item."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
+                        },
+                        "scope": {
+                            "type": "object",
+                            "description": (
+                                "Instead of listing identifiers, target every matching work item. "
+                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
+                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
+                                "it resolves to every match at once, so you never hand-paginate a list."
+                            ),
+                            "properties": {
+                                "view_id": {"type": "string"},
+                                "query": {"type": "string"},
+                                "module_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_ids": {"type": "array", "items": {"type": "string"}},
+                                "state_group": {"type": "array", "items": {"type": "string"}},
+                                "priority": {"type": "array", "items": {"type": "string"}},
+                                "label_ids": {"type": "array", "items": {"type": "string"}},
+                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
+                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
+                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
+                                "module": {"type": "array", "items": {"type": "string"}},
+                                "state": {"type": "array", "items": {"type": "string"}},
+                                "label": {"type": "array", "items": {"type": "string"}},
+                                "assignee": {"type": "array", "items": {"type": "string"}},
+                                "cycle": {"type": "array", "items": {"type": "string"}},
+                                "created_by": {"type": "array", "items": {"type": "string"}},
+                            },
+                        },
+                    },
+                    "required": ["project_id"],
                 },
             },
         },
@@ -4456,6 +4566,27 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
         label = f"“{webhook.url}”" if webhook else args.get("webhook_id", "this webhook")
         return f"Delete webhook {label} permanently"
+    # Bulk archive/delete: one red card that names every matching item, the same
+    # way vault_delete names every file. The scope resolves server-side, so the
+    # card carries the concrete identifiers rather than the filter object.
+    if name in ("archive_work_items", "delete_work_items"):
+        verb = "Archive" if name == "archive_work_items" else "Delete"
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+            if resolved is None:
+                return f"{verb} work items (scope could not be resolved)"
+            count, names = _scope_card_label(resolved["entries"])
+        else:
+            identifiers = args.get("identifiers") or []
+            if not isinstance(identifiers, list):
+                identifiers = []
+            count = len(identifiers)
+            names = ", ".join(str(identifier) for identifier in identifiers[: _SCOPE_PREVIEW]) + (
+                "…" if len(identifiers) > _SCOPE_PREVIEW else ""
+            )
+        noun = "work item" if count == 1 else "work items"
+        suffix = f" ({names})" if names else ""
+        return f"{verb} {count} {noun}{suffix}"
     return f"Run {name}"
 
 
@@ -4518,6 +4649,8 @@ _PROJECT_AREA_TOOLS = {
     "insert_html_block",
     "archive_work_item",
     "delete_work_item",
+    "archive_work_items",
+    "delete_work_items",
     "create_page",
     "add_work_items_to_module",
     "create_work_items_from_table",
@@ -5998,6 +6131,48 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         finally:
             set_current_user(None)
         return {"identifier": identifier, "deleted": True}
+
+    if tool in ("archive_work_items", "delete_work_items"):
+        # The bulk forms share the single-item logic: resolve every target, then
+        # archive (set archived_at) or soft-delete (issue.delete()) each one.
+        error, identifiers = _bulk_targets(user, slug, project_id, args)
+        if error:
+            return {"error": error}
+        if not identifiers:
+            verb = "archive" if tool == "archive_work_items" else "delete"
+            return {"error": f"No work items were given to {verb}"}
+
+        issues, missing, seen = [], [], set()
+        for raw in identifiers:
+            issue = _resolve_issue(user, slug, project_id, str(raw))
+            if issue is None:
+                missing.append(str(raw))
+            elif issue.id not in seen:
+                seen.add(issue.id)
+                issues.append(issue)
+        if not issues:
+            return {"error": "None of the work items were found in this project"}
+
+        applied = []
+        set_current_user(user)
+        try:
+            for issue in issues:
+                applied.append(_issue_identifier(issue))
+                if tool == "archive_work_items":
+                    from django.utils import timezone as _timezone
+
+                    issue.archived_at = _timezone.now()
+                    issue.save(update_fields=["archived_at", "updated_at"])
+                else:
+                    issue.delete()
+        finally:
+            set_current_user(None)
+
+        key = "archived" if tool == "archive_work_items" else "deleted"
+        result = {key: len(applied), "identifiers": applied}
+        if missing:
+            result["missing"] = missing
+        return result
 
     if tool == "create_page":
         from plane.utils.content_validator import validate_html_content

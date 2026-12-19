@@ -21,6 +21,8 @@ from plane.utils.ai_copilot import (
     DESTRUCTIVE_TOOLS,
     MUTATING_TOOLS,
     READ_TOOLS,
+    describe_action,
+    disabled_tools_for,
     execute_action,
     is_destructive,
 )
@@ -71,6 +73,8 @@ class TestToolRegistry:
     def test_destruction_is_its_own_tier(self):
         assert is_destructive("delete_work_item")
         assert is_destructive("archive_work_item")
+        assert is_destructive("delete_work_items")
+        assert is_destructive("archive_work_items")
         assert not is_destructive("update_work_item")
         assert DESTRUCTIVE_TOOLS.isdisjoint(READ_TOOLS)
 
@@ -273,6 +277,161 @@ class TestExecuteCapabilities:
         )
         assert "error" in result
         assert Issue.issue_objects.filter(pk=item.pk).exists() is True
+
+
+@pytest.mark.contract
+class TestBulkDestroy:
+    """``archive_work_items`` / ``delete_work_items``: one card, one scope, every
+    matching item archived or soft-deleted. They share the single-item logic, so
+    archive stays reversible and delete stays a soft delete."""
+
+    @pytest.mark.django_db
+    def test_a_module_scope_archives_every_item_in_the_module(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Inside", created_by=create_user
+        )
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+        outside = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Outside", created_by=create_user
+        )
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "archive_work_items",
+            {"project_id": str(project.id), "scope": {"module_ids": [str(module.id)]}},
+        )
+        assert "error" not in result, result
+        assert result["archived"] == 2
+        item.refresh_from_db()
+        inside.refresh_from_db()
+        outside.refresh_from_db()
+        assert item.archived_at is not None and inside.archived_at is not None
+        assert item.deleted_at is None and inside.deleted_at is None
+        assert outside.archived_at is None
+
+    @pytest.mark.django_db
+    def test_a_module_scope_soft_deletes_every_item(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Inside", created_by=create_user
+        )
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+        outside = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Outside", created_by=create_user
+        )
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "scope": {"module_ids": [str(module.id)]}},
+        )
+        assert "error" not in result, result
+        assert result["deleted"] == 2
+        assert Issue.issue_objects.filter(pk=item.pk).exists() is False
+        assert Issue.issue_objects.filter(pk=inside.pk).exists() is False
+        assert Issue.all_objects.filter(pk=item.pk).exists() is True
+        assert Issue.issue_objects.filter(pk=outside.pk).exists() is True
+
+    @pytest.mark.django_db
+    def test_explicit_identifiers_are_merged_with_the_scope(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        second = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Second", created_by=create_user
+        )
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {
+                "project_id": str(project.id),
+                "identifiers": [str(second.id)],
+                "scope": {"module_ids": [str(module.id)]},
+            },
+        )
+        assert "error" not in result, result
+        assert result["deleted"] == 2
+
+    @pytest.mark.django_db
+    def test_missing_items_are_reported(self, project, item, create_user):
+        import uuid
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "identifiers": [str(item.id), str(uuid.uuid4())]},
+        )
+        assert "error" not in result, result
+        assert result["deleted"] == 1
+        assert len(result["missing"]) == 1
+
+    @pytest.mark.django_db
+    def test_nothing_to_delete_is_refused(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "identifiers": []},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_unresolvable_scope_is_an_error(self, project, item, create_user):
+        import uuid
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "scope": {"view_id": str(uuid.uuid4())}},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_a_stranger_cannot_bulk_delete(self, project, item):
+        from plane.db.models import User
+
+        outsider = User.objects.create(email="stranger-bulk@example.com", username="strangerbulk")
+        result = execute_action(
+            outsider,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "identifiers": [str(item.id)]},
+        )
+        assert "error" in result
+        assert Issue.issue_objects.filter(pk=item.pk).exists() is True
+
+    @pytest.mark.django_db
+    def test_the_card_names_the_scope_with_a_count(self, project, item, create_user):
+        module = Module.objects.create(name="API", project=project, workspace=project.workspace)
+        inside = Issue.objects.create(
+            project=project, workspace=project.workspace, name="Inside", created_by=create_user
+        )
+        ModuleIssue.objects.create(module=module, issue=item, project=project, workspace=project.workspace)
+        ModuleIssue.objects.create(module=module, issue=inside, project=project, workspace=project.workspace)
+
+        description = describe_action(
+            create_user,
+            project.workspace.slug,
+            "delete_work_items",
+            {"project_id": str(project.id), "scope": {"module_ids": [str(module.id)]}},
+        )
+        assert "Delete 2 work items" in description
+        assert "CAP-" in description
+
+    @pytest.mark.django_db
+    def test_bulk_destroy_is_off_by_default(self, workspace):
+        off = disabled_tools_for(workspace)
+        assert "archive_work_items" in off
+        assert "delete_work_items" in off
+        assert "update_work_items" not in off
 
 
 @pytest.mark.contract

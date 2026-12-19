@@ -24,6 +24,8 @@ type Action = TCopilotTurn["actions"][number];
 const DESTRUCTIVE_ACTIONS = new Set([
   "delete_work_item",
   "archive_work_item",
+  "delete_work_items",
+  "archive_work_items",
   "vault_delete",
   "archive_module",
   "delete_module",
@@ -175,6 +177,13 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
           />
         ) : pending[0].tool === "create_modules" ? (
           <CreateModulesCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+        ) : pending[0].tool === "archive_work_items" || pending[0].tool === "delete_work_items" ? (
+          <BulkDestroyWorkItemsCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+          />
         ) : (
           <SimpleActionCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
         ))}
@@ -344,6 +353,55 @@ function ActionDetails(props: { action: Action }) {
     </details>
   );
 }
+
+/**
+ * `archive_work_items` / `delete_work_items` — one red card naming every work
+ * item the proposal will archive or delete. The resolved identifiers arrive in
+ * the description (a scope) or in `identifiers` (explicit), so the card shows
+ * the count and names, plus the explicit list when the model spelled them out.
+ */
+const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const isDelete = action.tool === "delete_work_items";
+  const identifiers = Array.isArray(action.arguments.identifiers)
+    ? action.arguments.identifiers.filter((value): value is string => typeof value === "string")
+    : [];
+  return (
+    <div className="w-full rounded-md border border-danger-strong bg-danger-subtle/50 p-3">
+      <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
+        <span aria-hidden>⚠</span> {isDelete ? "This cannot be undone" : "These items leave the active views"}
+      </p>
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      {identifiers.length > 0 && (
+        <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-auto rounded-sm bg-layer-2 p-2">
+          {identifiers.map((identifier) => (
+            <li key={identifier} className="text-caption-sm-regular text-secondary">
+              {identifier}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="danger"
+          size="md"
+          stretch="auto"
+          label="Approve anyway"
+          onClick={() => void onApprove(workspaceSlug, action.id)}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
 
 /**
  * `create_work_items` — one card listing every proposed item, a choice between

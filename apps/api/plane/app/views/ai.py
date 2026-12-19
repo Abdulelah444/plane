@@ -266,6 +266,8 @@ COPILOT_TOOL_CATALOGUE = {
     "insert_html_block": {"label": "Write HTML visuals into a work item", "kind": "write"},
     "archive_work_item": {"label": "Archive work items (reversible)", "kind": "destructive"},
     "delete_work_item": {"label": "Delete work items", "kind": "destructive"},
+    "archive_work_items": {"label": "Archive several work items at once (reversible)", "kind": "destructive"},
+    "delete_work_items": {"label": "Delete several work items at once", "kind": "destructive"},
     "restore_work_item": {"label": "Restore archived work items", "kind": "write"},
     "update_work_items": {"label": "Bulk-edit several work items at once", "kind": "write"},
     "add_work_item_relation": {

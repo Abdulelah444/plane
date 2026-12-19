@@ -219,6 +219,18 @@ export function summarizeActionResult(tool: string, result: Record<string, unkno
       return identifier ? `Restored ${identifier}` : genericSummary(result);
     case "delete_work_item":
       return identifier ? `Deleted ${identifier}` : genericSummary(result);
+    case "archive_work_items": {
+      const count = typeof result.archived === "number" ? result.archived : 0;
+      const missing = Array.isArray(result.missing) ? result.missing.length : 0;
+      const base = `Archived ${plural(count, "work item")}`;
+      return missing ? `${base} · ${plural(missing, "item")} not found` : base;
+    }
+    case "delete_work_items": {
+      const count = typeof result.deleted === "number" ? result.deleted : 0;
+      const missing = Array.isArray(result.missing) ? result.missing.length : 0;
+      const base = `Deleted ${plural(count, "work item")}`;
+      return missing ? `${base} · ${plural(missing, "item")} not found` : base;
+    }
     case "add_work_items_to_module": {
       const added = typeof result.added === "number" ? result.added : 0;
       const missing = Array.isArray(result.missing) ? result.missing.length : 0;
