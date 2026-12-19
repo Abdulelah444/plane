@@ -13,6 +13,7 @@ import type { TAICopilotCardStatus } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useMember } from "@/hooks/store/use-member";
+import { useModule } from "@/hooks/store/use-module";
 import { useProjectState } from "@/hooks/store/use-project-state";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CARD_EXPIRY_MS } from "@/store/copilot.store";
@@ -46,8 +47,10 @@ const MODULE_STATUSES = ["backlog", "planned", "in-progress", "paused", "complet
 type WorkItemDraft = {
   id: string;
   name: string;
+  description_html: string;
   priority: string;
   state_id: string;
+  module_id: string;
   include: boolean;
 };
 
@@ -60,8 +63,10 @@ function itemDrafts(action: Action): WorkItemDraft[] {
       return {
         id: `item-${index}`,
         name: typeof record.name === "string" ? record.name : "",
+        description_html: typeof record.description_html === "string" ? record.description_html : "",
         priority: typeof record.priority === "string" ? record.priority : "none",
         state_id: typeof record.state_id === "string" ? record.state_id : "",
+        module_id: typeof record.module_id === "string" ? record.module_id : "",
         include: true,
       };
     })
@@ -342,9 +347,10 @@ function ActionDetails(props: { action: Action }) {
 
 /**
  * `create_work_items` — one card listing every proposed item, a choice between
- * sub-items and separate items, and editable title/priority/state per item.
- * Approving sends the edits along, so the card is the confirmation: no second
- * "shall I go ahead?" is asked.
+ * sub-items and separate items (only when there is a source work item), and
+ * editable title/priority/state/module per item. Approving sends the edits
+ * along, so the card is the confirmation: no second "shall I go ahead?" is
+ * asked.
  */
 const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
   workspaceSlug: string;
@@ -354,9 +360,17 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
 }) {
   const { workspaceSlug, action, onApprove, onReject } = props;
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
+  const documentOrigin =
+    typeof action.arguments.vault_path === "string"
+      ? action.arguments.vault_path
+      : typeof action.arguments.document_id === "string"
+        ? action.arguments.document_id
+        : "";
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
+  const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
   const states = getProjectStates(projectId || null);
+  const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
   const [mode, setMode] = useState<"separate" | "sub_items">(
     action.arguments.mode === "sub_items" ? "sub_items" : "separate"
   );
@@ -366,6 +380,10 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
     if (projectId && workspaceSlug) void fetchProjectStates(workspaceSlug, projectId);
   }, [projectId, workspaceSlug, fetchProjectStates]);
 
+  useEffect(() => {
+    if (projectId && workspaceSlug) void fetchModules(workspaceSlug, projectId);
+  }, [projectId, workspaceSlug, fetchModules]);
+
   const updateDraft = (id: string, patch: Partial<WorkItemDraft>) =>
     setDrafts((previous) => previous.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)));
 
@@ -374,7 +392,9 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
       .filter((draft) => draft.include && draft.name.trim().length > 0)
       .map((draft) => {
         const item: Record<string, unknown> = { name: draft.name.trim(), priority: draft.priority };
+        if (draft.description_html) item.description_html = draft.description_html;
         if (draft.state_id) item.state_id = draft.state_id;
+        if (draft.module_id) item.module_id = draft.module_id;
         return item;
       });
     onApprove(workspaceSlug, action.id, { ...action.arguments, mode, items });
@@ -384,31 +404,37 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
     <div className="w-full rounded-md border border-subtle p-3">
       <p className="text-body-sm-medium text-primary">{action.description}</p>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1 text-caption-sm-regular">
-        <span className="text-tertiary">Create as</span>
-        <button
-          type="button"
-          onClick={() => setMode("separate")}
-          aria-pressed={mode === "separate"}
-          className={cn(
-            "rounded-sm border px-2 py-1",
-            mode === "separate" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
-          )}
-        >
-          Separate items
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("sub_items")}
-          aria-pressed={mode === "sub_items"}
-          className={cn(
-            "rounded-sm border px-2 py-1",
-            mode === "sub_items" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
-          )}
-        >
-          {source ? `Sub-items of ${source}` : "Sub-items"}
-        </button>
-      </div>
+      {documentOrigin && !source && <p className="mt-1 text-caption-sm-regular text-tertiary">From {documentOrigin}</p>}
+
+      {source && (
+        <div className="mt-2 flex flex-wrap items-center gap-1 text-caption-sm-regular">
+          <span className="text-tertiary">Create as</span>
+          <button
+            type="button"
+            onClick={() => setMode("separate")}
+            aria-pressed={mode === "separate"}
+            className={cn(
+              "rounded-sm border px-2 py-1",
+              mode === "separate" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
+            )}
+          >
+            Separate items
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("sub_items")}
+            aria-pressed={mode === "sub_items"}
+            className={cn(
+              "rounded-sm border px-2 py-1",
+              mode === "sub_items"
+                ? "border-accent-strong bg-accent-subtle text-primary"
+                : "border-subtle text-tertiary"
+            )}
+          >
+            Sub-items of {source}
+          </button>
+        </div>
+      )}
 
       <ul className="mt-2 flex flex-col gap-2">
         {drafts.map((draft) => (
@@ -453,6 +479,21 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
                   {(states ?? []).map((state) => (
                     <option key={state.id} value={state.id}>
                       {state.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Module
+                <select
+                  value={draft.module_id}
+                  onChange={(event) => updateDraft(draft.id, { module_id: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                >
+                  <option value="">None</option>
+                  {moduleIds.map((moduleId) => (
+                    <option key={moduleId} value={moduleId}>
+                      {getModuleNameById(moduleId) || moduleId}
                     </option>
                   ))}
                 </select>

@@ -6,7 +6,16 @@
 
 import pytest
 
-from plane.db.models import Issue, IssueComment, Project, ProjectMember
+from plane.db.models import (
+    FileAsset,
+    Issue,
+    IssueComment,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    ProjectVaultFile,
+)
 from plane.utils.ai_copilot import (
     ALL_TOOLS,
     DESTRUCTIVE_TOOLS,
@@ -369,3 +378,97 @@ class TestCreateWorkItems:
         )
         assert "error" not in result, result
         assert [entry["name"] for entry in result["created"]] == ["Good"]
+
+    def _vault_file(self, project, create_user, name="tenancy.md"):
+        asset = FileAsset.objects.create(
+            attributes={"name": name, "type": "text/markdown", "size": 10},
+            asset=f"tests/{name}",
+            size=10,
+            user=create_user,
+            created_by=create_user,
+            entity_type=FileAsset.EntityTypeContext.PROJECT_VAULT,
+            project=project,
+            workspace=project.workspace,
+            is_uploaded=True,
+        )
+        return ProjectVaultFile.objects.create(
+            project=project, workspace=project.workspace, asset=asset, folder=None, name=name
+        )
+
+    @pytest.mark.django_db
+    def test_items_from_a_document_are_linked_back_and_filed_under_modules(self, project, create_user):
+        module = Module.objects.create(name="Membership", project=project, workspace=project.workspace)
+        self._vault_file(project, create_user)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "vault_path": "/tenancy.md",
+                "items": [
+                    {"name": "Send invites", "module_id": str(module.id)},
+                    {"name": "Review roles"},
+                ],
+            },
+        )
+
+        assert "error" not in result, result
+        assert sorted(entry["name"] for entry in result["created"]) == ["Review roles", "Send invites"]
+        by_name = {entry["name"]: entry for entry in result["created"]}
+        filed = Issue.issue_objects.get(pk=by_name["Send invites"]["id"])
+        assert ModuleIssue.objects.filter(module=module, issue=filed).exists()
+        assert "From the document tenancy.md" in filed.description_html
+        # The item without a module is still created and back-linked.
+        unfiled = Issue.issue_objects.get(pk=by_name["Review roles"]["id"])
+        assert "From the document tenancy.md" in unfiled.description_html
+        assert not ModuleIssue.objects.filter(issue=unfiled).exists()
+
+    @pytest.mark.django_db
+    def test_document_id_origin_resolves_to_the_same_document(self, project, create_user):
+        file = self._vault_file(project, create_user)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "document_id": str(file.id),
+                "items": [{"name": "One"}],
+            },
+        )
+
+        assert "error" not in result, result
+        child = Issue.issue_objects.get(name="One")
+        assert "From the document tenancy.md" in child.description_html
+
+    @pytest.mark.django_db
+    def test_a_missing_document_is_an_error(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "vault_path": "/missing.md",
+                "items": [{"name": "One"}],
+            },
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_unknown_module_warns_and_keeps_the_item(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "items": [{"name": "One", "module_id": "00000000-0000-0000-0000-000000000000"}],
+            },
+        )
+        assert "error" not in result, result
+        assert result["created"][0]["warning"] == "Work item created, but the module was not found"
+        assert Issue.issue_objects.filter(name="One").exists()

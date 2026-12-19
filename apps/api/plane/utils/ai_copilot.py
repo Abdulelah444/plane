@@ -304,12 +304,17 @@ Rules:
   refers back to "the document" / "that file" after pinning one, "it" is that
   pinned document.
 - To create work items from a document, propose them in one `create_work_items`
-  call (one call for all of them, never one call per item). The user chooses on
-  the card whether they become sub-items of the source or separate items.
+  call (one call for all of them, never one call per item). Pass the document as
+  `vault_path` (or `document_id`) when it is a vault file, or `source_identifier`
+  when it is a work item; give each item a `module_id` to file it under the
+  matching module. The user chooses on the card whether they become sub-items of
+  the source or separate items.
 - To create several modules at once (for example, one module per chapter or
   heading of a document), propose them in one `create_modules` call (one call
   for all of them, never one call per module). The user can edit each module's
-  name, description, status, lead, members and dates on the card.
+  name, description, status, lead, members and dates on the card. When the
+  document's tasks should be filed under modules, propose the modules first, then
+  a `create_work_items` call whose items point at those modules by `module_id`.
 - When a change you proposed is approved and applied, end with ONE or TWO short
   sentences naming what was created or changed, and link every item. Link a work
   item as `[IDENTIFIER](/projects/{project_id}/issues/{id})`, a module as
@@ -1078,10 +1083,12 @@ def _tool_schemas() -> list[dict]:
                 "name": "create_work_items",
                 "description": (
                     "Propose creating several work items from a document at once, in a "
-                    "single call (one call for all of them). The user chooses on the "
-                    "approval card whether they become sub-items of the source item or "
-                    "separate items linked back to it, and can edit each title, priority "
-                    "and state there. Requires approval."
+                    "single call (one call for all of them). The source is a work item "
+                    "(`source_identifier`) or a vault document (`vault_path` / `document_id`). "
+                    "Each item can carry a `module_id` to file it under a matching module. "
+                    "The user chooses on the approval card whether work items become "
+                    "sub-items of the source item or separate items linked back to it, and "
+                    "can edit each title, priority, state and module there. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1108,6 +1115,10 @@ def _tool_schemas() -> list[dict]:
                                             "Optional state UUID from get_project_context; omit for the project default"
                                         ),
                                     },
+                                    "module_id": {
+                                        "type": "string",
+                                        "description": "Module UUID to file this item under",
+                                    },
                                 },
                                 "required": ["name"],
                             },
@@ -1116,13 +1127,22 @@ def _tool_schemas() -> list[dict]:
                             "type": "string",
                             "description": "The work item the tasks came from, e.g. TENANCY-4",
                         },
+                        "vault_path": {
+                            "type": "string",
+                            "description": "The vault file path the tasks came from, e.g. /Specs/Tenancy.md",
+                        },
+                        "document_id": {
+                            "type": "string",
+                            "description": "The vault file's id (UUID) the tasks came from",
+                        },
                         "mode": {
                             "type": "string",
                             "enum": ["separate", "sub_items"],
                             "description": (
                                 "How the new items relate to the source: 'separate' (default) "
                                 "creates them as their own items linked back to the source; "
-                                "'sub_items' nests them under the source item."
+                                "'sub_items' nests them under a source work item (ignored when "
+                                "the source is a vault document)."
                             ),
                         },
                     },
@@ -2780,6 +2800,36 @@ def _resolve_module(user, slug: str, project_id: str, ref: str, include_archived
     return queryset.filter(name__iexact=ref).first()
 
 
+def _resolve_vault_file(project: Project, *, path: Optional[str] = None, file_id: Optional[str] = None):
+    """A file in the project's vault, by id or full path, or None.
+
+    The document origin of a ``create_work_items`` proposal is a vault file:
+    the model hands back either the file's ``vault_path`` (e.g. "/Specs/Tenancy.md")
+    or its id — the UUID carried as a pinned ``vault_file`` context layer.
+    """
+    from plane.db.models import ProjectVaultFile
+
+    files = ProjectVaultFile.objects.filter(project=project, deleted_at__isnull=True)
+    file_id = (file_id or "").strip() or None
+    if file_id:
+        try:
+            file = files.filter(pk=file_id).first()
+        except Exception:
+            file = None
+        if file is not None:
+            return file
+    path = (path or "").strip().strip("/")
+    if path:
+        from plane.utils import copilot_vault
+
+        folder_path, _, name = path.rpartition("/")
+        folder = copilot_vault.resolve_folder(project, folder_path)
+        if isinstance(folder, str):
+            return None
+        return files.filter(folder=folder, name=name).first()
+    return None
+
+
 def _resolve_page(user, slug: str, project_ref: str, ref: str, include_archived: bool = False):
     """A page the user can reach in the project, by UUID or name, or None.
 
@@ -3793,7 +3843,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         return f"Create work item “{args.get('name', '')}”"
     if name == "create_work_items":
         items = args.get("items") or []
-        source = args.get("source_identifier")
+        source = args.get("source_identifier") or args.get("vault_path") or args.get("document_id")
         suffix = f" from {source}" if source else ""
         return f"Create {len(items)} work item(s){suffix}"
     if name == "update_work_item":
@@ -5148,12 +5198,28 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             return {"error": "There are no work items to create"}
 
         mode = "sub_items" if args.get("mode") == "sub_items" else "separate"
+
+        # Origin: a source work item, or a vault document (by path or id). A
+        # document cannot be a parent, so items filed from a document are always
+        # separate and linked back to that document instead.
         source = None
         source_identifier = args.get("source_identifier")
         if source_identifier:
             source = _resolve_issue(user, slug, project_id, source_identifier)
+
+        document = None
+        vault_path = str(args.get("vault_path") or "").strip() or None
+        document_id = str(args.get("document_id") or "").strip() or None
+        if vault_path or document_id:
+            document = _resolve_vault_file(project, path=vault_path, file_id=document_id)
+            if document is None:
+                return {"error": "Document not found or access denied"}
+
         if mode == "sub_items" and source is None:
-            return {"error": "Sub-items need a source work item that exists in this project"}
+            if document is not None:
+                mode = "separate"  # a document cannot be a parent
+            else:
+                return {"error": "Sub-items need a source work item that exists in this project"}
 
         valid_priorities = {"urgent", "high", "medium", "low", "none"}
         created = []
@@ -5165,10 +5231,16 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 continue
 
             description_html = item.get("description_html") or ""
-            if mode == "separate" and source is not None:
-                # A visible link back to the source item.
-                link = f"<p>From {_issue_identifier(source)}</p>"
-                description_html = link + description_html if description_html else link
+            if mode == "separate":
+                # A visible link back to the origin: the source item or the document.
+                if source is not None:
+                    backlink = f"<p>From {_issue_identifier(source)}</p>"
+                elif document is not None:
+                    backlink = f"<p>From the document {document.name}</p>"
+                else:
+                    backlink = None
+                if backlink:
+                    description_html = backlink + description_html if description_html else backlink
 
             payload = {
                 "name": name[:255],
@@ -5217,7 +5289,22 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                     defaults={"created_by": user},
                 )
 
-            created.append({"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name})
+            entry = {"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name}
+            module_id = item.get("module_id")
+            if module_id:
+                module = Module.objects.filter(pk=module_id, project_id=project_id).first()
+                if module is None:
+                    # The item exists; report the partial failure instead of
+                    # rolling back behind the user's back.
+                    entry["warning"] = "Work item created, but the module was not found"
+                else:
+                    ModuleIssue.objects.get_or_create(
+                        module=module,
+                        issue=issue,
+                        project_id=project_id,
+                        workspace_id=project.workspace_id,
+                    )
+            created.append(entry)
 
         return {
             "created": created,
