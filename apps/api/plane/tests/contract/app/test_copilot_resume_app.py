@@ -62,7 +62,7 @@ class TestCopilotResumeEndpoint:
         monkeypatch.setattr(view_module, "is_destructive", lambda tool: False)
         monkeypatch.setattr(view_module, "disabled_tools_for", lambda workspace: disabled_tools or set())
 
-        def fake_log(user, slug, tool, *, kind, args=None, result=None, entity=None, entity_id=None):
+        def fake_log(user, slug, tool, *, kind, args=None, result=None, entity=None, entity_id=None, action_id=None):
             recorder["logged"].append((tool, kind, args, result))
 
         monkeypatch.setattr(view_module, "log_copilot_action", fake_log)
@@ -242,3 +242,63 @@ class TestCopilotResumeEndpoint:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "outcomes" in response.data.get("error", "")
+
+    @pytest.mark.django_db
+    def test_resend_of_same_decision_does_not_re_execute(self, session_client, create_user, workspace, monkeypatch):
+        """A re-sent decision (double-click / retry) skips an already-executed action.
+
+        The audit log records the tool-call id of every executed action, so a
+        second resume request carrying the same approved id replays the stored
+        result instead of running the write again.
+        """
+        executed = []
+
+        monkeypatch.setattr(view_module, "require_personal_provider", lambda user, task=None: object())
+        monkeypatch.setattr(view_module, "is_destructive", lambda tool: False)
+        monkeypatch.setattr(view_module, "disabled_tools_for", lambda workspace: set())
+
+        def fake_execute(user, slug, tool, args):
+            executed.append((tool, args))
+            return {"id": "created", "identifier": "TENANCY-1"}
+
+        monkeypatch.setattr(view_module, "execute_action", fake_execute)
+
+        def fake_resume_turn(
+            provider,
+            user,
+            slug,
+            messages,
+            *,
+            context=None,
+            disabled_tools=None,
+            memory=None,
+            turn=None,
+            decision=None,
+            session_attachments=None,
+        ):
+            yield {"type": "text_delta", "text": "Done."}
+            yield {"type": "done", "proposed": []}
+
+        monkeypatch.setattr(view_module, "resume_turn", fake_resume_turn)
+
+        outcomes = [{"id": "call_1", "approved": True}]
+        first = self._post(session_client, workspace, [ACTIONS[0]], outcomes)
+        assert first.status_code == status.HTTP_200_OK
+        assert len(executed) == 1
+
+        # The identical decision arrives again (a double-click that raced the
+        # first response, or the panel's Retry after a dropped stream).
+        second = self._post(session_client, workspace, [ACTIONS[0]], outcomes)
+        assert second.status_code == status.HTTP_200_OK
+        assert len(executed) == 1  # still exactly one execution
+
+        # The replayed card still reports "applied" with the stored result.
+        card_status = [e for e in _sse_events(second) if e["type"] == "card_status"]
+        assert card_status == [
+            {
+                "type": "card_status",
+                "id": "call_1",
+                "status": "applied",
+                "result": {"id": "created", "identifier": "TENANCY-1"},
+            }
+        ]

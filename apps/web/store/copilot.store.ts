@@ -792,6 +792,11 @@ export class CopilotStore implements ICopilotStore {
   };
 
   approve = async (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => {
+    // A decision is already being applied: never start a second resume, which
+    // would re-send the same approved outcomes and double-create. The status
+    // check below also guards the same card, but this covers a click on a
+    // different card while a batch is still settling.
+    if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
     if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
 
@@ -811,6 +816,7 @@ export class CopilotStore implements ICopilotStore {
   };
 
   reject = async (workspaceSlug: string, actionId: string, note?: string) => {
+    if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
     if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
 
@@ -827,6 +833,7 @@ export class CopilotStore implements ICopilotStore {
   };
 
   skip = async (workspaceSlug: string, actionId: string) => {
+    if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
     if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
 

@@ -286,6 +286,12 @@ Rules:
   genuinely unclear, ask one question, then propose.
 - Prefer the smallest change that answers the request. Do not create work items
   the user did not ask for.
+- Destructive actions (delete, archive) must be precise. When asked to remove
+  "duplicates", "extras", or "the ones I just made", identify the exact items to
+  remove by comparing their identifiers and titles, and pass ONLY those as
+  explicit `identifiers` — never a broad scope or a title query, which would also
+  match the originals. Keep the originals intact. If you cannot tell which items
+  are the duplicates, ask instead of guessing.
 - Quote work item identifiers exactly as returned by tools.
 - Be concise. Use short paragraphs and bullet lists. Refer to work items as
   "IDENTIFIER title" when you mention them.
@@ -1369,7 +1375,9 @@ def _tool_schemas() -> list[dict]:
                     "leave the active views and can be restored). Target them by explicit "
                     "identifiers, or by a scope (everything in a module, state, saved view, or "
                     "matching filters) resolved on the server. Requires a separate destructive "
-                    "approval that names every item."
+                    "approval that names every item. When removing duplicates or extras, list "
+                    "only the duplicates as explicit identifiers — never a scope or title query, "
+                    "which would also match the originals."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1423,7 +1431,9 @@ def _tool_schemas() -> list[dict]:
                     "undone (a soft delete; the rows are recoverable in the database but gone from "
                     "the app). Target them by explicit identifiers, or by a scope (everything in a "
                     "module, state, saved view, or matching filters) resolved on the server. Requires "
-                    "a separate destructive approval that names every item."
+                    "a separate destructive approval that names every item. When removing duplicates "
+                    "or extras, list only the duplicates as explicit identifiers — never a scope or "
+                    "title query, which would also match the originals."
                 ),
                 "parameters": {
                     "type": "object",
@@ -4773,12 +4783,18 @@ def log_copilot_action(
     result: Optional[dict] = None,
     entity: Optional[str] = None,
     entity_id: Optional[str] = None,
+    action_id: Optional[str] = None,
 ) -> None:
     """Write one executed action to the Copilot audit log.
 
     Best-effort and never raises: a logging failure must not block a turn, and
     unit tests drive the loop with a stub user/workspace that has no row to
     attach to, in which case this is a silent no-op.
+
+    ``action_id`` is the model's tool-call id for the proposal. It is the
+    idempotency key: the resume endpoint records it here and, on a re-sent
+    decision, skips an action whose id is already present instead of running
+    the write twice.
     """
     try:
         if getattr(user, "pk", None) is None:
@@ -4793,6 +4809,7 @@ def log_copilot_action(
             user=user,
             tool=tool,
             kind=kind,
+            action_id=str(action_id or "")[:255],
             entity=entity or "",
             entity_id=str(entity_id or "")[:255],
             arguments=args if isinstance(args, dict) else {},

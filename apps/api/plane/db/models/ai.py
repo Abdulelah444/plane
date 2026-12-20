@@ -151,6 +151,10 @@ class CopilotAuditLog(BaseModel):
     # The general tool (describe/list/get/search) or area tool that ran.
     tool = models.CharField(max_length=64)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_READ)
+    # The model's tool-call id for this action, when it came from a proposal.
+    # This is the idempotency key: a resume request that re-sends an already
+    # executed action id is skipped instead of running the write twice.
+    action_id = models.CharField(max_length=255, blank=True, default="")
     # The registry entity the action touched, when it maps to one.
     entity = models.CharField(max_length=64, blank=True, default="")
     entity_id = models.CharField(max_length=255, blank=True, default="")
@@ -165,6 +169,16 @@ class CopilotAuditLog(BaseModel):
         indexes = [
             models.Index(fields=["workspace", "-created_at"], name="copilot_audit_ws_created_idx"),
             models.Index(fields=["user", "-created_at"], name="copilot_audit_user_created_idx"),
+        ]
+        constraints = [
+            # One executed action per (user, tool-call id): the resume endpoint
+            # uses this to make a re-sent decision idempotent. Reads and actions
+            # without a tool-call id carry an empty action_id and are excluded.
+            models.UniqueConstraint(
+                fields=["user", "action_id"],
+                condition=models.Q(action_id__gt=""),
+                name="uniq_copilot_audit_action_per_user",
+            )
         ]
 
     def __str__(self) -> str:

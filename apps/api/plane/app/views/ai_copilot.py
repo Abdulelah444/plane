@@ -204,6 +204,18 @@ class CopilotResumeEndpoint(BaseAPIView):
             if isinstance(action, dict) and action.get("id"):
                 actions_by_id[str(action["id"])] = action
 
+        # Idempotency: a re-sent decision (a double-click that raced the first
+        # response, a network retry, or the panel's Retry after a dropped stream)
+        # must not run an already-executed write twice. The audit log records the
+        # tool-call id of every executed action, so an id that is already present
+        # is skipped and its stored result replayed instead of re-running the tool.
+        from plane.db.models import CopilotAuditLog
+
+        executed_ids = set(
+            CopilotAuditLog.objects.filter(user=user, action_id__gt="")
+            .values_list("action_id", flat=True)
+        )
+
         # Execute only the approved subset — re-checking the workspace permission
         # per action and writing the audit entry — then enrich each outcome with
         # its result for the model and queue a per-card ``card_status`` event to
@@ -231,6 +243,18 @@ class CopilotResumeEndpoint(BaseAPIView):
                     _card_status_event(action_id, "failed", error=result["error"], result=result)
                 )
                 continue
+            # Already executed: replay the stored result instead of running again.
+            if action_id and str(action_id) in executed_ids:
+                prior = (
+                    CopilotAuditLog.objects.filter(user=user, action_id=str(action_id))
+                    .order_by("-created_at")
+                    .values_list("result", flat=True)
+                    .first()
+                )
+                result = prior if isinstance(prior, dict) else {}
+                outcome["result"] = result
+                card_status_events.append(_card_status_event(action_id, "applied", result=result))
+                continue
             result = execute_action(request.user, slug, tool, args)
             log_copilot_action(
                 request.user,
@@ -239,6 +263,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                 kind="destructive" if is_destructive(tool) else "write",
                 args=args,
                 result=result,
+                action_id=str(action_id) if action_id else None,
             )
             outcome["result"] = result
             if result.get("error"):
