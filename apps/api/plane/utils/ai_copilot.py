@@ -318,10 +318,11 @@ Rules:
   pinned document.
 - To create work items from a document, propose them in one `create_work_items`
   call (one call for all of them, never one call per item). Pass the document as
-  `vault_path` (or `document_id`) when it is a vault file, or `source_identifier`
-  when it is a work item; give each item a `module_id` to file it under the
-  matching module. The user chooses on the card whether they become sub-items of
-  the source or separate items.
+  `vault_path` (or `document_id`) when it is a vault file, `source_identifier`
+  when it is a work item, or `attachment_id` when it is a file attached to the
+  chat; give each item a `module_id` to file it under the matching module. The
+  user chooses on the card whether they become sub-items of the source or
+  separate items.
 - To create several modules at once (for example, one module per chapter or
   heading of a document), propose them in one `create_modules` call (one call
   for all of them, never one call per module). The user can edit each module's
@@ -1097,7 +1098,8 @@ def _tool_schemas() -> list[dict]:
                 "description": (
                     "Propose creating several work items from a document at once, in a "
                     "single call (one call for all of them). The source is a work item "
-                    "(`source_identifier`) or a vault document (`vault_path` / `document_id`). "
+                    "(`source_identifier`), a vault document (`vault_path` / `document_id`), "
+                    "or a file attached to the chat (`attachment_id`). Name exactly one. "
                     "Each item can carry a `module_id` to file it under a matching module. "
                     "The user chooses on the approval card whether work items become "
                     "sub-items of the source item or separate items linked back to it, and "
@@ -1147,6 +1149,19 @@ def _tool_schemas() -> list[dict]:
                         "document_id": {
                             "type": "string",
                             "description": "The vault file's id (UUID) the tasks came from",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "The attachment id of a file attached to this chat the tasks came from",
+                        },
+                        "source": {
+                            "type": "string",
+                            "enum": ["work_item", "vault", "chat"],
+                            "description": (
+                                "Optional. What the tasks came from: 'work_item' (source_identifier), "
+                                "'vault' (vault_path/document_id), or 'chat' (attachment_id). "
+                                "Inferred when exactly one of those is given."
+                            ),
                         },
                         "mode": {
                             "type": "string",
@@ -4296,6 +4311,12 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "create_work_items":
         items = args.get("items") or []
         source = args.get("source_identifier") or args.get("vault_path") or args.get("document_id")
+        if not source and args.get("attachment_id"):
+            from plane.utils import copilot_attachment
+
+            attachment = copilot_attachment.resolve(user, slug, args.get("attachment_id") or "")
+            source = (attachment.attributes or {}).get("name") if attachment is not None else None
+            source = source or args.get("attachment_id")
         suffix = f" from {source}" if source else ""
         return f"Create {len(items)} work item(s){suffix}"
     if name == "update_work_item":
@@ -5912,25 +5933,55 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
 
         mode = "sub_items" if args.get("mode") == "sub_items" else "separate"
 
-        # Origin: a source work item, or a vault document (by path or id). A
-        # document cannot be a parent, so items filed from a document are always
-        # separate and linked back to that document instead.
-        source = None
+        # Origin: exactly one of a source work item, a vault document (by path
+        # or id), or a file attached to the chat. A document or attachment cannot
+        # be a parent, so items filed from either are always separate and linked
+        # back to it. Naming more than one origin — or a `source` that disagrees
+        # with the named origin — is rejected rather than silently dropping one.
         source_identifier = args.get("source_identifier")
+        vault_path = str(args.get("vault_path") or "").strip() or None
+        document_id = str(args.get("document_id") or "").strip() or None
+        attachment_id = str(args.get("attachment_id") or "").strip() or None
+
+        origin_kinds = [
+            kind
+            for kind, present in (
+                ("work_item", bool(source_identifier)),
+                ("vault", bool(vault_path or document_id)),
+                ("chat", bool(attachment_id)),
+            )
+            if present
+        ]
+        if len(origin_kinds) > 1:
+            return {
+                "error": "Name exactly one origin: a work item (source_identifier), a vault "
+                "file (vault_path/document_id), or a chat attachment (attachment_id)."
+            }
+        source_kind = args.get("source")
+        if source_kind and origin_kinds and origin_kinds[0] != source_kind:
+            return {"error": f"source \"{source_kind}\" does not match the origin named in the arguments"}
+        if source_kind == "chat" and not origin_kinds:
+            return {"error": "source \"chat\" needs the file's attachment_id"}
+
+        source = None
         if source_identifier:
             source = _resolve_issue(user, slug, project_id, source_identifier)
 
         document = None
-        vault_path = str(args.get("vault_path") or "").strip() or None
-        document_id = str(args.get("document_id") or "").strip() or None
+        attachment_name = None
         if vault_path or document_id:
             document = _resolve_vault_file(project, path=vault_path, file_id=document_id)
             if document is None:
                 return {"error": "Document not found or access denied"}
+        elif attachment_id:
+            resolved = _chat_attachment_bytes(user, slug, attachment_id)
+            if resolved is None:
+                return {"error": "That chat attachment could not be found or read."}
+            _, _, attachment_name = resolved
 
         if mode == "sub_items" and source is None:
-            if document is not None:
-                mode = "separate"  # a document cannot be a parent
+            if document is not None or attachment_name is not None:
+                mode = "separate"  # a document or attachment cannot be a parent
             else:
                 return {"error": "Sub-items need a source work item that exists in this project"}
 
@@ -5945,11 +5996,13 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
 
             description_html = item.get("description_html") or ""
             if mode == "separate":
-                # A visible link back to the origin: the source item or the document.
+                # A visible link back to the origin: the source item, the document, or the attachment.
                 if source is not None:
                     backlink = f"<p>From {_issue_identifier(source)}</p>"
                 elif document is not None:
                     backlink = f"<p>From the document {document.name}</p>"
+                elif attachment_name is not None:
+                    backlink = f"<p>From the chat attachment {attachment_name}</p>"
                 else:
                     backlink = None
                 if backlink:

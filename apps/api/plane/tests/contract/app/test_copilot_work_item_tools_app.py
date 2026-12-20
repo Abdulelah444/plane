@@ -631,3 +631,148 @@ class TestCreateWorkItems:
         assert "error" not in result, result
         assert result["created"][0]["warning"] == "Work item created, but the module was not found"
         assert Issue.issue_objects.filter(name="One").exists()
+
+    def _chat_attachment(self, project, user, name="architecture.md"):
+        return FileAsset.objects.create(
+            attributes={"name": name, "type": "text/markdown", "size": 10},
+            asset="tests/architecture.md",
+            size=10,
+            user=user,
+            created_by=user,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            workspace=project.workspace,
+            is_uploaded=True,
+        )
+
+    @staticmethod
+    def _storage(monkeypatch):
+        class _Storage:
+            def __init__(self, request=None):
+                pass
+
+            def get_object_content(self, name):
+                return b"# Architecture\n\nMembers own invitations."
+
+        monkeypatch.setattr("plane.settings.storage.S3Storage", _Storage)
+
+    @pytest.mark.django_db
+    def test_items_from_a_chat_attachment_are_linked_back(self, project, create_user, monkeypatch):
+        attachment = self._chat_attachment(project, create_user)
+        self._storage(monkeypatch)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "attachment_id": str(attachment.id),
+                "items": [{"name": "One"}, {"name": "Two"}],
+            },
+        )
+
+        assert "error" not in result, result
+        children = Issue.issue_objects.filter(name__in=["One", "Two"])
+        assert children.count() == 2
+        for child in children:
+            assert "From the chat attachment architecture.md" in child.description_html
+            assert child.parent_id is None
+
+    @pytest.mark.django_db
+    def test_source_chat_with_attachment_id_is_accepted(self, project, create_user, monkeypatch):
+        attachment = self._chat_attachment(project, create_user, name="stack-decisions.html")
+        self._storage(monkeypatch)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source": "chat",
+                "attachment_id": str(attachment.id),
+                "items": [{"name": "One"}],
+            },
+        )
+
+        assert "error" not in result, result
+        child = Issue.issue_objects.get(name="One")
+        assert "From the chat attachment stack-decisions.html" in child.description_html
+
+    @pytest.mark.django_db
+    def test_a_missing_chat_attachment_is_refused(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "attachment_id": "00000000-0000-0000-0000-000000000000",
+                "items": [{"name": "One"}],
+            },
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_someone_elses_chat_attachment_is_refused(self, project, create_user, monkeypatch):
+        from plane.db.models import User
+
+        other = User.objects.create(email="tools-other@example.com", username="tools-other")
+        attachment = self._chat_attachment(project, other, name="private.md")
+        self._storage(monkeypatch)
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "attachment_id": str(attachment.id),
+                "items": [{"name": "One"}],
+            },
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_conflicting_origins_are_rejected(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source_identifier": str(item.id),
+                "attachment_id": "00000000-0000-0000-0000-000000000000",
+                "items": [{"name": "One"}],
+            },
+        )
+        assert "error" in result
+        assert "exactly one origin" in result["error"]
+
+    @pytest.mark.django_db
+    def test_source_chat_without_attachment_id_is_refused(self, project, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "source": "chat",
+                "items": [{"name": "One"}],
+            },
+        )
+        assert "error" in result
+        assert "attachment_id" in result["error"]
+
+    @pytest.mark.django_db
+    def test_the_card_names_the_attachment_for_a_chat_origin(self, project, create_user):
+        attachment = self._chat_attachment(project, create_user)
+
+        label = describe_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {"items": [{}, {}], "attachment_id": str(attachment.id)},
+        )
+
+        assert label == "Create 2 work item(s) from architecture.md"
