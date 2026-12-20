@@ -94,6 +94,17 @@
     "new_at_plane": {
       "title": "New at Plane"
     },
+    "new_in_project": {
+      "title": "New in project",
+      "empty": "Nothing new in this project yet.",
+      "filters": {
+        "all": "All",
+        "module": "Modules",
+        "page": "Pages",
+        "vault": "Vault",
+        "issue": "Work items"
+      }
+    },
     "quick_tutorial": {
       "title": "Quick tutorial"
     },

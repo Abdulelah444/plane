@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Nuevo en Plane"
     },
+    "new_in_project": {
+      "title": "Nuevo en el proyecto",
+      "empty": "Aún no hay nada nuevo en este proyecto.",
+      "filters": {
+        "all": "Todos",
+        "module": "Módulos",
+        "page": "Páginas",
+        "vault": "Bóveda",
+        "issue": "Elementos de trabajo"
+      }
+    },
     "quick_tutorial": {
       "title": "Tutorial rápido"
     },

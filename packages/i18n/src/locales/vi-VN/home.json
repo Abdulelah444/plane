@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Tính năng mới của Plane"
     },
+    "new_in_project": {
+      "title": "Tính năng mới trong dự án",
+      "empty": "Chưa có gì mới trong dự án này.",
+      "filters": {
+        "all": "Tất cả",
+        "module": "Mô-đun",
+        "page": "Trang",
+        "vault": "Kho",
+        "issue": "Mục công việc"
+      }
+    },
     "quick_tutorial": {
       "title": "Hướng dẫn nhanh"
     },

@@ -22,6 +22,7 @@ import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
 import { MyIssuesWidget } from "./widgets/my-issues";
 import { IssuesByPriorityWidget, IssuesByStateGroupsWidget } from "./widgets/issues-distribution";
+import { NewInProjectWidget } from "./widgets/new-in-project";
 
 const AssignedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="assigned" />;
 const CreatedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="created" />;
@@ -77,6 +78,11 @@ export const HOME_WIDGETS_LIST: {
     component: AISummaryWidget,
     fullWidth: false,
     title: "home.ai_summary.title",
+  },
+  new_in_project: {
+    component: NewInProjectWidget,
+    fullWidth: false,
+    title: "home.new_in_project.title",
   },
   new_at_plane: {
     component: null,

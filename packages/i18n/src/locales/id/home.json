@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Baru di Plane"
     },
+    "new_in_project": {
+      "title": "Baru di proyek",
+      "empty": "Belum ada yang baru di proyek ini.",
+      "filters": {
+        "all": "Semua",
+        "module": "Modul",
+        "page": "Halaman",
+        "vault": "Penyimpanan",
+        "issue": "Item kerja"
+      }
+    },
     "quick_tutorial": {
       "title": "Tutorial cepat"
     },

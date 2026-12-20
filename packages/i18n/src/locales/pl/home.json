@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Co nowego w Plane"
     },
+    "new_in_project": {
+      "title": "Co nowego w projekcie",
+      "empty": "W tym projekcie nie ma jeszcze nic nowego.",
+      "filters": {
+        "all": "Wszystkie",
+        "module": "Moduły",
+        "page": "Strony",
+        "vault": "Skarbiec",
+        "issue": "Elementy pracy"
+      }
+    },
     "quick_tutorial": {
       "title": "Szybki samouczek"
     },

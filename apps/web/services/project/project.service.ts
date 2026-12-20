@@ -12,6 +12,8 @@ import type {
   TProjectAnalyticsCount,
   TProjectAnalyticsCountParams,
   TProjectIssuesSearchParams,
+  TProjectActivityEvent,
+  TProjectActivityEntityType,
 } from "@plane/types";
 // helpers
 // plane web types
@@ -65,6 +67,20 @@ export class ProjectService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response;
+      });
+  }
+
+  async fetchProjectActivity(
+    workspaceSlug: string,
+    projectId: string,
+    entityType?: TProjectActivityEntityType
+  ): Promise<TProjectActivityEvent[]> {
+    return this.get(`/api/workspaces/${workspaceSlug}/projects/${projectId}/activity/`, {
+      params: entityType ? { entity_type: entityType } : {},
+    })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
       });
   }
 

@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Noutăți în Plane"
     },
+    "new_in_project": {
+      "title": "Noutăți în proiect",
+      "empty": "Încă nu e nimic nou în acest proiect.",
+      "filters": {
+        "all": "Toate",
+        "module": "Module",
+        "page": "Pagini",
+        "vault": "Depozit",
+        "issue": "Activități"
+      }
+    },
     "quick_tutorial": {
       "title": "Tutorial rapid"
     },

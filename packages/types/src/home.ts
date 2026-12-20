@@ -19,7 +19,8 @@ export type THomeWidgetKeys =
   | "issues_by_priority"
   | "ai_summary"
   | "quick_tutorial"
-  | "new_at_plane";
+  | "new_at_plane"
+  | "new_in_project";
 
 export type THomeWidgetProps = {
   workspaceSlug: string;
@@ -95,4 +96,27 @@ export type TWidgetEntityData = {
 
 export type TAISummaryResponse = {
   summary: string;
+};
+
+export type TProjectActivityEntityType = "module" | "page" | "vault" | "issue";
+
+export type TProjectActivityActor = {
+  id: string;
+  display_name: string;
+  avatar_url: string | null;
+};
+
+export type TProjectActivityEvent = {
+  id: string;
+  type: string;
+  entity_type: TProjectActivityEntityType;
+  entity_id: string | null;
+  actor: TProjectActivityActor | null;
+  occurred_at: string;
+  summary: string;
+  title: string;
+  identifier: string | null;
+  project_id: string;
+  project_identifier: string;
+  sequence_id: number | null;
 };

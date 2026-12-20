@@ -416,6 +416,7 @@ class WorkspaceHomePreference(BaseModel):
         ISSUES_BY_PRIORITY = "issues_by_priority", "Issues by Priority"
         AI_SUMMARY = "ai_summary", "AI Summary"
         NEW_AT_PLANE = "new_at_plane", "New at Plane"
+        NEW_IN_PROJECT = "new_in_project", "New in Project"
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
 
     workspace = models.ForeignKey(

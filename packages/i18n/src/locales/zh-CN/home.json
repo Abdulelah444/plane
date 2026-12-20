@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Plane新功能"
     },
+    "new_in_project": {
+      "title": "项目新功能",
+      "empty": "此项目暂无新内容。",
+      "filters": {
+        "all": "所有",
+        "module": "模块",
+        "page": "页面",
+        "vault": "文件库",
+        "issue": "工作项"
+      }
+    },
     "quick_tutorial": {
       "title": "快速教程"
     },

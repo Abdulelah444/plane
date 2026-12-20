@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Plane'de Yenilikler"
     },
+    "new_in_project": {
+      "title": "Projede Yenilikler",
+      "empty": "Bu projede henüz yeni bir şey yok.",
+      "filters": {
+        "all": "Tüm öğeler",
+        "module": "Modüller",
+        "page": "Sayfalar",
+        "vault": "Kasa",
+        "issue": "İş öğeleri"
+      }
+    },
     "quick_tutorial": {
       "title": "Hızlı eğitim"
     },

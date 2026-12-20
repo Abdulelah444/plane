@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Nouveau sur Plane"
     },
+    "new_in_project": {
+      "title": "Nouveau dans le projet",
+      "empty": "Il n'y a encore rien de nouveau dans ce projet.",
+      "filters": {
+        "all": "Tous",
+        "module": "Modules",
+        "page": "Pages",
+        "vault": "Coffre",
+        "issue": "Éléments de travail"
+      }
+    },
     "quick_tutorial": {
       "title": "Tutoriel rapide"
     },

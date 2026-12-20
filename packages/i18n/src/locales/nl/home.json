@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Nieuw bij Plane"
     },
+    "new_in_project": {
+      "title": "Nieuw in project",
+      "empty": "Er is nog niets nieuws in dit project.",
+      "filters": {
+        "all": "Alles",
+        "module": "Modules",
+        "page": "Pagina's",
+        "vault": "Kluis",
+        "issue": "Werkitems"
+      }
+    },
     "quick_tutorial": {
       "title": "Snelle tutorial"
     },

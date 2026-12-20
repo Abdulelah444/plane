@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Novinky v Plane"
     },
+    "new_in_project": {
+      "title": "Novinky v projektu",
+      "empty": "V tomto projektu zatím není nic nového.",
+      "filters": {
+        "all": "Vše",
+        "module": "Moduly",
+        "page": "Stránky",
+        "vault": "Úložiště",
+        "issue": "Úkoly"
+      }
+    },
     "quick_tutorial": {
       "title": "Rychlý tutoriál"
     },

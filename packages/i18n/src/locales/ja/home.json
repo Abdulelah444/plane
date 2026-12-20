@@ -83,6 +83,17 @@
     "new_at_plane": {
       "title": "Planeの新機能"
     },
+    "new_in_project": {
+      "title": "プロジェクトの新機能",
+      "empty": "このプロジェクトにはまだ新しいものはありません。",
+      "filters": {
+        "all": "すべて",
+        "module": "モジュール",
+        "page": "ページ",
+        "vault": "保管庫",
+        "issue": "作業項目"
+      }
+    },
     "quick_tutorial": {
       "title": "クイックチュートリアル"
     },
