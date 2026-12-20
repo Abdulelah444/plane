@@ -138,6 +138,10 @@
         "overdue": "Întârziat",
         "completed": "Finalizat"
       }
+    },
+    "notifications": {
+      "title": "Notificări",
+      "empty": "Nu există nicio notificare încă."
     }
   }
 }

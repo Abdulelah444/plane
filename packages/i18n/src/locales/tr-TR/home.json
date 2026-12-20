@@ -138,6 +138,10 @@
         "overdue": "Gecikmiş",
         "completed": "Tamamlandı"
       }
+    },
+    "notifications": {
+      "title": "Bildirimler",
+      "empty": "Henüz bildirim yok."
     }
   }
 }

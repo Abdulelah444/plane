@@ -138,6 +138,10 @@
         "overdue": "Po termínu",
         "completed": "Dokončeno"
       }
+    },
+    "notifications": {
+      "title": "Oznámení",
+      "empty": "Zatím žádná oznámení."
     }
   }
 }

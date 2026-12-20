@@ -23,7 +23,8 @@ export type THomeWidgetKeys =
   | "new_at_plane"
   | "new_in_project"
   | "pinned_items"
-  | "resume";
+  | "resume"
+  | "notifications";
 
 export type THomeWidgetProps = {
   workspaceSlug: string;

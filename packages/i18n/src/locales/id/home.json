@@ -138,6 +138,10 @@
         "overdue": "Terlambat",
         "completed": "Selesai"
       }
+    },
+    "notifications": {
+      "title": "Notifikasi",
+      "empty": "Belum ada notifikasi."
     }
   }
 }

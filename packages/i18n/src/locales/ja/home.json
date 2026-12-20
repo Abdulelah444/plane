@@ -138,6 +138,10 @@
         "overdue": "期限超過",
         "completed": "完了"
       }
+    },
+    "notifications": {
+      "title": "通知",
+      "empty": "通知はまだありません。"
     }
   }
 }

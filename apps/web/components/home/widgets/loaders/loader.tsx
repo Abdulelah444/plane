@@ -25,6 +25,7 @@ export enum EWidgetKeys {
   ISSUES_DISTRIBUTION = "issues_distribution",
   PINNED_ITEMS = "pinned_items",
   RESUME = "resume",
+  NOTIFICATIONS = "notifications",
 }
 
 export function WidgetLoader(props: Props) {
@@ -38,6 +39,7 @@ export function WidgetLoader(props: Props) {
     [EWidgetKeys.ISSUES_DISTRIBUTION]: <IssuesDistributionWidgetLoader />,
     [EWidgetKeys.PINNED_ITEMS]: <RecentActivityWidgetLoader />,
     [EWidgetKeys.RESUME]: <RecentActivityWidgetLoader />,
+    [EWidgetKeys.NOTIFICATIONS]: <RecentActivityWidgetLoader />,
   };
 
   return loaders[widgetKey];

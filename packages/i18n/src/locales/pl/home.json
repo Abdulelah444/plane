@@ -138,6 +138,10 @@
         "overdue": "Zaległe",
         "completed": "Zakończone"
       }
+    },
+    "notifications": {
+      "title": "Powiadomienia",
+      "empty": "Nie masz jeszcze żadnych powiadomień."
     }
   }
 }

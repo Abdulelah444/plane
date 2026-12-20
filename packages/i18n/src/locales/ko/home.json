@@ -138,6 +138,10 @@
         "overdue": "기한 초과",
         "completed": "완료됨"
       }
+    },
+    "notifications": {
+      "title": "알림",
+      "empty": "아직 알림이 없습니다."
     }
   }
 }

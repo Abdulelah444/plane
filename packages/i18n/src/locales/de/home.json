@@ -138,6 +138,10 @@
         "overdue": "Überfällig",
         "completed": "Abgeschlossen"
       }
+    },
+    "notifications": {
+      "title": "Benachrichtigungen",
+      "empty": "Noch keine Benachrichtigungen."
     }
   }
 }

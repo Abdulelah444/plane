@@ -138,6 +138,10 @@
         "overdue": "Achterstallig",
         "completed": "Voltooid"
       }
+    },
+    "notifications": {
+      "title": "Meldingen",
+      "empty": "Nog geen meldingen."
     }
   }
 }

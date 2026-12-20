@@ -138,6 +138,10 @@
         "overdue": "Atrasado",
         "completed": "Completado"
       }
+    },
+    "notifications": {
+      "title": "Notificaciones",
+      "empty": "Aún no hay notificaciones."
     }
   }
 }

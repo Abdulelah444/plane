@@ -420,6 +420,7 @@ class WorkspaceHomePreference(BaseModel):
         NEW_IN_PROJECT = "new_in_project", "New in Project"
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
         PINNED_ITEMS = "pinned_items", "Pinned Items"
+        NOTIFICATIONS = "notifications", "Notifications"
 
     workspace = models.ForeignKey(
         "db.Workspace",

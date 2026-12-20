@@ -23,6 +23,7 @@ import { ManageWidgetsModal } from "./widgets/manage";
 import { MyIssuesWidget } from "./widgets/my-issues";
 import { IssuesByPriorityWidget, IssuesByStateGroupsWidget } from "./widgets/issues-distribution";
 import { NewInProjectWidget } from "./widgets/new-in-project";
+import { NotificationsWidget } from "./widgets/notifications";
 import { PinnedItemsWidget } from "./widgets/pinned-items";
 import { ResumeWidget } from "./widgets/resume";
 
@@ -105,6 +106,11 @@ export const HOME_WIDGETS_LIST: {
     component: PinnedItemsWidget,
     fullWidth: false,
     title: "home.pinned.title",
+  },
+  notifications: {
+    component: NotificationsWidget,
+    fullWidth: false,
+    title: "home.notifications.title",
   },
 };
 

@@ -138,6 +138,10 @@
         "overdue": "已逾期",
         "completed": "已完成"
       }
+    },
+    "notifications": {
+      "title": "通知",
+      "empty": "暂无通知。"
     }
   }
 }

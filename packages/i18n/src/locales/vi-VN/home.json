@@ -138,6 +138,10 @@
         "overdue": "Quá hạn",
         "completed": "Đã hoàn thành"
       }
+    },
+    "notifications": {
+      "title": "Thông báo",
+      "empty": "Chưa có thông báo nào."
     }
   }
 }
