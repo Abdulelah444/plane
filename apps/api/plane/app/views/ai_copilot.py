@@ -209,10 +209,13 @@ class CopilotResumeEndpoint(BaseAPIView):
         # must not run an already-executed write twice. The audit log records the
         # tool-call id of every executed action, so an id that is already present
         # is skipped and its stored result replayed instead of re-running the tool.
+        # The lookup is scoped to this request's action ids — never the user's
+        # whole history — so it stays a single bounded ``IN`` query no matter how
+        # large the audit log grows.
         from plane.db.models import CopilotAuditLog
 
         executed_ids = set(
-            CopilotAuditLog.objects.filter(user=user, action_id__gt="")
+            CopilotAuditLog.objects.filter(user=user, action_id__in=[*actions_by_id])
             .values_list("action_id", flat=True)
         )
 

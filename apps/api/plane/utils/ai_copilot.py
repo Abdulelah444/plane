@@ -5492,10 +5492,13 @@ def _propose_turn(
         # Some providers (Ollama and several local servers) do not stream a
         # tool-call id, and others mistake the first chunk for the whole call.
         # Without an id the follow-up tool message is rejected, so synthesise a
-        # stable one when the stream did not supply it.
-        for index, slot in tool_calls.items():
+        # unique one when the stream did not supply it. It must be unique per
+        # call (not merely per index), or two turns from such a provider reuse
+        # ``call_0`` and the resume endpoint's idempotency check skips the second
+        # turn's write as an already-executed duplicate.
+        for slot in tool_calls.values():
             if not slot["id"]:
-                slot["id"] = f"call_{index}"
+                slot["id"] = f"call_{uuid4().hex}"
 
         conversation.append(
             {
@@ -5820,9 +5823,9 @@ def _resume_turn(
         if not tool_calls_round:
             break
 
-        for index, slot in tool_calls_round.items():
+        for slot in tool_calls_round.values():
             if not slot["id"]:
-                slot["id"] = f"call_{index}"
+                slot["id"] = f"call_{uuid4().hex}"
 
         conversation.append(
             {

@@ -11,6 +11,7 @@ traceback instead of a vapour message.
 """
 
 import json
+import re
 
 import pytest
 
@@ -248,11 +249,42 @@ class TestProposeTurnToolRound:
         )()
         list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
 
-        # The assistant message and the tool message carry a non-empty, matching id.
+        # The assistant message and the tool message carry a non-empty, matching,
+        # unique id (``call_<uuid4 hex>``), never a reused per-turn index.
         assistant = next(m for m in sent_messages["messages"] if m["role"] == "assistant")
         tool_msg = next(m for m in sent_messages["messages"] if m["role"] == "tool")
-        assert assistant["tool_calls"][0]["id"] == "call_0"
-        assert tool_msg["tool_call_id"] == "call_0"
+        call_id = assistant["tool_calls"][0]["id"]
+        assert re.fullmatch(r"call_[0-9a-f]{32}", call_id)
+        assert tool_msg["tool_call_id"] == call_id
+
+    def test_two_turns_without_ids_get_distinct_synthetic_ids(self, monkeypatch):
+        """Two turns from a no-id provider must not reuse the same synthetic id.
+
+        A per-index id (``call_0``) would collide across turns, and the resume
+        endpoint's idempotency check would mistake turn 2's approved write for
+        turn 1's already-executed duplicate, replaying a stale result.
+        """
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(tool_calls=[_ToolCall(0, id=None, name="create_module", arguments='{"name": "A"}')])
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="done."))])]
+
+        ids = []
+        for _ in range(2):
+            events = list(self._run(monkeypatch, [chunks_round1, chunks_round2]))
+            proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+            assert len(proposed) == 1
+            ids.append(proposed[0]["action"]["id"])
+
+        assert ids[0] != ids[1]
+        for call_id in ids:
+            assert re.fullmatch(r"call_[0-9a-f]{32}", call_id)
 
     def test_failing_read_tool_yields_error_not_exception(self, monkeypatch):
         """A tool exception becomes a tool_result error, not a crashed turn."""

@@ -12,6 +12,7 @@ model continuation, and hands the enriched decision to ``resume_turn``.
 """
 
 import json
+import re
 
 import pytest
 from django.urls import reverse
@@ -302,3 +303,151 @@ class TestCopilotResumeEndpoint:
                 "result": {"id": "created", "identifier": "TENANCY-1"},
             }
         ]
+
+    @pytest.mark.django_db
+    def test_distinct_action_ids_both_execute_across_turns(self, session_client, create_user, workspace, monkeypatch):
+        """A later turn with a fresh action id executes, never replayed from turn 1.
+
+        Providers that stream no tool-call id get a unique synthetic id per turn
+        (the propose loop mints ``call_<uuid4 hex>``), so turn 2 carries an id
+        unlike turn 1's. The idempotency check must be scoped to this request's
+        action ids, so turn 2's fresh id still runs even though turn 1's executed
+        id — and plenty of unrelated history — sit in the audit log.
+        """
+        executed = []
+
+        monkeypatch.setattr(view_module, "require_personal_provider", lambda user, task=None: object())
+        monkeypatch.setattr(view_module, "is_destructive", lambda tool: False)
+        monkeypatch.setattr(view_module, "disabled_tools_for", lambda workspace: set())
+
+        def fake_execute(user, slug, tool, args):
+            executed.append((tool, args["name"]))
+            return {"id": f"created-{len(executed)}"}
+
+        monkeypatch.setattr(view_module, "execute_action", fake_execute)
+
+        def fake_resume_turn(
+            provider,
+            user,
+            slug,
+            messages,
+            *,
+            context=None,
+            disabled_tools=None,
+            memory=None,
+            turn=None,
+            decision=None,
+            session_attachments=None,
+        ):
+            yield {"type": "done", "proposed": []}
+
+        monkeypatch.setattr(view_module, "resume_turn", fake_resume_turn)
+
+        # Turn 1 executes call_1 (the real audit logger records it).
+        first = self._post(
+            session_client,
+            workspace,
+            [{"id": "call_1", "tool": "create_module", "arguments": {"name": "A"}}],
+            [{"id": "call_1", "approved": True}],
+        )
+        assert first.status_code == status.HTTP_200_OK
+
+        # Unrelated history: many other action ids this request does not touch.
+        from plane.db.models import CopilotAuditLog
+
+        for i in range(50):
+            CopilotAuditLog.objects.create(
+                workspace=workspace,
+                user=create_user,
+                tool="create_module",
+                kind="write",
+                action_id=f"call_other_{i}",
+                result={"id": "other"},
+            )
+
+        # Turn 2 carries a fresh unique id (what a no-id provider now mints).
+        turn_2_action = {
+            "id": "call_9f3c2b1a4d5e6f708192a3b4c5d6e7f8",
+            "tool": "create_module",
+            "arguments": {"name": "B"},
+        }
+        second = self._post(
+            session_client,
+            workspace,
+            [turn_2_action],
+            [{"id": turn_2_action["id"], "approved": True}],
+        )
+        assert second.status_code == status.HTTP_200_OK
+
+        # Both writes ran: the fresh id in turn 2 was not mistaken for turn 1's.
+        assert executed == [("create_module", "A"), ("create_module", "B")]
+
+    @pytest.mark.django_db
+    def test_idempotency_lookup_is_scoped_to_request_action_ids(
+        self, session_client, create_user, workspace, monkeypatch
+    ):
+        """The duplicate-run check is one bounded ``IN`` over this request's ids.
+
+        It must not grow with the audit log: whatever the audit log holds, the
+        resume endpoint asks about the request's action ids only, never the
+        user's whole history.
+        """
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from plane.db.models import CopilotAuditLog
+
+        monkeypatch.setattr(view_module, "require_personal_provider", lambda user, task=None: object())
+        monkeypatch.setattr(view_module, "is_destructive", lambda tool: False)
+        monkeypatch.setattr(view_module, "disabled_tools_for", lambda workspace: set())
+        monkeypatch.setattr(view_module, "execute_action", lambda user, slug, tool, args: {"id": "created"})
+        monkeypatch.setattr(view_module, "log_copilot_action", lambda *args, **kwargs: None)
+
+        def fake_resume_turn(
+            provider,
+            user,
+            slug,
+            messages,
+            *,
+            context=None,
+            disabled_tools=None,
+            memory=None,
+            turn=None,
+            decision=None,
+            session_attachments=None,
+        ):
+            yield {"type": "done", "proposed": []}
+
+        monkeypatch.setattr(view_module, "resume_turn", fake_resume_turn)
+
+        # Grow the audit log with many unrelated actions for this user.
+        for i in range(500):
+            CopilotAuditLog.objects.create(
+                workspace=workspace,
+                user=create_user,
+                tool="list_projects",
+                kind="read",
+                action_id=f"call_other_{i}",
+            )
+
+        action = {"id": "call_af3c00000000000000000000000000cd", "tool": "create_module", "arguments": {"name": "B"}}
+        with CaptureQueriesContext(connection) as ctx:
+            response = self._post(session_client, workspace, [action], [{"id": action["id"], "approved": True}])
+
+        assert response.status_code == status.HTTP_200_OK
+
+        audit_selects = [
+            q for q in ctx.captured_queries if "SELECT" in q["sql"] and "copilot_audit_logs" in q["sql"]
+        ]
+        assert len(audit_selects) == 1
+        sql = audit_selects[0]["sql"]
+
+        # The duplicate check filters by ``action_id IN (...)`` — scoped to this
+        # request's action ids — rather than a ``> ''`` range over all history.
+        match = re.search(r"""["'`]?action_id["'`]?\s*IN \((.*?)\)""", sql)
+        assert match is not None, f"expected a scoped IN lookup, got: {sql}"
+        in_clause = match.group(1)
+        assert action["id"] in in_clause
+        # Exactly one action id: the audit log can hold thousands of rows without
+        # this query growing to match.
+        assert "," not in in_clause
