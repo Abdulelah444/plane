@@ -60,6 +60,18 @@
       "pending": "Ausstehend",
       "empty_state": "Sie haben noch keine Arbeitselemente."
     },
+    "ai_summary": {
+      "title": "KI-Zusammenfassung",
+      "summarize": "Meinen Tag zusammenfassen",
+      "regenerate": "Neu generieren",
+      "retry": "Erneut versuchen",
+      "generating": "Ihre Zusammenfassung wird geschrieben…",
+      "empty": "Erhalten Sie hier eine kompakte, KI-geschriebene Übersicht Ihrer Arbeit — offene Aufgaben, jüngste Fortschritte und wo Sie aufgehört haben.",
+      "no_activity": "Es gibt noch nichts zusammenzufassen. Erstellen Sie ein paar Arbeitselemente oder schließen Sie einige ab und kommen Sie dann zurück.",
+      "not_configured": "Fügen Sie einen KI-Anbieter hinzu, um Ihre tägliche Zusammenfassung zu generieren.",
+      "not_configured_action": "KI-Anbieter hinzufügen",
+      "failed": "Die Zusammenfassung konnte nicht generiert werden. Bitte versuchen Sie es erneut."
+    },
     "issues_by_priority": {
       "title": "Elemente nach Priorität",
       "empty_state": "Sie haben noch keine Arbeitselemente."

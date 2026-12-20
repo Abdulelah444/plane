@@ -60,6 +60,18 @@
       "pending": "Oczekujące",
       "empty_state": "Nie masz jeszcze żadnych elementów pracy."
     },
+    "ai_summary": {
+      "title": "Podsumowanie AI",
+      "summarize": "Podsumuj mój dzień",
+      "regenerate": "Wygeneruj ponownie",
+      "retry": "Spróbuj ponownie",
+      "generating": "Piszę Twoje podsumowanie…",
+      "empty": "Otrzymaj tutaj zwięzłe, napisane przez AI podsumowanie swojej pracy — otwarte zadania, ostatnie postępy i miejsce, w którym przerwałeś.",
+      "no_activity": "Nie ma jeszcze nic do podsumowania. Utwórz kilka elementów pracy lub zakończ niektóre, a potem wróć.",
+      "not_configured": "Dodaj dostawcę AI, aby generować codzienne podsumowanie.",
+      "not_configured_action": "Dodaj dostawcę AI",
+      "failed": "Nie udało się wygenerować podsumowania. Spróbuj ponownie."
+    },
     "issues_by_priority": {
       "title": "Elementy według priorytetu",
       "empty_state": "Nie masz jeszcze żadnych elementów pracy."

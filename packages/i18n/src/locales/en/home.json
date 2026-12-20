@@ -60,6 +60,18 @@
       "pending": "Pending",
       "empty_state": "You don't have any work items yet."
     },
+    "ai_summary": {
+      "title": "AI summary",
+      "summarize": "Summarize my day",
+      "regenerate": "Regenerate",
+      "retry": "Try again",
+      "generating": "Writing your summary…",
+      "empty": "Get a concise, AI-written brief of your work here — your open tasks, recent progress, and where you left off.",
+      "no_activity": "There's nothing to summarize yet. Create a few work items or wrap some up, then come back.",
+      "not_configured": "Add an AI provider to generate your daily summary.",
+      "not_configured_action": "Add an AI provider",
+      "failed": "Couldn't generate the summary. Please try again."
+    },
     "issues_by_priority": {
       "title": "Work items by priority",
       "empty_state": "You don't have any work items yet."

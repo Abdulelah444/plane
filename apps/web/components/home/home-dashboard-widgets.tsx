@@ -16,6 +16,7 @@ import { useProject } from "@/hooks/store/use-project";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { StickiesWidget } from "../stickies/widget";
+import { AISummaryWidget } from "./widgets/ai-summary";
 import { HomeLoader, NoProjectsEmptyState, OverviewStatsWidget, RecentActivityWidget } from "./widgets";
 import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
@@ -71,6 +72,11 @@ export const HOME_WIDGETS_LIST: {
     component: IssuesByPriorityWidget,
     fullWidth: false,
     title: "home.issues_by_priority.title",
+  },
+  ai_summary: {
+    component: AISummaryWidget,
+    fullWidth: false,
+    title: "home.ai_summary.title",
   },
   new_at_plane: {
     component: null,

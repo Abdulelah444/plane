@@ -17,6 +17,7 @@ export type THomeWidgetKeys =
   | "created_issues"
   | "issues_by_state_groups"
   | "issues_by_priority"
+  | "ai_summary"
   | "quick_tutorial"
   | "new_at_plane";
 
@@ -90,4 +91,8 @@ export type TWidgetEntityData = {
   name: string;
   is_enabled: boolean;
   sort_order: number;
+};
+
+export type TAISummaryResponse = {
+  summary: string;
 };

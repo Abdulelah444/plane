@@ -36,6 +36,7 @@ from plane.app.views import (
     WorkspaceHomePreferenceViewSet,
     WorkspaceIssuesDistributionEndpoint,
     WorkspaceOverviewStatsEndpoint,
+    WorkspaceAISummaryEndpoint,
     WorkspaceStickyViewSet,
     WorkspaceUserPreferenceViewSet,
 )
@@ -247,6 +248,11 @@ urlpatterns = [
         "workspaces/<str:slug>/issues-distribution/",
         WorkspaceIssuesDistributionEndpoint.as_view(),
         name="workspace-issues-distribution",
+    ),
+    path(
+        "workspaces/<str:slug>/ai-summary/",
+        WorkspaceAISummaryEndpoint.as_view(),
+        name="workspace-ai-summary",
     ),
     path(
         "workspaces/<str:slug>/recent-visits/",

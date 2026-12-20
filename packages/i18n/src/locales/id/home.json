@@ -60,6 +60,18 @@
       "pending": "Tertunda",
       "empty_state": "Anda belum memiliki item kerja apa pun."
     },
+    "ai_summary": {
+      "title": "Ringkasan AI",
+      "summarize": "Ringkas hari saya",
+      "regenerate": "Buat ulang",
+      "retry": "Coba lagi",
+      "generating": "Menulis ringkasan Anda…",
+      "empty": "Dapatkan ringkasan singkat pekerjaan Anda yang ditulis AI di sini — tugas yang terbuka, kemajuan terbaru, dan di mana Anda berhenti.",
+      "no_activity": "Belum ada yang bisa diringkas. Buat beberapa item pekerjaan atau selesaikan beberapa, lalu kembali lagi.",
+      "not_configured": "Tambahkan penyedia AI untuk membuat ringkasan harian Anda.",
+      "not_configured_action": "Tambahkan penyedia AI",
+      "failed": "Ringkasan tidak dapat dibuat. Silakan coba lagi."
+    },
     "issues_by_priority": {
       "title": "Item kerja berdasarkan prioritas",
       "empty_state": "Anda belum memiliki item kerja apa pun."

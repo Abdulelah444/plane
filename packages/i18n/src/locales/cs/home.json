@@ -60,6 +60,18 @@
       "pending": "Čekající",
       "empty_state": "Zatím nemáte žádné pracovní položky."
     },
+    "ai_summary": {
+      "title": "Souhrn AI",
+      "summarize": "Shrň můj den",
+      "regenerate": "Vygenerovat znovu",
+      "retry": "Zkusit znovu",
+      "generating": "Píšu váš souhrn…",
+      "empty": "Získejte zde stručný, AI psaný přehled své práce — otevřené úkoly, nedávný pokrok a kde jste skončili.",
+      "no_activity": "Zatím není co shrnout. Vytvořte pár pracovních položek nebo nějaké dokončete a pak se vraťte.",
+      "not_configured": "Přidejte poskytovatele AI, abyste mohli generovat denní souhrn.",
+      "not_configured_action": "Přidat poskytovatele AI",
+      "failed": "Souhrn se nepodařilo vygenerovat. Zkuste to prosím znovu."
+    },
     "issues_by_priority": {
       "title": "Položky podle priority",
       "empty_state": "Zatím nemáte žádné pracovní položky."

@@ -60,6 +60,18 @@
       "pending": "En attente",
       "empty_state": "Vous n'avez encore aucun élément de travail."
     },
+    "ai_summary": {
+      "title": "Résumé IA",
+      "summarize": "Résumer ma journée",
+      "regenerate": "Régénérer",
+      "retry": "Réessayer",
+      "generating": "Rédaction de votre résumé…",
+      "empty": "Obtenez ici un bref aperçu de votre travail rédigé par l'IA : vos tâches ouvertes, vos progrès récents et où vous en étiez.",
+      "no_activity": "Il n'y a encore rien à résumer. Créez quelques éléments de travail ou terminez-en certains, puis revenez.",
+      "not_configured": "Ajoutez un fournisseur d'IA pour générer votre résumé quotidien.",
+      "not_configured_action": "Ajouter un fournisseur d'IA",
+      "failed": "Impossible de générer le résumé. Veuillez réessayer."
+    },
     "issues_by_priority": {
       "title": "Éléments de travail par priorité",
       "empty_state": "Vous n'avez encore aucun élément de travail."

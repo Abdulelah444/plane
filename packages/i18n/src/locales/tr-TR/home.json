@@ -60,6 +60,18 @@
       "pending": "Beklemede",
       "empty_state": "Henüz hiç iş öğeniz yok."
     },
+    "ai_summary": {
+      "title": "AI özeti",
+      "summarize": "Günümü özetle",
+      "regenerate": "Yeniden oluştur",
+      "retry": "Tekrar dene",
+      "generating": "Özetiniz yazılıyor…",
+      "empty": "Çalışmanızın AI tarafından yazılmış kısa bir özetini burada görün — açık görevler, son ilerleme ve kaldığınız yer.",
+      "no_activity": "Henüz özetlenecek bir şey yok. Birkaç iş öğesi oluşturun veya bazılarını tamamlayın, sonra geri dönün.",
+      "not_configured": "Günlük özetinizi oluşturmak için bir AI sağlayıcısı ekleyin.",
+      "not_configured_action": "AI sağlayıcısı ekle",
+      "failed": "Özet oluşturulamadı. Lütfen tekrar deneyin."
+    },
     "issues_by_priority": {
       "title": "Önceliğe göre iş öğeleri",
       "empty_state": "Henüz hiç iş öğeniz yok."

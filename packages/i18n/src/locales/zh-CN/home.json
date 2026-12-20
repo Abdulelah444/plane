@@ -60,6 +60,18 @@
       "pending": "待处理",
       "empty_state": "您还没有任何工作项。"
     },
+    "ai_summary": {
+      "title": "AI 摘要",
+      "summarize": "总结我的一天",
+      "regenerate": "重新生成",
+      "retry": "重试",
+      "generating": "正在撰写您的摘要…",
+      "empty": "在这里获取由 AI 撰写的简洁工作摘要——未完成的任务、近期进展以及您上次停下的位置。",
+      "no_activity": "暂时没有可总结的内容。请创建一些工作项或完成一些工作项，然后再回来。",
+      "not_configured": "添加 AI 提供商以生成您的每日摘要。",
+      "not_configured_action": "添加 AI 提供商",
+      "failed": "无法生成摘要。请重试。"
+    },
     "issues_by_priority": {
       "title": "按优先级分类的工作项",
       "empty_state": "您还没有任何工作项。"

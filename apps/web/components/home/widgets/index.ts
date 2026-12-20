@@ -10,3 +10,4 @@ export * from "./my-issues";
 export * from "./issues-distribution";
 export * from "./overview-stats";
 export * from "./recents";
+export * from "./ai-summary";

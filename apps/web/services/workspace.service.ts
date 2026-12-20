@@ -28,6 +28,7 @@ import type {
   TOverviewStatsWidgetResponse,
   IWorkspaceUserPropertiesResponse,
   TIssuesDistributionWidgetResponse,
+  TAISummaryResponse,
 } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
@@ -389,6 +390,14 @@ export class WorkspaceService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response;
+      });
+  }
+
+  async generateWorkspaceAISummary(workspaceSlug: string): Promise<TAISummaryResponse> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai-summary/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
       });
   }
 

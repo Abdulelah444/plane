@@ -60,6 +60,18 @@
       "pending": "In sospeso",
       "empty_state": "Non hai ancora elementi di lavoro."
     },
+    "ai_summary": {
+      "title": "Riepilogo IA",
+      "summarize": "Riassumi la mia giornata",
+      "regenerate": "Rigenera",
+      "retry": "Riprova",
+      "generating": "Scrittura del riepilogo…",
+      "empty": "Ottieni qui un breve riepilogo del tuo lavoro scritto dall'IA: attività aperte, progressi recenti e dove eri rimasto.",
+      "no_activity": "Non c'è ancora nulla da riassumere. Crea alcuni elementi di lavoro o completane alcuni, poi torna.",
+      "not_configured": "Aggiungi un provider IA per generare il riepilogo giornaliero.",
+      "not_configured_action": "Aggiungi un provider IA",
+      "failed": "Impossibile generare il riepilogo. Riprova."
+    },
     "issues_by_priority": {
       "title": "Elementi di lavoro per priorità",
       "empty_state": "Non hai ancora elementi di lavoro."

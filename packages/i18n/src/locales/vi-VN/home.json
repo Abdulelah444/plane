@@ -60,6 +60,18 @@
       "pending": "Đang chờ xử lý",
       "empty_state": "Bạn chưa có mục công việc nào."
     },
+    "ai_summary": {
+      "title": "Tóm tắt AI",
+      "summarize": "Tóm tắt ngày của tôi",
+      "regenerate": "Tạo lại",
+      "retry": "Thử lại",
+      "generating": "Đang viết bản tóm tắt của bạn…",
+      "empty": "Nhận bản tóm tắt ngắn gọn về công việc của bạn do AI viết tại đây — các nhiệm vụ đang mở, tiến độ gần đây và nơi bạn đã dừng lại.",
+      "no_activity": "Chưa có gì để tóm tắt. Hãy tạo một vài mục công việc hoặc hoàn thành một số mục, rồi quay lại.",
+      "not_configured": "Thêm nhà cung cấp AI để tạo bản tóm tắt hằng ngày của bạn.",
+      "not_configured_action": "Thêm nhà cung cấp AI",
+      "failed": "Không thể tạo bản tóm tắt. Vui lòng thử lại."
+    },
     "issues_by_priority": {
       "title": "Mục công việc theo mức độ ưu tiên",
       "empty_state": "Bạn chưa có mục công việc nào."

@@ -51,6 +51,8 @@ from .workspace.home import (
     WorkspaceOverviewStatsEndpoint,
 )
 
+from .workspace.ai_summary import WorkspaceAISummaryEndpoint
+
 from .workspace.favorite import (
     WorkspaceFavoriteEndpoint,
     WorkspaceFavoriteGroupEndpoint,

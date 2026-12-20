@@ -60,6 +60,18 @@
       "pending": "In behandeling",
       "empty_state": "Je hebt nog geen werkitems."
     },
+    "ai_summary": {
+      "title": "AI-samenvatting",
+      "summarize": "Mijn dag samenvatten",
+      "regenerate": "Opnieuw genereren",
+      "retry": "Opnieuw proberen",
+      "generating": "Uw samenvatting wordt geschreven…",
+      "empty": "Krijg hier een beknopt, door AI geschreven overzicht van uw werk — open taken, recente voortgang en waar u was gebleven.",
+      "no_activity": "Er is nog niets om samen te vatten. Maak een paar werkelementen of rond er enkele af en kom dan terug.",
+      "not_configured": "Voeg een AI-provider toe om uw dagelijkse samenvatting te genereren.",
+      "not_configured_action": "AI-provider toevoegen",
+      "failed": "De samenvatting kon niet worden gegenereerd. Probeer het opnieuw."
+    },
     "issues_by_priority": {
       "title": "Werkitems per prioriteit",
       "empty_state": "Je hebt nog geen werkitems."
