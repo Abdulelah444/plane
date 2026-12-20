@@ -148,6 +148,38 @@ class TestWorkItemRegistry:
         assert len(page2["work_items"]) == 5
         assert page2["truncated"] is False
 
+    @pytest.mark.django_db
+    def test_count_and_truncated_are_true_past_the_500_cap(self, project, create_user):
+        # More than the old 500-row slice: the total must be the real count and
+        # the last page must report truncated: false, never a capped 500.
+        Issue.objects.bulk_create(
+            [
+                Issue(project=project, workspace=project.workspace, name=f"Bulk {index}", created_by=create_user)
+                for index in range(600)
+            ]
+        )
+
+        page1 = list_entities(create_user, project.workspace.slug, "work_item", {"project_id": str(project.id)})
+        assert page1["count"] == 600
+        assert page1["truncated"] is True
+        assert page1["next_cursor"]
+        assert "hint" in page1
+
+        # Walk to the last page and confirm it is not truncated.
+        cursor = page1["next_cursor"]
+        seen = len(page1["work_items"])
+        last = page1
+        while cursor:
+            last = list_entities(
+                create_user, project.workspace.slug, "work_item", {"project_id": str(project.id)}, cursor
+            )
+            seen += len(last["work_items"])
+            cursor = last["next_cursor"]
+        assert seen == 600
+        assert last["truncated"] is False
+        assert last["next_cursor"] is None
+        assert last["count"] == 600
+
 
 @pytest.mark.contract
 class TestSearch:

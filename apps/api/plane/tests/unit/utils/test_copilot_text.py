@@ -203,3 +203,17 @@ class TestCopilotPaging:
         raw = serialize_tool_result({"outline": [{"name": "A", "size": 5}], "text": "y" * 5000}, 400)
         assert len(raw) <= 400
         assert isinstance(__import__("json").loads(raw), dict)
+
+    def test_a_long_list_is_trimmed_not_replaced_by_an_envelope(self):
+        import json as _json
+
+        result = {"work_items": [{"id": str(i), "name": f"Item {i}"} for i in range(500)]}
+        raw = serialize_tool_result(result, 2000)
+        parsed = _json.loads(raw)
+        assert len(raw) <= 2000
+        # The list survives, trimmed, and the truncation is reported.
+        assert "work_items" in parsed
+        assert parsed["truncated"] is True
+        assert 0 < len(parsed["work_items"]) < 500
+        # No "too large" envelope replaced the list.
+        assert "This result was larger" not in raw

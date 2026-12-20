@@ -84,6 +84,31 @@ class TestVaultList:
         result = copilot_vault.vault_list(project, "/Nope")
         assert "no folder" in result["error"]
 
+    @pytest.mark.django_db
+    def test_vault_list_pages_with_a_limit_and_cursor(self, project, create_user):
+        for index in range(250):
+            _file(project, create_user, None, f"file-{index:03d}.txt", b"x", "text/plain")
+
+        first = copilot_vault.vault_list(project, limit=100)
+        assert first["count"] == 250
+        assert first["truncated"] is True
+        assert first["next_cursor"]
+        assert len(first["files"]) == 100
+
+        second = copilot_vault.vault_list(project, limit=100, cursor=first["next_cursor"])
+        assert len(second["files"]) == 100
+        assert second["truncated"] is True
+
+        third = copilot_vault.vault_list(project, limit=100, cursor=second["next_cursor"])
+        assert len(third["files"]) == 50
+        assert third["truncated"] is False
+        assert third["next_cursor"] is None
+
+        # Every file is seen exactly once across the pages.
+        names = [f["name"] for f in first["files"] + second["files"] + third["files"]]
+        assert len(names) == 250
+        assert len(set(names)) == 250
+
 
 @pytest.mark.contract
 class TestVaultSearchAndInfo:

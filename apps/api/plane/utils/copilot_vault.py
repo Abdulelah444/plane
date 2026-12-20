@@ -17,6 +17,8 @@ generation uses, so both accept the same types with the same limits.
 
 from __future__ import annotations
 
+import base64
+import json
 from typing import Optional
 
 from plane.db.models import Project, ProjectVaultFile, ProjectVaultFolder
@@ -31,6 +33,30 @@ from plane.utils.source_extraction import ExtractionError, add_hidden_content_me
 # tests that monkeypatch it to force paging. The effective slice size otherwise
 # follows the provider's configurable result cap.
 READ_CHARS = DEFAULT_RESULT_CHARS
+
+# How many entries (folders + files) a single ``vault_list`` page returns. The
+# caller walks pages with the ``next_cursor`` this returns.
+VAULT_LIST_PAGE_SIZE = 100
+
+
+def _encode_cursor(offset: int) -> str:
+    """An opaque, url-safe cursor encoding the next offset (same format as the
+    entity registry's, so a vault cursor and a registry cursor are interchangeable)."""
+    data = json.dumps({"o": offset}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor: Optional[str]) -> int:
+    if not cursor:
+        return 0
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw.decode("utf-8"))
+        offset = data.get("o", 0)
+        return offset if isinstance(offset, int) and offset >= 0 else 0
+    except Exception:
+        return 0
 
 
 def _folders(project: Project):
@@ -72,28 +98,58 @@ def resolve_folder(project: Project, path: str) -> Optional[ProjectVaultFolder] 
     return current
 
 
-def vault_list(project: Project, folder_path: str = "") -> dict:
-    """List one folder: its sub-folders and files."""
+def vault_list(
+    project: Project,
+    folder_path: str = "",
+    limit: int = VAULT_LIST_PAGE_SIZE,
+    cursor: Optional[str] = None,
+) -> dict:
+    """List one folder: its sub-folders and files, paged.
+
+    ``limit`` caps how many entries (folders + files) a page returns and
+    ``cursor`` continues from a previous page's ``next_cursor``. When there are
+    more entries than the page holds, the result carries ``truncated: true``,
+    the true ``count`` and a ``next_cursor`` — never a silently capped list.
+    """
     folder = resolve_folder(project, folder_path)
     if isinstance(folder, str):
         return {"error": folder}
 
-    folders = _folders(project).filter(parent=folder).order_by("name")
-    files = _files(project).filter(folder=folder).order_by("name")
-    return {
+    folders = list(_folders(project).filter(parent=folder).order_by("name"))
+    files = list(_files(project).filter(folder=folder).order_by("name"))
+
+    folder_rows = [{"name": item.name, "path": _folder_path(item)} for item in folders]
+    file_rows = [
+        {
+            "name": file.name,
+            "path": f"{_folder_path(folder).rstrip('/')}/{file.name}",
+            "type": (file.asset.attributes or {}).get("type") or "",
+            "size": file.asset.size or 0,
+            "description": file.description or "",
+        }
+        for file in files
+    ]
+
+    # A stable combined order — folders first, then files, each name-sorted —
+    # so a cursor pages the same sequence every time.
+    combined = [("folder", row) for row in folder_rows] + [("file", row) for row in file_rows]
+    total = len(combined)
+    offset = _decode_cursor(cursor)
+    page = combined[offset : offset + max(1, int(limit or VAULT_LIST_PAGE_SIZE))]
+    next_offset = offset + len(page)
+    truncated = next_offset < total
+
+    result = {
         "path": _folder_path(folder),
-        "folders": [{"name": item.name, "path": _folder_path(item)} for item in folders],
-        "files": [
-            {
-                "name": file.name,
-                "path": f"{_folder_path(folder).rstrip('/')}/{file.name}",
-                "type": (file.asset.attributes or {}).get("type") or "",
-                "size": file.asset.size or 0,
-                "description": file.description or "",
-            }
-            for file in files
-        ],
+        "folders": [row for kind, row in page if kind == "folder"],
+        "files": [row for kind, row in page if kind == "file"],
+        "count": total,
+        "truncated": truncated,
+        "next_cursor": _encode_cursor(next_offset) if truncated else None,
     }
+    if truncated:
+        result["hint"] = "Pass `next_cursor` to page, or list a sub-folder with `path`."
+    return result
 
 
 def vault_file_info(project: Project, path: str) -> dict:
@@ -148,7 +204,12 @@ def vault_file_asset(project: Project, path: str) -> dict:
 
 
 def vault_search(project: Project, query: str) -> dict:
-    """Files and folders whose name (or description) contains the query."""
+    """Files and folders whose name (or description) contains the query.
+
+    The result is capped at ``VAULT_LIST_PAGE_SIZE`` entries per kind, but the
+    cap is reported: ``count`` is the true total and ``truncated`` is true when
+    matches were dropped, with a hint on how to narrow the search.
+    """
     needle = (query or "").strip().lower()
     if not needle:
         return {"error": "A search query is required"}
@@ -156,7 +217,10 @@ def vault_search(project: Project, query: str) -> dict:
         file for file in _files(project) if needle in file.name.lower() or needle in (file.description or "").lower()
     ]
     folders = [folder for folder in _folders(project) if needle in folder.name.lower()]
-    return {
+    file_total = len(files)
+    folder_total = len(folders)
+    truncated = file_total > VAULT_LIST_PAGE_SIZE or folder_total > VAULT_LIST_PAGE_SIZE
+    result = {
         "query": query,
         "files": [
             {
@@ -165,11 +229,15 @@ def vault_search(project: Project, query: str) -> dict:
                 "type": (file.asset.attributes or {}).get("type") or "",
                 "size": file.asset.size or 0,
             }
-            for file in files[:50]
+            for file in files[:VAULT_LIST_PAGE_SIZE]
         ],
-        "folders": [{"name": folder.name, "path": _folder_path(folder)} for folder in folders[:50]],
-        "truncated": len(files) > 50 or len(folders) > 50,
+        "folders": [{"name": folder.name, "path": _folder_path(folder)} for folder in folders[:VAULT_LIST_PAGE_SIZE]],
+        "count": file_total + folder_total,
+        "truncated": truncated,
     }
+    if truncated:
+        result["hint"] = "Narrow the search with a more specific query, or list a folder with `vault_list`."
+    return result
 
 
 def vault_read_file(

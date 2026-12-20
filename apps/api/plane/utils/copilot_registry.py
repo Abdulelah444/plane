@@ -505,6 +505,51 @@ def page_list(items: list, cursor: Optional[str] = None, page_size: int = LIST_P
     }
 
 
+def page_queryset(
+    qs,
+    cursor: Optional[str] = None,
+    page_size: int = LIST_PAGE_SIZE,
+    row_mapper: Optional[Callable] = None,
+) -> dict:
+    """Page a queryset with a DB-side ``count()`` and ``LIMIT/OFFSET``.
+
+    Unlike :func:`page_list` (which pages an in-memory list), this never slices
+    the queryset to a fixed cap first: ``count`` is the true total and
+    ``truncated`` is true whenever there are rows past the current page, however
+    many there are. ``row_mapper`` turns each model row into a dict; when it is
+    omitted the page holds the model instances themselves.
+    """
+    total = qs.count()
+    offset = decode_cursor(cursor or "")
+    page_qs = qs[offset : offset + page_size]
+    page = [row_mapper(row) for row in page_qs] if row_mapper is not None else list(page_qs)
+    next_offset = offset + len(page)
+    truncated = next_offset < total
+    return {
+        "count": total,
+        "truncated": truncated,
+        "next_cursor": encode_cursor(next_offset) if truncated else None,
+        "page": page,
+    }
+
+
+def _page_result(result_key: str, page: dict, hint: Optional[str] = None) -> dict:
+    """The standard ``{<result_key>, count, truncated, next_cursor}`` envelope.
+
+    A truncated page also carries a ``hint`` telling the model how to narrow or
+    page, so a capped result is never mistaken for the whole set.
+    """
+    result = {
+        result_key: page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+    if page["truncated"]:
+        result["hint"] = hint or "Pass `next_cursor` to page, or narrow the result with a `query` filter."
+    return result
+
+
 # ---------------------------------------------------------------------------
 # describe()
 # ---------------------------------------------------------------------------
@@ -652,26 +697,18 @@ def _list_work_items(user, slug, filters, cursor):
     qs = apply_issue_filters(qs, filters)
     qs = qs.prefetch_related("assignees", "labels")
 
-    rows = []
-    for issue in qs[:500]:
-        rows.append(
-            {
-                "id": str(issue.id),
-                "identifier": issue_identifier(issue),
-                "name": issue.name,
-                "state": issue.state.name if issue.state else None,
-                "priority": issue.priority,
-                "assignees": [_display(m.assignee) for m in issue.assignees.all()],
-                "labels": [lbl.name for lbl in issue.labels.all()],
-            }
-        )
-    page = page_list(rows, cursor)
-    return {
-        "work_items": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+    def row(issue):
+        return {
+            "id": str(issue.id),
+            "identifier": issue_identifier(issue),
+            "name": issue.name,
+            "state": issue.state.name if issue.state else None,
+            "priority": issue.priority,
+            "assignees": [_display(m.assignee) for m in issue.assignees.all()],
+            "labels": [lbl.name for lbl in issue.labels.all()],
+        }
+
+    return _page_result("work_items", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_comments(user, slug, filters, cursor):
@@ -692,23 +729,16 @@ def _list_comments(user, slug, filters, cursor):
     qs = qs.select_related("actor", "issue").order_by("-created_at")
     from plane.utils.copilot_work_item_reader import text_of as _text_of
 
-    rows = [
-        {
+    def row(c):
+        return {
             "id": str(c.id),
             "author": c.actor.email if c.actor else None,
             "work_item": issue_identifier(c.issue) if c.issue else None,
             "text": _text_of(c.comment_html),
             "created_at": c.created_at.isoformat(),
         }
-        for c in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "comments": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("comments", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _module_row(module) -> dict:
@@ -740,14 +770,7 @@ def _list_modules(user, slug, filters, cursor):
     if filters.get("status"):
         qs = qs.filter(status=filters["status"])
     qs = qs.select_related("lead").prefetch_related("members").order_by("-created_at")
-    rows = [_module_row(m) for m in qs[:500]]
-    page = page_list(rows, cursor)
-    return {
-        "modules": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+    return _page_result("modules", page_queryset(qs, cursor, row_mapper=_module_row))
 
 
 def _list_views(user, slug, filters, cursor):
@@ -765,23 +788,17 @@ def _list_views(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-created_at")
-    rows = [
-        {
+
+    def row(v):
+        return {
             "id": str(v.id),
             "name": v.name,
             "access": v.access,
             "owned_by": str(v.owned_by_id) if v.owned_by_id else None,
             "query": v.query_data if hasattr(v, "query_data") else getattr(v, "query", None),
         }
-        for v in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "views": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("views", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_pages(user, slug, filters, cursor):
@@ -806,22 +823,16 @@ def _list_pages(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-updated_at")
-    rows = [
-        {
+
+    def row(p):
+        return {
             "id": str(p.id),
             "name": p.name,
             "owned_by": _display(p.owned_by) if p.owned_by else None,
             "updated_at": p.updated_at.isoformat(),
         }
-        for p in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "pages": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("pages", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_stickies(user, slug, filters, cursor):
@@ -834,8 +845,9 @@ def _list_stickies(user, slug, filters, cursor):
     if query:
         qs = qs.filter(Q(name__icontains=query) | Q(description_stripped__icontains=query))
     qs = qs.order_by("-sort_order")
-    rows = [
-        {
+
+    def row(s):
+        return {
             "id": str(s.id),
             "name": s.name or "",
             "description": (s.description_stripped or ""),
@@ -843,15 +855,8 @@ def _list_stickies(user, slug, filters, cursor):
             "color": s.color,
             "background_color": s.background_color,
         }
-        for s in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "stickies": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("stickies", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_quick_links(user, slug, filters, cursor):
@@ -862,14 +867,11 @@ def _list_quick_links(user, slug, filters, cursor):
     if query:
         qs = qs.filter(title__icontains=query)
     qs = qs.order_by("-created_at")
-    rows = [{"id": str(link.id), "title": link.title, "url": link.url} for link in qs[:500]]
-    page = page_list(rows, cursor)
-    return {
-        "quick_links": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(link):
+        return {"id": str(link.id), "title": link.title, "url": link.url}
+
+    return _page_result("quick_links", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_drafts(user, slug, filters, cursor):
@@ -884,8 +886,9 @@ def _list_drafts(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.select_related("project", "state").order_by("-created_at")
-    rows = [
-        {
+
+    def row(d):
+        return {
             "id": str(d.id),
             "name": d.name or "",
             "project": d.project.identifier if d.project else None,
@@ -893,15 +896,8 @@ def _list_drafts(user, slug, filters, cursor):
             "priority": d.priority,
             "target_date": d.target_date.isoformat() if d.target_date else None,
         }
-        for d in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "drafts": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("drafts", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_notifications(user, slug, filters, cursor):
@@ -918,8 +914,9 @@ def _list_notifications(user, slug, filters, cursor):
     if filters.get("archived") is not None:
         qs = qs.filter(archived_at__isnull=not filters["archived"])
     qs = qs.order_by("-created_at")
-    rows = [
-        {
+
+    def row(n):
+        return {
             "id": str(n.id),
             "title": n.title,
             "entity_name": n.entity_name,
@@ -927,15 +924,8 @@ def _list_notifications(user, slug, filters, cursor):
             "archived_at": n.archived_at.isoformat() if n.archived_at else None,
             "created_at": n.created_at.isoformat(),
         }
-        for n in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "notifications": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("notifications", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_projects(user, slug, filters, cursor):
@@ -946,17 +936,11 @@ def _list_projects(user, slug, filters, cursor):
 
         qs = qs.filter(Q(name__icontains=query) | Q(identifier__icontains=query))
     qs = qs.order_by("-created_at")
-    rows = [
-        {"id": str(p.id), "name": p.name, "identifier": p.identifier, "description": p.description or ""}
-        for p in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "projects": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(p):
+        return {"id": str(p.id), "name": p.name, "identifier": p.identifier, "description": p.description or ""}
+
+    return _page_result("projects", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_members(user, slug, filters, cursor):
@@ -967,8 +951,9 @@ def _list_members(user, slug, filters, cursor):
     if query:
         qs = qs.filter(Q(member__display_name__icontains=query) | Q(member__email__icontains=query))
     qs = qs.order_by("member__display_name")
-    rows = [
-        {
+
+    def row(m):
+        return {
             "id": str(m.id),
             "member_id": str(m.member_id),
             "display_name": _display(m.member),
@@ -976,15 +961,8 @@ def _list_members(user, slug, filters, cursor):
             "role": m.role,
             "is_active": m.is_active,
         }
-        for m in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "members": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("members", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_exports(user, slug, filters, cursor):
@@ -995,8 +973,9 @@ def _list_exports(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-created_at")
-    rows = [
-        {
+
+    def row(e):
+        return {
             "id": str(e.id),
             "name": e.name or "",
             "provider": e.provider,
@@ -1004,15 +983,8 @@ def _list_exports(user, slug, filters, cursor):
             "url": e.url,
             "created_at": e.created_at.isoformat(),
         }
-        for e in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "exports": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("exports", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_webhooks(user, slug, filters, cursor):
@@ -1023,8 +995,9 @@ def _list_webhooks(user, slug, filters, cursor):
     if query:
         qs = qs.filter(url__icontains=query)
     qs = qs.order_by("-created_at")
-    rows = [
-        {
+
+    def row(w):
+        return {
             "id": str(w.id),
             "url": w.url,
             "is_active": w.is_active,
@@ -1034,15 +1007,8 @@ def _list_webhooks(user, slug, filters, cursor):
             "cycle": w.cycle,
             "issue_comment": w.issue_comment,
         }
-        for w in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "webhooks": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    return _page_result("webhooks", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_vault_files(user, slug, filters, cursor):
@@ -1064,28 +1030,28 @@ def _list_vault_files(user, slug, filters, cursor):
         query = (filters.get("query") or "").strip().lower()
         if query:
             all_files = [f for f in all_files if query in (f.get("name") or "").lower()]
-        page = page_list(all_files, cursor)
-        return {
-            "files": page["page"],
-            "count": page["count"],
-            "truncated": page["truncated"],
-            "next_cursor": page["next_cursor"],
-        }
+        return _page_result("files", page_list(all_files, cursor))
 
-    listing = copilot_vault.vault_list(project, filters.get("path") or "")
+    listing = copilot_vault.vault_list(project, filters.get("path") or "", cursor=cursor)
     if "error" in listing:
         return listing
     files = listing.get("files", []) + listing.get("folders", [])
     query = (filters.get("query") or "").strip().lower()
     if query:
         files = [f for f in files if query in (f.get("name") or "").lower()]
-    page = page_list(files, cursor)
-    return {
-        "files": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
+    # The vault listing is already paged; pass its count/truncated/cursor through
+    # so a filtered page still reports the true total and how to continue.
+    result = {
+        "files": files,
+        "count": listing.get("count", len(files)),
+        "truncated": listing.get("truncated", False),
+        "next_cursor": listing.get("next_cursor"),
     }
+    if result["truncated"]:
+        result["hint"] = listing.get("hint") or (
+            "Pass `next_cursor` to page, or narrow the result with a `query` filter."
+        )
+    return result
 
 
 def _list_templates(user, slug, filters, cursor):
@@ -1102,17 +1068,11 @@ def _list_templates(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sort_order", "name")
-    rows = [
-        {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
-        for t in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "templates": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(t):
+        return {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
+
+    return _page_result("templates", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_labels(user, slug, filters, cursor):
@@ -1126,17 +1086,11 @@ def _list_labels(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sort_order", "name")
-    rows = [
-        {"id": str(lbl.id), "name": lbl.name, "color": lbl.color, "description": lbl.description or ""}
-        for lbl in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "labels": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(lbl):
+        return {"id": str(lbl.id), "name": lbl.name, "color": lbl.color, "description": lbl.description or ""}
+
+    return _page_result("labels", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_states(user, slug, filters, cursor):
@@ -1148,16 +1102,11 @@ def _list_states(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sequence", "name")
-    rows = [
-        {"id": str(s.id), "name": s.name, "group": s.group, "color": s.color, "default": s.default} for s in qs[:500]
-    ]
-    page = page_list(rows, cursor)
-    return {
-        "states": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(s):
+        return {"id": str(s.id), "name": s.name, "group": s.group, "color": s.color, "default": s.default}
+
+    return _page_result("states", page_queryset(qs, cursor, row_mapper=row))
 
 
 def _list_estimates(user, slug, filters, cursor):
@@ -1171,14 +1120,11 @@ def _list_estimates(user, slug, filters, cursor):
     if query:
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("name")
-    rows = [{"id": str(e.id), "name": e.name, "type": e.type, "description": e.description or ""} for e in qs[:500]]
-    page = page_list(rows, cursor)
-    return {
-        "estimates": page["page"],
-        "count": page["count"],
-        "truncated": page["truncated"],
-        "next_cursor": page["next_cursor"],
-    }
+
+    def row(e):
+        return {"id": str(e.id), "name": e.name, "type": e.type, "description": e.description or ""}
+
+    return _page_result("estimates", page_queryset(qs, cursor, row_mapper=row))
 
 
 LIST_READERS: dict[str, Callable] = {

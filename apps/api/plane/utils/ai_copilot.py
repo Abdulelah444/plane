@@ -51,7 +51,7 @@ from plane.utils.copilot_registry import (
     entity_write_tools,
     list_entities,
     get_entity,
-    page_list,
+    page_queryset,
     read_disabled_entities,
     search_entities,
     write_disabled_entities,
@@ -836,13 +836,15 @@ def _tool_schemas() -> list[dict]:
                 "description": (
                     "List a folder of the project's file vault: its sub-folders and files, "
                     'with type and size. Use "/" or leave the path empty for the root. '
-                    'Example: {"project_id": "TENANCY", "path": "/Specs"}'
+                    "Results are paged: when `truncated` is true, pass `next_cursor` as "
+                    '`cursor` to continue. Example: {"project_id": "TENANCY", "path": "/Specs"}'
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "project_id": {"type": "string"},
                         "path": {"type": "string", "description": "Folder path, e.g. /Specs/Designs"},
+                        "cursor": {"type": "string", "description": "A next_cursor from a previous page"},
                     },
                     "required": ["project_id"],
                 },
@@ -3759,13 +3761,25 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return {"error": f"search failed: {e.__class__.__name__}"}
 
     if name == "list_projects":
-        projects = _accessible_projects(user, slug)
-        return {
-            "projects": [
-                {"id": str(project.id), "name": project.name, "identifier": project.identifier}
-                for project in projects[:50]
-            ]
+        projects = _accessible_projects(user, slug).order_by("-created_at")
+        page = page_queryset(
+            projects,
+            args.get("cursor"),
+            row_mapper=lambda project: {
+                "id": str(project.id),
+                "name": project.name,
+                "identifier": project.identifier,
+            },
+        )
+        result = {
+            "projects": page["page"],
+            "count": page["count"],
+            "truncated": page["truncated"],
+            "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the projects."
+        return result
 
     if name == "search_work_items":
         project = _resolve_project(user, slug, args.get("project_id"))
@@ -3778,23 +3792,26 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         if args.get("query"):
             filters = {**filters, "query": args.get("query")}
         queryset = apply_issue_filters(queryset, filters)
-        rows = [
-            {
+
+        def row(issue):
+            return {
                 "id": str(issue.id),
                 "identifier": _issue_identifier(issue),
                 "name": issue.name,
                 "priority": issue.priority,
                 "state": issue.state.name if issue.state else None,
             }
-            for issue in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "work_items": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page, or narrow the result with a `query` or `filters`."
+        return result
 
     if name == "get_work_item":
         issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
@@ -3938,7 +3955,7 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             return {"error": "Project not found or access denied"}
 
         if name == "vault_list":
-            return copilot_vault.vault_list(vault_project, args.get("path") or "")
+            return copilot_vault.vault_list(vault_project, args.get("path") or "", cursor=args.get("cursor"))
         if name == "vault_search":
             return copilot_vault.vault_search(vault_project, args.get("query") or "")
         if name == "vault_file_info":
@@ -4029,10 +4046,14 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         if project is None:
             return {"error": "Project not found or access denied"}
         states = State.objects.filter(project_id=project.id).values("id", "name", "group")
-        modules = Module.objects.filter(project_id=project.id, archived_at__isnull=True).values("id", "name")[:30]
-        cycles = Cycle.objects.filter(project_id=project.id, archived_at__isnull=True, deleted_at__isnull=True).values(
-            "id", "name"
-        )[:30]
+        module_qs = Module.objects.filter(project_id=project.id, archived_at__isnull=True).order_by("name")
+        cycle_qs = Cycle.objects.filter(
+            project_id=project.id, archived_at__isnull=True, deleted_at__isnull=True
+        ).order_by("name")
+        modules = list(module_qs.values("id", "name")[:MAX_CONTEXT_ITEMS])
+        cycles = list(cycle_qs.values("id", "name")[:MAX_CONTEXT_ITEMS])
+        modules_truncated = module_qs.count() > MAX_CONTEXT_ITEMS
+        cycles_truncated = cycle_qs.count() > MAX_CONTEXT_ITEMS
         # Estimates: each scale with its points, so the model can reference a
         # point id when setting the estimate value of a work item.
         estimates = []
@@ -4061,6 +4082,8 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "states": [{"id": str(state["id"]), "name": state["name"], "group": state["group"]} for state in states],
             "modules": [{"id": str(module["id"]), "name": module["name"]} for module in modules],
             "cycles": [{"id": str(cycle["id"]), "name": cycle["name"]} for cycle in cycles],
+            "modules_truncated": modules_truncated,
+            "cycles_truncated": cycles_truncated,
             "estimates": estimates,
             "members": members,
             "work_item_counts": {"active": active_count, "archived": archived_count},
@@ -4091,12 +4114,22 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         if query:
             queryset = queryset.filter(name__icontains=query)
 
-        pages = queryset.order_by("-updated_at")[:MAX_CONTEXT_ITEMS]
-        return {
+        queryset = queryset.order_by("-updated_at")
+        total = queryset.count()
+        pages = queryset[:MAX_CONTEXT_ITEMS]
+        truncated = total > MAX_CONTEXT_ITEMS
+        result = {
             "pages": [
                 {"id": str(page.id), "name": page.name, "updated_at": page.updated_at.isoformat()} for page in pages
-            ]
+            ],
+            "count": total,
+            "truncated": truncated,
         }
+        if truncated:
+            result["hint"] = (
+                "Narrow the search with a `query`, or list pages with the `list` tool to page through them."
+            )
+        return result
 
     if name == "list_work_item_activity":
         from plane.db.models import IssueActivity
@@ -4109,24 +4142,27 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             .select_related("actor")
             .order_by("-created_at")
         )
-        rows = [
-            {
+
+        def row(activity):
+            return {
                 "at": activity.created_at.isoformat(),
                 "actor": activity.actor.email if activity.actor else None,
                 "field": activity.field,
                 "old": str(activity.old_value)[:200] if activity.old_value is not None else None,
                 "new": str(activity.new_value)[:200] if activity.new_value is not None else None,
             }
-            for activity in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "identifier": _issue_identifier(issue),
             "activity": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the activity."
+        return result
 
     if name == "list_work_item_versions":
         from plane.db.models import IssueVersion
@@ -4139,8 +4175,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             .select_related("owned_by")
             .order_by("-created_at")
         )
-        rows = [
-            {
+
+        def row(version):
+            return {
                 "saved_at": version.last_saved_at.isoformat() if version.last_saved_at else None,
                 "owned_by": version.owned_by.email if version.owned_by else None,
                 "name": version.name,
@@ -4148,16 +4185,18 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
                 "start_date": version.start_date.isoformat() if version.start_date else None,
                 "target_date": version.target_date.isoformat() if version.target_date else None,
             }
-            for version in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "identifier": _issue_identifier(issue),
             "versions": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the versions."
+        return result
 
     if name == "list_archived_work_items":
         project = _resolve_project(user, slug, args.get("project_id"))
@@ -4168,8 +4207,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             .filter(project_id=project.id, workspace__slug=slug, archived_at__isnull=False, is_draft=False)
             .order_by("-archived_at", "-updated_at")
         )
-        rows = [
-            {
+
+        def row(item):
+            return {
                 "id": str(item.id),
                 "identifier": _issue_identifier(item),
                 "name": item.name,
@@ -4177,15 +4217,17 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
                 "priority": item.priority,
                 "archived_at": item.archived_at.isoformat() if item.archived_at else None,
             }
-            for item in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "archived_items": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the archived items."
+        return result
 
     if name == "list_deleted_work_items":
         project = _resolve_project(user, slug, args.get("project_id"))
@@ -4196,8 +4238,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             .filter(project_id=project.id, workspace__slug=slug, deleted_at__isnull=False, is_draft=False)
             .order_by("-deleted_at")
         )
-        rows = [
-            {
+
+        def row(item):
+            return {
                 "id": str(item.id),
                 "identifier": _issue_identifier(item),
                 "name": item.name,
@@ -4205,15 +4248,17 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
                 "priority": item.priority,
                 "deleted_at": item.deleted_at.isoformat() if item.deleted_at else None,
             }
-            for item in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "deleted_items": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the deleted items."
+        return result
 
     if name == "list_page_versions":
         from plane.db.models import PageVersion
@@ -4226,22 +4271,25 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             .select_related("owned_by")
             .order_by("-created_at")
         )
-        rows = [
-            {
+
+        def row(version):
+            return {
                 "id": str(version.id),
                 "saved_at": version.last_saved_at.isoformat() if version.last_saved_at else None,
                 "owned_by": version.owned_by.email if version.owned_by else None,
                 "created_at": version.created_at.isoformat(),
             }
-            for version in queryset[:500]
-        ]
-        page = page_list(rows, args.get("cursor"))
-        return {
+
+        page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+        result = {
             "versions": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the versions."
+        return result
 
     if name in ("list_notifications", "unread_notifications"):
         queryset = Notification.objects.filter(workspace__slug=slug, receiver=user)
@@ -4259,17 +4307,17 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
                 queryset = queryset.filter(archived_at__isnull=not args["archived"])
 
         queryset = queryset.select_related("project", "triggered_by").order_by("-created_at")
-        rows = []
-        for notification in queryset[:500]:
-            row = _notification_row(slug, notification)
-            rows.append(row)
-        page = page_list(rows, args.get("cursor"))
+        page = page_queryset(
+            queryset, args.get("cursor"), row_mapper=lambda notification: _notification_row(slug, notification)
+        )
         result = {
             "notifications": page["page"],
             "count": page["count"],
             "truncated": page["truncated"],
             "next_cursor": page["next_cursor"],
         }
+        if page["truncated"]:
+            result["hint"] = "Pass `next_cursor` to page through the notifications."
         if name == "unread_notifications":
             result["unread_count"] = page["count"]
         return result

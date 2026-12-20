@@ -716,8 +716,15 @@ def page_into(
 
 
 def _shrink_payload(value: Any, limit: int) -> Any:
-    """Keep a JSON-serializable payload within ``limit`` without breaking JSON."""
+    """Keep a JSON-serializable payload within ``limit`` without breaking JSON.
+
+    Lists are trimmed item-by-item (with ``truncated: true``) rather than
+    replaced by an envelope, so a long list result keeps its items and just
+    reports that more were dropped.
+    """
     payload = copy.deepcopy(value)
+    if isinstance(payload, list):
+        return _shrink_list(payload, limit)
     if not isinstance(payload, dict):
         return {"truncated": True, "value": str(value)[: max(0, limit - 100)]}
 
@@ -766,6 +773,40 @@ def _shrink_payload(value: Any, limit: int) -> Any:
     if encoded_len() <= limit:
         return payload
 
+    # Then trim the largest list (drop trailing items) before the envelope, so a
+    # long list result keeps its items and just reports the truncation. Loop
+    # until it fits or every list is down to a single item.
+    while encoded_len() > limit:
+        largest_path: Optional[tuple] = None
+        largest_len = 0
+
+        def walk_lists(node: Any, path: tuple) -> None:
+            nonlocal largest_path, largest_len
+            if isinstance(node, dict):
+                for key, child in node.items():
+                    if key in ("outline", "cursor", "truncated", "total_size"):
+                        continue
+                    walk_lists(child, path + (key,))
+            elif isinstance(node, list):
+                if len(node) > largest_len:
+                    largest_len = len(node)
+                    largest_path = path
+                for index, child in enumerate(node):
+                    walk_lists(child, path + (index,))
+            return
+
+        walk_lists(payload, ())
+        if largest_path is None or largest_len <= 1:
+            break
+        parent = payload
+        for key in largest_path[:-1]:
+            parent = parent[key]
+        final = largest_path[-1]
+        parent[final] = parent[final][:-1]
+
+    if encoded_len() <= limit:
+        return payload
+
     # Last resort: a small valid envelope preserving the useful metadata.
     minimal: dict[str, Any] = {
         "truncated": True,
@@ -788,6 +829,19 @@ def _shrink_payload(value: Any, limit: int) -> Any:
         # Avoid leaving a payload larger than a tiny configured cap.
         return {"truncated": True}
     return minimal
+
+
+def _shrink_list(items: list, limit: int) -> dict:
+    """Trim a top-level list to fit ``limit``, keeping items and marking truncation."""
+    if not items:
+        return {"truncated": True, "items": []}
+    kept = list(items)
+    while len(kept) > 1 and len(json.dumps(kept, default=str)) > limit:
+        kept = kept[:-1]
+    if len(json.dumps(kept, default=str)) > limit:
+        # Even a single item is too large: shrink that item in place.
+        return _shrink_payload(kept[0], limit)
+    return {"truncated": True, "items": kept}
 
 
 def serialize_tool_result(result: Any, cap: Optional[int] = None) -> str:

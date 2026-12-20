@@ -390,7 +390,9 @@ class TestRealReadToolsAgainstDb:
 
         result = run_read_tool(create_user, workspace.slug, "list_projects", {})
 
-        assert result == {"projects": []}
+        assert result["projects"] == []
+        assert result["count"] == 0
+        assert result["truncated"] is False
 
 
 @pytest.mark.contract
