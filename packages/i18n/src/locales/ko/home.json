@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "빠른 튜토리얼"
     },
+    "pinned": {
+      "title": "고정된 항목",
+      "pin": "고정",
+      "unpin": "고정 해제",
+      "empty": "보관함 문서, 모듈 또는 작업 항목을 고정하면 여기에 표시됩니다.",
+      "filters": {
+        "all": "모든",
+        "vault": "보관함",
+        "modules": "모듈",
+        "work_items": "작업 항목"
+      }
+    },
     "widget": {
       "reordered_successfully": "위젯이 성공적으로 재정렬되었습니다.",
       "reordering_failed": "위젯 재정렬 중 오류가 발생했습니다."

@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Hızlı eğitim"
     },
+    "pinned": {
+      "title": "Sabitlenen öğeler",
+      "pin": "Sabitle",
+      "unpin": "Sabitlemeyi kaldır",
+      "empty": "Kasadan bir belgeyi, bir modülü veya bir iş öğesini sabitleyin; burada görünür.",
+      "filters": {
+        "all": "Tüm öğeler",
+        "vault": "Kasa",
+        "modules": "Modüller",
+        "work_items": "İş öğeleri"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget başarıyla yeniden sıralandı.",
       "reordering_failed": "Widget yeniden sıralanırken hata oluştu."

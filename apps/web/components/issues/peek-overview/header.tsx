@@ -35,6 +35,7 @@ import { IssueSubscription } from "../issue-detail/subscription";
 import { WorkItemDetailQuickActions } from "../issue-layouts/quick-action-dropdowns";
 import { NameDescriptionUpdateStatus } from "../issue-update-status";
 import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
+import { PinButton } from "@/components/pinned/pin-button";
 import { IconButton } from "@makeplane/propel/components/icon-button";
 import { Icon } from "@makeplane/propel/components/icon";
 
@@ -215,6 +216,14 @@ export const IssuePeekOverviewHeader = observer(function IssuePeekOverviewHeader
       <div className="flex items-center gap-x-4">
         <NameDescriptionUpdateStatus isSubmitting={isSubmitting} />
         <div className="flex items-center gap-2">
+          {currentUser && !isArchived && (
+            <PinButton
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              entityType="issue"
+              entityIdentifier={issueId}
+            />
+          )}
           {currentUser && !isArchived && (
             <IssueSubscription workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} />
           )}

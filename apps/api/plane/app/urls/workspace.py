@@ -39,6 +39,7 @@ from plane.app.views import (
     WorkspaceAISummaryEndpoint,
     WorkspaceStickyViewSet,
     WorkspaceUserPreferenceViewSet,
+    WorkspacePinnedItemViewSet,
 )
 
 
@@ -268,6 +269,17 @@ urlpatterns = [
         "workspaces/<str:slug>/stickies/<uuid:pk>/",
         WorkspaceStickyViewSet.as_view({"get": "retrieve", "patch": "partial_update", "delete": "destroy"}),
         name="workspace-sticky",
+    ),
+    # Pinned items
+    path(
+        "workspaces/<str:slug>/pinned-items/",
+        WorkspacePinnedItemViewSet.as_view(),
+        name="workspace-pinned-items",
+    ),
+    path(
+        "workspaces/<str:slug>/pinned-items/toggle/",
+        WorkspacePinnedItemViewSet.as_view(),
+        name="workspace-pinned-items-toggle",
     ),
     # User Preference
     path(

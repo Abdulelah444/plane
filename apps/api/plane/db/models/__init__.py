@@ -84,6 +84,8 @@ from .workspace import (
 
 from .favorite import UserFavorite
 
+from .pinned import UserPinnedItem
+
 from .issue_type import IssueType
 
 from .recent_visit import UserRecentVisit

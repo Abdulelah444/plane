@@ -418,6 +418,7 @@ class WorkspaceHomePreference(BaseModel):
         NEW_AT_PLANE = "new_at_plane", "New at Plane"
         NEW_IN_PROJECT = "new_in_project", "New in Project"
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
+        PINNED_ITEMS = "pinned_items", "Pinned Items"
 
     workspace = models.ForeignKey(
         "db.Workspace",

@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Szybki samouczek"
     },
+    "pinned": {
+      "title": "Przypięte elementy",
+      "pin": "Przypnij",
+      "unpin": "Odepnij",
+      "empty": "Przypnij dokument ze skarbca, moduł lub element pracy, a pojawi się tutaj.",
+      "filters": {
+        "all": "Wszystkie",
+        "vault": "Skarbiec",
+        "modules": "Moduły",
+        "work_items": "Elementy pracy"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widżet pomyślnie przeniesiono.",
       "reordering_failed": "Wystąpił błąd podczas przenoszenia widżetu."

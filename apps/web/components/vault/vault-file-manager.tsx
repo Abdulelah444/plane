@@ -58,6 +58,7 @@ import { cn } from "@plane/utils";
 // hooks
 import { useVaultFileScreenContext } from "@/hooks/copilot/use-vault-file-screen-context";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { PinButton } from "@/components/pinned/pin-button";
 // local imports
 import { classifyFile, FilePreview } from "./file-preview";
 // oxlint-disable-next-line import/no-unassigned-import
@@ -2098,6 +2099,13 @@ function PreviewToolbar(props: {
       <span className="min-w-0 flex-1 truncate px-1 text-body-sm-medium text-primary" title={file.name}>
         {file.name}
       </span>
+      <PinButton
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        entityType="vault_document"
+        entityIdentifier={file.id}
+        size="xs"
+      />
       {onZoomChange && (
         <div className="flex items-center gap-0.5">
           <button

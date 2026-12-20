@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Hướng dẫn nhanh"
     },
+    "pinned": {
+      "title": "Mục đã ghim",
+      "pin": "Ghim",
+      "unpin": "Bỏ ghim",
+      "empty": "Ghim tài liệu trong kho, mô-đun hoặc mục công việc và nó sẽ hiển thị ở đây.",
+      "filters": {
+        "all": "Tất cả",
+        "vault": "Kho",
+        "modules": "Mô-đun",
+        "work_items": "Mục công việc"
+      }
+    },
     "widget": {
       "reordered_successfully": "Đã sắp xếp lại tiện ích thành công.",
       "reordering_failed": "Đã xảy ra lỗi khi sắp xếp lại tiện ích."

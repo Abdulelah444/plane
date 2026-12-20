@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutorial rápido"
     },
+    "pinned": {
+      "title": "Itens fixados",
+      "pin": "Fixar",
+      "unpin": "Desafixar",
+      "empty": "Fixe um documento do cofre, um módulo ou um item de trabalho e ele aparecerá aqui.",
+      "filters": {
+        "all": "Todos",
+        "vault": "Cofre",
+        "modules": "Módulos",
+        "work_items": "Itens de trabalho"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget reordenado com sucesso.",
       "reordering_failed": "Ocorreu um erro ao reordenar o widget."

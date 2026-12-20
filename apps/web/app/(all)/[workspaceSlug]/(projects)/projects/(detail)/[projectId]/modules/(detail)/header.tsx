@@ -37,6 +37,7 @@ import {
   MobileLayoutSelection,
 } from "@/components/issues/issue-layouts/filters";
 import { ModuleQuickActions } from "@/components/modules";
+import { PinButton } from "@/components/pinned/pin-button";
 import { WorkItemFiltersToggle } from "@/components/work-item-filters/filters-toggle";
 // hooks
 import { useCommandPalette } from "@/hooks/store/use-command-palette";
@@ -254,6 +255,14 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
             </>
           ) : (
             <></>
+          )}
+          {moduleId && (
+            <PinButton
+              workspaceSlug={workspaceSlug.toString()}
+              projectId={projectId.toString()}
+              entityType="module"
+              entityIdentifier={moduleId}
+            />
           )}
           <AskCopilotButton suggestedPrompt={`Summarize this module (${moduleDetails?.name ?? moduleId}).`} />
           <IconButton

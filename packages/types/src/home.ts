@@ -20,7 +20,8 @@ export type THomeWidgetKeys =
   | "ai_summary"
   | "quick_tutorial"
   | "new_at_plane"
-  | "new_in_project";
+  | "new_in_project"
+  | "pinned_items";
 
 export type THomeWidgetProps = {
   workspaceSlug: string;
@@ -92,6 +93,39 @@ export type TWidgetEntityData = {
   name: string;
   is_enabled: boolean;
   sort_order: number;
+};
+
+export type TPinnedItemEntityType = "vault_document" | "module" | "issue";
+
+export type TPinnedItemFilterKey = "all" | TPinnedItemEntityType;
+
+export type TPinnedItemEntityData = {
+  id: string;
+  title: string;
+  project_id: string | null;
+  project_identifier: string;
+  project_name: string;
+  sequence_id?: number | null;
+};
+
+export type TPinnedItem = {
+  id: string;
+  entity_type: TPinnedItemEntityType;
+  entity_identifier: string;
+  project_id: string;
+  created_at: string;
+  entity_data: TPinnedItemEntityData | null;
+};
+
+export type TPinnedItemTogglePayload = {
+  entity_type: TPinnedItemEntityType;
+  entity_identifier: string;
+  project_id: string;
+};
+
+export type TPinnedItemToggleResponse = {
+  is_pinned: boolean;
+  item: TPinnedItem | null;
 };
 
 export type TAISummaryResponse = {

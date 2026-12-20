@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutorial rápido"
     },
+    "pinned": {
+      "title": "Elementos fijados",
+      "pin": "Fijar",
+      "unpin": "Desfijar",
+      "empty": "Fija un documento de la bóveda, un módulo o un elemento de trabajo y aparecerá aquí.",
+      "filters": {
+        "all": "Todos",
+        "vault": "Bóveda",
+        "modules": "Módulos",
+        "work_items": "Elementos de trabajo"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget reordenado correctamente.",
       "reordering_failed": "Ocurrió un error al reordenar el widget."

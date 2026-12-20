@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutoriel rapide"
     },
+    "pinned": {
+      "title": "Épinglés",
+      "pin": "Épingler",
+      "unpin": "Désépingler",
+      "empty": "Épinglez un document du coffre, un module ou un élément de travail et il s'affichera ici.",
+      "filters": {
+        "all": "Tous",
+        "vault": "Coffre",
+        "modules": "Modules",
+        "work_items": "Éléments de travail"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget réorganisé avec succès.",
       "reordering_failed": "Une erreur s’est produite lors de la réorganisation du widget."

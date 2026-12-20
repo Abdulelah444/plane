@@ -23,6 +23,7 @@ import { ManageWidgetsModal } from "./widgets/manage";
 import { MyIssuesWidget } from "./widgets/my-issues";
 import { IssuesByPriorityWidget, IssuesByStateGroupsWidget } from "./widgets/issues-distribution";
 import { NewInProjectWidget } from "./widgets/new-in-project";
+import { PinnedItemsWidget } from "./widgets/pinned-items";
 
 const AssignedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="assigned" />;
 const CreatedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="created" />;
@@ -93,6 +94,11 @@ export const HOME_WIDGETS_LIST: {
     component: null,
     fullWidth: false,
     title: "home.quick_tutorial.title",
+  },
+  pinned_items: {
+    component: PinnedItemsWidget,
+    fullWidth: false,
+    title: "home.pinned.title",
   },
 };
 

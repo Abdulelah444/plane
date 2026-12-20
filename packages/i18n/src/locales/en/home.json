@@ -108,6 +108,18 @@
     "quick_tutorial": {
       "title": "Quick tutorial"
     },
+    "pinned": {
+      "title": "Pinned items",
+      "pin": "Pin",
+      "unpin": "Unpin",
+      "empty": "Pin a vault document, module, or work item and it will show up here.",
+      "filters": {
+        "all": "All",
+        "vault": "Vault",
+        "modules": "Modules",
+        "work_items": "Work items"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget reordered successfully.",
       "reordering_failed": "Error occurred while reordering widget."

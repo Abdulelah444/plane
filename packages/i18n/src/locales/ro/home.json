@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutorial rapid"
     },
+    "pinned": {
+      "title": "Elemente fixate",
+      "pin": "Fixează",
+      "unpin": "Anulează fixarea",
+      "empty": "Fixează un document din depozit, un modul sau o activitate și acesta va apărea aici.",
+      "filters": {
+        "all": "Toate",
+        "vault": "Depozit",
+        "modules": "Module",
+        "work_items": "Activități"
+      }
+    },
     "widget": {
       "reordered_successfully": "Mini-aplicație reordonată cu succes.",
       "reordering_failed": "Eroare la reordonarea mini-aplicației."

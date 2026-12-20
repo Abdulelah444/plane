@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Rýchly tutoriál"
     },
+    "pinned": {
+      "title": "Pripnuté položky",
+      "pin": "Pripnúť",
+      "unpin": "Odopnúť",
+      "empty": "Pripnite si dokument z úložiska, modul alebo pracovnú položku a zobrazí sa tu.",
+      "filters": {
+        "all": "Všetko",
+        "vault": "Úložisko",
+        "modules": "Moduly",
+        "work_items": "Pracovné položky"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget bol úspešne presunutý.",
       "reordering_failed": "Pri presúvaní widgetu došlo k chybe."

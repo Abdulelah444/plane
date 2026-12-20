@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutorial rapido"
     },
+    "pinned": {
+      "title": "Elementi fissati",
+      "pin": "Fissa",
+      "unpin": "Rimuovi fissaggio",
+      "empty": "Fissa un documento dell'archivio, un modulo o un elemento di lavoro e comparirà qui.",
+      "filters": {
+        "all": "Tutti",
+        "vault": "Archivio",
+        "modules": "Moduli",
+        "work_items": "Elementi di lavoro"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget riordinato con successo.",
       "reordering_failed": "Si è verificato un errore durante il riordino del widget."

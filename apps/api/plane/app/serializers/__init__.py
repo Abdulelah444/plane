@@ -132,6 +132,8 @@ from .webhook import WebhookSerializer, WebhookLogSerializer
 
 from .favorite import UserFavoriteSerializer
 
+from .pinned import UserPinnedItemSerializer
+
 from .draft import (
     DraftIssueCreateSerializer,
     DraftIssueSerializer,

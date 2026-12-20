@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Snelle tutorial"
     },
+    "pinned": {
+      "title": "Vastgezette items",
+      "pin": "Vastzetten",
+      "unpin": "Losmaken",
+      "empty": "Zet een document uit de kluis, een module of een werkitem vast en het verschijnt hier.",
+      "filters": {
+        "all": "Alles",
+        "vault": "Kluis",
+        "modules": "Modules",
+        "work_items": "Werkitems"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget succesvol opnieuw geordend.",
       "reordering_failed": "Er is een fout opgetreden bij het opnieuw ordenen van de widget."

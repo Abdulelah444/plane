@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Tutorial cepat"
     },
+    "pinned": {
+      "title": "Item disematkan",
+      "pin": "Sematkan",
+      "unpin": "Lepaskan semat",
+      "empty": "Sematkan dokumen penyimpanan, modul, atau item kerja dan itu akan muncul di sini.",
+      "filters": {
+        "all": "Semua",
+        "vault": "Penyimpanan",
+        "modules": "Modul",
+        "work_items": "Item kerja"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget berhasil diurutkan ulang.",
       "reordering_failed": "Kesalahan terjadi saat mengurutkan ulang widget."

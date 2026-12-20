@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "クイックチュートリアル"
     },
+    "pinned": {
+      "title": "ピン留めした項目",
+      "pin": "ピン留め",
+      "unpin": "ピン留めを解除",
+      "empty": "保管庫のドキュメント、モジュール、または作業項目をピン留めすると、ここに表示されます。",
+      "filters": {
+        "all": "すべて",
+        "vault": "保管庫",
+        "modules": "モジュール",
+        "work_items": "作業項目"
+      }
+    },
     "widget": {
       "reordered_successfully": "ウィジェットの並び替えが完了しました。",
       "reordering_failed": "ウィジェットの並び替え中にエラーが発生しました。"

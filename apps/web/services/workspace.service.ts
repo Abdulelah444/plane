@@ -29,6 +29,9 @@ import type {
   IWorkspaceUserPropertiesResponse,
   TIssuesDistributionWidgetResponse,
   TAISummaryResponse,
+  TPinnedItem,
+  TPinnedItemTogglePayload,
+  TPinnedItemToggleResponse,
 } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
@@ -395,6 +398,23 @@ export class WorkspaceService extends APIService {
 
   async generateWorkspaceAISummary(workspaceSlug: string): Promise<TAISummaryResponse> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai-summary/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // pinned items
+  async fetchPinnedItems(workspaceSlug: string): Promise<TPinnedItem[]> {
+    return this.get(`/api/workspaces/${workspaceSlug}/pinned-items/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response;
+      });
+  }
+
+  async togglePinnedItem(workspaceSlug: string, data: TPinnedItemTogglePayload): Promise<TPinnedItemToggleResponse> {
+    return this.post(`/api/workspaces/${workspaceSlug}/pinned-items/toggle/`, data)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

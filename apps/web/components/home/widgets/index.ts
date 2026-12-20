@@ -12,3 +12,4 @@ export * from "./overview-stats";
 export * from "./recents";
 export * from "./ai-summary";
 export * from "./new-in-project";
+export * from "./pinned-items";

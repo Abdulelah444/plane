@@ -97,6 +97,18 @@
     "quick_tutorial": {
       "title": "Schnelles Tutorial"
     },
+    "pinned": {
+      "title": "Angeheftete Elemente",
+      "pin": "Anheften",
+      "unpin": "Lösen",
+      "empty": "Hefte ein Dokument aus der Ablage, ein Modul oder ein Arbeitselement an, und es erscheint hier.",
+      "filters": {
+        "all": "Alle",
+        "vault": "Ablage",
+        "modules": "Module",
+        "work_items": "Arbeitselemente"
+      }
+    },
     "widget": {
       "reordered_successfully": "Widget erfolgreich verschoben.",
       "reordering_failed": "Beim Verschieben des Widgets ist ein Fehler aufgetreten."
