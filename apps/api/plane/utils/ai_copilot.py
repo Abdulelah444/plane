@@ -6000,10 +6000,13 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 if source is not None:
                     backlink = f"<p>From {_issue_identifier(source)}</p>"
                 elif document is not None:
-                    backlink = f"<p>From the document {document.name}</p>"
-                elif attachment_name is not None:
-                    backlink = f"<p>From the chat attachment {attachment_name}</p>"
+                    # The vault file has a stable URL in the web app, so the
+                    # backlink is a real link the reader can open.
+                    vault_url = f"/{slug}/projects/{project_id}/vault?file={document.id}"
+                    backlink = f'<p>From the document <a href="{vault_url}">{document.name}</a></p>'
                 else:
+                    # A chat attachment is copied onto the item as a real Plane
+                    # attachment below; no dead text line is written here.
                     backlink = None
                 if backlink:
                     description_html = backlink + description_html if description_html else backlink
@@ -6056,6 +6059,47 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
                 )
 
             entry = {"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name}
+
+            # Provenance: tell the model exactly what the tool wrote or attached,
+            # so it never denies content it effectively added.
+            if mode == "separate":
+                if source is not None:
+                    entry["provenance"] = "backlink"
+                    entry["backlink"] = f"From {_issue_identifier(source)}"
+                elif document is not None:
+                    entry["provenance"] = "backlink"
+                    entry["backlink"] = f"From the document {document.name}"
+                elif attachment_id:
+                    # Copy the chat file onto the item as a real Plane attachment.
+                    # A failure here must not fail the item or the batch.
+                    from plane.db.models import FileAsset
+                    from plane.utils import copilot_attachment
+
+                    info = copilot_attachment.attachment_asset(user, slug, attachment_id)
+                    if info.get("error") or not info.get("asset_key"):
+                        entry["provenance"] = "attachment_failed"
+                        entry["warning"] = info.get("error") or "The chat attachment has no stored file."
+                    else:
+                        set_current_user(user)
+                        try:
+                            FileAsset.objects.create(
+                                attributes={"name": info["name"], "type": info["type"], "size": info["size"]},
+                                asset=info["asset_key"],
+                                size=info["size"] or 0,
+                                user=user,
+                                created_by=user,
+                                updated_by=user,
+                                entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT,
+                                project=project,
+                                workspace=project.workspace,
+                                issue=issue,
+                                is_uploaded=True,
+                            )
+                        finally:
+                            set_current_user(None)
+                        entry["provenance"] = "attachment"
+                        entry["attachment"] = info["name"]
+
             module_id = item.get("module_id")
             if module_id:
                 module = Module.objects.filter(pk=module_id, project_id=project_id).first()

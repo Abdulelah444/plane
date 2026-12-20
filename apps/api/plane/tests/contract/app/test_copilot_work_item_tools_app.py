@@ -578,10 +578,13 @@ class TestCreateWorkItems:
         by_name = {entry["name"]: entry for entry in result["created"]}
         filed = Issue.issue_objects.get(pk=by_name["Send invites"]["id"])
         assert ModuleIssue.objects.filter(module=module, issue=filed).exists()
-        assert "From the document tenancy.md" in filed.description_html
+        assert "From the document" in filed.description_html
+        assert "tenancy.md" in filed.description_html
+        assert 'href="/' in filed.description_html
         # The item without a module is still created and back-linked.
         unfiled = Issue.issue_objects.get(pk=by_name["Review roles"]["id"])
-        assert "From the document tenancy.md" in unfiled.description_html
+        assert "From the document" in unfiled.description_html
+        assert "tenancy.md" in unfiled.description_html
         assert not ModuleIssue.objects.filter(issue=unfiled).exists()
 
     @pytest.mark.django_db
@@ -601,7 +604,9 @@ class TestCreateWorkItems:
 
         assert "error" not in result, result
         child = Issue.issue_objects.get(name="One")
-        assert "From the document tenancy.md" in child.description_html
+        assert "From the document" in child.description_html
+        assert "tenancy.md" in child.description_html
+        assert 'href="/' in child.description_html
 
     @pytest.mark.django_db
     def test_a_missing_document_is_an_error(self, project, create_user):
@@ -675,8 +680,17 @@ class TestCreateWorkItems:
         children = Issue.issue_objects.filter(name__in=["One", "Two"])
         assert children.count() == 2
         for child in children:
-            assert "From the chat attachment architecture.md" in child.description_html
+            # No dead "From the chat attachment …" text line.
+            assert "From the chat attachment" not in child.description_html
             assert child.parent_id is None
+            # The source file is copied onto the item as a real attachment.
+            assert FileAsset.objects.filter(
+                issue=child, entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT
+            ).count() == 1
+        # Each result entry tells the model what provenance was added.
+        for entry in result["created"]:
+            assert entry["provenance"] == "attachment"
+            assert entry["attachment"] == "architecture.md"
 
     @pytest.mark.django_db
     def test_source_chat_with_attachment_id_is_accepted(self, project, create_user, monkeypatch):
@@ -697,7 +711,44 @@ class TestCreateWorkItems:
 
         assert "error" not in result, result
         child = Issue.issue_objects.get(name="One")
-        assert "From the chat attachment stack-decisions.html" in child.description_html
+        assert "From the chat attachment" not in child.description_html
+        assert FileAsset.objects.filter(
+            issue=child, entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT
+        ).count() == 1
+        assert result["created"][0]["provenance"] == "attachment"
+        assert result["created"][0]["attachment"] == "stack-decisions.html"
+
+    @pytest.mark.django_db
+    def test_a_failed_attachment_copy_still_creates_the_item(self, project, create_user, monkeypatch):
+        attachment = self._chat_attachment(project, create_user)
+        self._storage(monkeypatch)
+
+        # The copy step fails (e.g. the stored file is gone), but the item must
+        # still be created and the failure reported on that item's entry.
+        monkeypatch.setattr(
+            "plane.utils.copilot_attachment.attachment_asset",
+            lambda user, slug, attachment_id: {"error": "The stored file could not be found."},
+        )
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "create_work_items",
+            {
+                "project_id": str(project.id),
+                "attachment_id": str(attachment.id),
+                "items": [{"name": "One"}],
+            },
+        )
+
+        assert "error" not in result, result
+        child = Issue.issue_objects.get(name="One")
+        assert "From the chat attachment" not in child.description_html
+        assert not FileAsset.objects.filter(
+            issue=child, entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT
+        ).exists()
+        assert result["created"][0]["provenance"] == "attachment_failed"
+        assert "stored file" in result["created"][0]["warning"]
 
     @pytest.mark.django_db
     def test_a_missing_chat_attachment_is_refused(self, project, create_user):

@@ -433,6 +433,7 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
       : typeof action.arguments.document_id === "string"
         ? action.arguments.document_id
         : "";
+  const attachmentOrigin = typeof action.arguments.attachment_id === "string" ? action.arguments.attachment_id : "";
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
@@ -472,6 +473,10 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
       <p className="text-body-sm-medium text-primary">{action.description}</p>
 
       {documentOrigin && !source && <p className="mt-1 text-caption-sm-regular text-tertiary">From {documentOrigin}</p>}
+
+      {attachmentOrigin && !source && !documentOrigin && (
+        <p className="mt-1 text-caption-sm-regular text-tertiary">The file will be attached to each item</p>
+      )}
 
       {source && (
         <div className="mt-2 flex flex-wrap items-center gap-1 text-caption-sm-regular">
