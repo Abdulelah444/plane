@@ -114,6 +114,17 @@ class TestRenderAttachments:
         assert "att-1" in text
         assert "read_attachment" in text
 
+    def test_tells_model_to_page_fully_and_reread_on_follow_ups(self):
+        text = ai_copilot._render_attachments(
+            {"attachments": [{"id": "att-1", "name": "decisions.html", "characters": 5000}]}
+        )
+        assert "page with `cursor`" in text
+        assert "`truncated` is false" in text
+        assert "before you judge" in text
+        assert "expand, rewrite or go deeper" in text
+        assert "read the relevant section again" in text
+        assert "Never invent a file's contents" in text
+
     def test_none_without_attachments(self):
         assert ai_copilot._render_attachments({}) is None
         assert ai_copilot._render_attachments({"attachments": []}) is None
@@ -125,6 +136,37 @@ class TestRenderAttachments:
         )
         assert "Files attached to the chat" in system
         assert "architecture.pdf" in system
+
+
+@pytest.mark.unit
+class TestSystemPromptRules:
+    # ``_build_system_prompt`` with no context returns the base SYSTEM_PROMPT
+    # plus the resume instruction, so this pins the new read-document rules.
+    PROMPT = ai_copilot._build_system_prompt(set(), None)
+
+    def test_read_fully_before_judging(self):
+        assert "Read a file or document all the way through" in self.PROMPT
+        assert "`embedded_content`" in self.PROMPT
+        assert "`visible_text_small`" in self.PROMPT
+
+    def test_check_before_denying(self):
+        assert "read it first" in self.PROMPT
+        assert "didn't come through" in self.PROMPT
+        assert "the file's text ends after the module summary" in self.PROMPT
+
+    def test_reread_on_follow_ups(self):
+        assert "expand, rewrite or go deeper" in self.PROMPT
+        assert "read that file again" in self.PROMPT
+
+    def test_extensive_description_structure(self):
+        assert "Goal" in self.PROMPT
+        assert "Acceptance criteria" in self.PROMPT
+        assert "Open questions" in self.PROMPT
+        assert "Proposed:" in self.PROMPT
+
+    def test_no_narration_has_a_bad_example(self):
+        assert "Let me first read" in self.PROMPT
+        assert "just do it and answer" in self.PROMPT
 
 
 @pytest.mark.unit
