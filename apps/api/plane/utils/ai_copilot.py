@@ -1517,7 +1517,8 @@ def _tool_schemas() -> list[dict]:
                     "Fields left out are left unchanged; assignee_ids/label_ids replace the "
                     "whole set on the item. Target the items by explicit identifiers, or by a "
                     "scope (everything in a module, state, saved view, or matching filters) "
-                    "resolved on the server. Requires approval."
+                    "resolved on the server. To give items different names or descriptions, "
+                    "call `update_work_item` once per item. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -4304,6 +4305,82 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     return {"error": f"Unknown tool: {name}"}
 
 
+# The fields each update tool can actually change. These lists are the single
+# source of truth for what counts as "a change": ``describe_action`` labels the
+# card with them and ``_proposal_problem`` uses them to reject a proposal that
+# would change nothing, so the two can never disagree about whether an update
+# does anything.
+_UPDATE_FIELDS = {
+    "update_work_item": (
+        "name",
+        "description_html",
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "module_id",
+        "cycle_id",
+        "estimate_point",
+    ),
+    "update_work_items": (
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "module_id",
+        "cycle_id",
+        "estimate_point",
+    ),
+    "update_module": ("name", "description", "status", "lead_id", "member_ids", "start_date", "target_date"),
+    "update_project": ("name", "description", "network"),
+}
+
+
+def _change_fields(tool: str, args: dict) -> list[str]:
+    """The fields of an update call that actually name a change.
+
+    ``update_project`` treats a present-but-empty value as a change (its
+    execution path checks ``is not None``); the others treat an empty value the
+    same as an omitted one.
+    """
+    fields = _UPDATE_FIELDS[tool]
+    if tool == "update_project":
+        return [field for field in fields if args.get(field) is not None]
+    return [field for field in fields if args.get(field)]
+
+
+def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
+    """Why a proposed write must not reach an approval card, or ``None``.
+
+    Cheap, side-effect-free checks for the obvious no-ops — a bulk edit with
+    nothing to change, a name or description handed to ``update_work_items``
+    (a tool that cannot change them), an update tool with no field set — so the
+    user is never asked to approve a change that could not do anything. Real
+    validation still lives in ``execute_action``; this only rejects before a
+    card exists.
+    """
+    if tool in _UPDATE_FIELDS:
+        # update_work_items cannot change names or descriptions even though the
+        # model sometimes sends them. Say so before the "nothing to change"
+        # message so the fix — "call update_work_item once per item" — is clear.
+        if tool == "update_work_items" and (
+            args.get("name") is not None or args.get("description_html") is not None
+        ):
+            return "update_work_items can't change names or descriptions; call update_work_item once per item."
+        if tool == "update_work_items" and not (args.get("identifiers") or args.get("scope")):
+            return "update_work_items needs identifiers or a scope to know which work items to change."
+        if not _change_fields(tool, args):
+            allowed = ", ".join(_UPDATE_FIELDS[tool])
+            return f"Nothing to change: name at least one field to update ({allowed})."
+    return None
+
+
 def describe_action(user, slug: str, name: str, args: dict) -> str:
     """Human-readable one-liner shown on the approval card."""
     if name == "create_work_item":
@@ -4320,24 +4397,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         suffix = f" from {source}" if source else ""
         return f"Create {len(items)} work item(s){suffix}"
     if name == "update_work_item":
-        fields = [
-            field
-            for field in (
-                "name",
-                "description_html",
-                "priority",
-                "state_id",
-                "assignee_ids",
-                "label_ids",
-                "start_date",
-                "target_date",
-                "parent_id",
-                "module_id",
-                "cycle_id",
-                "estimate_point",
-            )
-            if args.get(field)
-        ]
+        fields = _change_fields("update_work_item", args)
         return f"Update {args.get('identifier', 'work item')} ({', '.join(fields) or 'no fields'})"
     if name == "create_page":
         return f"Create page “{args.get('name', '')}”"
@@ -4396,22 +4456,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "resolve_thread":
         return f"Resolve a comment thread on {args.get('identifier', 'the work item')}"
     if name == "update_work_items":
-        fields = [
-            field
-            for field in (
-                "priority",
-                "state_id",
-                "assignee_ids",
-                "label_ids",
-                "start_date",
-                "target_date",
-                "parent_id",
-                "module_id",
-                "cycle_id",
-                "estimate_point",
-            )
-            if args.get(field)
-        ]
+        fields = _change_fields("update_work_items", args)
         detail = f" ({', '.join(fields) or 'no fields'})"
         if args.get("scope"):
             resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
@@ -4452,11 +4497,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
         items = args.get("items") or []
         return f"Create {len(items)} module(s)"
     if name == "update_module":
-        fields = [
-            field
-            for field in ("name", "description", "status", "lead_id", "member_ids", "start_date", "target_date")
-            if args.get(field)
-        ]
+        fields = _change_fields("update_module", args)
         return f"Update module {args.get('module_id', '')} ({', '.join(fields) or 'no fields'})"
     if name == "add_module_link":
         return f"Add a link to module {args.get('module_id', '')}"
@@ -4567,7 +4608,7 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     if name == "create_project":
         return f"Create project “{args.get('name', '')}” ({args.get('identifier', '')})"
     if name == "update_project":
-        fields = [f for f in ("name", "description", "network") if args.get(f) is not None]
+        fields = _change_fields("update_project", args)
         return f"Update project {args.get('project_id', '')} ({', '.join(fields) or 'no fields'})"
     if name == "archive_project":
         return f"Archive project {args.get('project_id', '')}"
@@ -5489,6 +5530,29 @@ def _propose_turn(
                     }
                 )
             elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
+                # A write that could not do anything (a bulk edit with no fields,
+                # an update tool handed a field it cannot change) must not become
+                # an approval card. Feed the reason back as a tool error so the
+                # model corrects itself in the same turn, exactly like a failed
+                # read — the rejected call never enters ``proposed``.
+                problem = _proposal_problem(user, slug, call["name"], args)
+                if problem is not None:
+                    result = {"error": problem}
+                    yield {
+                        "type": "tool_result",
+                        "tool": call["name"],
+                        "result": result,
+                        "id": call["id"],
+                        "arguments": args,
+                    }
+                    conversation.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
+                        }
+                    )
+                    continue
                 action = {
                     "id": call["id"],
                     "tool": call["name"],
@@ -5782,6 +5846,24 @@ def _resume_turn(
                     }
                 )
             elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
+                problem = _proposal_problem(user, slug, call["name"], args)
+                if problem is not None:
+                    result = {"error": problem}
+                    yield {
+                        "type": "tool_result",
+                        "tool": call["name"],
+                        "result": result,
+                        "id": call["id"],
+                        "arguments": args,
+                    }
+                    conversation.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
+                        }
+                    )
+                    continue
                 action = {
                     "id": call["id"],
                     "tool": call["name"],

@@ -10,6 +10,8 @@ generator directly so a tool or streaming bug fails the test with its real
 traceback instead of a vapour message.
 """
 
+import json
+
 import pytest
 
 from plane.utils import ai_copilot
@@ -780,3 +782,267 @@ class TestResumeTurn:
         chunks_final = [_FakeChunk([_FakeChoice(_FakeDelta(content="Okay."))])]
         fake, events = self._run(monkeypatch, [chunks_final], {}, {"outcomes": []})
         assert events[-1]["type"] == "done"
+
+
+@pytest.mark.unit
+class TestProposalPrecheck:
+    """:func:`_proposal_problem` must stop an approval card that would do nothing.
+
+    The checks live at proposal time so the user never sees a "(no fields)" or
+    otherwise-guaranteed-to-fail card: the rejected call becomes a ``tool_result``
+    error and the model corrects itself within the same turn.
+    """
+
+    def _propose(self, monkeypatch, rounds):
+        fake = _FakeClient(rounds)
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+        return events
+
+    @staticmethod
+    def _tool_call(index, id, name, args):
+        return _ToolCall(index, id=id, name=name, arguments=json.dumps(args))
+
+    def test_no_field_bulk_update_is_rejected_then_corrected(self, monkeypatch):
+        """A fieldless update_work_items becomes an error, then a real one proposes."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_1",
+                                    "update_work_items",
+                                    {"project_id": "p", "identifiers": ["L-1"]},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_2",
+                                    "update_work_items",
+                                    {"project_id": "p", "identifiers": ["L-1"], "priority": "high"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+
+        events = self._propose(monkeypatch, [chunks_round1, chunks_round2])
+
+        results = [e for e in events if e["type"] == "tool_result"]
+        assert len(results) == 1
+        assert results[0]["id"] == "call_1"
+        assert "Nothing to change" in results[0]["result"]["error"]
+
+        proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+        assert [p["action"]["id"] for p in proposed] == ["call_2"]
+        assert events[-1]["type"] == "done"
+        assert [a["id"] for a in events[-1]["proposed"]] == ["call_2"]
+
+    def test_work_item_with_only_target_is_rejected(self, monkeypatch):
+        """update_work_item with just project_id + identifier proposes nothing."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_1",
+                                    "update_work_item",
+                                    {"project_id": "p", "identifier": "L-1"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_2",
+                                    "update_work_item",
+                                    {"project_id": "p", "identifier": "L-1", "name": "Renamed"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+
+        events = self._propose(monkeypatch, [chunks_round1, chunks_round2])
+
+        results = [e for e in events if e["type"] == "tool_result"]
+        assert len(results) == 1
+        assert "Nothing to change" in results[0]["result"]["error"]
+        assert "name" in results[0]["result"]["error"]
+
+        proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+        assert [p["action"]["id"] for p in proposed] == ["call_2"]
+
+    def test_bulk_update_rejects_description_html(self, monkeypatch):
+        """update_work_items handed description_html points at update_work_item."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_1",
+                                    "update_work_items",
+                                    {"project_id": "p", "identifiers": ["L-1"], "description_html": "<p>x</p>"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_2",
+                                    "update_work_item",
+                                    {"project_id": "p", "identifier": "L-1", "description_html": "<p>x</p>"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+
+        events = self._propose(monkeypatch, [chunks_round1, chunks_round2])
+
+        results = [e for e in events if e["type"] == "tool_result"]
+        assert len(results) == 1
+        assert "call update_work_item once per item" in results[0]["result"]["error"]
+
+        proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+        assert [p["action"]["id"] for p in proposed] == ["call_2"]
+
+    def test_valid_bulk_update_is_proposed_unchanged(self, monkeypatch):
+        """A bulk edit with a real field is proposed directly, with no error round."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_1",
+                                    "update_work_items",
+                                    {"project_id": "p", "identifiers": ["L-1", "L-2"], "state_id": "s-1"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+
+        events = self._propose(monkeypatch, [chunks_round1])
+
+        assert not [e for e in events if e["type"] == "tool_result"]
+        proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+        assert len(proposed) == 1
+        assert proposed[0]["action"]["tool"] == "update_work_items"
+        assert "state_id" in proposed[0]["action"]["description"]
+        assert "no fields" not in proposed[0]["action"]["description"]
+
+    def test_bulk_update_needs_identifiers_or_scope(self, monkeypatch):
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                self._tool_call(
+                                    0,
+                                    "call_1",
+                                    "update_work_items",
+                                    {"project_id": "p", "priority": "high"},
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        events = self._propose(monkeypatch, [chunks_round1, chunks_round2])
+
+        results = [e for e in events if e["type"] == "tool_result"]
+        assert len(results) == 1
+        assert "identifiers" in results[0]["result"]["error"]
+        assert "identifiers or a scope" in results[0]["result"]["error"]
+
+    def test_problem_reports_the_right_message(self):
+        """Direct unit coverage of every rule in _proposal_problem."""
+        base = {"project_id": "p", "identifiers": ["L-1"]}
+        assert ai_copilot._proposal_problem(_FakeUser(), "ws", "update_work_items", base) is not None
+        assert (
+            ai_copilot._proposal_problem(
+                _FakeUser(), "ws", "update_work_items", {**base, "description_html": "<p>x</p>"}
+            )
+            == "update_work_items can't change names or descriptions; call update_work_item once per item."
+        )
+        assert (
+            ai_copilot._proposal_problem(
+                _FakeUser(), "ws", "update_work_items", {"project_id": "p", "priority": "high"}
+            )
+            == "update_work_items needs identifiers or a scope to know which work items to change."
+        )
+        assert ai_copilot._proposal_problem(
+            _FakeUser(), "ws", "update_work_item", {"project_id": "p", "identifier": "L-1"}
+        ) == (
+            "Nothing to change: name at least one field to update "
+            "(name, description_html, priority, state_id, assignee_ids, label_ids, start_date, "
+            "target_date, parent_id, module_id, cycle_id, estimate_point)."
+        )
+        assert ai_copilot._proposal_problem(
+            _FakeUser(), "ws", "update_module", {"project_id": "p", "module_id": "m"}
+        ) is not None
+        assert ai_copilot._proposal_problem(
+            _FakeUser(), "ws", "update_project", {"project_id": "p"}
+        ) == "Nothing to change: name at least one field to update (name, description, network)."
+        # A real change passes the pre-check.
+        assert ai_copilot._proposal_problem(
+            _FakeUser(), "ws", "update_work_items", {**base, "priority": "high"}
+        ) is None
+        assert ai_copilot._proposal_problem(_FakeUser(), "ws", "update_work_item", {**base, "name": "X"}) is None
