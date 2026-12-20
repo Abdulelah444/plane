@@ -18,7 +18,7 @@ from typing import Optional
 
 from plane.db.models import FileAsset
 from plane.utils.copilot_text import current_result_cap, page_into
-from plane.utils.source_extraction import ExtractionError, extract_text
+from plane.utils.source_extraction import ExtractionError, add_hidden_content_meta, extract_text, extract_text_with_meta
 
 
 def resolve(user, slug: str, attachment_id: str) -> Optional[FileAsset]:
@@ -93,7 +93,7 @@ def read_attachment(
     name = attributes.get("name") or "attachment"
     content_type = (attributes.get("type") or "").split(";")[0].strip()
     try:
-        text, truncated = extract_text(name=name, data=content)
+        text, truncated, meta = extract_text_with_meta(name=name, data=content)
     except ExtractionError as exc:
         return {"error": exc.message, "type": content_type, "name": name}
 
@@ -103,6 +103,7 @@ def read_attachment(
         "characters": len(text),
         "truncated_on_extract": truncated,
     }
+    add_hidden_content_meta(payload, meta)
     return page_into(
         payload,
         text,

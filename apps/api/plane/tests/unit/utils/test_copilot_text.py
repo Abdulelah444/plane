@@ -64,6 +64,18 @@ class TestCopilotMarkdown:
         assert text.startswith("## Tasks")
         assert [entry["name"] for entry in outline_of(text)] == ["Tasks"]
 
+    def test_description_still_drops_script_and_template(self):
+        # Work item descriptions must keep dropping scripts and templates; only
+        # HTML *files* recover that hidden content (see source_extraction).
+        markdown = markdown_of_html(
+            "<h2>Tasks</h2><p>Do it</p>"
+            "<script>alert(1)</script>"
+            "<template><p>hidden</p></template>"
+        )
+        assert "Do it" in markdown
+        assert "alert(1)" not in markdown
+        assert "hidden" not in markdown
+
 
 @pytest.mark.unit
 class TestCopilotPaging:

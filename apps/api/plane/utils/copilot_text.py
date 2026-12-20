@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Iterator, Optional
 
-from bs4 import BeautifulSoup, Comment, NavigableString, Tag
+from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, ProcessingInstruction, Tag
 
 from plane.utils.comment_marks import strip_comment_marks
 
@@ -59,6 +59,10 @@ _CAP_PROVIDER_ATTRS = (
 _cap_var: ContextVar[Optional[int]] = ContextVar("copilot_result_cap", default=None)
 
 _SKIP_TAGS = {"script", "style", "noscript", "template", "head"}
+# Non-content string nodes: comments and the markup declarations a parser
+# surfaces (doctype, XML declarations, processing instructions). These are not
+# text the model should read, so they are dropped wherever a comment is.
+_SKIP_STRINGS = (Comment, Doctype, Declaration, ProcessingInstruction)
 _HEADING_TAGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 _BLOCK_TAGS = {
     "address",
@@ -178,7 +182,7 @@ def _collapse_space(value: str) -> str:
 
 def _plain_text(node: Any) -> str:
     if isinstance(node, NavigableString):
-        if isinstance(node, Comment):
+        if isinstance(node, _SKIP_STRINGS):
             return ""
         return _collapse_space(str(node))
     if not isinstance(node, Tag):
@@ -191,7 +195,7 @@ def _plain_text(node: Any) -> str:
 def _inline(node: Any) -> str:
     """Inline Markdown for a node, never its HTML markup."""
     if isinstance(node, NavigableString):
-        if isinstance(node, Comment):
+        if isinstance(node, _SKIP_STRINGS):
             return ""
         return re.sub(r"[ \t\r\n\f\v]+", " ", str(node).replace("\xa0", " "))
     if not isinstance(node, Tag):
@@ -319,7 +323,7 @@ def _render_children(node: Tag) -> str:
 
 def _block(node: Any) -> str:
     if isinstance(node, NavigableString):
-        if isinstance(node, Comment):
+        if isinstance(node, _SKIP_STRINGS):
             return ""
         text = _collapse_space(str(node))
         return text

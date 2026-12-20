@@ -52,6 +52,67 @@ class TestTextSources:
         assert "evil" not in text
         assert ".a{}" not in text
 
+    def test_html_reads_template_and_script_data(self):
+        # An interactive page keeps its detail in a <template> and an inline
+        # <script>; both must be readable, and the doctype must not leak.
+        html = (
+            b"<!doctype html><html><head><title>Ownit stack decisions</title></head><body>"
+            b"<h1>Ownit stack decisions</h1>"
+            b'<div class="card"><a href="#" onclick="openModule(\'tenancy\')">Tenancy</a>'
+            b"<span>17 decisions signed off</span> <span>Breakdown: not started</span></div>"
+            b'<div id="detail"></div>'
+            b'<template id="tenancy-tpl"><h2>Tenancy</h2><p>D1: one VPS per company via OpenTofu</p></template>'
+            b'<script>const MODULES = {tenancy: {decisions: [{id: 1, title: "One server per company", '
+            b'why: "isolation"}]}};</script>'
+            b"</body></html>"
+        )
+        text, _ = extract_text(name="x.html", data=html)
+        assert not text.startswith("html")
+        assert "One server per company" in text
+        assert "why: isolation" in text
+        assert "D1: one VPS per company via OpenTofu" in text
+
+    def test_html_json_script_is_pretty_printed(self):
+        html = (
+            b"<html><body><p>hi</p>"
+            b'<script type="application/json">{"a": 1, "b": [1, 2]}</script>'
+            b"</body></html>"
+        )
+        text, _ = extract_text(name="x.html", data=html)
+        assert '"a": 1' in text
+        assert '"b": [' in text
+
+    def test_html_minified_script_contributes_nothing(self):
+        html = b"<html><body><p>hi</p><script>" + b"x" * 600 + b"</script></body></html>"
+        text, _ = extract_text(name="x.html", data=html)
+        assert "x" * 600 not in text
+        assert "Embedded page data" not in text
+
+    def test_html_template_literal_with_html_becomes_markdown(self):
+        html = (
+            b"<html><body><p>hi</p>"
+            b"<script>el.innerHTML = `<h2>Title</h2><p>Body text here</p>`;</script>"
+            b"</body></html>"
+        )
+        text, _ = extract_text(name="x.html", data=html)
+        assert "## Title" in text
+        assert "Body text here" in text
+        assert "<h2>" not in text
+
+    def test_html_embedded_section_is_listed_in_outline(self):
+        from plane.utils.copilot_text import outline_of
+
+        html = (
+            b"<html><body><h1>Ownit</h1>"
+            b'<template id="tenancy-tpl"><h2>Tenancy</h2><p>D1: one VPS per company via OpenTofu</p></template>'
+            b'<script>const M = {title: "One server per company"};</script>'
+            b"</body></html>"
+        )
+        text, _ = extract_text(name="x.html", data=html)
+        names = [entry["name"] for entry in outline_of(text)]
+        assert "tenancy-tpl" in names
+        assert "Embedded page data" in names
+
     def test_html_preserves_structure_as_markdown(self):
         # A full HTML document keeps headings, tables, lists, links and code as
         # Markdown the model can reason about — never raw markup.

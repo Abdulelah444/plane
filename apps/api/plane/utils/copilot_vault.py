@@ -25,7 +25,7 @@ from plane.utils.copilot_text import (
     current_result_cap,
     page_into,
 )
-from plane.utils.source_extraction import ExtractionError, extract_text
+from plane.utils.source_extraction import ExtractionError, add_hidden_content_meta, extract_text, extract_text_with_meta
 
 # Kept for callers that still reference the old module constant, including
 # tests that monkeypatch it to force paging. The effective slice size otherwise
@@ -210,7 +210,7 @@ def vault_read_file(
 
     content_type = ((file.asset.attributes or {}).get("type") or "").split(";")[0].strip()
     try:
-        text, truncated = extract_text(name=file.name, data=content)
+        text, truncated, meta = extract_text_with_meta(name=file.name, data=content)
     except ExtractionError as exc:
         return {"error": exc.message, "type": content_type, "name": file.name}
 
@@ -225,6 +225,7 @@ def vault_read_file(
         "characters": len(text),
         "truncated_on_extract": truncated,
     }
+    add_hidden_content_meta(payload, meta)
     return page_into(
         payload,
         text,
