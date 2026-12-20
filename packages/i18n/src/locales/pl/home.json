@@ -52,6 +52,10 @@
         "issues": "Elementy pracy"
       }
     },
+    "resume": {
+      "title": "Wznów",
+      "empty": "Na razie nie ma nic do wznowienia. Odwiedzone ostatnio otwarte elementy pracy, moduły i cykle pojawią się tutaj."
+    },
     "overview_stats": {
       "title": "Twoja praca",
       "assigned": "Przypisane",

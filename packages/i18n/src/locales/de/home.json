@@ -52,6 +52,10 @@
         "issues": "Arbeitselemente"
       }
     },
+    "resume": {
+      "title": "Fortsetzen",
+      "empty": "Derzeit gibt es nichts fortzusetzen. Kürzlich besuchte offene Arbeitselemente, Module und Zyklen werden hier angezeigt."
+    },
     "overview_stats": {
       "title": "Ihre Arbeit",
       "assigned": "Zugewiesen",

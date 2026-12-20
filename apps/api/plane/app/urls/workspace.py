@@ -33,6 +33,7 @@ from plane.app.views import (
     WorkspaceDraftIssueViewSet,
     QuickLinkViewSet,
     UserRecentVisitViewSet,
+    WorkspaceResumeEndpoint,
     WorkspaceHomePreferenceViewSet,
     WorkspaceIssuesDistributionEndpoint,
     WorkspaceOverviewStatsEndpoint,
@@ -259,6 +260,11 @@ urlpatterns = [
         "workspaces/<str:slug>/recent-visits/",
         UserRecentVisitViewSet.as_view({"get": "list"}),
         name="workspace-recent-visits",
+    ),
+    path(
+        "workspaces/<str:slug>/resume/",
+        WorkspaceResumeEndpoint.as_view(),
+        name="workspace-resume",
     ),
     path(
         "workspaces/<str:slug>/stickies/",

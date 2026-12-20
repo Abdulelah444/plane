@@ -52,6 +52,10 @@
         "issues": "Elementi di lavoro"
       }
     },
+    "resume": {
+      "title": "Riprendi",
+      "empty": "Al momento non c'è nulla da riprendere. Elementi di lavoro, moduli e cicli aperti visitati di recente appariranno qui."
+    },
     "overview_stats": {
       "title": "Il tuo lavoro",
       "assigned": "Assegnato",

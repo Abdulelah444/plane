@@ -52,6 +52,10 @@
         "issues": "Work items"
       }
     },
+    "resume": {
+      "title": "Resume",
+      "empty": "Nothing to pick up right now. Open work items, modules, and cycles you recently visited will appear here."
+    },
     "overview_stats": {
       "title": "Your work",
       "assigned": "Assigned",

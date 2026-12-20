@@ -52,6 +52,10 @@
         "issues": "Pracovné položky"
       }
     },
+    "resume": {
+      "title": "Pokračovať",
+      "empty": "Momentálne nie je čo obnoviť. Nedávno navštívené otvorené pracovné položky, moduly a cykly sa zobrazia tu."
+    },
     "overview_stats": {
       "title": "Vaša práca",
       "assigned": "Priradené",

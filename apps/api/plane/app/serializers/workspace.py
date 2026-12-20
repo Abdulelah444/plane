@@ -19,7 +19,9 @@ from plane.db.models import (
     WorkspaceUserProperties,
     WorkspaceUserLink,
     UserRecentVisit,
+    Cycle,
     Issue,
+    Module,
     Page,
     Project,
     ProjectMember,
@@ -305,13 +307,83 @@ class PageRecentVisitSerializer(serializers.ModelSerializer):
         return project.identifier if project else None
 
 
+class ModuleRecentVisitSerializer(serializers.ModelSerializer):
+    project_identifier = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Module
+        fields = [
+            "id",
+            "name",
+            "status",
+            "logo_props",
+            "project_id",
+            "project_identifier",
+        ]
+
+    def get_project_identifier(self, obj):
+        project = obj.project
+        return project.identifier if project else None
+
+
+class CycleRecentVisitSerializer(serializers.ModelSerializer):
+    project_identifier = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Cycle
+        fields = [
+            "id",
+            "name",
+            "logo_props",
+            "start_date",
+            "end_date",
+            "project_id",
+            "project_identifier",
+        ]
+
+    def get_project_identifier(self, obj):
+        project = obj.project
+        return project.identifier if project else None
+
+
 def get_entity_model_and_serializer(entity_type):
     entity_map = {
         "issue": (Issue, IssueRecentVisitSerializer),
+        "module": (Module, ModuleRecentVisitSerializer),
+        "cycle": (Cycle, CycleRecentVisitSerializer),
         "page": (Page, PageRecentVisitSerializer),
         "project": (Project, ProjectRecentVisitSerializer),
     }
     return entity_map.get(entity_type, (None, None))
+
+
+def resolve_recent_visit_entity(entity_name, user_id, project_id, workspace_id, entity_identifier):
+    """Resolve a recent-visit row to the live entity it points at.
+
+    Reuses the favorites visibility rules (active project membership, guest
+    restrictions) so a visit only resolves to an entity the user can still see.
+    Returns the entity instance, or ``None`` when it no longer exists or is no
+    longer visible to the user.
+    """
+    entity_model, _ = get_entity_model_and_serializer(entity_name)
+    if entity_model is None:
+        return None
+    try:
+        # Resolve like favorites do: only entities the visitor can still access
+        entities = get_favorite_entities(entity_name, user_id, project_id)
+        if entity_name == "issue":
+            # Guests without guest_view_all_features only see the issues they created
+            restricted_guest = ProjectMember.objects.filter(
+                project_id=project_id,
+                member_id=user_id,
+                is_active=True,
+                role=5,
+                project__guest_view_all_features=False,
+            )
+            entities = entities.filter(Q(created_by_id=user_id) | ~Exists(restricted_guest))
+        return entities.get(pk=entity_identifier, workspace_id=workspace_id)
+    except entity_model.DoesNotExist:
+        return None
 
 
 class WorkspaceRecentVisitSerializer(BaseSerializer):
@@ -323,31 +395,13 @@ class WorkspaceRecentVisitSerializer(BaseSerializer):
         read_only_fields = ["workspace", "owner", "created_by", "updated_by"]
 
     def get_entity_data(self, obj):
-        entity_name = obj.entity_name
-        entity_identifier = obj.entity_identifier
-
-        entity_model, entity_serializer = get_entity_model_and_serializer(entity_name)
-
-        if entity_model and entity_serializer:
-            try:
-                # Resolve like favorites do: only entities the visitor can still access
-                entities = get_favorite_entities(entity_name, obj.user_id, obj.project_id)
-                if entity_name == "issue":
-                    # Guests without guest_view_all_features only see the issues they created
-                    restricted_guest = ProjectMember.objects.filter(
-                        project_id=obj.project_id,
-                        member_id=obj.user_id,
-                        is_active=True,
-                        role=5,
-                        project__guest_view_all_features=False,
-                    )
-                    entities = entities.filter(Q(created_by_id=obj.user_id) | ~Exists(restricted_guest))
-                entity = entities.get(pk=entity_identifier, workspace_id=obj.workspace_id)
-
-                return entity_serializer(entity).data
-            except entity_model.DoesNotExist:
-                return None
-        return None
+        entity = resolve_recent_visit_entity(
+            obj.entity_name, obj.user_id, obj.project_id, obj.workspace_id, obj.entity_identifier
+        )
+        _, entity_serializer = get_entity_model_and_serializer(obj.entity_name)
+        if entity is None or entity_serializer is None:
+            return None
+        return entity_serializer(entity).data
 
 
 class WorkspaceHomePreferenceSerializer(BaseSerializer):

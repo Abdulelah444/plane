@@ -52,6 +52,10 @@
         "issues": "İş öğeleri"
       }
     },
+    "resume": {
+      "title": "Devam et",
+      "empty": "Şu anda devam edilecek bir şey yok. Yakın zamanda ziyaret ettiğiniz açık iş öğeleri, modüller ve döngüler burada görünecek."
+    },
     "overview_stats": {
       "title": "Sizin İşleriniz",
       "assigned": "Atanan",

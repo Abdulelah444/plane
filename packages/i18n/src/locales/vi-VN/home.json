@@ -52,6 +52,10 @@
         "issues": "Mục công việc"
       }
     },
+    "resume": {
+      "title": "Tiếp tục",
+      "empty": "Hiện không có gì để tiếp tục. Các mục công việc, mô-đun và chu kỳ đang mở bạn đã truy cập gần đây sẽ xuất hiện tại đây."
+    },
     "overview_stats": {
       "title": "Công việc của tôi",
       "assigned": "Đã phân công",

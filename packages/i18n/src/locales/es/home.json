@@ -52,6 +52,10 @@
         "issues": "Elementos de trabajo"
       }
     },
+    "resume": {
+      "title": "Continuar",
+      "empty": "No hay nada que retomar por ahora. Los elementos de trabajo, módulos y ciclos abiertos que hayas visitado recientemente aparecerán aquí."
+    },
     "overview_stats": {
       "title": "Tu trabajo",
       "assigned": "Asignado",

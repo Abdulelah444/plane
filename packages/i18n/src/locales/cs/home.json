@@ -52,6 +52,10 @@
         "issues": "Úkoly"
       }
     },
+    "resume": {
+      "title": "Pokračovat",
+      "empty": "Teď není co obnovit. Nedávno navštívené otevřené úkoly, moduly a cykly se zobrazí zde."
+    },
     "overview_stats": {
       "title": "Vaše práce",
       "assigned": "Přiřazeno",

@@ -52,6 +52,10 @@
         "issues": "Item kerja"
       }
     },
+    "resume": {
+      "title": "Lanjutkan",
+      "empty": "Belum ada yang perlu dilanjutkan. Item kerja, modul, dan siklus terbuka yang baru-baru ini Anda kunjungi akan muncul di sini."
+    },
     "overview_stats": {
       "title": "Pekerjaan Anda",
       "assigned": "Ditetapkan",

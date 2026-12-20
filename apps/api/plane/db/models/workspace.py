@@ -408,6 +408,7 @@ class WorkspaceHomePreference(BaseModel):
     class HomeWidgetKeys(models.TextChoices):
         QUICK_LINKS = "quick_links", "Quick Links"
         RECENTS = "recents", "Recents"
+        RESUME = "resume", "Resume"
         MY_STICKIES = "my_stickies", "My Stickies"
         OVERVIEW_STATS = "overview_stats", "Overview Stats"
         ASSIGNED_ISSUES = "assigned_issues", "Assigned Issues"

@@ -52,6 +52,10 @@
         "issues": "Activități"
       }
     },
+    "resume": {
+      "title": "Reia",
+      "empty": "Momentan nu este nimic de reluat. Activitățile, modulele și ciclurile deschise vizitate recent vor apărea aici."
+    },
     "overview_stats": {
       "title": "Munca ta",
       "assigned": "Responsabil",

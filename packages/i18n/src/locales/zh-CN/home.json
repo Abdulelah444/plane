@@ -52,6 +52,10 @@
         "issues": "工作项"
       }
     },
+    "resume": {
+      "title": "继续",
+      "empty": "暂时没有可继续的内容。您最近访问的未完成工作项、模块和周期将显示在此处。"
+    },
     "overview_stats": {
       "title": "我的工作",
       "assigned": "已分配",

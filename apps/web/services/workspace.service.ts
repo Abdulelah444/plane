@@ -32,6 +32,7 @@ import type {
   TPinnedItem,
   TPinnedItemTogglePayload,
   TPinnedItemToggleResponse,
+  TResumeEntityData,
 } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
@@ -353,6 +354,14 @@ export class WorkspaceService extends APIService {
         entity_name,
       },
     })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response;
+      });
+  }
+
+  async fetchWorkspaceResume(workspaceSlug: string): Promise<TResumeEntityData[]> {
+    return this.get(`/api/workspaces/${workspaceSlug}/resume/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response;

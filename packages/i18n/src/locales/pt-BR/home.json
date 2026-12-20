@@ -52,6 +52,10 @@
         "issues": "Itens de trabalho"
       }
     },
+    "resume": {
+      "title": "Retomar",
+      "empty": "Nada para retomar no momento. Itens de trabalho, módulos e ciclos abertos visitados recentemente aparecerão aqui."
+    },
     "overview_stats": {
       "title": "Seu trabalho",
       "assigned": "Atribuído",

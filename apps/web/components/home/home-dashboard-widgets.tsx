@@ -24,6 +24,7 @@ import { MyIssuesWidget } from "./widgets/my-issues";
 import { IssuesByPriorityWidget, IssuesByStateGroupsWidget } from "./widgets/issues-distribution";
 import { NewInProjectWidget } from "./widgets/new-in-project";
 import { PinnedItemsWidget } from "./widgets/pinned-items";
+import { ResumeWidget } from "./widgets/resume";
 
 const AssignedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="assigned" />;
 const CreatedIssuesWidget = (props: THomeWidgetProps) => <MyIssuesWidget {...props} filter="created" />;
@@ -44,6 +45,11 @@ export const HOME_WIDGETS_LIST: {
     component: RecentActivityWidget,
     fullWidth: false,
     title: "home.recents.title",
+  },
+  resume: {
+    component: ResumeWidget,
+    fullWidth: false,
+    title: "home.resume.title",
   },
   my_stickies: {
     component: StickiesWidget,

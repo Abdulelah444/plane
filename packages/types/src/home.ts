@@ -6,6 +6,7 @@
 
 import type { TLogoProps } from "./common";
 import type { TIssuePriorities } from "./issues";
+import type { TModuleStatus } from "./module/modules";
 
 export type TRecentActivityFilterKeys = "all item" | "issue" | "page" | "project" | "workspace_page";
 export type THomeWidgetKeys =
@@ -21,7 +22,8 @@ export type THomeWidgetKeys =
   | "quick_tutorial"
   | "new_at_plane"
   | "new_in_project"
-  | "pinned_items";
+  | "pinned_items"
+  | "resume";
 
 export type THomeWidgetProps = {
   workspaceSlug: string;
@@ -63,6 +65,35 @@ export type TActivityEntityData = {
   entity_identifier: string;
   visited_at: string;
   entity_data: TPageEntityData | TProjectEntityData | TIssueEntityData;
+};
+
+export type TResumeEntityName = "issue" | "module" | "cycle";
+
+export type TModuleEntityData = {
+  id: string;
+  name: string;
+  logo_props: TLogoProps;
+  project_id: string;
+  project_identifier: string;
+  status: TModuleStatus;
+};
+
+export type TCycleEntityData = {
+  id: string;
+  name: string;
+  logo_props: TLogoProps;
+  project_id: string;
+  project_identifier: string;
+  start_date: string | null;
+  end_date: string | null;
+};
+
+export type TResumeEntityData = {
+  id: string;
+  entity_name: TResumeEntityName;
+  entity_identifier: string;
+  visited_at: string;
+  entity_data: TIssueEntityData | TModuleEntityData | TCycleEntityData | null;
 };
 
 export type TLinkEditableFields = {
