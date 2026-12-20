@@ -52,6 +52,27 @@ class TestTextSources:
         assert "evil" not in text
         assert ".a{}" not in text
 
+    def test_html_preserves_structure_as_markdown(self):
+        # A full HTML document keeps headings, tables, lists, links and code as
+        # Markdown the model can reason about — never raw markup.
+        text, _ = extract_text(
+            name="a.html",
+            data=(
+                b"<html><body>"
+                b"<h2>Tasks</h2>"
+                b"<table><tr><th>Name</th></tr><tr><td>Ship it</td></tr></table>"
+                b"<ul><li>One</li><li>Two</li></ul>"
+                b'<p>See <a href="https://example.com">the docs</a> and <code>run()</code>.</p>'
+                b"</body></html>"
+            ),
+        )
+        assert "## Tasks" in text
+        assert "| Name |" in text and "| Ship it |" in text
+        assert "- One" in text and "- Two" in text
+        assert "[the docs](https://example.com)" in text
+        assert "`run()`" in text
+        assert "<h2" not in text and "<table" not in text and "<a " not in text
+
     def test_csv_becomes_readable_header_value_lines(self):
         text, _ = extract_text(name="a.csv", data=b"name,age\nAlice,30\nBob,40\n")
         assert "name, age" in text

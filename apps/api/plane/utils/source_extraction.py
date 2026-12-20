@@ -17,7 +17,8 @@ import io
 import json
 import re
 import zipfile
-from html.parser import HTMLParser
+
+from plane.utils.copilot_text import markdown_of_html
 
 # Stated in the UI: past this, the tail is dropped and the numbers are shown.
 MAX_EXTRACT_CHARS = 200_000
@@ -34,34 +35,20 @@ class ExtractionError(Exception):
         self.message = message
 
 
-class _TextFromHtml(HTMLParser):
-    """Keep readable text; drop script/style so a page's code is not the source."""
+class _TextFromHtml:
+    """Keep readable text; drop script/style so a page's code is not the source.
+
+    Delegates to :func:`plane.utils.copilot_text.markdown_of_html`, the same
+    renderer the Copilot uses for work item descriptions, so an HTML file keeps
+    its structure — headings, lists, tables, links, code and blockquotes — as
+    Markdown the model can reason about, never raw markup.
+    """
 
     def __init__(self):
-        super().__init__()
         self.parts: list[str] = []
-        self._skip = 0
 
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self._skip += 1
-        elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            # Markdown heading so the extracted text has a usable outline.
-            self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
-        elif tag == "li":
-            self.parts.append("\n- ")
-        elif tag in ("p", "div", "br", "tr"):
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style") and self._skip:
-            self._skip -= 1
-        elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            self.parts.append("\n\n")
-
-    def handle_data(self, data):
-        if not self._skip:
-            self.parts.append(data)
+    def feed(self, raw: str) -> None:
+        self.parts.append(markdown_of_html(raw))
 
 
 def _clean(text: str) -> str:
