@@ -9,6 +9,7 @@ from .ai import (
     CopilotProposal,
     CopilotSession,
     CopilotTurn,
+    CopilotUsage,
     UserAIProvider,
     UserCopilotSettings,
 )

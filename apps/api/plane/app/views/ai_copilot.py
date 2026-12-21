@@ -21,6 +21,7 @@ from plane.db.models import (
     Project,
     Workspace,
 )
+from plane.throttles.copilot import CopilotTurnRateThrottle
 from plane.utils.ai_copilot import (
     decide_proposal,
     describe_action,
@@ -30,6 +31,7 @@ from plane.utils.ai_copilot import (
 )
 from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
+from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
 from plane.utils.exception_logger import log_exception
 from plane.utils.source_extraction import MAX_UPLOAD_BYTES, ExtractionError, extract_text
 
@@ -120,6 +122,8 @@ class CopilotStreamEndpoint(BaseAPIView):
     executed later through ``CopilotResumeEndpoint`` once approved.
     """
 
+    throttle_classes = [CopilotTurnRateThrottle]
+
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
         messages, error = _sanitize_messages(request.data.get("messages"))
@@ -133,6 +137,14 @@ class CopilotStreamEndpoint(BaseAPIView):
             require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Refuse a turn that would spend the day's token budget before enqueuing,
+        # so the user sees the clear error immediately instead of a dead turn.
+        workspace = Workspace.objects.filter(slug=slug).first()
+        try:
+            check_token_budget(workspace, request.user)
+        except CopilotBudgetError as e:
+            return Response({"error": e.message, "code": e.code}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
         user = request.user
@@ -235,6 +247,8 @@ class CopilotResumeEndpoint(BaseAPIView):
     model continuation so it can finish with a short message or a second card.
     """
 
+    throttle_classes = [CopilotTurnRateThrottle]
+
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
         messages = request.data.get("messages")
@@ -267,6 +281,14 @@ class CopilotResumeEndpoint(BaseAPIView):
         context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
         user = request.user
         workspace = Workspace.objects.filter(slug=slug).first()
+
+        # The resume continuation is a model call too, so it is subject to the
+        # same daily budget and refused with the same clear error as a new turn.
+        try:
+            check_token_budget(workspace, user)
+        except CopilotBudgetError as e:
+            return Response({"error": e.message, "code": e.code}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
         disabled_tools = disabled_tools_for(workspace)
         memory = _sanitize_read_memory(request.data.get("read_memory"))
         attachments = session_attachments(user, slug)
@@ -324,6 +346,7 @@ class CopilotResumeEndpoint(BaseAPIView):
         }
 
         def event_stream():
+            usage = None
             try:
                 # The real per-card outcome streams before the model speaks, so a
                 # failed write is visible on the card, not buried in the prose.
@@ -341,7 +364,12 @@ class CopilotResumeEndpoint(BaseAPIView):
                     decision=decision,
                     session_attachments=attachments,
                 ):
+                    # The turn loop aggregates usage and emits it on the ``done``
+                    # event; record it so a resume's model call counts too.
+                    if event.get("type") == "done" and isinstance(event.get("usage"), dict):
+                        usage = event.get("usage")
                     yield f"data: {json.dumps(event, default=str)}\n\n"
+                record_copilot_usage(workspace, user, usage, calls=(usage or {}).get("calls") or 1)
             except Exception as e:
                 log_exception(e)
                 detail = str(e)[:200] or e.__class__.__name__

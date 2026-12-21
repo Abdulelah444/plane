@@ -27,8 +27,34 @@ from plane.db.models import (
 from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_copilot import proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
+from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
 
 from .base import BaseAPIView
+
+
+def _parse_budgets(data) -> tuple[object, object, str | None]:
+    """Validate the two optional daily token budgets in a settings payload.
+
+    Returns ``(token_budget, user_token_budget)`` where each is ``None`` for
+    blank/unlimited; a third element is a non-empty error string when either
+    value is invalid (zero, negative, or not a whole number).
+    """
+    values = {}
+    for key in (WORKSPACE_TOKEN_BUDGET_KEY, USER_TOKEN_BUDGET_KEY):
+        raw = data.get(key) if isinstance(data, dict) else None
+        if raw in (None, ""):
+            values[key] = None
+            continue
+        if isinstance(raw, bool):
+            return None, None, f"{key} must be a whole number of tokens"
+        try:
+            number = int(raw)
+        except (TypeError, ValueError):
+            return None, None, f"{key} must be a whole number of tokens"
+        if number < 1:
+            return None, None, f"{key} must be at least 1 token"
+        values[key] = number
+    return values[WORKSPACE_TOKEN_BUDGET_KEY], values[USER_TOKEN_BUDGET_KEY], None
 
 
 class UserAIProviderEndpoint(BaseAPIView):
@@ -409,6 +435,10 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                 }
                 for spec in REGISTRY.values()
             ],
+            # Daily token budgets (None = unlimited), so the settings screen can
+            # show and edit them. Blank means the provider's default limit.
+            "token_budget": settings.get(WORKSPACE_TOKEN_BUDGET_KEY),
+            "user_token_budget": settings.get(USER_TOKEN_BUDGET_KEY),
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -436,6 +466,12 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                 {"error": f"Unknown tool(s): {', '.join(unknown)}"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        # Daily token budgets: blank / null means unlimited. Both optional, so a
+        # client that only edits tools keeps working unchanged.
+        token_budget, user_token_budget, budget_error = _parse_budgets(request.data)
+        if budget_error is not None:
+            return Response({"error": budget_error}, status=status.HTTP_400_BAD_REQUEST)
 
         next_settings = {
             **(workspace.ai_settings or {}),
@@ -474,6 +510,13 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             next_settings["disabled_write_entities"] = sorted(set(WRITABLE_ENTITY_KEYS) - set(write_entities))
+
+        # Record the two daily token budgets (None = unlimited) alongside the
+        # tool switches. The keys match ``plane.utils.copilot_usage``.
+        if WORKSPACE_TOKEN_BUDGET_KEY in request.data or token_budget is not None:
+            next_settings[WORKSPACE_TOKEN_BUDGET_KEY] = token_budget
+        if USER_TOKEN_BUDGET_KEY in request.data or user_token_budget is not None:
+            next_settings[USER_TOKEN_BUDGET_KEY] = user_token_budget
 
         workspace.ai_settings = next_settings
         workspace.save(update_fields=["ai_settings", "updated_at"])

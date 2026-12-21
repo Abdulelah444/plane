@@ -49,6 +49,9 @@ class ResolvedAIProvider:
     source: str  # "user" | "instance"
     provider_id: Optional[str] = None
     max_result_chars: int = 12000
+    # Cap on completion length in tokens; None means "provider default" and the
+    # request omits ``max_tokens`` entirely.
+    max_tokens: Optional[int] = None
 
     def __init__(
         self,
@@ -59,6 +62,7 @@ class ResolvedAIProvider:
         source: str,
         provider_id: Optional[str] = None,
         max_result_chars: int = 12000,
+        max_tokens: Optional[int] = None,
         **kwargs,
     ) -> None:
         # Accept common aliases so a per-provider cap can be configured under
@@ -81,6 +85,7 @@ class ResolvedAIProvider:
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "provider_id", provider_id)
         object.__setattr__(self, "max_result_chars", int(max_result_chars or 12000))
+        object.__setattr__(self, "max_tokens", max_tokens)
 
     def is_configured(self) -> bool:
         return bool(self.base_url and self.model)
@@ -154,6 +159,7 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         source="user",
         provider_id=str(provider.id),
         max_result_chars=getattr(provider, "max_result_chars", None) or DEFAULT_RESULT_CHARS,
+        max_tokens=getattr(provider, "max_tokens", None),
     )
 
 

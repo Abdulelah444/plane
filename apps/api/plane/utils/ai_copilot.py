@@ -54,6 +54,7 @@ from plane.utils.copilot_text import (
     result_cap,
     serialize_tool_result,
 )
+from plane.utils.copilot_resilience import extract_usage, stream_completion
 from plane.utils.exception_logger import log_exception
 
 logger = logging.getLogger("plane.api")
@@ -1247,6 +1248,7 @@ def run_loop(
     slug: str,
     disabled_tools: set[str],
     cap: int,
+    max_tokens: Optional[int] = None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -1255,9 +1257,14 @@ def run_loop(
     the model, runs read tools, proposes writes and enforces the step budget is
     identical, so it lives here once. Yields the same event shapes as both
     callers: ``text_delta``, ``step``, ``tool_result``, ``tool_call_proposed``,
-    ``budget_exhausted``, ``error`` and ``done``.
+    ``budget_exhausted``, ``error`` and ``done``. The ``done`` event carries the
+    turn's summed token ``usage`` for the background worker to persist.
     """
     proposed: list[dict] = []
+    # Token usage summed across every model round in this turn, for the daily
+    # budget and the usage screen. Providers that do not report usage leave this
+    # at zero.
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "calls": 0}
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
     for round_index in range(MAX_TOOL_ROUNDS):
@@ -1274,11 +1281,12 @@ def run_loop(
                 }
             )
         try:
-            stream = client.chat.completions.create(
+            stream = stream_completion(
+                client,
                 model=model,
                 messages=conversation,
                 tools=tools,
-                stream=True,
+                max_tokens=max_tokens,
             )
         except Exception as e:
             log_exception(e)
@@ -1291,6 +1299,14 @@ def run_loop(
 
         try:
             for chunk in stream:
+                # The final chunk of an ``include_usage`` stream carries token
+                # counts and no choices; capture it before the choices check.
+                chunk_usage = extract_usage(chunk)
+                if chunk_usage:
+                    usage["prompt_tokens"] += chunk_usage["prompt_tokens"]
+                    usage["completion_tokens"] += chunk_usage["completion_tokens"]
+                    usage["cached_tokens"] += chunk_usage["cached_tokens"]
+                    usage["calls"] += 1
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -1482,7 +1498,7 @@ def run_loop(
             "message": "The copilot ran out of steps before finishing. Continue to let it keep going.",
         }
 
-    yield {"type": "done", "proposed": proposed}
+    yield {"type": "done", "proposed": proposed, "usage": usage}
 
 
 def _propose_turn(
@@ -1516,6 +1532,7 @@ def _propose_turn(
         slug=slug,
         disabled_tools=disabled_tools,
         cap=cap,
+        max_tokens=getattr(provider, "max_tokens", None),
     )
 
 
@@ -1687,6 +1704,7 @@ def _resume_turn(
         slug=slug,
         disabled_tools=disabled_tools,
         cap=cap,
+        max_tokens=getattr(provider, "max_tokens", None),
     )
 
 

@@ -55,6 +55,7 @@ class UserAIProviderSerializer(BaseSerializer):
             "model",
             "max_result_chars",
             "result_cap",
+            "max_tokens",
             "task_overrides",
             "is_default",
             "api_key",
@@ -96,6 +97,11 @@ class UserAIProviderSerializer(BaseSerializer):
     def validate_max_result_chars(self, value):
         if value is not None and value < 1:
             raise serializers.ValidationError("Result cap must be at least 1 character")
+        return value
+
+    def validate_max_tokens(self, value):
+        if value is not None and value < 1:
+            raise serializers.ValidationError("max_tokens must be at least 1 token")
         return value
 
     def validate_task_overrides(self, value):

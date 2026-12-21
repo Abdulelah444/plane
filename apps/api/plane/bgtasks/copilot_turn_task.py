@@ -14,6 +14,8 @@ only sets a cancel flag the task checks between chunks and tool calls.
 
 from __future__ import annotations
 
+from typing import Optional
+
 from celery import shared_task
 from django.db import close_old_connections
 
@@ -25,6 +27,7 @@ from plane.utils.copilot_turn_stream import (
     is_cancelled,
     redis_client,
 )
+from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
 from plane.utils.exception_logger import log_exception
 
 # Event types that finish a turn's stream. ``done`` is the loop's normal ending;
@@ -66,6 +69,16 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     slug = workspace.slug
     payload = turn.payload or {}
 
+    # Defence in depth: the HTTP endpoint checks the budget before enqueuing,
+    # but the worker re-checks so a turn that was queued while under budget and
+    # dequeued after the day's spend crossed it is refused with the same clear
+    # message instead of running up an overage.
+    try:
+        check_token_budget(workspace, user)
+    except CopilotBudgetError as exc:
+        _fail(turn, redis, exc.message)
+        return
+
     if provider is None:
         try:
             provider = require_personal_provider(user, task="chat")
@@ -97,6 +110,9 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     tool_results: list[dict] = []
     error = ""
     saw_terminal = False
+    # The turn loop aggregates usage across rounds and emits it on the ``done``
+    # event; default to zero so a cancelled or prefix-failed turn still records.
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "calls": 0}
 
     try:
         for event in generator:
@@ -105,8 +121,9 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             if cancelled():
                 append_event(redis, turn_id, {"type": "stopped"})
                 append_event(redis, turn_id, {"type": "done", "proposed": cards, "stopped": True})
-                _persist(turn, "".join(text_parts), cards, tool_results)
+                _persist(turn, "".join(text_parts), cards, tool_results, usage=usage)
                 _set_status(turn, CopilotTurn.STATUS_STOPPED)
+                record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
                 return
 
             append_event(redis, turn_id, event)
@@ -129,9 +146,16 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 error = event.get("message") or "The copilot stopped unexpectedly."
             elif event.get("type") in TERMINAL_EVENT_TYPES:
                 saw_terminal = True
+                event_usage = event.get("usage")
+                if isinstance(event_usage, dict):
+                    usage = event_usage
 
-        _persist(turn, "".join(text_parts), cards, tool_results, error=error)
-        _set_status(turn, CopilotTurn.STATUS_ERROR if error and not saw_terminal else CopilotTurn.STATUS_DONE)
+        _persist(turn, "".join(text_parts), cards, tool_results, error=error, usage=usage)
+        _set_status(
+            turn,
+            CopilotTurn.STATUS_ERROR if error and not saw_terminal else CopilotTurn.STATUS_DONE,
+        )
+        record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
     except Exception as exc:  # noqa: BLE001 - a failing turn must still record itself
         log_exception(exc)
         detail = str(exc)[:200] or exc.__class__.__name__
@@ -149,6 +173,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                     cards,
                     tool_results,
                     error=f"The copilot stopped unexpectedly ({detail})",
+                    usage=usage,
                 )
                 _set_status(turn, CopilotTurn.STATUS_ERROR)
         except Exception:  # noqa: BLE001 - never mask the original failure
@@ -167,16 +192,27 @@ def _session_for(turn):
     return ai_copilot.active_copilot_session(turn.user, turn.workspace.slug)
 
 
-def _persist(turn, content: str, cards: list[dict], tool_results: list[dict], *, error: str = "") -> None:
+def _persist(
+    turn,
+    content: str,
+    cards: list[dict],
+    tool_results: list[dict],
+    *,
+    error: str = "",
+    usage: Optional[dict] = None,
+) -> None:
     """Persist the assistant message this turn produced, once per turn.
 
     Appending is idempotent per turn (the worker runs once), and the client's
     full-transcript snapshot remains the fallback that reconciles two tabs; a
     reload after a dropped connection reads these rows back from the session.
+    ``usage`` is the turn loop's summed token usage, written onto the message so
+    the transcript itself answers "what did this answer cost".
     """
     session = _session_for(turn)
     if session is None:
         return
+    usage = usage or {}
     sequence = CopilotMessage.objects.filter(session=session).count()
     message = CopilotMessage.objects.create(
         session=session,
@@ -186,10 +222,19 @@ def _persist(turn, content: str, cards: list[dict], tool_results: list[dict], *,
         cards=cards,
         tool_results=tool_results,
         error=error,
+        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+        completion_tokens=int(usage.get("completion_tokens") or 0),
+        cached_tokens=int(usage.get("cached_tokens") or 0),
     )
     # Keep only the latest message reference on the turn row, and track the
     # session so a later cancel/reload can find the conversation.
-    CopilotTurn.objects.filter(pk=turn.pk).update(session=session, message=message)
+    CopilotTurn.objects.filter(pk=turn.pk).update(
+        session=session,
+        message=message,
+        prompt_tokens=int(usage.get("prompt_tokens") or 0),
+        completion_tokens=int(usage.get("completion_tokens") or 0),
+        cached_tokens=int(usage.get("cached_tokens") or 0),
+    )
 
 
 def _set_status(turn, status: str, *, error: str = "") -> None:

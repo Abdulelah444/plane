@@ -50,6 +50,11 @@ class UserAIProvider(BaseModel):
     # Long tool results (descriptions, vault files) page to fit this cap.
     # Configured per provider instead of a global hard-coded truncation.
     max_result_chars = models.PositiveIntegerField(default=12000)
+    # Cap on completion length, in tokens. Blank means the provider's default:
+    # the request is sent without ``max_tokens`` and whatever the provider picks
+    # applies. Temperature is deliberately not configurable here — it is left to
+    # the provider default unless a future requirement asks for it.
+    max_tokens = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         verbose_name = "User AI Provider"
@@ -263,6 +268,13 @@ class CopilotMessage(BaseModel):
     # its retry affordance instead of silently dropping the failed turn. Kept off
     # the content field because the model must never see it.
     error = models.TextField(blank=True)
+    # Token usage this message's model turn(s) consumed, captured from the
+    # provider's ``stream_options.include_usage`` final chunk. Zero when the
+    # provider did not report usage. ``cached_tokens`` is the portion of
+    # ``prompt_tokens`` that hit the provider cache and thus cost less.
+    prompt_tokens = models.PositiveIntegerField(default=0)
+    completion_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
 
     class Meta:
         verbose_name = "Copilot Message"
@@ -420,6 +432,13 @@ class CopilotTurn(BaseModel):
         related_name="turns",
     )
     error = models.TextField(blank=True)
+    # Token usage this turn consumed, captured from the provider's usage chunk
+    # and summed across every model round in the turn. Mirrors the fields on
+    # ``CopilotMessage``; the turn is the cheaper place to answer "what did this
+    # run cost" without joining to the persisted message.
+    prompt_tokens = models.PositiveIntegerField(default=0)
+    completion_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
 
     class Meta:
         verbose_name = "Copilot Turn"
@@ -433,3 +452,50 @@ class CopilotTurn(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.kind}:{self.status}> by {self.user_id}"
+
+
+class CopilotUsage(BaseModel):
+    """One workspace×user×day of copilot token usage, updated as turns run.
+
+    The row is the denominator for daily token budgets: before a turn runs the
+    worker sums today's tokens and refuses when the workspace (or the user's)
+    budget is spent. It is a receipt, not a billing record — recording failure
+    never blocks a turn, matching ``CopilotAuditLog``.
+    """
+
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_usage",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_usage",
+    )
+    # The UTC day this row aggregates (``timezone.localdate()`` at record time).
+    date = models.DateField()
+    prompt_tokens = models.PositiveIntegerField(default=0)
+    completion_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
+    # Number of model calls (``client.chat.completions.create``) made that day.
+    calls = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Copilot Usage"
+        verbose_name_plural = "Copilot Usage"
+        db_table = "copilot_usage"
+        ordering = ("-date",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "user", "date"],
+                name="uniq_copilot_usage_per_workspace_user_date",
+            )
+        ]
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.date}: {self.total_tokens} tokens> by {self.user_id}"
