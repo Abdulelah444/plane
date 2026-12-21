@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Search-by-meaning: the embedding service and the per-workspace switch.
+"""Search-by-meaning: the embedding client and the per-workspace switch.
 
-The embedding service is the seam between "search by meaning" and the actual
-vector backend. These tests use a fake embedder to exercise the status
-transitions, the remove path, and the switch-off fallback without downloading a
-real model.
+The API never loads a model itself — the local embedder lives in a glibc
+sidecar. This module is a thin OpenAI-compatible client. These tests use a fake
+embedder to exercise the status transitions, the remove path, and the
+switch-off fallback without any network.
 """
 
 import pytest
@@ -66,13 +66,20 @@ class TestEmbed:
         with pytest.raises(EmbeddingUnavailable):
             copilot_embedding.embed(_FakeModel(status="downloading"), ["hello"])
 
-    def test_local_embed_returns_vectors(self, monkeypatch):
-        def fake_embed_local(name, texts):
+    def test_local_embed_goes_through_the_sidecar(self, monkeypatch):
+        calls = {}
+
+        def fake_embed_remote(base_url, api_key, model, texts):
+            calls["base_url"] = base_url
+            calls["model"] = model
             return [[0.1, 0.2, 0.3] for _ in texts]
 
-        monkeypatch.setattr(copilot_embedding, "_embed_local", fake_embed_local)
+        monkeypatch.setattr(copilot_embedding, "_embed_remote", fake_embed_remote)
+        monkeypatch.setattr(copilot_embedding, "local_embed_url", lambda: "http://plane-embed:8080")
         vectors = copilot_embedding.embed(_FakeModel(), ["a", "b"])
         assert vectors == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+        assert calls["base_url"] == "http://plane-embed:8080"
+        assert calls["model"] == "BAAI/bge-small-en-v1.5"
 
     def test_remote_embed_returns_vectors(self, monkeypatch):
         def fake_embed_remote(base_url, api_key, model, texts):
@@ -110,26 +117,32 @@ class TestRemoteTest:
 
 
 @pytest.mark.unit
-class TestModelFiles:
-    def test_size_of_missing_model_is_zero(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
-        assert copilot_embedding.model_size_on_disk("BAAI/nope") == 0
+class TestSidecarAdmin:
+    def test_download_returns_payload(self, monkeypatch):
+        def fake_request(method, path, **kwargs):
+            class _Resp:
+                status_code = 200
 
-    def test_size_sums_files(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
-        model_dir = tmp_path / "BAAI__bge-small-en-v1.5"
-        model_dir.mkdir()
-        (model_dir / "model.onnx").write_bytes(b"x" * 10)
-        (model_dir / "config.json").write_bytes(b"y" * 5)
-        assert copilot_embedding.model_size_on_disk("BAAI/bge-small-en-v1.5") == 15
+                def json(self):
+                    return {"name": "m", "status": "ready", "dims": 384, "size_on_disk": 100}
 
-    def test_remove_deletes_files(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
-        model_dir = tmp_path / "BAAI__bge-small-en-v1.5"
-        model_dir.mkdir()
-        (model_dir / "model.onnx").write_bytes(b"x")
-        copilot_embedding.remove_local_files("BAAI/bge-small-en-v1.5")
-        assert not model_dir.exists()
+            return _Resp()
+
+        monkeypatch.setattr(copilot_embedding, "_sidecar_request", fake_request)
+        payload = copilot_embedding.sidecar_download("m")
+        assert payload["status"] == "ready"
+        assert payload["dims"] == 384
+
+    def test_download_raises_on_error(self, monkeypatch):
+        def fake_request(method, path, **kwargs):
+            class _Resp:
+                status_code = 500
+
+            return _Resp()
+
+        monkeypatch.setattr(copilot_embedding, "_sidecar_request", fake_request)
+        with pytest.raises(EmbeddingUnavailable):
+            copilot_embedding.sidecar_download("m")
 
 
 @pytest.mark.unit

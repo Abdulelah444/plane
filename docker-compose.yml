@@ -83,6 +83,19 @@ services:
       - plane-db
       - plane-redis
 
+  plane-embed:
+    container_name: plane-embed
+    build:
+      context: ./apps/embed
+      dockerfile: Dockerfile.embed
+    restart: always
+    volumes:
+      - plane_models:/plane-models
+    environment:
+      PLANE_MODELS_DIR: /plane-models
+    depends_on:
+      - api
+
   beat-worker:
     container_name: beatworker
     build:

@@ -67,6 +67,7 @@ x-app-env: &app-env
   LIVE_SERVER_SECRET_KEY: ${LIVE_SERVER_SECRET_KEY}
   WEBHOOK_ALLOWED_IPS: ${WEBHOOK_ALLOWED_IPS:-}
   WEBHOOK_ALLOWED_HOSTS: ${WEBHOOK_ALLOWED_HOSTS:-}
+  PLANE_EMBED_LOCAL_URL: ${PLANE_EMBED_LOCAL_URL:-http://plane-embed:8080}
 
 services:
   web:
@@ -178,6 +179,21 @@ services:
       - plane-db
       - plane-redis
 
+  # Local embedding sidecar (glibc): onnxruntime has no musl wheel, so the
+  # fastembed model runs here, not in the alpine API image. Internal only.
+  plane-embed:
+    image: makeplane/plane-embed:${APP_RELEASE:-stable}
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+    volumes:
+      - plane_models:/plane-models
+    environment:
+      PLANE_MODELS_DIR: /plane-models
+    depends_on:
+      - api
+
   # Comment this if you already have a database running
   plane-db:
     image: postgres:15.7-alpine
@@ -263,3 +279,4 @@ volumes:
   rabbitmq_data:
   proxy_config:
   proxy_data:
+  plane_models:

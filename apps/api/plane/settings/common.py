@@ -332,10 +332,10 @@ STATICFILES_DIRS = (os.path.join(BASE_DIR, "static"),)
 MEDIA_ROOT = "mediafiles"
 MEDIA_URL = "/media/"
 
-# Where local embedding models (fastembed) are downloaded. Mounted as a
-# persistent volume in the docker-compose files so a model survives restarts and
-# is shared by every worker. Overridable for tests and non-Docker installs.
-EMBEDDING_MODELS_DIR = os.environ.get("EMBEDDING_MODELS_DIR", "/plane-models")
+# The local embedding sidecar's base URL. The API never loads a model itself
+# (onnxruntime has no musl wheel, so the sidecar runs on glibc); it talks to
+# this OpenAI-compatible endpoint for local embeddings and model lifecycle.
+PLANE_EMBED_LOCAL_URL = os.environ.get("PLANE_EMBED_LOCAL_URL", "http://plane-embed:8080")
 
 # Internationalization
 LANGUAGE_CODE = "en-us"

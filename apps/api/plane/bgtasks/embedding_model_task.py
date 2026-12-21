@@ -5,8 +5,9 @@
 """Download and remove embedding models in the background.
 
 The settings screen enqueues these instead of blocking: a ~130 MB model download
-(plus ONNX runtime warm-up) is far too slow for a request thread. The task flips
-the model registry row through its lifecycle (``not_installed`` →
+(plus ONNX runtime warm-up) is far too slow for a request thread. The task asks
+the local embedding sidecar (``apps/embed``) to download/remove the model, then
+flips the model registry row through its lifecycle (``not_installed`` →
 ``downloading`` → ``ready`` / ``error``) and records the size on disk; the UI
 polls the settings payload for the current status.
 """
@@ -27,16 +28,15 @@ logger = logging.getLogger(__name__)
 
 @shared_task(name="plane.embedding.download")
 def download_embedding_model(model_name):
-    """Download (or verify) a local embedding model into the persistent volume."""
+    """Download (or verify) a local embedding model via the sidecar."""
     _download(model_name, manage_connections=True)
 
 
 def _download(model_name, *, manage_connections=True, downloader=None):
     """Download a model, optionally with an injected downloader for tests.
 
-    ``downloader`` is a callable ``(name, model_dir) -> None`` that fetches the
-    model files; when omitted the real fastembed backend is used, which loads the
-    model (triggering its download) into the volume.
+    ``downloader`` is a callable ``(name) -> dict`` that returns the sidecar's
+    status payload; when omitted the real sidecar admin API is called.
     """
     if manage_connections:
         close_old_connections()
@@ -64,16 +64,15 @@ def _download_inner(model_name, *, downloader=None):
 
     try:
         if downloader is not None:
-            # Tests inject a fake downloader; the real one triggers fastembed's
-            # lazy download by loading the model.
-            downloader(model_name, copilot_embedding._model_dir(model_name))
+            # Tests inject a fake downloader returning the sidecar's payload.
+            payload = downloader(model_name)
         else:
-            copilot_embedding._load_local(model_name)
+            payload = copilot_embedding.sidecar_download(model_name)
 
         EmbeddingModel.objects.filter(pk=model.pk).update(
             status=EmbeddingModel.STATUS_READY,
-            dims=copilot_embedding.BUNDLED_LOCAL_DIMS,
-            size_on_disk=copilot_embedding.model_size_on_disk(model_name),
+            dims=payload.get("dims") or copilot_embedding.BUNDLED_LOCAL_DIMS,
+            size_on_disk=payload.get("size_on_disk") or 0,
             error="",
         )
     except Exception as exc:  # noqa: BLE001 - record the failure on the row
@@ -84,16 +83,19 @@ def _download_inner(model_name, *, downloader=None):
 
 @shared_task(name="plane.embedding.remove")
 def remove_embedding_model(model_name):
-    """Delete a local embedding model's files and reset its registry row."""
+    """Delete a local embedding model via the sidecar and reset its registry row."""
     _remove(model_name, manage_connections=True)
 
 
-def _remove(model_name, *, manage_connections=True):
+def _remove(model_name, *, manage_connections=True, remover=None):
     if manage_connections:
         close_old_connections()
     try:
         model_name = str(model_name or "").strip()
-        copilot_embedding.remove_local_files(model_name)
+        if remover is not None:
+            remover(model_name)
+        else:
+            copilot_embedding.sidecar_remove(model_name)
         EmbeddingModel.objects.filter(name=model_name).update(
             status=EmbeddingModel.STATUS_NOT_INSTALLED,
             size_on_disk=0,

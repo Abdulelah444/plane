@@ -4,10 +4,11 @@
 
 """Embedding-model download/remove task.
 
-The download task drives the model registry row through its lifecycle
-(``not_installed`` → ``downloading`` → ``ready`` / ``error``) and records the
-size on disk. These tests inject a fake downloader so the status transitions are
-exercised without pulling a real model.
+The download task asks the local embedding sidecar to download the model, then
+drives the model registry row through its lifecycle (``not_installed`` →
+``downloading`` → ``ready`` / ``error``) and records the size on disk. These
+tests inject a fake downloader so the status transitions are exercised without
+any network.
 """
 
 import pytest
@@ -20,15 +21,9 @@ from plane.utils import copilot_embedding
 @pytest.mark.unit
 @pytest.mark.django_db
 class TestDownloadStatusTransitions:
-    def test_download_reaches_ready(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
-
-        def fake_download(name, model_dir):
-            import os
-
-            os.makedirs(model_dir, exist_ok=True)
-            with open(os.path.join(model_dir, "model.onnx"), "wb") as fh:
-                fh.write(b"x" * 100)
+    def test_download_reaches_ready(self):
+        def fake_download(name):
+            return {"name": name, "status": "ready", "dims": 384, "size_on_disk": 100}
 
         embedding_model_task._download(
             copilot_embedding.BUNDLED_LOCAL_MODEL,
@@ -42,10 +37,8 @@ class TestDownloadStatusTransitions:
         assert model.size_on_disk == 100
         assert model.error == ""
 
-    def test_download_failure_marks_error(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
-
-        def fake_download(name, model_dir):
+    def test_download_failure_marks_error(self):
+        def fake_download(name):
             raise RuntimeError("no network")
 
         embedding_model_task._download(
@@ -58,8 +51,7 @@ class TestDownloadStatusTransitions:
         assert model.status == EmbeddingModel.STATUS_ERROR
         assert "no network" in model.error
 
-    def test_remove_resets_status(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(copilot_embedding, "models_dir", lambda: str(tmp_path))
+    def test_remove_resets_status(self):
         model = EmbeddingModel.objects.create(
             name=copilot_embedding.BUNDLED_LOCAL_MODEL,
             source=EmbeddingModel.SOURCE_LOCAL,
@@ -68,7 +60,7 @@ class TestDownloadStatusTransitions:
             size_on_disk=123,
         )
 
-        embedding_model_task._remove(model.name, manage_connections=False)
+        embedding_model_task._remove(model.name, manage_connections=False, remover=lambda name: None)
 
         model.refresh_from_db()
         assert model.status == EmbeddingModel.STATUS_NOT_INSTALLED

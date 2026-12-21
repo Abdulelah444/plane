@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Embedding service for "search by meaning".
+"""Embedding client for "search by meaning".
 
-Two backends behind one interface:
+The API never loads a model itself: the local embedder lives in a separate
+glibc sidecar (``apps/embed``) because ``onnxruntime`` has no musl wheel and the
+API image is alpine. This module is a thin OpenAI-compatible client over two
+endpoints:
 
-* **Local** — ``BAAI/bge-small-en-v1.5`` via ``fastembed`` (ONNX, CPU, no
-  torch, ~130 MB, 384 dims). The model is downloaded into a persistent volume
-  by a Celery task and loaded lazily in the worker only.
+* **Local** — the sidecar at ``PLANE_EMBED_LOCAL_URL`` (default
+  ``http://plane-embed:8080``), which serves ``POST /v1/embeddings`` and the
+  model-lifecycle admin API.
 * **Remote** — any OpenAI-compatible ``/embeddings`` endpoint (OpenAI,
-  OpenRouter, Ollama, LM Studio). The endpoint is configured on the
-  ``EmbeddingModel`` row; the test button proves it and records the vector
-  dimensionality.
+  OpenRouter, Ollama, LM Studio), configured on the ``EmbeddingModel`` row.
 
 ``embed(texts)`` is the only thing indexing and search call. It is deliberately
 lazy and defensive: a missing or broken model raises ``EmbeddingUnavailable``,
@@ -20,9 +21,6 @@ which callers turn into a keyword-search fallback rather than a hard failure.
 """
 
 from __future__ import annotations
-
-import os
-from typing import Optional
 
 import httpx
 
@@ -38,8 +36,8 @@ BUNDLED_LOCAL_DIMS = 384
 # while to load, but the settings screen should not spin forever.
 EMBEDDING_TIMEOUT_SECONDS = 30.0
 
-# How many texts to embed per remote request. Kept modest so a single call
-# cannot blow up a provider's request body.
+# How many texts to embed per request. Kept modest so a single call cannot blow
+# up a provider's request body.
 REMOTE_BATCH_SIZE = 64
 
 
@@ -51,64 +49,16 @@ class EmbeddingUnavailable(Exception):
         self.message = message
 
 
-def models_dir() -> str:
-    """The directory local models are downloaded into.
-
-    Defaults to ``/plane-models`` (mounted as a persistent volume in the
-    docker-compose files); overridable via ``EMBEDDING_MODELS_DIR`` for tests
-    and non-Docker installs.
-    """
+def local_embed_url() -> str:
+    """The sidecar's base URL, from ``PLANE_EMBED_LOCAL_URL``."""
     from django.conf import settings
 
-    return getattr(settings, "EMBEDDING_MODELS_DIR", "/plane-models")
-
-
-def _model_dir(name: str) -> str:
-    # fastembed expects a cache dir; give each model its own subdirectory so a
-    # remove can delete exactly one model's files.
-    safe = name.replace("/", "__")
-    return os.path.join(models_dir(), safe)
+    return getattr(settings, "PLANE_EMBED_LOCAL_URL", "http://plane-embed:8080")
 
 
 # ---------------------------------------------------------------------------
-# Local backend (fastembed). Imported lazily so the API process never pays the
-# ONNX import cost; only the worker loads it.
-# ---------------------------------------------------------------------------
-
-_local_model = None
-_local_model_name: Optional[str] = None
-
-
-def _load_local(name: str):
-    """Load (and cache) the local fastembed model for ``name``."""
-    global _local_model, _local_model_name
-    if _local_model is not None and _local_model_name == name:
-        return _local_model
-    try:
-        from fastembed import TextEmbedding
-    except ImportError as exc:  # pragma: no cover - depends on the install
-        raise EmbeddingUnavailable("The local embedding runtime (fastembed) is not installed.") from exc
-
-    try:
-        model = TextEmbedding(model_name=name, cache_dir=_model_dir(name))
-    except Exception as exc:
-        raise EmbeddingUnavailable(f"Could not load the local embedding model {name}: {exc}") from exc
-    _local_model = model
-    _local_model_name = name
-    return model
-
-
-def _embed_local(name: str, texts: list[str]) -> list[list[float]]:
-    model = _load_local(name)
-    try:
-        vectors = list(model.embed(texts))
-    except Exception as exc:
-        raise EmbeddingUnavailable(f"The local embedding model failed: {exc}") from exc
-    return [[float(v) for v in vector] for vector in vectors]
-
-
-# ---------------------------------------------------------------------------
-# Remote backend (OpenAI-compatible /embeddings).
+# OpenAI-compatible /embeddings client, shared by the local sidecar and any
+# remote endpoint.
 # ---------------------------------------------------------------------------
 
 
@@ -163,14 +113,14 @@ def embed(model_row, texts: list[str]) -> list[list[float]]:
         raise EmbeddingUnavailable("The embedding model is not ready.")
 
     if model_row.source == "local":
-        return _embed_local(model_row.name, texts)
+        return _embed_remote(local_embed_url(), "", model_row.name, texts)
 
     api_key = decrypt_data(model_row.api_key_encrypted) if model_row.api_key_encrypted else ""
     return _embed_remote(model_row.base_url, api_key, model_row.name, texts)
 
 
 def test_remote(base_url: str, api_key: str, model: str) -> dict:
-    """Prove a remote endpoint works and report its vector dimensionality.
+    """Prove an endpoint works and report its vector dimensionality.
 
     Returns ``{"ok": bool, "dims": int | None, "error": str | None}``. This is
     the settings screen's "test" button: it embeds one short string and reads
@@ -186,28 +136,42 @@ def test_remote(base_url: str, api_key: str, model: str) -> dict:
     return {"ok": True, "dims": dims, "error": None}
 
 
-def model_size_on_disk(name: str) -> int:
-    """Total bytes under a local model's directory, or 0 if absent."""
-    directory = _model_dir(name)
-    if not os.path.isdir(directory):
-        return 0
-    total = 0
-    for root, _dirs, files in os.walk(directory):
-        for filename in files:
-            try:
-                total += os.path.getsize(os.path.join(root, filename))
-            except OSError:
-                continue
-    return total
+# ---------------------------------------------------------------------------
+# Sidecar admin API (model lifecycle). The download/remove Celery tasks call
+# these instead of touching the model files directly.
+# ---------------------------------------------------------------------------
 
 
-def remove_local_files(name: str) -> None:
-    """Delete a local model's files from disk (best-effort)."""
-    import shutil
+def _sidecar_request(method: str, path: str, **kwargs) -> httpx.Response:
+    url = f"{local_embed_url().rstrip('/')}{path}"
+    try:
+        return httpx.request(method, url, timeout=EMBEDDING_TIMEOUT_SECONDS, **kwargs)
+    except httpx.RequestError as exc:
+        raise EmbeddingUnavailable("Could not reach the local embedding service.") from exc
 
-    directory = _model_dir(name)
-    if os.path.isdir(directory):
-        shutil.rmtree(directory, ignore_errors=True)
+
+def sidecar_download(model_name: str) -> dict:
+    """Ask the sidecar to download a model; returns its status payload."""
+    response = _sidecar_request("POST", "/models/download", json={"model": model_name})
+    if response.status_code >= 400:
+        raise EmbeddingUnavailable(f"The embedding service returned HTTP {response.status_code}.")
+    return response.json()
+
+
+def sidecar_remove(model_name: str) -> dict:
+    """Ask the sidecar to remove a model; returns its status payload."""
+    response = _sidecar_request("POST", "/models/remove", json={"model": model_name})
+    if response.status_code >= 400:
+        raise EmbeddingUnavailable(f"The embedding service returned HTTP {response.status_code}.")
+    return response.json()
+
+
+def sidecar_status() -> dict:
+    """The sidecar's model registry status (name, status, dims, size)."""
+    response = _sidecar_request("GET", "/models")
+    if response.status_code >= 400:
+        raise EmbeddingUnavailable(f"The embedding service returned HTTP {response.status_code}.")
+    return response.json()
 
 
 # ---------------------------------------------------------------------------

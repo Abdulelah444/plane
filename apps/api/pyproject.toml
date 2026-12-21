@@ -80,7 +80,6 @@ dependencies = [
     # html sanitizer
     "nh3==0.2.18",
     "pypdf==5.1.0",
-    "fastembed>=0.10.0",
 ]
 
 [dependency-groups]

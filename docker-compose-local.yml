@@ -124,6 +124,20 @@ services:
       - plane-db
       - plane-redis
 
+  plane-embed:
+    build:
+      context: ./apps/embed
+      dockerfile: Dockerfile.embed
+    restart: unless-stopped
+    networks:
+      - dev_env
+    volumes:
+      - plane_models:/plane-models
+    environment:
+      PLANE_MODELS_DIR: /plane-models
+    depends_on:
+      - api
+
   beat-worker:
     build:
       context: ./apps/api

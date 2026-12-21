@@ -29,6 +29,12 @@ services:
       context: ../../apps/api
       dockerfile: Dockerfile.api
 
+  embed:
+    image: ${DOCKERHUB_USER:-local}/plane-embed:${APP_RELEASE:-latest}
+    build:
+      context: ../../apps/embed
+      dockerfile: Dockerfile.embed
+
   proxy:
     image: ${DOCKERHUB_USER:-local}/plane-proxy:${APP_RELEASE:-latest}
     build:
