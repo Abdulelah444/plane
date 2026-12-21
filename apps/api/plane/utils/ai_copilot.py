@@ -593,6 +593,12 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     if session is None:
         return None
     from plane.utils.copilot_diff import preview_diff
+    from plane.utils.copilot.bulk import scope_snapshot
+
+    preview = preview_diff(user, slug, tool, arguments) or {}
+    scope = scope_snapshot(user, slug, arguments)
+    if scope is not None:
+        preview["scope"] = scope
 
     return CopilotProposal.objects.create(
         session=session,
@@ -601,7 +607,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         tool=tool,
         arguments=dict(arguments) if isinstance(arguments, dict) else {},
         editable_fields=list(editable_fields or []),
-        preview_diff=preview_diff(user, slug, tool, arguments) or {},
+        preview_diff=preview,
         plan=plan,
         expires_at=timezone.now() + PROPOSAL_TTL,
     )
@@ -2254,6 +2260,27 @@ def decide_proposal(
         # the proposal. The merged arguments are what actually run and are
         # recorded as ``edited_arguments`` for the original-vs-edited trail.
         args = resume_arguments(tool, original, outcome.get("arguments"))
+        # Scope drift: a bulk write was previewed against a saved view / filter
+        # that matched a specific number of items. If the same scope now resolves
+        # to a different count, refuse and ask for a fresh approve instead of
+        # silently applying to a set that grew or shrank since the card was shown.
+        from plane.utils.copilot.bulk import scope_drift
+
+        preview = proposal.preview_diff if isinstance(proposal.preview_diff, dict) else {}
+        drift = scope_drift(user, workspace.slug, args, preview.get("scope"))
+        if drift is not None:
+            proposal.result = drift
+            proposal.decided_at = timezone.now()
+            proposal.status = CopilotProposal.STATUS_FAILED
+            proposal.save(update_fields=["status", "result", "decided_at", "updated_at"])
+            outcome["result"] = drift
+            return {
+                "status": "failed",
+                "error": drift["message"],
+                "result": drift,
+                "tool": tool,
+                "arguments": args,
+            }
         # Capture the touched fields *before* the write so its inverse can
         # restore them (and the undo endpoint can diff against ``after`` later).
         before = capture(user, workspace.slug, tool, args)

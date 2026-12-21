@@ -13,6 +13,7 @@ longer matches the live count asks again instead of silently applying.
 import pytest
 
 from plane.db.models import Issue, Project, ProjectMember, State
+from plane.utils import ai_copilot
 from plane.utils.copilot._helpers import _issue_identifier
 from plane.utils.copilot.bulk import bulk_apply, scope_drift, scope_snapshot
 from plane.utils.copilot.tools.work_items import _execute_update_work_items
@@ -146,3 +147,51 @@ class TestScopeDrift:
     def test_no_snapshot_without_a_scope(self, project, create_user):
         args = {"project_id": str(project.id), "identifiers": ["a", "b"]}
         assert scope_snapshot(create_user, project.workspace.slug, args) is None
+
+
+@pytest.mark.django_db
+class TestScopeDriftWiring:
+    """The decide_proposal path stores the scope at proposal time and re-checks it."""
+
+    def test_create_proposal_records_the_scope_snapshot(self, project, create_user):
+        state = _state(project)
+        _issues(project, create_user, state, 3, priority="low")
+
+        proposal = ai_copilot.create_proposal(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"priority": "low"}, "priority": "high"},
+        )
+
+        assert proposal is not None
+        assert proposal.preview_diff.get("scope", {}).get("count") == 3
+
+    def test_decide_proposal_refuses_a_scope_that_grew_since_the_card(self, project, create_user, monkeypatch):
+        state = _state(project)
+        _issues(project, create_user, state, 3, priority="low")
+        proposal = ai_copilot.create_proposal(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"priority": "low"}, "priority": "high"},
+        )
+
+        # A fourth item joins the same scope after the card was shown.
+        _issues(project, create_user, state, 1, priority="low")
+
+        calls = []
+        monkeypatch.setattr(ai_copilot, "execute_action", lambda *a, **k: calls.append(1) or {"ok": True})
+
+        decided = ai_copilot.decide_proposal(
+            create_user,
+            project.workspace,
+            str(proposal.id),
+            {"id": str(proposal.id), "approved": True},
+        )
+
+        assert decided["status"] == "failed"
+        assert decided["result"]["scope_drift"] is True
+        assert decided["result"]["expected"] == 3
+        assert decided["result"]["actual"] == 4
+        assert calls == []
