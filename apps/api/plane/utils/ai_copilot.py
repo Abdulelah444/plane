@@ -3839,6 +3839,17 @@ def _set_issue_labels(issue, labels) -> None:
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     """Execute a read-only tool. Returns a JSON-serializable payload."""
+    # Belt-and-braces: a disabled read tool is removed from the schema, so the
+    # model should never name one, but an old/cached schema or a hand-rolled
+    # call could. Enforce the tool-level disabled set here too, so the read
+    # never happens even if a caller skips the turn-loop check. Best-effort:
+    # without a database (as in the pure unit tests) there is nothing to disable.
+    try:
+        if name in disabled_tools_for(_resolve_workspace(slug)):
+            return {"error": "This tool is disabled in workspace settings."}
+    except Exception:  # noqa: BLE001 - a missing database must not block a read
+        pass
+
     if name in GENERAL_TOOLS:
         entity_key = (args.get("entity") or "").strip()
         # Entities the workspace has switched off for reading. The general
@@ -5727,23 +5738,30 @@ def _propose_turn(
                     "type": "step",
                     "text": _activity_line(call["name"], args, round_index + 1, MAX_TOOL_ROUNDS),
                 }
-                # A failing tool must not kill the whole turn: surface the
-                # error as a tool result so the model can explain or retry,
-                # rather than leaking a bare exception to the client.
-                try:
-                    result = run_read_tool(user, slug, call["name"], args)
-                    log_copilot_action(
-                        user,
-                        slug,
-                        call["name"],
-                        kind="read",
-                        args=args,
-                        result=result,
-                        entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
-                    )
-                except Exception as e:
-                    log_exception(e)
-                    result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
+                # A disabled read tool is removed from the schema, but a model
+                # that names it anyway (or holds a stale schema) must not run it:
+                # re-check the disabled set so it gets the disabled message and
+                # no data, exactly like a disabled write.
+                if call["name"] in disabled_tools:
+                    result = {"error": "This tool is disabled in workspace settings."}
+                else:
+                    # A failing tool must not kill the whole turn: surface the
+                    # error as a tool result so the model can explain or retry,
+                    # rather than leaking a bare exception to the client.
+                    try:
+                        result = run_read_tool(user, slug, call["name"], args)
+                        log_copilot_action(
+                            user,
+                            slug,
+                            call["name"],
+                            kind="read",
+                            args=args,
+                            result=result,
+                            entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
+                        )
+                    except Exception as e:
+                        log_exception(e)
+                        result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
                 yield {
                     "type": "tool_result",
                     "tool": call["name"],
@@ -6048,20 +6066,25 @@ def _resume_turn(
                 args = {}
 
             if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
-                try:
-                    result = run_read_tool(user, slug, call["name"], args)
-                    log_copilot_action(
-                        user,
-                        slug,
-                        call["name"],
-                        kind="read",
-                        args=args,
-                        result=result,
-                        entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
-                    )
-                except Exception as e:
-                    log_exception(e)
-                    result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
+                # The resume loop re-checks the disabled set too: a read tool
+                # disabled between the proposal and the continuation must not run.
+                if call["name"] in disabled_tools:
+                    result = {"error": "This tool is disabled in workspace settings."}
+                else:
+                    try:
+                        result = run_read_tool(user, slug, call["name"], args)
+                        log_copilot_action(
+                            user,
+                            slug,
+                            call["name"],
+                            kind="read",
+                            args=args,
+                            result=result,
+                            entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
+                        )
+                    except Exception as e:
+                        log_exception(e)
+                        result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
                 yield {
                     "type": "tool_result",
                     "tool": call["name"],

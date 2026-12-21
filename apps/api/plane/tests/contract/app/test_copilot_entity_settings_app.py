@@ -115,6 +115,34 @@ class TestReadSwitch:
 
 
 @pytest.mark.contract
+class TestToolLevelReadSwitch:
+    @pytest.mark.django_db
+    def test_a_disabled_read_tool_is_refused_without_data(self, workspace, create_user):
+        """A tool-level read switch is enforced server-side, not just hidden.
+
+        ``disabled_tools`` removes the tool from the schema, but ``run_read_tool``
+        re-checks the disabled set as a backstop so a call that slips through
+        gets a plain message and no data.
+        """
+        workspace.ai_settings = {"disabled_tools": ["vault_read_file"]}
+        workspace.save(update_fields=["ai_settings"])
+
+        result = run_read_tool(create_user, workspace.slug, "vault_read_file", {"path": "secret.txt"})
+
+        assert result == {"error": "This tool is disabled in workspace settings."}
+
+    @pytest.mark.django_db
+    def test_an_enabled_read_tool_still_reads(self, workspace, create_user):
+        workspace.ai_settings = {"disabled_tools": ["vault_read_file"]}
+        workspace.save(update_fields=["ai_settings"])
+
+        result = run_read_tool(create_user, workspace.slug, "describe", {"entity": "work_item"})
+
+        assert "error" not in result
+        assert result["entity"] == "work_item"
+
+
+@pytest.mark.contract
 class TestWorkspaceAISettingsEntitiesPayload:
     @pytest.mark.django_db
     def test_payload_lists_each_entity_with_read_and_write_toggles(self, session_client, create_user, workspace):

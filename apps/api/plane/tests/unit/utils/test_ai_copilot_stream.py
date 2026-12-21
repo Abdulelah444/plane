@@ -315,6 +315,58 @@ class TestProposeTurnToolRound:
         assert "failed" in tool_result["result"]["error"]
         assert events[-1]["type"] == "done"
 
+    def test_disabled_read_tool_gets_disabled_message_and_no_data(self, monkeypatch):
+        """A model naming a disabled read tool gets the message, never the data.
+
+        A disabled tool is removed from the schema, but a model that names it
+        anyway (or holds a stale, cached schema) must not run the read: the turn
+        loop re-checks the disabled set and feeds back a plain message, exactly
+        like a disabled write.
+        """
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(0, id="call_1", name="vault_read_file", arguments='{"path": "secret.txt"}')
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="I cannot read that."))])]
+
+        ran = {}
+
+        def record_read(user, slug, name, args):
+            ran["name"] = name
+            return {"content": "TOP SECRET"}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", record_read)
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        events = list(
+            ai_copilot.propose_turn(
+                provider_obj,
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "hi"}],
+                disabled_tools={"vault_read_file"},
+            )
+        )
+
+        tool_result = next(e for e in events if e["type"] == "tool_result")
+        assert tool_result["result"] == {"error": "This tool is disabled in workspace settings."}
+        assert tool_result["tool"] == "vault_read_file"
+        assert "name" not in ran, "run_read_tool must not execute a disabled tool"
+        assert events[-1]["type"] == "done"
+
 
 @pytest.mark.unit
 class TestReadMemoryInjection:
