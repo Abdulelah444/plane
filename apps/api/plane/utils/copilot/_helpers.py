@@ -1,0 +1,914 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Shared resolution, scope and filter helpers for the Copilot tools.
+
+These small functions are the glue every area module uses to resolve a project,
+issue, module, page, view, vault file, member or label against the acting user's
+own membership. They were lifted verbatim from ``ai_copilot`` when the tools
+were split into one module per area; keeping them here (rather than duplicating
+them per area) means a resolution rule lives in one place too.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Optional
+
+from django.utils import timezone
+
+from plane.db.models import (
+    DraftIssue,
+    Issue,
+    Label,
+    Module,
+    Notification,
+    Project,
+    ProjectMember,
+    Sticky,
+    WorkspaceMember,
+    WorkspaceUserLink,
+)
+from plane.utils.copilot_registry import apply_issue_filters
+
+# Used by ``get_project_context`` and the list readers to bound context size.
+MAX_CONTEXT_ITEMS = 30
+
+# How many identifiers a bulk/scope approval card previews before ellipsising.
+_SCOPE_PREVIEW = 8
+
+
+def _accessible_projects(user, slug: str):
+    """Projects in the workspace the user is actually an active member of."""
+    project_ids = ProjectMember.objects.filter(
+        member=user,
+        workspace__slug=slug,
+        is_active=True,
+    ).values_list("project_id", flat=True)
+    return Project.objects.filter(workspace__slug=slug, pk__in=project_ids)
+
+
+def _resolve_project(user, slug: str, project_ref: str) -> Optional[Project]:
+    """Resolve a project the user can access, by UUID or identifier.
+
+    Models frequently pass the project's identifier (``OWNIT``) rather than its
+    UUID. ``filter(pk=<non-uuid>)`` raises ``ValidationError`` on a UUIDField,
+    so resolve defensively and return None when nothing matches.
+    """
+    if not project_ref:
+        return None
+    projects = _accessible_projects(user, slug)
+    try:
+        project = projects.filter(pk=project_ref).first()
+    except Exception:
+        project = None
+    if project is None:
+        project = projects.filter(identifier__iexact=str(project_ref)).first()
+    return project
+
+
+def _chat_attachment_bytes(user, slug: str, attachment_id: str) -> Optional[tuple[bytes, str, str]]:
+    """Stored bytes, content type and name of a chat attachment, or ``None``.
+
+    Resolves against the acting user's own uploads in this workspace and reads
+    through the internal storage client — never a public URL.
+    """
+    from plane.utils import copilot_attachment
+
+    attachment = copilot_attachment.resolve(user, slug, attachment_id)
+    if attachment is None:
+        return None
+    content = copilot_attachment.read_bytes(attachment)
+    if content is None:
+        return None
+    attributes = attachment.attributes or {}
+    return content, (attributes.get("type") or ""), (attributes.get("name") or "attachment")
+
+
+def _issue_identifier(issue: Issue) -> str:
+    """The human work-item identifier, e.g. ``OWNIT-12``.
+
+    There is no ``identifier`` column on Issue in this fork: the identifier is
+    ``project.identifier`` + ``-`` + ``sequence_id``.
+    """
+    return f"{issue.project.identifier}-{issue.sequence_id}"
+
+
+def _display_name(user) -> str:
+    """A member's readable name, mirroring ``copilot_registry._display``."""
+    return getattr(user, "display_name", "") or getattr(user, "email", "") or str(user)
+
+
+def _resolve_issue(
+    user, slug: str, project_ref: str, identifier: str, include_archived: bool = False
+) -> Optional[Issue]:
+    """Resolve an issue by UUID ("7dad219a-…"), by identifier ("OWNIT-12"), or by
+    bare sequence ("12", scoped to the project).
+
+    ``include_archived`` also finds issues on the archive shelf, which the
+    default ``issue_objects`` manager hides. Restoring an archived item needs
+    this; ordinary reads and writes do not.
+    """
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+    if include_archived:
+        queryset = Issue.objects.filter(project_id=project.id, workspace__slug=slug).exclude(is_draft=True)
+    else:
+        queryset = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug)
+
+    ref = str(identifier or "").strip()
+    if not ref:
+        return None
+
+    # 1. UUID.
+    try:
+        issue = queryset.filter(pk=ref).first()
+        if issue is not None:
+            return issue
+    except Exception:
+        pass
+
+    # 2. "PROJ-123" -> strip the project-identifier prefix, keep the sequence.
+    prefix = project.identifier
+    if prefix and ref.upper().startswith(f"{prefix.upper()}-"):
+        ref = ref[len(prefix) + 1 :]
+
+    # 3. Bare sequence.
+    try:
+        sequence = int(ref)
+    except (ValueError, TypeError):
+        return None
+    return queryset.filter(sequence_id=sequence).first()
+
+
+def _resolve_module(user, slug: str, project_id: str, ref: str, include_archived: bool = False):
+    """A module in the project, by UUID or name, or None."""
+    queryset = Module.objects.filter(workspace__slug=slug, project_id=project_id)
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        module = queryset.filter(pk=ref).first()
+        if module is not None:
+            return module
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_vault_file(project: Project, *, path: Optional[str] = None, file_id: Optional[str] = None):
+    """A file in the project's vault, by id or full path, or None.
+
+    The document origin of a ``create_work_items`` proposal is a vault file:
+    the model hands back either the file's ``vault_path`` (e.g. "/Specs/Tenancy.md")
+    or its id — the UUID carried as a pinned ``vault_file`` context layer.
+    """
+    from plane.db.models import ProjectVaultFile
+
+    files = ProjectVaultFile.objects.filter(project=project, deleted_at__isnull=True)
+    file_id = (file_id or "").strip() or None
+    if file_id:
+        try:
+            file = files.filter(pk=file_id).first()
+        except Exception:
+            file = None
+        if file is not None:
+            return file
+    path = (path or "").strip().strip("/")
+    if path:
+        from plane.utils import copilot_vault
+
+        folder_path, _, name = path.rpartition("/")
+        folder = copilot_vault.resolve_folder(project, folder_path)
+        if isinstance(folder, str):
+            return None
+        return files.filter(folder=folder, name=name).first()
+    return None
+
+
+def _resolve_page(user, slug: str, project_ref: str, ref: str, include_archived: bool = False):
+    """A page the user can reach in the project, by UUID or name, or None.
+
+    Scoped to pages shared into the project via an active ProjectPage link.
+    ``include_archived`` also finds pages that were archived, which delete
+    needs (a page must be archived before it can be deleted).
+    """
+    from plane.db.models import Page as PageModel
+    from plane.db.models import ProjectPage as ProjectPageModel
+
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+    page_ids = ProjectPageModel.objects.filter(project_id=project.id, deleted_at__isnull=True).values_list(
+        "page_id", flat=True
+    )
+    queryset = PageModel.objects.filter(workspace__slug=slug, pk__in=page_ids)
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        page = queryset.filter(pk=ref).first()
+        if page is not None:
+            return page
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_view(user, slug: str, ref: str, project_id: str | None = None):
+    """A saved view by UUID or name, scoped to a project or the workspace, or None."""
+    from plane.db.models import IssueView as IssueViewModel
+
+    queryset = IssueViewModel.objects.filter(workspace__slug=slug, deleted_at__isnull=True)
+    if project_id:
+        queryset = queryset.filter(project_id=project_id)
+    else:
+        queryset = queryset.filter(project_id__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        view = queryset.filter(pk=ref).first()
+        if view is not None:
+            return view
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _active_workspace_member_ids(slug: str) -> set[str]:
+    """The user ids of the active members of a workspace."""
+    return set(
+        str(member_id)
+        for member_id in WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).values_list(
+            "member_id", flat=True
+        )
+    )
+
+
+def _is_project_admin(user, slug: str, project_id: str) -> bool:
+    return ProjectMember.objects.filter(
+        project_id=project_id, member=user, workspace__slug=slug, role=20, is_active=True
+    ).exists()
+
+
+def _is_workspace_admin(user, slug: str) -> bool:
+    return WorkspaceMember.objects.filter(workspace__slug=slug, member=user, role=20, is_active=True).exists()
+
+
+def _can_edit_page(page, user) -> bool:
+    """A page can be edited by its owner, or by any member when it is public."""
+    return page.owned_by_id == user.id or page.access == 0  # 0 = public
+
+
+def _resolve_workspace(slug: str):
+    """The workspace for a slug, or None."""
+    from plane.db.models import Workspace
+
+    return Workspace.objects.filter(slug=slug).first()
+
+
+def _is_workspace_member(user, slug: str) -> bool:
+    return WorkspaceMember.objects.filter(workspace__slug=slug, member=user, is_active=True).exists()
+
+
+def _can_write_project(user, slug: str, project_id: str) -> bool:
+    """Whether the user can create work items in the project.
+
+    Mirrors the drafts view's ``can_write_project``: an active ADMIN/MEMBER of
+    the project (which must belong to the URL workspace), or a workspace ADMIN
+    who is an active member of the project at any role.
+    """
+    from plane.db.models import ProjectMember as _ProjectMember
+
+    role = (
+        _ProjectMember.objects.filter(
+            member=user, workspace__slug=slug, project_id=project_id, is_active=True
+        )
+        .values_list("role", flat=True)
+        .first()
+    )
+    if role is None:
+        return False
+    if role in (20, 15):  # ADMIN, MEMBER
+        return True
+    return WorkspaceMember.objects.filter(
+        member=user, workspace__slug=slug, role=20, is_active=True
+    ).exists()
+
+
+def _notification_link(slug: str, entity_name, entity_identifier, project_id, data=None) -> str:
+    """A relative deep link to the item an inbox notification is about.
+
+    Work items use Plane's canonical ``/browse/PROJ-123/`` path when the
+    notification's data carries the project identifier and sequence; everything
+    else falls back to the ``/projects/<id>/…`` route. Redirects a caller to the
+    workspace root when there is too little to form a link.
+    """
+    entity = (entity_name or "").strip().lower()
+    eid = str(entity_identifier) if entity_identifier else None
+    if entity == "issue" and isinstance(data, dict):
+        issue = data.get("issue") or {}
+        identifier = issue.get("identifier")
+        sequence = issue.get("sequence_id")
+        if identifier and sequence is not None:
+            return f"/{slug}/browse/{identifier}-{sequence}/"
+    if not project_id or not eid:
+        return f"/{slug}"
+    if entity == "issue":
+        return f"/{slug}/projects/{project_id}/issues/{eid}"
+    if entity == "module":
+        return f"/{slug}/projects/{project_id}/modules/{eid}"
+    if entity == "cycle":
+        return f"/{slug}/projects/{project_id}/cycles/{eid}"
+    if entity == "page":
+        return f"/{slug}/projects/{project_id}/pages/{eid}"
+    if entity == "project":
+        return f"/{slug}/projects/{eid}/issues"
+    return f"/{slug}/projects/{project_id}"
+
+
+def _resolve_sticky(user, slug: str, ref: str):
+    """A sticky owned by the user, by id, or None."""
+    queryset = Sticky.objects.filter(workspace__slug=slug, owner=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_quick_link(user, slug: str, ref: str):
+    """A quick link owned by the user, by id, or None."""
+    queryset = WorkspaceUserLink.objects.filter(workspace__slug=slug, owner=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_draft(user, slug: str, ref: str):
+    """A draft the user owns, by id. Drafts are private to their creator."""
+    queryset = DraftIssue.objects.filter(workspace__slug=slug, created_by=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_notification(user, slug: str, ref: str):
+    """A notification addressed to the user, by id, or None."""
+    queryset = Notification.objects.filter(workspace__slug=slug, receiver=user)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_webhook(user, slug: str, ref: str):
+    """A webhook in the workspace, by id, or None. Workspace admins only."""
+    from plane.db.models import Webhook
+
+    if not _is_workspace_admin(user, slug):
+        return None
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return Webhook.objects.filter(workspace__slug=slug, pk=ref).first()
+    except Exception:
+        return None
+
+
+def _resolve_workspace_project(user, slug: str, ref: str):
+    """A project in the workspace, by UUID or identifier, regardless of the
+    caller's project membership. Used by the workspace-admin project tools,
+    which operate on any project in the workspace, not just the ones the admin
+    is a member of."""
+    from plane.db.models import Project as ProjectModel
+
+    if not _is_workspace_admin(user, slug):
+        return None
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    queryset = ProjectModel.objects.filter(workspace__slug=slug)
+    try:
+        project = queryset.filter(pk=ref).first()
+        if project is not None:
+            return project
+    except Exception:
+        pass
+    return queryset.filter(identifier__iexact=ref).first()
+
+
+def _webhook_card(args: dict, prefix: str = "Create webhook") -> str:
+    """The approval-card line for a webhook write.
+
+    A webhook sends workspace data to an outside address, so the card must show
+    the exact URL and the events before anything is created or changed. The
+    signing secret is deliberately absent: it is never shown to the model or
+    written to the chat.
+    """
+    url = (args.get("url") or "").strip()
+    events = [
+        name
+        for name in ("project", "issue", "module", "cycle", "issue_comment")
+        if args.get(name) is True
+    ]
+    if not events:
+        events = ["no events selected"]
+    return f"{prefix} → {url or '(no url)'} — events: {', '.join(events)}"
+
+
+def _notification_row(slug: str, notification) -> dict:
+    """One notification, shaped for the inbox reads, with a link to its item."""
+    data = notification.data if isinstance(notification.data, dict) else {}
+    issue = data.get("issue") if isinstance(data.get("issue"), dict) else None
+    row = {
+        "id": str(notification.id),
+        "title": notification.title,
+        "entity_name": notification.entity_name,
+        "entity_identifier": str(notification.entity_identifier) if notification.entity_identifier else None,
+        "project_id": str(notification.project_id) if notification.project_id else None,
+        "link": _notification_link(
+            slug, notification.entity_name, notification.entity_identifier, notification.project_id, data
+        ),
+        "sender": notification.sender,
+        "read_at": notification.read_at.isoformat() if notification.read_at else None,
+        "created_at": notification.created_at.isoformat(),
+    }
+    if issue is not None:
+        row["item_identifier"] = (
+            f"{issue.get('identifier')}-{issue.get('sequence_id')}"
+            if issue.get("identifier") and issue.get("sequence_id") is not None
+            else None
+        )
+        row["item_name"] = issue.get("name")
+    return row
+
+
+# ---------------------------------------------------------------------------
+# Saved-view filter translation. The tool accepts semantic work-item filters
+# and produces both the legacy `filters` dict (from which IssueView.save()
+# derives a `query`) and the modern `rich_filters` JSON the UI reads back and
+# sends through IssueFilterSet as the `filters` query parameter.
+# ---------------------------------------------------------------------------
+
+_VIEW_PRIORITIES = ("urgent", "high", "medium", "low", "none")
+_VIEW_STATE_GROUPS = ("backlog", "unstarted", "started", "completed", "cancelled")
+_ACTIVE_STATE_GROUPS = ("backlog", "unstarted", "started")
+_VIEW_DATE_EPOCH = "1970-01-01"
+_VIEW_DATE_END = "9999-12-31"
+
+
+def _rich_in(prop: str, values) -> dict:
+    return {f"{prop}__in": ",".join(str(value) for value in values)}
+
+
+def _rich_range(prop: str, start, end) -> dict:
+    return {f"{prop}__range": f"{start},{end}"}
+
+
+def _rich_exact(prop: str, value) -> dict:
+    return {f"{prop}__exact": str(value)}
+
+
+def _date_conditions(prop: str, value) -> list[dict]:
+    """Map one semantic date filter to rich-filter condition dicts."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        token = value.strip().lower()
+        today = timezone.now().date()
+        if token in ("overdue", "past_due", "past due", "before today"):
+            return [_rich_range(prop, _VIEW_DATE_EPOCH, today.isoformat())]
+        if token == "today":
+            return [_rich_exact(prop, today.isoformat())]
+        if token in ("upcoming", "future", "due soon"):
+            return [_rich_range(prop, (today + timedelta(days=1)).isoformat(), _VIEW_DATE_END)]
+        if token in ("no_due_date", "none", "unset", "null", "any", "all"):
+            # rich filters cannot express "is null"; a caller wanting that
+            # should pass a concrete range instead.
+            return []
+        return [_rich_exact(prop, value)]
+    if isinstance(value, dict):
+        if value.get("range") and isinstance(value["range"], (list, tuple)) and len(value["range"]) == 2:
+            return [_rich_range(prop, str(value["range"][0]), str(value["range"][1]))]
+        if value.get("before"):
+            return [_rich_range(prop, _VIEW_DATE_EPOCH, str(value["before"]))]
+        if value.get("after"):
+            return [_rich_range(prop, str(value["after"]), _VIEW_DATE_END)]
+        if value.get("on"):
+            return [_rich_exact(prop, str(value["on"]))]
+        return []
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return [_rich_range(prop, str(value[0]), str(value[1]))]
+    return []
+
+
+def _view_filter_payload(filters) -> tuple[dict, dict]:
+    """Translate semantic filters into ``(legacy_filters, rich_filters)``."""
+    if not isinstance(filters, dict):
+        return {}, {}
+
+    legacy: dict = {}
+    rich: list[dict] = []
+
+    priority = [p for p in (filters.get("priority") or []) if p in _VIEW_PRIORITIES]
+    if priority:
+        legacy["priority"] = priority
+        rich.append(_rich_in("priority", priority))
+
+    state_group = [g for g in (filters.get("state_group") or []) if g in _VIEW_STATE_GROUPS]
+    if state_group:
+        legacy["state_group"] = state_group
+        rich.append(_rich_in("state_group", state_group))
+
+    for arg_key, rich_prop, legacy_key in (
+        ("state_ids", "state_id", "state"),
+        ("assignee_ids", "assignee_id", "assignees"),
+        ("label_ids", "label_id", "labels"),
+        ("module_ids", "module_id", "module"),
+        ("cycle_ids", "cycle_id", "cycle"),
+        ("created_by_ids", "created_by_id", "created_by"),
+        ("subscriber_ids", "subscriber_id", "subscriber"),
+    ):
+        ids = [str(x) for x in (filters.get(arg_key) or []) if x]
+        if ids:
+            legacy[legacy_key] = ids
+            rich.append(_rich_in(rich_prop, ids))
+
+    for date_key, prop in (("start_date", "start_date"), ("target_date", "target_date")):
+        rich.extend(_date_conditions(prop, filters.get(date_key)))
+
+    if filters.get("overdue"):
+        today = timezone.now().date()
+        # Overdue: due before/on today and still in an active state group
+        # (not completed or cancelled).
+        rich.append(_rich_range("target_date", _VIEW_DATE_EPOCH, today.isoformat()))
+        rich.append(_rich_in("state_group", list(_ACTIVE_STATE_GROUPS)))
+
+    if not rich:
+        return legacy, {}
+    rich_filters = rich[0] if len(rich) == 1 else {"and": rich}
+    return legacy, rich_filters
+
+
+# ---------------------------------------------------------------------------
+# Mass-tool scope. The bulk write tools take a ``scope`` object — "everything in
+# module A / state X / saved view Y" — alongside explicit identifiers, and this
+# resolves it to a concrete ID list on the server, so the model never paginates
+# hundreds of items by hand. ``apply_issue_filters`` (copilot_registry) is the
+# engine; ``_view_filter_payload`` translates the semantic ``*_ids`` names that
+# ``create_view`` already accepts.
+# ---------------------------------------------------------------------------
+
+
+def _scope_filters(scope: dict) -> dict:
+    """Normalize a scope object into the flat filter form ``apply_issue_filters``
+    consumes. Accepts the semantic ``*_ids`` names (translated by
+    ``_view_filter_payload``) and the flat names the list layer sends
+    (``module``, ``state``, ``label``, ``assignee``, ``cycle``, ...).
+    """
+    scope = scope if isinstance(scope, dict) else {}
+    legacy, _ = _view_filter_payload(scope)
+    # Flat keys ``_view_filter_payload`` does not already translate — merge them
+    # verbatim so a scope can say ``{"module": [<id>], "state": [<name>]}``.
+    for key in (
+        "state",
+        "state_group",
+        "priority",
+        "label",
+        "labels",
+        "assignee",
+        "assignees",
+        "created_by",
+        "cycle",
+        "module",
+    ):
+        value = scope.get(key)
+        if isinstance(value, (list, tuple)):
+            if value:
+                legacy.setdefault(key, list(value))
+        elif value not in (None, ""):
+            legacy.setdefault(key, [value])
+    # ``query`` is a single free-text search string, not a list.
+    query = scope.get("query")
+    if query not in (None, ""):
+        if isinstance(query, (list, tuple)):
+            query = query[0] if query else ""
+        legacy.setdefault("query", str(query))
+    return legacy
+
+
+def _resolve_scope(user, slug: str, project_ref: str, scope) -> Optional[dict]:
+    """Resolve a mass-tool scope object into a concrete work-item list.
+
+    ``scope`` is either a saved view by id/name (``{"view_id": …}``) or a dict of
+    work-item filters. Returns ``{"ids": [...], "entries": [{"id", "identifier",
+    "name"}], "count": N}``; ``None`` when the scope does not resolve (a named
+    view that is missing). The scope is scoped to the caller's project, so it can
+    only ever resolve items the acting user could already see.
+    """
+    if not isinstance(scope, dict):
+        return None
+
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return None
+
+    view_ref = scope.get("view_id") or scope.get("view")
+    if view_ref:
+        view = _resolve_view(user, slug, str(view_ref), str(project.id))
+        if view is None:
+            return None
+        filters = view.filters if isinstance(view.filters, dict) else {}
+    else:
+        filters = _scope_filters(scope)
+
+    queryset = Issue.issue_objects.select_related("project").filter(
+        workspace__slug=slug, project_id=project.id
+    )
+    queryset = apply_issue_filters(queryset, filters)
+
+    entries = [
+        {"id": str(pk), "identifier": f"{project_identifier}-{sequence_id}", "name": name}
+        for pk, project_identifier, sequence_id, name in queryset.values_list(
+            "id", "project__identifier", "sequence_id", "name"
+        )
+    ]
+    return {"ids": [entry["id"] for entry in entries], "entries": entries, "count": len(entries)}
+
+
+def _scope_ids(user, slug: str, project_ref: str, scope) -> tuple[Optional[str], list]:
+    """Resolve a scope to its concrete work-item UUIDs.
+
+    Returns ``(error, ids)``: ``error`` is set when the scope could not be
+    resolved (a named view that is missing), otherwise ``ids`` holds the matched
+    work-item UUIDs.
+    """
+    if not isinstance(scope, dict):
+        return None, []
+    resolved = _resolve_scope(user, slug, project_ref, scope)
+    if resolved is None:
+        return "The scope (saved view or filters) could not be resolved", []
+    return None, resolved["ids"]
+
+
+def _bulk_targets(user, slug: str, project_ref: str, args: dict) -> tuple[Optional[str], list]:
+    """Merge a bulk write's ``scope`` and explicit ``identifiers`` into one ordered
+    id list (scope UUIDs first). Returns ``(error, identifiers)``; ``error`` is set
+    only when a scope was supplied but could not be resolved.
+    """
+    explicit = args.get("identifiers") or []
+    if not isinstance(explicit, list):
+        explicit = []
+    scope = args.get("scope")
+    if not scope:
+        return None, list(explicit)
+    error, scope_ids = _scope_ids(user, slug, project_ref, scope)
+    if error:
+        return error, []
+    return None, scope_ids + list(explicit)
+
+
+def _scope_card_label(entries: list[dict]) -> tuple[int, str]:
+    """``(count, names)`` for the approval card — ``names`` is a comma list of the
+    first few identifiers, ellipsised when there are more."""
+    names = [entry["identifier"] for entry in entries[:_SCOPE_PREVIEW]]
+    listed = ", ".join(names) + ("…" if len(entries) > _SCOPE_PREVIEW else "")
+    return len(entries), listed
+
+
+def _is_uuid(value) -> bool:
+    """True when ``value`` parses as a UUID (mirrors ``copilot_registry._is_uuid``)."""
+    from uuid import UUID
+
+    try:
+        UUID(str(value))
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_member_ids(project_id, refs) -> tuple[list, list]:
+    """Resolve assignee references to the UUIDs of *active members of this project*.
+
+    A reference may be a member UUID, an email address, or a display name — the
+    three shapes ``get_project_context`` returns — so "assign to Bob" works
+    whether the model hands back the id, the email or the printed name. Email
+    and UUID match at most one member; a display name must match exactly one
+    project member or it is left unresolved.
+
+    Returns ``(resolved_ids, problems)``; ``problems`` holds ``"not a project
+    member: <ref>"`` for every reference that did not resolve to an active
+    project member, so a silently-dropped assignee becomes a clear error.
+    """
+    refs = [str(ref).strip() for ref in refs if ref not in (None, "")]
+    if not refs:
+        return [], []
+
+    members = list(
+        ProjectMember.objects.filter(project_id=project_id, is_active=True).select_related("member")
+    )
+    by_id = {}
+    by_email = {}
+    by_name = {}
+    for pm in members:
+        member_id = str(pm.member_id)
+        by_id[member_id] = member_id
+        if pm.member.email:
+            by_email[pm.member.email.lower()] = member_id
+        name = _display_name(pm.member).strip().lower()
+        if name:
+            by_name.setdefault(name, []).append(member_id)
+
+    resolved, problems = [], []
+    for ref in refs:
+        member_id = None
+        if _is_uuid(ref):
+            member_id = by_id.get(ref)
+        else:
+            member_id = by_email.get(ref.lower())
+            if member_id is None:
+                matches = by_name.get(ref.lower())
+                if matches and len(matches) == 1:
+                    member_id = matches[0]
+        if member_id is None:
+            problems.append(f"not a project member: {ref}")
+        elif member_id not in resolved:
+            resolved.append(member_id)
+    return resolved, problems
+
+
+def _resolve_label_objects(project_id, refs) -> tuple[list, list]:
+    """Resolve label references (a label UUID or its name) to this project's labels.
+
+    Mirrors the member resolution: the registry filters a list by label name,
+    so the matching write must accept a name too. Returns ``(labels, problems)``
+    where ``problems`` holds ``"label not found: <ref>"`` for anything that did
+    not resolve to a label of the project.
+    """
+    refs = [str(ref).strip() for ref in refs if ref not in (None, "")]
+    if not refs:
+        return [], []
+
+    labels, problems = [], []
+    seen = set()
+    for ref in refs:
+        qs = Label.objects.filter(project_id=project_id, deleted_at__isnull=True)
+        label = qs.filter(pk=ref).first() if _is_uuid(ref) else qs.filter(name__iexact=ref).first()
+        if label is None:
+            problems.append(f"label not found: {ref}")
+        elif label.id not in seen:
+            seen.add(label.id)
+            labels.append(label)
+    return labels, problems
+
+
+def _assignee_label_problems(user, slug, project_ref, assignee_refs, label_refs) -> list:
+    """Human-readable messages for member/label references that cannot be resolved.
+
+    Side-effect-free (used by ``_proposal_problem`` so a doomed assignment is
+    rejected *before* an approval card appears) and safe to call with a project
+    reference the caller has not yet validated: an unresolvable project simply
+    yields no messages here and is reported by the execution path instead.
+    """
+    problems = []
+    assignee_refs = assignee_refs or []
+    label_refs = label_refs or []
+    if not assignee_refs and not label_refs:
+        return problems
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return problems
+    if assignee_refs:
+        _, member_problems = _resolve_member_ids(project.id, assignee_refs)
+        problems.extend(member_problems)
+    if label_refs:
+        _, label_problems = _resolve_label_objects(project.id, label_refs)
+        problems.extend(label_problems)
+    return problems
+
+
+def _set_issue_assignees(issue, assignee_ids) -> None:
+    """Replace an issue's assignees through ``IssueAssignee``.
+
+    The ``assignees`` M2M uses a through model (``IssueAssignee``) whose
+    ``project``/``workspace`` columns are NOT NULL, so the plain
+    ``issue.assignees.set(...)`` shortcut leaves them empty and raises an
+    ``IntegrityError``. Create the rows explicitly, like the issue serializer.
+    """
+    from plane.db.models import IssueAssignee
+
+    IssueAssignee.objects.filter(issue=issue).delete()
+    if not assignee_ids:
+        return
+    IssueAssignee.objects.bulk_create(
+        [
+            IssueAssignee(
+                assignee_id=assignee_id,
+                issue=issue,
+                project_id=issue.project_id,
+                workspace_id=issue.workspace_id,
+                created_by_id=issue.created_by_id,
+                updated_by_id=issue.updated_by_id,
+            )
+            for assignee_id in assignee_ids
+        ],
+        batch_size=10,
+        ignore_conflicts=True,
+    )
+
+
+def _set_issue_labels(issue, labels) -> None:
+    """Replace an issue's labels through ``IssueLabel`` (same NOT NULL through-model
+    columns as assignees, so ``issue.labels.set(...)`` is not safe either)."""
+    from plane.db.models import IssueLabel
+
+    IssueLabel.objects.filter(issue=issue).delete()
+    if not labels:
+        return
+    IssueLabel.objects.bulk_create(
+        [
+            IssueLabel(
+                label_id=label.id,
+                issue=issue,
+                project_id=issue.project_id,
+                workspace_id=issue.workspace_id,
+                created_by_id=issue.created_by_id,
+                updated_by_id=issue.updated_by_id,
+            )
+            for label in labels
+        ],
+        batch_size=10,
+        ignore_conflicts=True,
+    )
+
+
+# The fields each update tool can actually change. These lists are the single
+# source of truth for what counts as "a change": ``describe_action`` labels the
+# card with them and ``_proposal_problem`` uses them to reject a proposal that
+# would change nothing, so the two can never disagree about whether an update
+# does anything.
+_UPDATE_FIELDS = {
+    "update_work_item": (
+        "name",
+        "description_html",
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "module_id",
+        "cycle_id",
+        "estimate_point",
+    ),
+    "update_work_items": (
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "module_id",
+        "cycle_id",
+        "estimate_point",
+    ),
+    "update_module": ("name", "description", "status", "lead_id", "member_ids", "start_date", "target_date"),
+    "update_project": ("name", "description", "network"),
+}
+
+
+def _change_fields(tool: str, args: dict) -> list[str]:
+    """The fields of an update call that actually name a change.
+
+    ``update_project`` treats a present-but-empty value as a change (its
+    execution path checks ``is not None``); the others treat an empty value the
+    same as an omitted one.
+    """
+    fields = _UPDATE_FIELDS[tool]
+    if tool == "update_project":
+        return [field for field in fields if args.get(field) is not None]
+    return [field for field in fields if args.get(field)]

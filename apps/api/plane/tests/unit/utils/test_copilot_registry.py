@@ -163,6 +163,38 @@ class TestGeneralToolBudget:
 
 
 @pytest.mark.unit
+class TestToolRegistryCoherence:
+    def test_every_tool_has_schema_handler_and_describe(self):
+        # A tool must live in one place: its schema, its read/write handler and
+        # its approval-card description are declared together, so adding or
+        # changing a tool never leaves one of the three behind.
+        from plane.utils.copilot import READ, registry
+
+        assert set(registry.all_tools) == ai_copilot.ALL_TOOLS
+        for tool in registry:
+            assert tool.schema.get("function", {}).get("name") == tool.name, tool.name
+            if tool.tier == READ:
+                assert tool.run is not None, tool.name
+            else:
+                assert tool.execute is not None, tool.name
+            assert tool.describe is not None, tool.name
+
+    def test_tier_sets_match_the_registry(self):
+        from plane.utils.copilot import (
+            DESTRUCTIVE_TOOLS,
+            MUTATING_TOOLS,
+            READ_TOOLS,
+            WORKSPACE_TOOLS,
+            registry,
+        )
+
+        assert READ_TOOLS == registry.read_tools
+        assert MUTATING_TOOLS == registry.mutating_tools
+        assert DESTRUCTIVE_TOOLS == registry.destructive_tools
+        assert WORKSPACE_TOOLS == {t.name for t in registry if t.workspace}
+
+
+@pytest.mark.unit
 class TestDescribeThroughTheAgent:
     def test_describe_runs_without_a_database(self):
         class _FakeUser:
