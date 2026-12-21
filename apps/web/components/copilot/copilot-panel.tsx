@@ -5,7 +5,6 @@
  */
 
 import { observer } from "mobx-react";
-import ReactMarkdown from "react-markdown";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Link } from "react-router";
 // plane imports
@@ -31,8 +30,10 @@ import { useAIStatus } from "@/hooks/use-ai-status";
 import { BUILD_LABEL } from "@/app/build-info";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
+import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
+import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
 import { CopilotReadResultChips } from "./copilot-result";
 import { copilotSuggestions } from "./copilot-suggestions";
@@ -217,6 +218,17 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     sessionAttachments,
   } = useCopilot();
   const contextStore = useCopilotContextStore();
+  const projectStore = useProject();
+  // Project identifiers in this workspace, used to linkify PROJ-12-style
+  // mentions in answers. Kept to the current workspace so identifiers from other
+  // workspaces never become links.
+  const projectIdentifiers = useMemo(() => {
+    const workspaceIds = new Set(projectStore.workspaceProjectIds ?? []);
+    return Object.values(projectStore.projectMap)
+      .filter((project) => workspaceIds.has(project.id))
+      .map((project) => project.identifier)
+      .filter((identifier): identifier is string => typeof identifier === "string" && identifier.length > 0);
+  }, [projectStore.projectMap, projectStore.workspaceProjectIds]);
   const [input, setInput] = useState("");
   // Files dropped into the chat, uploaded and referenced by attachment id.
   const [attachments, setAttachments] = useState<TCopilotAttachment[]>([]);
@@ -820,10 +832,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           turn.steps.length === 0 &&
                           turn.startedAt && <ThinkingLine startedAt={turn.startedAt} />}
                         {turn.role === "assistant" ? (
-                          <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_ul]:list-disc [&_ul]:pl-4">
-                            <ReactMarkdown>
-                              {turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")}
-                            </ReactMarkdown>
+                          <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_td]:border [&_td]:border-subtle [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-subtle [&_th]:px-2 [&_th]:py-1 [&_th]:text-secondary [&_ul]:list-disc [&_ul]:pl-4">
+                            <CopilotMarkdown
+                              content={
+                                turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")
+                              }
+                              workspaceSlug={workspaceSlug}
+                              projectIdentifiers={projectIdentifiers}
+                            />
                           </div>
                         ) : (
                           <span className="whitespace-pre-wrap">{turn.content}</span>
