@@ -20,6 +20,7 @@ import { action, computed, makeObservable, observable } from "mobx";
 export type TCopilotContextType =
   | "text_selection"
   | "selected_rows"
+  | "intake_item"
   | "work_item"
   | "page"
   | "module"
@@ -40,18 +41,19 @@ export type TCopilotContextType =
 export const COPILOT_CONTEXT_ORDER: Record<TCopilotContextType, number> = {
   text_selection: 0,
   selected_rows: 1,
-  work_item: 2,
-  page: 3,
-  module: 4,
-  cycle: 5,
-  view: 6,
-  list: 7,
-  vault_file: 8,
-  vault_folder: 9,
-  templates: 10,
-  sticky_board: 11,
-  notifications: 12,
-  project: 13,
+  intake_item: 2,
+  work_item: 3,
+  page: 4,
+  module: 5,
+  cycle: 6,
+  view: 7,
+  list: 8,
+  vault_file: 9,
+  vault_folder: 10,
+  templates: 11,
+  sticky_board: 12,
+  notifications: 13,
+  project: 14,
 };
 
 /**

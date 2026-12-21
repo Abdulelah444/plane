@@ -108,6 +108,9 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project-issue-cycle": "entity:cycle",
     "transfer-issues": "entity:cycle",
     "workspace-cycles": "entity:cycle",
+    # Intake / inbox triage.
+    "intake": "entity:intake_item",
+    "intake-issue": "entity:intake_item",
     # Saved views.
     "project-view": "entity:view",
     "global-view": "entity:view",
@@ -190,11 +193,10 @@ EXCLUDED_ROUTES: dict[str, str] = {
     # Per-user cycle display properties — the Copilot reaches cycles through the
     # cycle entity, but never writes a user's personal display preferences.
     "cycle-user-filters": "Per-user cycle and module display properties, not the Copilot's data surface.",
-    # Intake / inbox.
-    "inbox": "Intake and inbox submissions are not managed by the Copilot.",
-    "inbox-issue": "Intake and inbox submissions are not managed by the Copilot.",
-    "intake": "Intake and inbox submissions are not managed by the Copilot.",
-    "intake-issue": "Intake and inbox submissions are not managed by the Copilot.",
+    # Intake / inbox (the legacy inbox aliases and the triage state endpoint stay
+    # out of scope; the Copilot reads and triages intake items via its own entity).
+    "inbox": "Legacy inbox aliases; the Copilot reaches intake items through the intake_item entity.",
+    "inbox-issue": "Legacy inbox aliases; the Copilot reaches intake items through the intake_item entity.",
     "intake-state": "Intake states are not managed by the Copilot.",
     "intake-work-item-versions": "Intake and inbox submissions are not managed by the Copilot.",
     # Editing labels, states and estimates — read-only reference entities.

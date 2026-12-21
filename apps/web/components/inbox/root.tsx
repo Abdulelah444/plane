@@ -17,6 +17,8 @@ import { InboxContentRoot } from "@/components/inbox/content";
 import { InboxSidebar } from "@/components/inbox/sidebar";
 import { InboxLayoutLoader } from "@/components/ui/loader/layouts/project-inbox/inbox-layout-loader";
 // hooks
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useProject } from "@/hooks/store/use-project";
 import { useProjectInbox } from "@/hooks/store/use-project-inbox";
 
 type TInboxIssueRoot = {
@@ -34,7 +36,33 @@ export const InboxIssueRoot = observer(function InboxIssueRoot(props: TInboxIssu
   // plane hooks
   const { t } = useTranslation();
   // hooks
-  const { loader, error, currentTab, currentInboxProjectId, handleCurrentTab, fetchInboxIssues } = useProjectInbox();
+  const {
+    loader,
+    error,
+    currentTab,
+    currentInboxProjectId,
+    getIssueInboxByIssueId,
+    handleCurrentTab,
+    fetchInboxIssues,
+  } = useProjectInbox();
+  const { getProjectById } = useProject();
+
+  // Register the intake screen (and the selected item) as a Copilot context layer.
+  const project = getProjectById(projectId);
+  const selectedInboxIssue = inboxIssueId ? getIssueInboxByIssueId(inboxIssueId) : undefined;
+  const selectedIdentifier =
+    selectedInboxIssue?.issue?.sequence_id != null && project
+      ? `${project.identifier}-${selectedInboxIssue.issue.sequence_id}`
+      : undefined;
+  useCopilotContext({
+    type: "intake_item",
+    id: inboxIssueId ?? "inbox",
+    title: selectedInboxIssue?.issue?.name ?? "Intake",
+    identifier: selectedIdentifier ?? inboxIssueId ?? null,
+    status: selectedInboxIssue?.status ?? null,
+    selected_item: inboxIssueId ?? null,
+    pending_count: project?.intake_count ?? 0,
+  });
 
   useEffect(() => {
     if (!inboxAccessible || !workspaceSlug || !projectId) return;

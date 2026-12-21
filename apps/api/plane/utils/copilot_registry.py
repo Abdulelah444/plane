@@ -144,6 +144,17 @@ REGISTRY: dict[str, Entity] = {
             "A document page in a project.",
         ),
         Entity(
+            "intake_item",
+            "Intake item",
+            "project",
+            "intake_items",
+            False,
+            ("project_id", "status", "query"),
+            ("id", "status", "snoozed_till", "duplicate_to", "source", "issue", "issue_name"),
+            ("intake_item",),
+            "An inbox submission awaiting triage; it can be accepted, declined, snoozed or marked a duplicate.",
+        ),
+        Entity(
             "sticky",
             "Sticky",
             "user",
@@ -383,6 +394,14 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "add_project_members",
             "remove_project_members",
             "change_project_member_role",
+        }
+    ),
+    "intake_item": frozenset(
+        {
+            "accept_intake_item",
+            "decline_intake_item",
+            "snooze_intake_item",
+            "mark_intake_duplicate",
         }
     ),
     "export": frozenset({"export_work_items"}),
@@ -1000,6 +1019,57 @@ def _list_cycles(user, slug, filters, cursor):
     return _page_result("cycles", page_queryset(qs, cursor, row_mapper=row))
 
 
+# Intake status codes (``IntakeIssueStatus``) mapped to their spoken labels; the
+# list/get readers speak the same labels as the frontend ("declined" for -1).
+_INTAKE_STATUS_LABELS = {-2: "pending", -1: "declined", 0: "snoozed", 1: "accepted", 2: "duplicate"}
+_INTAKE_STATUS_BY_LABEL = {label: code for code, label in _INTAKE_STATUS_LABELS.items()}
+
+
+def _intake_item_row(item) -> dict:
+    issue = item.issue
+    return {
+        "id": str(item.id),
+        "status": _INTAKE_STATUS_LABELS.get(item.status, str(item.status)),
+        "snoozed_till": item.snoozed_till.isoformat() if item.snoozed_till else None,
+        "duplicate_to": issue_identifier(item.duplicate_to) if item.duplicate_to else None,
+        "source": item.source,
+        "issue": issue_identifier(issue) if issue else None,
+        "issue_name": issue.name if issue else None,
+    }
+
+
+def _list_intake_items(user, slug, filters, cursor):
+    from plane.db.models import IntakeIssue
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    qs = IntakeIssue.objects.filter(workspace__slug=slug)
+    if project is not None:
+        qs = qs.filter(project_id=project.id)
+    else:
+        qs = qs.filter(project_id__in=accessible_projects(user, slug).values_list("id", flat=True))
+
+    status = filters.get("status")
+    if status not in (None, ""):
+        codes: list[int] = []
+        for raw in _as_list(status):
+            token = str(raw).strip().lower()
+            try:
+                codes.append(int(token))
+            except ValueError:
+                code = _INTAKE_STATUS_BY_LABEL.get(token)
+                if code is not None:
+                    codes.append(code)
+        if codes:
+            qs = qs.filter(status__in=codes)
+
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(issue__name__icontains=query)
+
+    qs = qs.select_related("issue", "duplicate_to").order_by("-created_at")
+    return _page_result("intake_items", page_queryset(qs, cursor, row_mapper=_intake_item_row))
+
+
 def _list_views(user, slug, filters, cursor):
     from plane.db.models import IssueView
 
@@ -1263,6 +1333,7 @@ LIST_READERS: dict[str, Callable] = {
     "module": _list_modules,
     "view": _list_views,
     "cycle": _list_cycles,
+    "intake_item": _list_intake_items,
     "page": _list_pages,
     "sticky": _list_stickies,
     "quick_link": _list_quick_links,
@@ -1388,6 +1459,27 @@ def _get_cycle(user, slug, filters, identifier):
     if cycle is None:
         return {"error": "Cycle not found or access denied"}
     return _cycle_row(cycle)
+
+
+def _get_intake_item(user, slug, filters, identifier):
+    from plane.db.models import IntakeIssue
+
+    accessible = accessible_projects(user, slug).values_list("id", flat=True)
+    qs = IntakeIssue.objects.filter(workspace__slug=slug, project_id__in=accessible).select_related(
+        "issue", "duplicate_to"
+    )
+    try:
+        item = qs.filter(pk=identifier).first()
+    except Exception:
+        item = None
+    if item is None:
+        # The caller may name the underlying work item instead of the intake id.
+        issue = resolve_issue(user, slug, filters.get("project_id"), identifier)
+        if issue is not None:
+            item = qs.filter(issue_id=issue.id).order_by("-created_at").first()
+    if item is None:
+        return {"error": "Intake item not found or access denied"}
+    return _intake_item_row(item)
 
 
 # ---------------------------------------------------------------------------
@@ -1595,6 +1687,7 @@ GET_READERS: dict[str, Callable] = {
     "label": _get_label,
     "state": _get_state,
     "estimate": _get_estimate,
+    "intake_item": _get_intake_item,
 }
 
 

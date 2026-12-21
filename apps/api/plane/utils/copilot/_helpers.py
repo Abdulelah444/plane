@@ -144,6 +144,28 @@ def _resolve_issue(
     return queryset.filter(sequence_id=sequence).first()
 
 
+def _resolve_intake_item(user, slug: str, project_id: str, ref: str):
+    """An intake item in the project, by its own UUID or its work item, or None."""
+    from plane.db.models import IntakeIssue
+
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    queryset = IntakeIssue.objects.filter(workspace__slug=slug, project_id=project_id)
+    # 1. The IntakeIssue UUID itself.
+    try:
+        item = queryset.filter(pk=ref).first()
+        if item is not None:
+            return item
+    except Exception:
+        pass
+    # 2. The underlying work item, by UUID or "PROJ-123".
+    issue = _resolve_issue(user, slug, project_id, ref)
+    if issue is None:
+        return None
+    return queryset.filter(issue_id=issue.id).order_by("-created_at").first()
+
+
 def _resolve_module(user, slug: str, project_id: str, ref: str, include_archived: bool = False):
     """A module in the project, by UUID or name, or None."""
     queryset = Module.objects.filter(workspace__slug=slug, project_id=project_id)

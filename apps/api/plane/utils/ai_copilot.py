@@ -732,6 +732,7 @@ _SCREEN_AREA = {
     "module": "modules",
     "view": "views",
     "cycle": "cycles",
+    "intake_item": "intake",
     "vault_file": "vault",
     "vault_folder": "vault",
     "templates": "templates",

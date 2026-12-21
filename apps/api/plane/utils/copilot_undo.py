@@ -33,6 +33,7 @@ from plane.utils.copilot._helpers import (
     _bulk_targets,
     _issue_identifier,
     _resolve_draft,
+    _resolve_intake_item,
     _resolve_issue,
     _resolve_module,
     _resolve_notification,
@@ -463,6 +464,31 @@ def _snap_cycle_membership(user, slug, args, project, project_id):
     return {"project_id": project_id, "cycle_id": str(cycle.id), "ids": ids, "present": present}
 
 
+def _snap_intake_status(user, slug, args, project, project_id):
+    item = _resolve_intake_item(user, slug, project_id, args.get("intake_item_id") or "")
+    if item is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [
+            {
+                "id": str(item.id),
+                "fields": _fields_of(item, ("status", "snoozed_till", "duplicate_to_id")),
+            }
+        ],
+    }
+
+
+def _snap_accept_intake_item(user, slug, args, project, project_id):
+    snapshot = _snap_intake_status(user, slug, args, project, project_id)
+    if not snapshot.get("items"):
+        return snapshot
+    item = _resolve_intake_item(user, slug, project_id, args.get("intake_item_id") or "")
+    if item is not None and item.issue is not None:
+        snapshot["issue"] = _issue_item(item.issue)
+    return snapshot
+
+
 def _snap_view(user, slug, args, project, project_id):
     view = _resolve_view(user, slug, args.get("view_id") or "", project_id)
     if view is None:
@@ -868,6 +894,31 @@ def _inv_remove_items_from_cycle(args, before, result):
         ],
         "Restore the work items to the cycle",
     )
+
+
+def _inv_restore_intake(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The intake item was not changed.")
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "set_intake_items", "project_id": before.get("project_id"), "items": items}],
+        "Restore the intake item",
+    )
+
+
+def _inv_accept_intake_item(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The intake item was not changed.")
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The change could not be undone.")
+    steps = [{"op": "set_intake_items", "project_id": before.get("project_id"), "items": items}]
+    issue = before.get("issue")
+    if isinstance(issue, dict) and issue.get("id"):
+        steps.append({"op": "set_issues", "project_id": before.get("project_id"), "items": [issue]})
+    return _plan(steps, "Restore the accepted intake item")
 
 
 def _inv_delete_page(args, before, result):
@@ -1481,6 +1532,19 @@ def _apply_mark_unread(user, step):
         Notification.objects.filter(pk__in=step["ids"]).update(read_at=None, updated_at=timezone.now())
 
 
+def _apply_set_intake_items(user, step):
+    from plane.db.models import IntakeIssue
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            intake_item = IntakeIssue.objects.filter(pk=item.get("id")).first()
+            if intake_item is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(intake_item, field, value)
+            intake_item.save()
+
+
 _OPS = {
     "archive_issues": _apply_archive_issues,
     "restore_issues": _apply_restore_issues,
@@ -1529,6 +1593,7 @@ _OPS = {
     "set_webhooks": _apply_set_webhooks,
     "set_webhook_active": _apply_set_webhook_active,
     "mark_unread": _apply_mark_unread,
+    "set_intake_items": _apply_set_intake_items,
 }
 
 
@@ -1632,6 +1697,10 @@ SNAPSHOT: dict[str, Callable] = {
     "disable_webhook": _snap_webhook_active,
     "mark_notification_read": _snap_notification,
     "mark_all_notifications_read": _snap_all_notifications,
+    "accept_intake_item": _snap_accept_intake_item,
+    "decline_intake_item": _snap_intake_status,
+    "snooze_intake_item": _snap_intake_status,
+    "mark_intake_duplicate": _snap_intake_status,
 }
 
 
@@ -1698,6 +1767,10 @@ INVERSE: dict[str, Callable] = {
     "disable_webhook": _inv_webhook_active,
     "mark_notification_read": _inv_notification_unread,
     "mark_all_notifications_read": _inv_notification_unread,
+    "accept_intake_item": _inv_accept_intake_item,
+    "decline_intake_item": _inv_restore_intake,
+    "snooze_intake_item": _inv_restore_intake,
+    "mark_intake_duplicate": _inv_restore_intake,
 }
 
 

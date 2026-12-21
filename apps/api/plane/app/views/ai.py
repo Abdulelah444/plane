@@ -345,6 +345,11 @@ COPILOT_TOOL_CATALOGUE = {
     "restore_cycle": {"label": "Restore archived cycles", "kind": "write"},
     "archive_cycle": {"label": "Archive cycles (reversible)", "kind": "destructive"},
     "get_cycle_progress": {"label": "Read a cycle's progress", "kind": "read"},
+    # Intake / inbox triage
+    "accept_intake_item": {"label": "Accept intake items", "kind": "write"},
+    "decline_intake_item": {"label": "Decline intake items", "kind": "write"},
+    "snooze_intake_item": {"label": "Snooze intake items", "kind": "write"},
+    "mark_intake_duplicate": {"label": "Mark intake items as duplicates", "kind": "write"},
     # Saved views
     "create_view": {"label": "Create saved views", "kind": "write"},
     "update_view": {"label": "Edit saved views (filters, grouping)", "kind": "write"},
