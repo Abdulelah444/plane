@@ -575,3 +575,27 @@ describe("rating a message", () => {
     expect(mocks.submitCopilotFeedback).not.toHaveBeenCalled();
   });
 });
+
+describe("per-proposal edit-form state", () => {
+  it("keeps each card's open state and draft independent by proposal id", () => {
+    const store = new CopilotStore();
+
+    store.setEditFormExpanded("a1", true);
+    store.setEditFormDraft("a1", { priority: "urgent" });
+    store.setEditFormDraft("a2", { priority: "low" });
+
+    expect(store.editForms.a1).toEqual({ expanded: true, draft: { priority: "urgent" } });
+    expect(store.editForms.a2).toEqual({ expanded: false, draft: { priority: "low" } });
+  });
+
+  it("clears the edit-form state when the chat resets", () => {
+    const store = new CopilotStore();
+    store.setEditFormExpanded("a1", true);
+    store.setEditFormDraft("a1", { priority: "urgent" });
+    expect(Object.keys(store.editForms)).toHaveLength(1);
+
+    store.reset();
+
+    expect(Object.keys(store.editForms)).toHaveLength(0);
+  });
+});

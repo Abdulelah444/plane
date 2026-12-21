@@ -96,6 +96,18 @@ export type TCopilotStep = {
   text: string;
 };
 
+/**
+ * Per-proposal edit-form UI state, keyed by proposal id, so a batch re-render
+ * (or a single pending card growing into a batch) never drops a card's open
+ * form or the values the user already typed into it.
+ */
+export type TCopilotEditFormState = {
+  /** Whether the card's edit form is open in the batch. */
+  expanded: boolean;
+  /** The draft field values, in each form's own shape. */
+  draft: Record<string, unknown>;
+};
+
 export type TCopilotTurn = TAICopilotMessage & {
   id: string;
   state: TCopilotMessageState;
@@ -187,6 +199,8 @@ export interface ICopilotStore {
    * ``focus``, not by a launcher/plain toggle, so opening never steals focus
    * from an editor the user is typing in). */
   focusInputOnOpen: boolean;
+  /** Per-proposal edit-form UI state (open/closed + draft values), by proposal id. */
+  editForms: Record<string, TCopilotEditFormState>;
 
   toggle: (value?: boolean) => void;
   /** Open the panel and (optionally) pre-fill a suggested prompt. The entity the
@@ -240,6 +254,10 @@ export interface ICopilotStore {
   clearFocusRequest: () => void;
   /** Persist a docked-panel resize locally (per device, not server). */
   setDockedWidth: (width: number) => void;
+  /** Open/close one card's edit form in the batch, kept across re-renders. */
+  setEditFormExpanded: (actionId: string, expanded: boolean) => void;
+  /** Store one card's edited draft values, kept across re-renders. */
+  setEditFormDraft: (actionId: string, draft: Record<string, unknown>) => void;
 }
 
 export class CopilotStore implements ICopilotStore {
@@ -265,6 +283,8 @@ export class CopilotStore implements ICopilotStore {
   isLoadingWindowSettings = false;
   dockedWidth = readDockedWidth();
   focusInputOnOpen = false;
+  /** Per-proposal edit-form UI state (open/closed + draft values), by proposal id. */
+  editForms: Record<string, TCopilotEditFormState> = {};
   /** A turn finished while the panel was minimised; cleared on open. */
   _finishedWhileMinimised = false;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
@@ -299,6 +319,7 @@ export class CopilotStore implements ICopilotStore {
       isLoadingWindowSettings: observable,
       dockedWidth: observable,
       focusInputOnOpen: observable,
+      editForms: observable,
       _finishedWhileMinimised: observable,
       needsAttention: computed,
       toggle: action,
@@ -329,6 +350,8 @@ export class CopilotStore implements ICopilotStore {
       clearAttention: action,
       clearFocusRequest: action,
       setDockedWidth: action,
+      setEditFormExpanded: action,
+      setEditFormDraft: action,
       applyEventToNextTurn: action,
       pushStep: action,
       expireOverdueCards: action,
@@ -461,6 +484,18 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
+  /** Open/close one card's edit form in the batch. Idempotent per proposal id. */
+  setEditFormExpanded = (actionId: string, expanded: boolean) => {
+    const entry = this.editForms[actionId] ?? { expanded: false, draft: {} };
+    this.editForms[actionId] = { ...entry, expanded };
+  };
+
+  /** Store one card's edited draft values, keeping the open/closed flag. */
+  setEditFormDraft = (actionId: string, draft: Record<string, unknown>) => {
+    const entry = this.editForms[actionId] ?? { expanded: false, draft };
+    this.editForms[actionId] = { ...entry, draft };
+  };
+
   /** Persist a changed dock side; updates the live panel and settings at once. */
   setDockSide = async (side: TCopilotDockSide) => {
     runInAction(() => {
@@ -502,6 +537,7 @@ export class CopilotStore implements ICopilotStore {
     this.sessionVersion = 0;
     this.sessionAttachments = [];
     this.suggestedPrompt = undefined;
+    this.editForms = {};
     if (this.workspaceSlug) {
       writeContext(this.workspaceSlug, undefined);
       this.lastContext = undefined;

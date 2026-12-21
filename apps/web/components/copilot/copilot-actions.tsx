@@ -607,16 +607,20 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
   const { t } = useTranslation();
+  const { editForms, setEditFormDraft } = useCopilot();
+  const storedDraft = editForms[action.id]?.draft;
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
   const states = getProjectStates(projectId || null);
   const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
-  const [mode, setMode] = useState<"separate" | "sub_items">(
-    action.arguments.mode === "sub_items" ? "sub_items" : "separate"
+  const [mode, setMode] = useState<"separate" | "sub_items">(() =>
+    storedDraft?.mode === "sub_items" ? "sub_items" : action.arguments.mode === "sub_items" ? "sub_items" : "separate"
   );
-  const [drafts, setDrafts] = useState<WorkItemDraft[]>(() => itemDrafts(action));
+  const [drafts, setDrafts] = useState<WorkItemDraft[]>(() =>
+    Array.isArray(storedDraft?.items) ? (storedDraft.items as WorkItemDraft[]) : itemDrafts(action)
+  );
 
   useEffect(() => {
     if (projectId && workspaceSlug) void fetchProjectStates(workspaceSlug, projectId);
@@ -641,7 +645,8 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
       });
     onChange({ ...action.arguments, mode, items });
     onValidityChange?.(drafts.some((draft) => draft.include && draft.name.trim().length > 0));
-  }, [mode, drafts, action, onChange, onValidityChange]);
+    setEditFormDraft(action.id, { mode, items: drafts });
+  }, [mode, drafts, action, onChange, onValidityChange, setEditFormDraft]);
 
   return (
     <div>
@@ -759,12 +764,16 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
   const { t } = useTranslation();
+  const { editForms, setEditFormDraft } = useCopilot();
+  const storedDraft = editForms[action.id]?.draft;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const {
     getUserDetails,
     project: { getProjectMemberIds, fetchProjectMembers },
   } = useMember();
-  const [drafts, setDrafts] = useState<ModuleDraft[]>(() => moduleDrafts(action));
+  const [drafts, setDrafts] = useState<ModuleDraft[]>(() =>
+    Array.isArray(storedDraft?.items) ? (storedDraft.items as ModuleDraft[]) : moduleDrafts(action)
+  );
 
   useEffect(() => {
     if (projectId && workspaceSlug) void fetchProjectMembers(workspaceSlug, projectId);
@@ -807,7 +816,8 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
       });
     onChange({ ...action.arguments, items });
     onValidityChange?.(drafts.some((draft) => draft.include && draft.name.trim().length > 0));
-  }, [drafts, action, onChange, onValidityChange]);
+    setEditFormDraft(action.id, { items: drafts });
+  }, [drafts, action, onChange, onValidityChange, setEditFormDraft]);
 
   return (
     <ul className="mt-2 flex flex-col gap-2">
@@ -926,11 +936,15 @@ const MoveWorkItemsForm = observer(function MoveWorkItemsForm(props: {
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
   const { t } = useTranslation();
+  const { editForms, setEditFormDraft } = useCopilot();
+  const storedDraft = editForms[action.id]?.draft;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
   const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
   const [targetModuleId, setTargetModuleId] = useState<string>(
-    typeof action.arguments.target_module_id === "string" ? action.arguments.target_module_id : ""
+    () =>
+      (storedDraft?.target_module_id as string | undefined) ??
+      (typeof action.arguments.target_module_id === "string" ? action.arguments.target_module_id : "")
   );
 
   useEffect(() => {
@@ -943,7 +957,8 @@ const MoveWorkItemsForm = observer(function MoveWorkItemsForm(props: {
   useEffect(() => {
     onChange({ ...action.arguments, target_module_id: targetModuleId });
     onValidityChange?.(Boolean(targetModuleId) && targetModuleId !== sourceModuleId);
-  }, [targetModuleId, action, sourceModuleId, onChange, onValidityChange]);
+    setEditFormDraft(action.id, { target_module_id: targetModuleId });
+  }, [targetModuleId, action, sourceModuleId, onChange, onValidityChange, setEditFormDraft]);
 
   return (
     <div className="mt-2 flex flex-col gap-2">
@@ -984,20 +999,33 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
 }) {
   const { workspaceSlug, action, onChange } = props;
   const { t } = useTranslation();
+  const { editForms, setEditFormDraft } = useCopilot();
+  const storedDraft = editForms[action.id]?.draft;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const states = getProjectStates(projectId || null);
+  // Field values seed from the per-proposal draft when it exists, so a remount
+  // (for example the single card growing into a batch) re-opens with exactly
+  // what the user already typed.
   const [priority, setPriority] = useState<string>(
-    typeof action.arguments.priority === "string" ? action.arguments.priority : ""
+    () =>
+      (storedDraft?.priority as string | undefined) ??
+      (typeof action.arguments.priority === "string" ? action.arguments.priority : "")
   );
   const [stateId, setStateId] = useState<string>(
-    typeof action.arguments.state_id === "string" ? action.arguments.state_id : ""
+    () =>
+      (storedDraft?.state_id as string | undefined) ??
+      (typeof action.arguments.state_id === "string" ? action.arguments.state_id : "")
   );
   const [startDate, setStartDate] = useState<string>(
-    typeof action.arguments.start_date === "string" ? action.arguments.start_date : ""
+    () =>
+      (storedDraft?.start_date as string | undefined) ??
+      (typeof action.arguments.start_date === "string" ? action.arguments.start_date : "")
   );
   const [targetDate, setTargetDate] = useState<string>(
-    typeof action.arguments.target_date === "string" ? action.arguments.target_date : ""
+    () =>
+      (storedDraft?.target_date as string | undefined) ??
+      (typeof action.arguments.target_date === "string" ? action.arguments.target_date : "")
   );
 
   useEffect(() => {
@@ -1015,7 +1043,10 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
     if (targetDate) next.target_date = targetDate;
     else delete next.target_date;
     onChange(next);
-  }, [priority, stateId, startDate, targetDate, action, onChange]);
+    // Persist only the card-editable keys so the draft never carries unrelated
+    // arguments (scope, identifiers, …) along for the ride.
+    setEditFormDraft(action.id, { priority, state_id: stateId, start_date: startDate, target_date: targetDate });
+  }, [priority, stateId, startDate, targetDate, action, onChange, setEditFormDraft]);
 
   return (
     <div className="mt-2 grid grid-cols-2 gap-2">
@@ -1346,8 +1377,18 @@ const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
 }) {
   const { workspaceSlug, action, selected, onToggle, onChange } = props;
   const { t } = useTranslation();
+  const { editForms, setEditFormExpanded } = useCopilot();
   const editable = EDITABLE_FORM_TOOLS.has(action.tool);
-  const [expanded, setExpanded] = useState(false);
+  // The open/closed state lives in low-level state, seeded from the store and
+  // written back on every toggle, so it survives the batch list re-rendering
+  // (a card added/removed never collapses a form the user already opened).
+  const [expanded, setExpanded] = useState<boolean>(() => editForms[action.id]?.expanded ?? false);
+
+  const toggleExpanded = () => {
+    const next = !expanded;
+    setExpanded(next);
+    setEditFormExpanded(action.id, next);
+  };
 
   return (
     <li className={cn("rounded-sm border border-subtle p-2", !selected && "opacity-50")}>
@@ -1365,7 +1406,7 @@ const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
         {editable && (
           <button
             type="button"
-            onClick={() => setExpanded((value) => !value)}
+            onClick={toggleExpanded}
             aria-expanded={expanded}
             className="shrink-0 rounded-sm border border-subtle px-2 py-0.5 text-caption-sm-medium text-tertiary hover:text-primary"
           >

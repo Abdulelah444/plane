@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TCopilotTurn } from "@/store/copilot.store";
@@ -14,17 +14,31 @@ vi.mock("@plane/i18n", async () => await import("./test-i18n").then((module) => 
 
 // The batch card reads `approve`, `reject`, `skip`, `repropose`, `undo`,
 // `redo` and `isApplyingDecision` from the copilot store; the create-work-items
-// form reads the project-state and module stores for its dropdowns.
-const copilot = vi.hoisted(() => ({
-  approve: vi.fn(),
-  reject: vi.fn(),
-  skip: vi.fn(),
-  repropose: vi.fn(),
-  undo: vi.fn(),
-  redo: vi.fn(),
-  isApplyingDecision: false,
-  alwaysShowDiffs: true,
-}));
+// form reads the project-state and module stores for its dropdowns. The edit
+// forms now also read/write per-proposal edit-form state (`editForms`), so the
+// mock keeps a small real object behind those calls to exercise the re-seeding.
+const copilot = vi.hoisted(() => {
+  const editForms: Record<string, { expanded: boolean; draft: Record<string, unknown> }> = {};
+  return {
+    approve: vi.fn(),
+    reject: vi.fn(),
+    skip: vi.fn(),
+    repropose: vi.fn(),
+    undo: vi.fn(),
+    redo: vi.fn(),
+    isApplyingDecision: false,
+    alwaysShowDiffs: true,
+    editForms,
+    setEditFormExpanded: (id: string, expanded: boolean) => {
+      const entry = (editForms[id] ??= { expanded: false, draft: {} });
+      entry.expanded = expanded;
+    },
+    setEditFormDraft: (id: string, draft: Record<string, unknown>) => {
+      const entry = (editForms[id] ??= { expanded: false, draft: {} });
+      entry.draft = draft;
+    },
+  };
+});
 
 const projectState = vi.hoisted(() => ({
   fetchProjectStates: vi.fn(),
@@ -282,5 +296,87 @@ describe("CopilotActions preview diff", () => {
     );
 
     expect(screen.queryByText("→ high")).toBeNull();
+  });
+});
+
+const batchUpdateAction = (id: string, description: string, priority = "high"): Action =>
+  ({
+    id,
+    tool: "update_work_items",
+    arguments: { project_id: "proj-1", priority },
+    description,
+    status: "waiting",
+    editable_fields: ["priority", "state_id", "start_date", "target_date"],
+  }) as Action;
+
+describe("CopilotActions keeps each card's edit form", () => {
+  beforeEach(() => {
+    copilot.approve.mockClear();
+    copilot.reject.mockClear();
+    copilot.skip.mockClear();
+    copilot.isApplyingDecision = false;
+    copilot.alwaysShowDiffs = true;
+    for (const key of Object.keys(copilot.editForms)) delete copilot.editForms[key];
+  });
+
+  it("keeps edits when a single pending card grows into a batch", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <CopilotActions workspaceSlug="acme" actions={[batchUpdateAction("b1", "Update A")]} />
+    );
+
+    // A single pending card shows its edit form directly (no Edit toggle).
+    await user.selectOptions(screen.getByLabelText("Priority"), "urgent");
+
+    // A second pending write turns the single card into a batch.
+    rerender(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[batchUpdateAction("b1", "Update A"), batchUpdateAction("b2", "Update B")]}
+      />
+    );
+
+    const row = screen.getByText("Update A").closest("li") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    expect((within(row).getByLabelText("Priority") as HTMLSelectElement).value).toBe("urgent");
+  });
+
+  it("keeps every form's values and open state when another card joins the batch", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[batchUpdateAction("b1", "Update A"), batchUpdateAction("b2", "Update B")]}
+      />
+    );
+
+    const firstRow = screen.getByText("Update A").closest("li") as HTMLElement;
+    await user.click(within(firstRow).getByRole("button", { name: "Edit" }));
+    await user.selectOptions(within(firstRow).getByLabelText("Priority"), "urgent");
+    fireEvent.change(within(firstRow).getByLabelText("Start date"), { target: { value: "2026-01-02" } });
+
+    const secondRow = screen.getByText("Update B").closest("li") as HTMLElement;
+    await user.click(within(secondRow).getByRole("button", { name: "Edit" }));
+    await user.selectOptions(within(secondRow).getByLabelText("Priority"), "low");
+
+    rerender(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          batchUpdateAction("b1", "Update A"),
+          batchUpdateAction("b2", "Update B"),
+          batchUpdateAction("b3", "Update C"),
+        ]}
+      />
+    );
+
+    const firstAfter = screen.getByText("Update A").closest("li") as HTMLElement;
+    expect(within(firstAfter).getByRole("button", { name: "Hide" })).toBeTruthy();
+    expect((within(firstAfter).getByLabelText("Priority") as HTMLSelectElement).value).toBe("urgent");
+    expect((within(firstAfter).getByLabelText("Start date") as HTMLInputElement).value).toBe("2026-01-02");
+
+    const secondAfter = screen.getByText("Update B").closest("li") as HTMLElement;
+    expect(within(secondAfter).getByRole("button", { name: "Hide" })).toBeTruthy();
+    expect((within(secondAfter).getByLabelText("Priority") as HTMLSelectElement).value).toBe("low");
   });
 });
