@@ -345,6 +345,13 @@ COPILOT_TOOL_CATALOGUE = {
     "restore_cycle": {"label": "Restore archived cycles", "kind": "write"},
     "archive_cycle": {"label": "Archive cycles (reversible)", "kind": "destructive"},
     "get_cycle_progress": {"label": "Read a cycle's progress", "kind": "read"},
+    # Analytics
+    "aggregate_work_items": {"label": "Aggregate work items (counts and estimate sums)", "kind": "read"},
+    "work_item_velocity": {"label": "Work-item velocity (completed per cycle)", "kind": "read"},
+    "cycle_burndown": {"label": "Cycle burndown (remaining vs completed)", "kind": "read"},
+    "assignee_workload": {"label": "Assignee workload (open items per member)", "kind": "read"},
+    "overdue_work_items": {"label": "Overdue work items", "kind": "read"},
+    "work_item_trend": {"label": "Created vs completed trend", "kind": "read"},
     # Intake / inbox triage
     "accept_intake_item": {"label": "Accept intake items", "kind": "write"},
     "decline_intake_item": {"label": "Decline intake items", "kind": "write"},
