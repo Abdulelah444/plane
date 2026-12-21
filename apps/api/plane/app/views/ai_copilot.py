@@ -37,6 +37,7 @@ from plane.utils.exception_logger import log_exception
 from plane.utils.source_extraction import MAX_UPLOAD_BYTES, ExtractionError, extract_text
 
 from .base import BaseAPIView
+from .template_generation import AlwaysEventStream, ServerSentEventRenderer
 
 # How many prior read results the client may hand back for the model to recall.
 MAX_READ_MEMORY_ENTRIES = 20
@@ -180,6 +181,12 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
     never a duplicate. The stream closes after the turn's terminal event.
     """
 
+    # An SSE client sends ``Accept: text/event-stream``. DRF's global renderer set is
+    # JSON-only, so without these two lines content negotiation answers 406 before this
+    # view ever runs. Same treatment as the template-generation stream.
+    renderer_classes = (ServerSentEventRenderer,)
+    content_negotiation_class = AlwaysEventStream
+
     # How long the reader keeps polling a still-running turn before giving up.
     POLL_INTERVAL_SECONDS = 0.25
     MAX_OPEN_SECONDS = 60 * 60 * 6  # exceed the longest possible model turn
@@ -249,6 +256,11 @@ class CopilotResumeEndpoint(BaseAPIView):
     subset, streams a per-card ``card_status`` event first, then streams the
     model continuation so it can finish with a short message or a second card.
     """
+
+    # Streams raw SSE like the turn-events view, so it needs the same renderer and
+    # negotiation override — ``Accept: text/event-stream`` must not 406 it either.
+    renderer_classes = (ServerSentEventRenderer,)
+    content_negotiation_class = AlwaysEventStream
 
     throttle_classes = [CopilotTurnRateThrottle]
 
