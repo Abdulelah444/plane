@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
@@ -408,76 +408,20 @@ function ActionDetails(props: { action: Action }) {
 }
 
 /**
- * `archive_work_items` / `delete_work_items` — one red card naming every work
- * item the proposal will archive or delete. The resolved identifiers arrive in
- * the description (a scope) or in `identifiers` (explicit), so the card shows
- * the count and names, plus the explicit list when the model spelled them out.
+ * `create_work_items` — the editable body: a choice between sub-items and
+ * separate items (only when there is a source work item) plus one titled item
+ * per proposal. It reports the final arguments (`mode` + `items` over the
+ * original arguments) through `onChange` and whether anything is still included
+ * through `onValidityChange`, so the single card and each batch row share one form.
  */
-const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(props: {
+const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
   workspaceSlug: string;
   action: Action;
-  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: RejectHandler;
+  onChange: (override: Record<string, unknown>) => void;
+  onValidityChange?: (valid: boolean) => void;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
-  const isDelete = action.tool === "delete_work_items";
-  const identifiers = Array.isArray(action.arguments.identifiers)
-    ? action.arguments.identifiers.filter((value): value is string => typeof value === "string")
-    : [];
-  return (
-    <div className="w-full rounded-md border border-danger-strong bg-danger-subtle/50 p-3">
-      <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
-        <span aria-hidden>⚠</span> {isDelete ? "This cannot be undone" : "These items leave the active views"}
-      </p>
-      <p className="text-body-sm-medium text-primary">{action.description}</p>
-      {identifiers.length > 0 && (
-        <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-auto rounded-sm bg-layer-2 p-2">
-          {identifiers.map((identifier) => (
-            <li key={identifier} className="text-caption-sm-regular text-secondary">
-              {identifier}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-2 flex items-center gap-2">
-        <Button
-          variant="danger"
-          size="md"
-          stretch="auto"
-          label="Approve anyway"
-          onClick={() => void onApprove(workspaceSlug, action.id)}
-        />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
-      </div>
-      <div className="mt-1">
-        <Countdown proposedAt={action.proposed_at} />
-      </div>
-    </div>
-  );
-});
-
-/**
- * `create_work_items` — one card listing every proposed item, a choice between
- * sub-items and separate items (only when there is a source work item), and
- * editable title/priority/state/module per item. Approving sends the edits
- * along, so the card is the confirmation: no second "shall I go ahead?" is
- * asked.
- */
-const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
-  workspaceSlug: string;
-  action: Action;
-  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: RejectHandler;
-}) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onChange, onValidityChange } = props;
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
-  const documentOrigin =
-    typeof action.arguments.vault_path === "string"
-      ? action.arguments.vault_path
-      : typeof action.arguments.document_id === "string"
-        ? action.arguments.document_id
-        : "";
-  const attachmentOrigin = typeof action.arguments.attachment_id === "string" ? action.arguments.attachment_id : "";
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
@@ -499,7 +443,7 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
   const updateDraft = (id: string, patch: Partial<WorkItemDraft>) =>
     setDrafts((previous) => previous.map((draft) => (draft.id === id ? { ...draft, ...patch } : draft)));
 
-  const approveAll = () => {
+  useEffect(() => {
     const items = drafts
       .filter((draft) => draft.include && draft.name.trim().length > 0)
       .map((draft) => {
@@ -509,21 +453,14 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
         if (draft.module_id) item.module_id = draft.module_id;
         return item;
       });
-    onApprove(workspaceSlug, action.id, { ...action.arguments, mode, items });
-  };
+    onChange({ ...action.arguments, mode, items });
+    onValidityChange?.(drafts.some((draft) => draft.include && draft.name.trim().length > 0));
+  }, [mode, drafts, action, onChange, onValidityChange]);
 
   return (
-    <div className="w-full rounded-md border border-subtle p-3">
-      <p className="text-body-sm-medium text-primary">{action.description}</p>
-
-      {documentOrigin && !source && <p className="mt-1 text-caption-sm-regular text-tertiary">From {documentOrigin}</p>}
-
-      {attachmentOrigin && !source && !documentOrigin && (
-        <p className="mt-1 text-caption-sm-regular text-tertiary">The file will be attached to each item</p>
-      )}
-
+    <div>
       {source && (
-        <div className="mt-2 flex flex-wrap items-center gap-1 text-caption-sm-regular">
+        <div className="flex flex-wrap items-center gap-1 text-caption-sm-regular">
           <span className="text-tertiary">Create as</span>
           <button
             type="button"
@@ -618,38 +555,23 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
           </li>
         ))}
       </ul>
-
-      <div className="mt-2 flex items-center gap-2">
-        <Button
-          variant="primary"
-          size="md"
-          stretch="auto"
-          label="Approve all"
-          disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
-          onClick={approveAll}
-        />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
-      </div>
-      <div className="mt-1">
-        <Countdown proposedAt={action.proposed_at} />
-      </div>
     </div>
   );
 });
 
 /**
- * `create_modules` — one card listing every proposed module, with editable
- * name, description, status, lead, members and dates per module. Approving
- * sends the edits along, so the card is the confirmation: no second
- * "shall I go ahead?" is asked.
+ * `create_modules` — the editable body: one titled module per proposal with
+ * name, description, status, lead, members and dates. Reports the final
+ * arguments (`items` over the original arguments) through `onChange` and whether
+ * anything is still included through `onValidityChange`.
  */
-const CreateModulesCard = observer(function CreateModulesCard(props: {
+const CreateModulesForm = observer(function CreateModulesForm(props: {
   workspaceSlug: string;
   action: Action;
-  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: RejectHandler;
+  onChange: (override: Record<string, unknown>) => void;
+  onValidityChange?: (valid: boolean) => void;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onChange, onValidityChange } = props;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const {
     getUserDetails,
@@ -681,7 +603,7 @@ const CreateModulesCard = observer(function CreateModulesCard(props: {
       )
     );
 
-  const approveAll = () => {
+  useEffect(() => {
     const items = drafts
       .filter((draft) => draft.include && draft.name.trim().length > 0)
       .map((draft) => {
@@ -696,144 +618,126 @@ const CreateModulesCard = observer(function CreateModulesCard(props: {
         if (draft.target_date) item.target_date = draft.target_date;
         return item;
       });
-    onApprove(workspaceSlug, action.id, { ...action.arguments, items });
-  };
+    onChange({ ...action.arguments, items });
+    onValidityChange?.(drafts.some((draft) => draft.include && draft.name.trim().length > 0));
+  }, [drafts, action, onChange, onValidityChange]);
 
   return (
-    <div className="w-full rounded-md border border-subtle p-3">
-      <p className="text-body-sm-medium text-primary">{action.description}</p>
-
-      <ul className="mt-2 flex flex-col gap-2">
-        {drafts.map((draft) => (
-          <li key={draft.id} className={cn("rounded-sm border border-subtle p-2", !draft.include && "opacity-50")}>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={draft.include}
-                onChange={(event) => updateDraft(draft.id, { include: event.target.checked })}
+    <ul className="mt-2 flex flex-col gap-2">
+      {drafts.map((draft) => (
+        <li key={draft.id} className={cn("rounded-sm border border-subtle p-2", !draft.include && "opacity-50")}>
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.include}
+              onChange={(event) => updateDraft(draft.id, { include: event.target.checked })}
+            />
+            <input
+              type="text"
+              value={draft.name}
+              aria-label="Title"
+              onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
+              className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+            />
+          </div>
+          <div className="mt-1 flex flex-col gap-2">
+            <label className="flex flex-col gap-1 text-caption-sm-regular text-tertiary">
+              Description
+              <textarea
+                value={draft.description}
+                aria-label="Description"
+                rows={2}
+                onChange={(event) => updateDraft(draft.id, { description: event.target.value })}
+                className="w-full rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
               />
-              <input
-                type="text"
-                value={draft.name}
-                aria-label="Title"
-                onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
-                className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Status
+                <select
+                  value={draft.status}
+                  onChange={(event) => updateDraft(draft.id, { status: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                >
+                  {MODULE_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {status}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Lead
+                <select
+                  value={draft.lead_id}
+                  onChange={(event) => updateDraft(draft.id, { lead_id: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                >
+                  <option value="">None</option>
+                  {memberIds.map((memberId) => (
+                    <option key={memberId} value={memberId}>
+                      {memberLabel(memberId)}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <div className="mt-1 flex flex-col gap-2">
-              <label className="flex flex-col gap-1 text-caption-sm-regular text-tertiary">
-                Description
-                <textarea
-                  value={draft.description}
-                  aria-label="Description"
-                  rows={2}
-                  onChange={(event) => updateDraft(draft.id, { description: event.target.value })}
-                  className="w-full rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Start date
+                <input
+                  type="date"
+                  value={draft.start_date}
+                  aria-label="Start date"
+                  onChange={(event) => updateDraft(draft.id, { start_date: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 />
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                  Status
-                  <select
-                    value={draft.status}
-                    onChange={(event) => updateDraft(draft.id, { status: event.target.value })}
-                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-                  >
-                    {MODULE_STATUSES.map((status) => (
-                      <option key={status} value={status}>
-                        {status}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                  Lead
-                  <select
-                    value={draft.lead_id}
-                    onChange={(event) => updateDraft(draft.id, { lead_id: event.target.value })}
-                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-                  >
-                    <option value="">None</option>
-                    {memberIds.map((memberId) => (
-                      <option key={memberId} value={memberId}>
-                        {memberLabel(memberId)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                  Start date
-                  <input
-                    type="date"
-                    value={draft.start_date}
-                    aria-label="Start date"
-                    onChange={(event) => updateDraft(draft.id, { start_date: event.target.value })}
-                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-                  />
-                </label>
-                <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                  Target date
-                  <input
-                    type="date"
-                    value={draft.target_date}
-                    aria-label="Target date"
-                    onChange={(event) => updateDraft(draft.id, { target_date: event.target.value })}
-                    className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-                  />
-                </label>
-              </div>
-              {memberIds.length > 0 && (
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  {memberIds.map((memberId) => (
-                    <label key={memberId} className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                      <input
-                        type="checkbox"
-                        checked={draft.member_ids.includes(memberId)}
-                        onChange={(event) => toggleMember(draft.id, memberId, event.target.checked)}
-                      />
-                      {memberLabel(memberId)}
-                    </label>
-                  ))}
-                </div>
-              )}
+              <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                Target date
+                <input
+                  type="date"
+                  value={draft.target_date}
+                  aria-label="Target date"
+                  onChange={(event) => updateDraft(draft.id, { target_date: event.target.value })}
+                  className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+                />
+              </label>
             </div>
-          </li>
-        ))}
-      </ul>
-
-      <div className="mt-2 flex items-center gap-2">
-        <Button
-          variant="primary"
-          size="md"
-          stretch="auto"
-          label="Approve all"
-          disabled={!drafts.some((draft) => draft.include && draft.name.trim().length > 0)}
-          onClick={approveAll}
-        />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
-      </div>
-      <div className="mt-1">
-        <Countdown proposedAt={action.proposed_at} />
-      </div>
-    </div>
+            {memberIds.length > 0 && (
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {memberIds.map((memberId) => (
+                  <label key={memberId} className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                    <input
+                      type="checkbox"
+                      checked={draft.member_ids.includes(memberId)}
+                      onChange={(event) => toggleMember(draft.id, memberId, event.target.checked)}
+                    />
+                    {memberLabel(memberId)}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 });
 
 /**
- * `move_work_items` — one card naming the source and target modules, with the
- * target editable before approval. The description already carries the resolved
- * count and module names; the card lets the user redirect the move to a
- * different module without re-asking the model.
+ * `move_work_items` — the editable body: the target module selector. Reports the
+ * final arguments (`target_module_id` over the original arguments) through
+ * `onChange` and whether the move has a valid redirect target through
+ * `onValidityChange`.
  */
-const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
+const MoveWorkItemsForm = observer(function MoveWorkItemsForm(props: {
   workspaceSlug: string;
   action: Action;
-  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: RejectHandler;
+  onChange: (override: Record<string, unknown>) => void;
+  onValidityChange?: (valid: boolean) => void;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onChange, onValidityChange } = props;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
   const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
@@ -848,68 +752,51 @@ const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
   const sourceModuleId = typeof action.arguments.source_module_id === "string" ? action.arguments.source_module_id : "";
   const sourceLabel = getModuleNameById(sourceModuleId) || sourceModuleId || "…";
 
-  const approve = () => {
-    onApprove(workspaceSlug, action.id, { ...action.arguments, target_module_id: targetModuleId });
-  };
+  useEffect(() => {
+    onChange({ ...action.arguments, target_module_id: targetModuleId });
+    onValidityChange?.(Boolean(targetModuleId) && targetModuleId !== sourceModuleId);
+  }, [targetModuleId, action, sourceModuleId, onChange, onValidityChange]);
 
   return (
-    <div className="w-full rounded-md border border-subtle p-3">
-      <p className="text-body-sm-medium text-primary">{action.description}</p>
-      <div className="mt-2 flex flex-col gap-2">
-        <p className="text-caption-sm-regular text-tertiary">
-          From <span className="text-secondary">{sourceLabel}</span>
-        </p>
-        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-          To
-          <select
-            value={targetModuleId}
-            onChange={(event) => setTargetModuleId(event.target.value)}
-            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-          >
-            {!moduleIds.includes(targetModuleId) && targetModuleId && (
-              <option value={targetModuleId}>{getModuleNameById(targetModuleId) || targetModuleId}</option>
-            )}
-            {moduleIds
-              .filter((moduleId) => moduleId !== sourceModuleId)
-              .map((moduleId) => (
-                <option key={moduleId} value={moduleId}>
-                  {getModuleNameById(moduleId) || moduleId}
-                </option>
-              ))}
-          </select>
-        </label>
-      </div>
-      <div className="mt-2 flex items-center gap-2">
-        <Button
-          variant="primary"
-          size="md"
-          stretch="auto"
-          label="Approve"
-          disabled={!targetModuleId || targetModuleId === sourceModuleId}
-          onClick={approve}
-        />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
-      </div>
-      <div className="mt-1">
-        <Countdown proposedAt={action.proposed_at} />
-      </div>
+    <div className="mt-2 flex flex-col gap-2">
+      <p className="text-caption-sm-regular text-tertiary">
+        From <span className="text-secondary">{sourceLabel}</span>
+      </p>
+      <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+        To
+        <select
+          value={targetModuleId}
+          onChange={(event) => setTargetModuleId(event.target.value)}
+          className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+        >
+          {!moduleIds.includes(targetModuleId) && targetModuleId && (
+            <option value={targetModuleId}>{getModuleNameById(targetModuleId) || targetModuleId}</option>
+          )}
+          {moduleIds
+            .filter((moduleId) => moduleId !== sourceModuleId)
+            .map((moduleId) => (
+              <option key={moduleId} value={moduleId}>
+                {getModuleNameById(moduleId) || moduleId}
+              </option>
+            ))}
+        </select>
+      </label>
     </div>
   );
 });
 
 /**
- * `update_work_items` — one card showing the single change applied to every
- * matching work item, with the fields editable before approval. The description
- * already carries the resolved count and identifiers; the card lets the user
- * adjust the change without re-asking the model.
+ * `update_work_items` — the editable body: the single change applied to every
+ * matching item, editable before approval. Reports the final arguments (the
+ * fields set, or deleted when reset to "unchanged") through `onChange`.
  */
-const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
+const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
   workspaceSlug: string;
   action: Action;
-  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
-  onReject: RejectHandler;
+  onChange: (override: Record<string, unknown>) => void;
+  onValidityChange?: (valid: boolean) => void;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onChange } = props;
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const states = getProjectStates(projectId || null);
@@ -930,7 +817,7 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
     if (projectId && workspaceSlug) void fetchProjectStates(workspaceSlug, projectId);
   }, [projectId, workspaceSlug, fetchProjectStates]);
 
-  const approve = () => {
+  useEffect(() => {
     const next: Record<string, unknown> = { ...action.arguments };
     if (priority) next.priority = priority;
     else delete next.priority;
@@ -940,66 +827,105 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
     else delete next.start_date;
     if (targetDate) next.target_date = targetDate;
     else delete next.target_date;
-    onApprove(workspaceSlug, action.id, next);
-  };
+    onChange(next);
+  }, [priority, stateId, startDate, targetDate, action, onChange]);
 
   return (
-    <div className="w-full rounded-md border border-subtle p-3">
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+        Priority
+        <select
+          value={priority}
+          onChange={(event) => setPriority(event.target.value)}
+          className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+        >
+          <option value="">Unchanged</option>
+          {PRIORITIES.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+        State
+        <select
+          value={stateId}
+          onChange={(event) => setStateId(event.target.value)}
+          className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+        >
+          <option value="">Unchanged</option>
+          {(states ?? []).map((state) => (
+            <option key={state.id} value={state.id}>
+              {state.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+        Start date
+        <input
+          type="date"
+          value={startDate}
+          aria-label="Start date"
+          onChange={(event) => setStartDate(event.target.value)}
+          className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+        />
+      </label>
+      <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+        Target date
+        <input
+          type="date"
+          value={targetDate}
+          aria-label="Target date"
+          onChange={(event) => setTargetDate(event.target.value)}
+          className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
+        />
+      </label>
+    </div>
+  );
+});
+
+/**
+ * `archive_work_items` / `delete_work_items` — one red card naming every work
+ * item the proposal will archive or delete. The resolved identifiers arrive in
+ * the description (a scope) or in `identifiers` (explicit), so the card shows
+ * the count and names, plus the explicit list when the model spelled them out.
+ */
+const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const isDelete = action.tool === "delete_work_items";
+  const identifiers = Array.isArray(action.arguments.identifiers)
+    ? action.arguments.identifiers.filter((value): value is string => typeof value === "string")
+    : [];
+  return (
+    <div className="w-full rounded-md border border-danger-strong bg-danger-subtle/50 p-3">
+      <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
+        <span aria-hidden>⚠</span> {isDelete ? "This cannot be undone" : "These items leave the active views"}
+      </p>
       <p className="text-body-sm-medium text-primary">{action.description}</p>
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-          Priority
-          <select
-            value={priority}
-            onChange={(event) => setPriority(event.target.value)}
-            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-          >
-            <option value="">Unchanged</option>
-            {PRIORITIES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-          State
-          <select
-            value={stateId}
-            onChange={(event) => setStateId(event.target.value)}
-            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-          >
-            <option value="">Unchanged</option>
-            {(states ?? []).map((state) => (
-              <option key={state.id} value={state.id}>
-                {state.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-          Start date
-          <input
-            type="date"
-            value={startDate}
-            aria-label="Start date"
-            onChange={(event) => setStartDate(event.target.value)}
-            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-          />
-        </label>
-        <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-          Target date
-          <input
-            type="date"
-            value={targetDate}
-            aria-label="Target date"
-            onChange={(event) => setTargetDate(event.target.value)}
-            className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
-          />
-        </label>
-      </div>
+      {identifiers.length > 0 && (
+        <ul className="mt-2 flex max-h-40 flex-col gap-1 overflow-auto rounded-sm bg-layer-2 p-2">
+          {identifiers.map((identifier) => (
+            <li key={identifier} className="text-caption-sm-regular text-secondary">
+              {identifier}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="mt-2 flex items-center gap-2">
-        <Button variant="primary" size="md" stretch="auto" label="Approve" onClick={approve} />
+        <Button
+          variant="danger"
+          size="md"
+          stretch="auto"
+          label="Approve anyway"
+          onClick={() => void onApprove(workspaceSlug, action.id)}
+        />
         <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
@@ -1009,7 +935,265 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
   );
 });
 
-/** Several writes proposed together: one card, per-item toggles, Approve all. */
+/**
+ * `create_work_items` — one card: the origin note, the shared editable form,
+ * and a single Approve that sends the form's edits along (no second "shall I go
+ * ahead?" is asked). The same `CreateWorkItemsForm` is embedded in each batch row.
+ */
+const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
+  const documentOrigin =
+    typeof action.arguments.vault_path === "string"
+      ? action.arguments.vault_path
+      : typeof action.arguments.document_id === "string"
+        ? action.arguments.document_id
+        : "";
+  const attachmentOrigin = typeof action.arguments.attachment_id === "string" ? action.arguments.attachment_id : "";
+  const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
+  const [valid, setValid] = useState<boolean>(() => itemDrafts(action).some((draft) => draft.include));
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+
+      {documentOrigin && !source && <p className="mt-1 text-caption-sm-regular text-tertiary">From {documentOrigin}</p>}
+
+      {attachmentOrigin && !source && !documentOrigin && (
+        <p className="mt-1 text-caption-sm-regular text-tertiary">The file will be attached to each item</p>
+      )}
+
+      <CreateWorkItemsForm
+        workspaceSlug={workspaceSlug}
+        action={action}
+        onChange={setOverride}
+        onValidityChange={setValid}
+      />
+
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve all"
+          disabled={!valid}
+          onClick={() => void onApprove(workspaceSlug, action.id, override)}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `create_modules` — one card: the shared editable form plus a single Approve
+ * that sends its edits along (no second "shall I go ahead?" is asked). The same
+ * `CreateModulesForm` is embedded in each batch row.
+ */
+const CreateModulesCard = observer(function CreateModulesCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
+  const [valid, setValid] = useState<boolean>(() => moduleDrafts(action).some((draft) => draft.include));
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+
+      <CreateModulesForm
+        workspaceSlug={workspaceSlug}
+        action={action}
+        onChange={setOverride}
+        onValidityChange={setValid}
+      />
+
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve all"
+          disabled={!valid}
+          onClick={() => void onApprove(workspaceSlug, action.id, override)}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `move_work_items` — one card naming the source and target modules, with the
+ * target editable before approval. The description already carries the resolved
+ * count and module names; the form lets the user redirect the move without
+ * re-asking the model. The same `MoveWorkItemsForm` is embedded in each batch row.
+ */
+const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const sourceModuleId = typeof action.arguments.source_module_id === "string" ? action.arguments.source_module_id : "";
+  const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
+  const [valid, setValid] = useState<boolean>(() =>
+    typeof action.arguments.target_module_id === "string" && action.arguments.target_module_id.length > 0
+      ? action.arguments.target_module_id !== sourceModuleId
+      : false
+  );
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <MoveWorkItemsForm
+        workspaceSlug={workspaceSlug}
+        action={action}
+        onChange={setOverride}
+        onValidityChange={setValid}
+      />
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve"
+          disabled={!valid}
+          onClick={() => void onApprove(workspaceSlug, action.id, override)}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/**
+ * `update_work_items` — one card showing the single change applied to every
+ * matching work item, with the fields editable before approval. The description
+ * already carries the resolved count and identifiers; the form lets the user
+ * adjust the change without re-asking the model. The same `UpdateWorkItemsForm`
+ * is embedded in each batch row.
+ */
+const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+}) {
+  const { workspaceSlug, action, onApprove, onReject } = props;
+  const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
+
+  return (
+    <div className="w-full rounded-md border border-subtle p-3">
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      <UpdateWorkItemsForm workspaceSlug={workspaceSlug} action={action} onChange={setOverride} />
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve"
+          onClick={() => void onApprove(workspaceSlug, action.id, override)}
+        />
+        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
+/** Which tools have a rich single-pending edit form to reuse inside a batch row. */
+const EDITABLE_FORM_TOOLS = new Set(["create_work_items", "create_modules", "move_work_items", "update_work_items"]);
+
+/**
+ * One pending write inside the batch: a checkbox that selects it for approval,
+ * its description, and — for the tools that have a rich single card — that same
+ * edit form in an expandable row. The form stays mounted while collapsed so
+ * edits survive a collapse; it reports its final arguments through `onChange`.
+ */
+const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
+  workspaceSlug: string;
+  action: Action;
+  selected: boolean;
+  onToggle: (value: boolean) => void;
+  onChange: (override: Record<string, unknown>) => void;
+}) {
+  const { workspaceSlug, action, selected, onToggle, onChange } = props;
+  const editable = EDITABLE_FORM_TOOLS.has(action.tool);
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <li className={cn("rounded-sm border border-subtle p-2", !selected && "opacity-50")}>
+      <div className="flex items-start gap-2">
+        <label className="flex min-w-0 grow items-start gap-2">
+          <input
+            type="checkbox"
+            checked={selected}
+            aria-label="Include this change"
+            onChange={(event) => onToggle(event.target.checked)}
+            className="mt-0.5"
+          />
+          <span className="text-body-sm-regular text-primary">{action.description}</span>
+        </label>
+        {editable && (
+          <button
+            type="button"
+            onClick={() => setExpanded((value) => !value)}
+            aria-expanded={expanded}
+            className="shrink-0 rounded-sm border border-subtle px-2 py-0.5 text-caption-sm-medium text-tertiary hover:text-primary"
+          >
+            {expanded ? "Hide" : "Edit"}
+          </button>
+        )}
+      </div>
+      {editable ? (
+        <div hidden={!expanded} className="mt-2 pl-5">
+          {action.tool === "create_work_items" ? (
+            <CreateWorkItemsForm workspaceSlug={workspaceSlug} action={action} onChange={onChange} />
+          ) : action.tool === "create_modules" ? (
+            <CreateModulesForm workspaceSlug={workspaceSlug} action={action} onChange={onChange} />
+          ) : action.tool === "move_work_items" ? (
+            <MoveWorkItemsForm workspaceSlug={workspaceSlug} action={action} onChange={onChange} />
+          ) : (
+            <UpdateWorkItemsForm workspaceSlug={workspaceSlug} action={action} onChange={onChange} />
+          )}
+        </div>
+      ) : (
+        <div className="mt-1">
+          <ActionDetails action={action} />
+        </div>
+      )}
+    </li>
+  );
+});
+
+/**
+ * Several writes proposed together: one card, a checkbox per write, and — for
+ * the tools with a rich single card — each write's own edit form inside an
+ * expandable row. "Approve selected" sends every checked card's edited arguments
+ * (read from the ref the forms write into); unchecked cards are skipped, so the
+ * store settles once and sends a single resume request.
+ */
 function BatchActionsCard(props: {
   workspaceSlug: string;
   actions: Action[];
@@ -1021,19 +1205,23 @@ function BatchActionsCard(props: {
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(actions.map((action) => [action.id, true]))
   );
+  // The latest edited arguments per card, keyed by action id. Each form writes
+  // into this as the user types; nothing re-renders on a keystroke.
+  const overrides = useRef<Record<string, Record<string, unknown>>>({});
 
   const toggle = (id: string, value: boolean) => setSelected((previous) => ({ ...previous, [id]: value }));
 
-  const approveAll = () => {
-    // One decision for the whole set: checked cards are approved, unchecked are
-    // skipped — the store settles once and sends a single resume request.
+  const approveSelected = () => {
+    // One decision for the whole set: checked cards are approved with their
+    // edited arguments, unchecked are skipped — the store settles once and
+    // sends a single resume request.
     actions.forEach((action) => {
       if (selected[action.id] === false) void onSkip(workspaceSlug, action.id);
-      else void onApprove(workspaceSlug, action.id);
+      else void onApprove(workspaceSlug, action.id, overrides.current[action.id]);
     });
   };
 
-  const rejectAll = (note?: string) => {
+  const rejectSelected = (note?: string) => {
     actions.forEach((action) => {
       if (selected[action.id] === false) onSkip(workspaceSlug, action.id);
       else onReject(workspaceSlug, action.id, note);
@@ -1045,26 +1233,28 @@ function BatchActionsCard(props: {
       <p className="text-body-sm-medium text-primary">Propose {actions.length} changes</p>
       <ul className="mt-2 flex flex-col gap-2">
         {actions.map((action) => (
-          <li
+          <BatchPendingActionRow
             key={action.id}
-            className={cn("rounded-sm border border-subtle p-2", selected[action.id] === false && "opacity-50")}
-          >
-            <label className="flex items-start gap-2">
-              <input
-                type="checkbox"
-                checked={selected[action.id] !== false}
-                onChange={(event) => toggle(action.id, event.target.checked)}
-                className="mt-0.5"
-              />
-              <span className="text-body-sm-regular text-primary">{action.description}</span>
-            </label>
-            <ActionDetails action={action} />
-          </li>
+            workspaceSlug={workspaceSlug}
+            action={action}
+            selected={selected[action.id] !== false}
+            onToggle={(value) => toggle(action.id, value)}
+            onChange={(override) => {
+              overrides.current[action.id] = override;
+            }}
+          />
         ))}
       </ul>
       <div className="mt-2 flex items-center gap-2">
-        <Button variant="primary" size="md" stretch="auto" label="Approve all" onClick={approveAll} />
-        <RejectControl onReject={rejectAll} />
+        <Button
+          variant="primary"
+          size="md"
+          stretch="auto"
+          label="Approve selected"
+          disabled={!actions.some((action) => selected[action.id] !== false)}
+          onClick={approveSelected}
+        />
+        <RejectControl onReject={rejectSelected} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={actions[0]?.proposed_at} />
