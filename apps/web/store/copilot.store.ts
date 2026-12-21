@@ -12,6 +12,7 @@ import type {
   TAICopilotCardStatus,
   TAICopilotDecisionOutcome,
   TAICopilotMessage,
+  TAICopilotMessageFeedback,
   TAICopilotSessionMessage,
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
@@ -96,6 +97,11 @@ export type TCopilotTurn = TAICopilotMessage & {
   stopped?: boolean;
   /** When the turn started streaming, for the elapsed-time "Thinking…" line. */
   startedAt?: number;
+  /** The W3C trace id of the turn's trace (empty when tracing is off), kept so
+   * the transcript can link back to Langfuse. */
+  traceId?: string;
+  /** The user's thumbs rating on this assistant message, restored on reload. */
+  feedback?: TAICopilotMessageFeedback;
 };
 
 /** How long a proposed card stays actionable before it expires. */
@@ -161,6 +167,8 @@ export interface ICopilotStore {
   skip: (workspaceSlug: string, actionId: string) => Promise<void>;
   /** Reset an expired card to pending with a fresh proposal timestamp. */
   repropose: (workspaceSlug: string, actionId: string) => Promise<void>;
+  /** Rate an assistant message up or down; sending the same rating clears it. */
+  rateMessage: (workspaceSlug: string, turnId: string, rating: "up" | "down") => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
   /** Load the chat history list for the workspace. */
@@ -250,6 +258,7 @@ export class CopilotStore implements ICopilotStore {
       reject: action,
       skip: action,
       repropose: action,
+      rateMessage: action,
       loadSession: action,
       newChat: action,
       listHistory: action,
@@ -908,6 +917,39 @@ export class CopilotStore implements ICopilotStore {
   };
 
   /**
+   * Rate an assistant message up or down. Optimistic: the thumb flips at once,
+   * the server records (or clears, when the same rating is sent again) the row,
+   * and a failure simply reverts the optimistic value. The message identity is
+   * the turn's stable id, which the transcript snapshot round-trips.
+   */
+  rateMessage = async (workspaceSlug: string, turnId: string, rating: "up" | "down") => {
+    const turn = this.findTurn(turnId);
+    if (!turn || turn.role !== "assistant" || turn.state !== "complete") return;
+
+    const current = turn.feedback?.rating;
+    // The server treats a repeat of the same rating as a clear.
+    const next = current === rating ? undefined : { rating };
+    runInAction(() => {
+      turn.feedback = next;
+    });
+    try {
+      const saved = await copilotService.submitCopilotFeedback(workspaceSlug, {
+        message_id: turn.id,
+        rating,
+        session_id: this.sessionId ?? undefined,
+      });
+      runInAction(() => {
+        turn.feedback = saved.rating ? { rating: saved.rating } : undefined;
+      });
+    } catch {
+      // Revert to what the user had before the optimistic flip.
+      runInAction(() => {
+        turn.feedback = current ? { rating: current } : undefined;
+      });
+    }
+  };
+
+  /**
    * Flip any undecided card past its server expiry window to ``expired``. Runs
    * on a timer and on session load, so a card that outlived its window while
    * the panel was closed shows expired the moment it is seen. The server enforces
@@ -934,11 +976,19 @@ export class CopilotStore implements ICopilotStore {
     if (changed) this.persist(workspaceSlug);
   };
 
-  private persistable = (): (TAICopilotMessage & { error?: string; cards?: unknown[]; tool_results?: unknown[] })[] =>
+  private persistable = (): (TAICopilotMessage & {
+    id?: string;
+    error?: string;
+    cards?: unknown[];
+    tool_results?: unknown[];
+    trace_id?: string;
+  })[] =>
     this.turns.map((turn) => ({
+      id: turn.id,
       role: turn.role,
       content: turn.content,
       error: turn.error,
+      trace_id: turn.traceId,
       cards: turn.actions.map((a) => ({
         id: a.id,
         tool: a.tool,
@@ -969,13 +1019,17 @@ export class CopilotStore implements ICopilotStore {
     this.sessionVersion = session.version;
     this.sessionAttachments = session.attachments ?? [];
     this.turns = session.messages.map((message, index) => ({
-      id: `loaded-${index}-${message.role}`,
+      // A message the server knows keeps its own stable id (round-tripped through
+      // the snapshot); one loaded fresh falls back to a positional id.
+      id: typeof message.id === "string" && message.id ? message.id : `loaded-${index}-${message.role}`,
       role: message.role,
       content: message.content,
       // A persisted failure reloads as an errored turn so its Retry action
       // is still available instead of silently vanishing.
       state: (message.error ? "error" : "complete") as TCopilotMessageState,
       error: typeof message.error === "string" ? message.error : undefined,
+      traceId: typeof message.trace_id === "string" ? message.trace_id : undefined,
+      feedback: message.feedback,
       actions: (message.cards ?? []).map((card) => {
         const c = card as Record<string, unknown>;
         return {
@@ -1044,7 +1098,15 @@ export class CopilotStore implements ICopilotStore {
   private persist = (workspaceSlug: string) => {
     const messages = this.persistable()
       .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0 || Boolean(m.error))
-      .map(({ role, content, error, cards, tool_results }) => ({ role, content, error, cards, tool_results }));
+      .map(({ id, role, content, error, cards, tool_results, trace_id }) => ({
+        id,
+        role,
+        content,
+        error,
+        cards,
+        tool_results,
+        trace_id,
+      }));
     // Deep-copy the snapshot so a queued save writes exactly what was current
     // when it was requested, not whatever the card objects point to later.
     const snapshot = JSON.parse(JSON.stringify(messages)) as TAICopilotSessionMessage[];

@@ -109,6 +109,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     cards: list[dict] = []
     tool_results: list[dict] = []
     error = ""
+    trace_id = ""
     saw_terminal = False
     # The turn loop aggregates usage across rounds and emits it on the ``done``
     # event; default to zero so a cancelled or prefix-failed turn still records.
@@ -149,8 +150,11 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 event_usage = event.get("usage")
                 if isinstance(event_usage, dict):
                     usage = event_usage
+                event_trace_id = event.get("trace_id")
+                if event_trace_id:
+                    trace_id = str(event_trace_id)
 
-        _persist(turn, "".join(text_parts), cards, tool_results, error=error, usage=usage)
+        _persist(turn, "".join(text_parts), cards, tool_results, error=error, usage=usage, trace_id=trace_id)
         _set_status(
             turn,
             CopilotTurn.STATUS_ERROR if error and not saw_terminal else CopilotTurn.STATUS_DONE,
@@ -200,6 +204,7 @@ def _persist(
     *,
     error: str = "",
     usage: Optional[dict] = None,
+    trace_id: str = "",
 ) -> None:
     """Persist the assistant message this turn produced, once per turn.
 
@@ -207,7 +212,9 @@ def _persist(
     full-transcript snapshot remains the fallback that reconciles two tabs; a
     reload after a dropped connection reads these rows back from the session.
     ``usage`` is the turn loop's summed token usage, written onto the message so
-    the transcript itself answers "what did this answer cost".
+    the transcript itself answers "what did this answer cost". ``trace_id`` is
+    the turn's W3C trace id (empty when tracing is off), kept on both the
+    message and the turn so the transcript links back to Langfuse.
     """
     session = _session_for(turn)
     if session is None:
@@ -225,6 +232,7 @@ def _persist(
         prompt_tokens=int(usage.get("prompt_tokens") or 0),
         completion_tokens=int(usage.get("completion_tokens") or 0),
         cached_tokens=int(usage.get("cached_tokens") or 0),
+        trace_id=trace_id or "",
     )
     # Keep only the latest message reference on the turn row, and track the
     # session so a later cancel/reload can find the conversation.
@@ -234,6 +242,7 @@ def _persist(
         prompt_tokens=int(usage.get("prompt_tokens") or 0),
         completion_tokens=int(usage.get("completion_tokens") or 0),
         cached_tokens=int(usage.get("cached_tokens") or 0),
+        trace_id=trace_id or "",
     )
 
 

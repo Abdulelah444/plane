@@ -275,6 +275,13 @@ class CopilotMessage(BaseModel):
     prompt_tokens = models.PositiveIntegerField(default=0)
     completion_tokens = models.PositiveIntegerField(default=0)
     cached_tokens = models.PositiveIntegerField(default=0)
+    # W3C trace id (32-hex) of the turn that produced this message, so the
+    # transcript links back to the trace in Langfuse. Empty when tracing is off.
+    trace_id = models.CharField(max_length=64, blank=True)
+    # The client's stable id for this message (``assistant-…`` / ``loaded-…``),
+    # round-tripped through the snapshot so feedback and the trace can key on a
+    # message even though ``_apply_snapshot`` replaces every row each save.
+    client_id = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         verbose_name = "Copilot Message"
@@ -439,6 +446,9 @@ class CopilotTurn(BaseModel):
     prompt_tokens = models.PositiveIntegerField(default=0)
     completion_tokens = models.PositiveIntegerField(default=0)
     cached_tokens = models.PositiveIntegerField(default=0)
+    # W3C trace id (32-hex) of this turn's trace, persisted even after a later
+    # snapshot replaces the turn's message rows; empty when tracing is off.
+    trace_id = models.CharField(max_length=64, blank=True)
 
     class Meta:
         verbose_name = "Copilot Turn"
@@ -499,3 +509,73 @@ class CopilotUsage(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.date}: {self.total_tokens} tokens> by {self.user_id}"
+
+
+class CopilotFeedback(BaseModel):
+    """A user's thumbs up/down on one assistant message.
+
+    One row per (message, user); rating again replaces it, or clears it when
+    the user sends the same rating twice. Feedback is the "measure quality
+    before shipping changes" signal: the workspace AI settings screen lists it
+    for admins, and the trace id links back to the exact turn in Langfuse.
+
+    ``message`` is nullable on ``SET_NULL`` because the transcript snapshot
+    rewrites message rows every save; the stable identity the panel sends is
+    ``client_message_id`` (the message's own ``client_id``), which survives the
+    rewrite. ``message_preview`` denormalises a few words of the answer so the
+    admin list stays readable even after the message row is gone.
+    """
+
+    RATING_UP = "up"
+    RATING_DOWN = "down"
+    RATING_CHOICES = ((RATING_UP, "Up"), (RATING_DOWN, "Down"))
+
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_feedback",
+    )
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.CASCADE,
+        related_name="feedback",
+    )
+    message = models.ForeignKey(
+        CopilotMessage,
+        on_delete=models.SET_NULL,
+        related_name="feedback",
+        null=True,
+        blank=True,
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_feedback",
+    )
+    rating = models.CharField(max_length=8, choices=RATING_CHOICES)
+    note = models.TextField(blank=True)
+    # The message's stable client id, the key the panel's thumbs call sends.
+    client_message_id = models.CharField(max_length=255, blank=True, default="")
+    # The message's position in the transcript (0-based), for ordering the list.
+    sequence = models.PositiveIntegerField(default=0)
+    trace_id = models.CharField(max_length=64, blank=True)
+    message_preview = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Feedback"
+        verbose_name_plural = "Copilot Feedback"
+        db_table = "copilot_feedback"
+        ordering = ("-created_at",)
+        constraints = [
+            # One rating per user per message (a repeat clears, never duplicates).
+            models.UniqueConstraint(
+                fields=["session", "user", "client_message_id"],
+                name="uniq_copilot_feedback_per_session_user_message",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["workspace", "-created_at"], name="cofeed_ws_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.rating}> by {self.user_id} on {self.client_message_id or 'message'}"

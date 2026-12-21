@@ -21,6 +21,10 @@ import {
   PinOutline,
   RefreshOutline,
   RightSidePaneOutline,
+  ThumbsDownFilled,
+  ThumbsDownOutline,
+  ThumbsUpFilled,
+  ThumbsUpOutline,
 } from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn, renderFormattedDate } from "@plane/utils";
@@ -208,6 +212,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     cancel,
     retry,
     continueTurn,
+    rateMessage,
     loadSession,
     newChat,
     listHistory,
@@ -861,6 +866,39 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           <span className="whitespace-pre-wrap">{turn.content}</span>
                         )}
                       </div>
+
+                      {turn.role === "assistant" && turn.state === "complete" && turn.content.trim().length > 0 && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={turn.feedback?.rating === "up" ? "Clear helpful rating" : "Mark as helpful"}
+                            aria-pressed={turn.feedback?.rating === "up"}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
+                            onClick={() => void rateMessage(workspaceSlug, turn.id, "up")}
+                          >
+                            {turn.feedback?.rating === "up" ? (
+                              <ThumbsUpFilled className="size-3.5 text-accent-primary" />
+                            ) : (
+                              <ThumbsUpOutline className="size-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={
+                              turn.feedback?.rating === "down" ? "Clear not-helpful rating" : "Mark as not helpful"
+                            }
+                            aria-pressed={turn.feedback?.rating === "down"}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
+                            onClick={() => void rateMessage(workspaceSlug, turn.id, "down")}
+                          >
+                            {turn.feedback?.rating === "down" ? (
+                              <ThumbsDownFilled className="size-3.5 text-accent-primary" />
+                            ) : (
+                              <ThumbsDownOutline className="size-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      )}
 
                       {turn.role === "assistant" && turn.state === "error" && (
                         <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   setCopilotSessionArchived: vi.fn(),
   getUserCopilotSettings: vi.fn(),
   updateUserCopilotSettings: vi.fn(),
+  submitCopilotFeedback: vi.fn(),
 }));
 
 vi.mock("@plane/services", () => ({
@@ -37,6 +38,7 @@ vi.mock("@plane/services", () => ({
     setCopilotSessionArchived = mocks.setCopilotSessionArchived;
     getUserCopilotSettings = mocks.getUserCopilotSettings;
     updateUserCopilotSettings = mocks.updateUserCopilotSettings;
+    submitCopilotFeedback = mocks.submitCopilotFeedback;
   },
 }));
 
@@ -68,6 +70,12 @@ beforeEach(() => {
   mocks.updateUserCopilotSettings.mockImplementation(async (data) => ({
     mode: data.mode ?? "docked",
     dock_side: data.dock_side ?? "right",
+  }));
+  mocks.submitCopilotFeedback.mockImplementation(async (_slug, data) => ({
+    id: "f1",
+    message_id: data.message_id,
+    rating: data.rating,
+    session_id: data.session_id ?? "s1",
   }));
 });
 
@@ -451,5 +459,47 @@ describe("window mode", () => {
     expect(store.dockedWidth).toBe(720);
     store.setDockedWidth(100);
     expect(store.dockedWidth).toBe(280);
+  });
+});
+
+describe("rating a message", () => {
+  it("records a thumbs-up and re-sending the same rating clears it", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "an answer" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+    await store.send("ws", "hello");
+    await flush();
+    const assistantId = store.turns[1].id;
+
+    await store.rateMessage("ws", assistantId, "up");
+    expect(store.turns[1].feedback).toEqual({ rating: "up" });
+    expect(mocks.submitCopilotFeedback).toHaveBeenCalledWith(
+      "ws",
+      expect.objectContaining({ message_id: assistantId, rating: "up" })
+    );
+
+    // The server treats a repeat of the same rating as a clear (rating: null).
+    mocks.submitCopilotFeedback.mockResolvedValueOnce({
+      id: null,
+      message_id: assistantId,
+      rating: null,
+      session_id: "s1",
+    });
+    await store.rateMessage("ws", assistantId, "up");
+    expect(store.turns[1].feedback).toBeUndefined();
+  });
+
+  it("does not rate a user turn", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+    await store.send("ws", "hello");
+    await flush();
+
+    await store.rateMessage("ws", store.turns[0].id, "up");
+    expect(mocks.submitCopilotFeedback).not.toHaveBeenCalled();
   });
 });

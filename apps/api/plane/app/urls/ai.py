@@ -6,6 +6,8 @@ from django.urls import path
 
 from plane.app.views import (
     CopilotAttachmentEndpoint,
+    CopilotFeedbackListEndpoint,
+    CopilotFeedbackSubmitEndpoint,
     CopilotProposalReproposeEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
@@ -90,6 +92,18 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/session/",
         CopilotSessionEndpoint.as_view(),
         name="copilot-session",
+    ),
+    # Thumbs up/down feedback on an assistant message, and the workspace admins'
+    # list of every rating (the quality signal for "measure before shipping").
+    path(
+        "workspaces/<str:slug>/ai/copilot/feedback/",
+        CopilotFeedbackSubmitEndpoint.as_view(),
+        name="copilot-feedback",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/feedback/list/",
+        CopilotFeedbackListEndpoint.as_view(),
+        name="copilot-feedback-list",
     ),
     # Copilot chat history: list past chats and start a new one.
     path(

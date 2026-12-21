@@ -177,11 +177,39 @@ export type TCopilotSessionAttachment = {
   size: number;
 };
 
+export type TAICopilotFeedbackRating = "up" | "down";
+
+/** One rating in the workspace admins' feedback list, with the trace link. */
+export type TAICopilotFeedback = {
+  id: string;
+  message_id: string;
+  rating: TAICopilotFeedbackRating;
+  note: string;
+  trace_id: string;
+  sequence: number;
+  message_preview: string;
+  session_id: string | null;
+  created_at: string;
+  user: { id: string; email: string; display_name: string };
+};
+
+/** The workspace admins' feedback list payload. */
+export type TAICopilotFeedbackList = { feedback: TAICopilotFeedback[] };
+
+/** A thumbs rating on one assistant message, as the panel restores on reload. */
+export type TAICopilotMessageFeedback = {
+  rating: TAICopilotFeedbackRating;
+  note?: string;
+};
+
 /** A persisted message, with the render-only fields the session store keeps off the transcript. */
 export type TAICopilotSessionMessage = TAICopilotMessage & {
+  id?: string;
   error?: string;
   cards?: unknown[];
   tool_results?: unknown[];
+  trace_id?: string;
+  feedback?: TAICopilotMessageFeedback;
 };
 
 /** The serialised shape of one copilot conversation from the session endpoints. */

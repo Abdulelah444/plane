@@ -16,6 +16,7 @@ from plane.app.serializers import (
     UserCopilotSettingsSerializer,
 )
 from plane.db.models import (
+    CopilotFeedback,
     CopilotMessage,
     CopilotProposal,
     CopilotSession,
@@ -628,8 +629,10 @@ class CopilotSessionView(BaseAPIView):
         """Validate and trim a full snapshot.
 
         Returns ``(sanitized, error_message)``: ``sanitized`` is a list of
-        ``(role, content, cards, tool_results, error)`` tuples, or ``None`` when
-        ``error_message`` describes why the payload is invalid.
+        ``(role, content, cards, tool_results, error, client_id, trace_id)``
+        tuples, or ``None`` when ``error_message`` describes why the payload is
+        invalid. ``client_id`` and ``trace_id`` are round-tripped so a message's
+        stable identity and its trace survive the row-replacing snapshot.
         """
         if not isinstance(raw, list):
             return None, "messages must be a list"
@@ -644,6 +647,8 @@ class CopilotSessionView(BaseAPIView):
             if not isinstance(content, str):
                 return None, "Invalid message content"
             error = message.get("error")
+            client_id = message.get("id")
+            trace_id = message.get("trace_id")
             sanitized.append(
                 (
                     role,
@@ -651,18 +656,28 @@ class CopilotSessionView(BaseAPIView):
                     self._sanitize_cards(message.get("cards")),
                     self._sanitize_tool_results(message.get("tool_results")),
                     error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
+                    client_id[:255] if isinstance(client_id, str) else "",
+                    trace_id[:64] if isinstance(trace_id, str) else "",
                 )
             )
         return sanitized, None
 
     def _message_payloads(self, session) -> list[dict]:
         proposals = self._proposal_map(session)
+        feedback = self._feedback_map(session)
         messages = []
         for message in session.messages.order_by("sequence", "created_at"):
             entry = {
                 "role": message.role,
                 "content": message.content,
             }
+            # The message's stable client id, so the panel can key its thumbs and
+            # reload the exact message it rated. Only emitted when the client
+            # round-tripped one, so a plain transcript round-trips byte-for-byte.
+            if message.client_id:
+                entry["id"] = message.client_id
+            if message.trace_id:
+                entry["trace_id"] = message.trace_id
             # Only non-empty cards / tool results are serialised, mirroring the
             # ``error`` key below: a plain message round-trips exactly, and the
             # client already treats a missing key as an empty list.
@@ -672,12 +687,31 @@ class CopilotSessionView(BaseAPIView):
             tool_results = self._sanitize_tool_results(message.tool_results)
             if tool_results:
                 entry["tool_results"] = tool_results
+            # The current user's rating on this message, if any, so the panel
+            # restores the pressed thumb after a reload.
+            rated = feedback.get(message.client_id) if message.client_id else None
+            if rated:
+                entry["feedback"] = rated
             # Only a non-empty failure is serialised, so messages never carry an
             # ``error`` key unless the turn actually failed.
             if message.error:
                 entry["error"] = message.error
             messages.append(entry)
         return messages
+
+    def _feedback_map(self, session) -> dict:
+        """The current user's feedback on this session's messages, keyed by id.
+
+        Keyed by the message's stable client id (the id the panel's thumbs
+        sends), so a reload restores the pressed thumb even after the snapshot
+        replaced every message row.
+        """
+        rows = CopilotFeedback.objects.filter(session=session, user=self.request.user)
+        return {
+            row.client_message_id or "": {"rating": row.rating, "note": row.note}
+            for row in rows
+            if row.client_message_id
+        }
 
     def _proposal_map(self, session) -> dict:
         """The session's proposals keyed by string id, for the status overlay.
@@ -780,8 +814,10 @@ class CopilotSessionView(BaseAPIView):
                     cards=cards,
                     tool_results=tool_results,
                     error=error,
+                    client_id=client_id,
+                    trace_id=trace_id,
                 )
-                for index, (role, content, cards, tool_results, error) in enumerate(sanitized)
+                for index, (role, content, cards, tool_results, error, client_id, trace_id) in enumerate(sanitized)
             ]
         )
         session.version += 1
@@ -947,3 +983,140 @@ class CopilotSessionDetailEndpoint(CopilotSessionView):
             session.is_archived = True
             session.save(update_fields=["is_archived", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CopilotFeedbackSubmitEndpoint(BaseAPIView):
+    """Record (or clear) a thumbs up/down on one assistant message.
+
+    The panel sends the message's stable client id and the rating; the server
+    resolves the message row (for its trace id and a content preview), then
+    upserts one feedback row per (session, user, message). Sending the same
+    rating again clears it, so a thumb is a toggle.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        message_id = request.data.get("message_id")
+        rating = request.data.get("rating")
+        if not isinstance(message_id, str) or not message_id.strip():
+            return Response({"error": "message_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        if rating not in (CopilotFeedback.RATING_UP, CopilotFeedback.RATING_DOWN):
+            return Response(
+                {"error": f"rating must be '{CopilotFeedback.RATING_UP}' or '{CopilotFeedback.RATING_DOWN}'"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        note = request.data.get("note") or ""
+        if not isinstance(note, str):
+            note = ""
+        note = note[:2000]
+
+        session = self._feedback_session(workspace, request.data.get("session_id"))
+        if session is None:
+            return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # The stable key is the client id, but attach the live message row when it
+        # exists, for the trace id and a short preview on the admin list.
+        message = session.messages.filter(client_id=message_id).order_by("sequence").first()
+        existing = CopilotFeedback.objects.filter(
+            session=session, user=request.user, client_message_id=message_id
+        ).first()
+
+        # The same rating again clears the thumb (toggle off).
+        if existing is not None and existing.rating == rating:
+            existing.delete(soft=False)
+            return Response(
+                {"id": None, "message_id": message_id, "rating": None, "session_id": str(session.id)},
+                status=status.HTTP_200_OK,
+            )
+
+        fields = {
+            "workspace": workspace,
+            "message": message,
+            "rating": rating,
+            "note": note,
+            "sequence": message.sequence if message else 0,
+            "trace_id": message.trace_id if message else "",
+            "message_preview": (message.content or "")[:160] if message else "",
+        }
+        if existing is not None:
+            for key, value in fields.items():
+                setattr(existing, key, value)
+            existing.save()
+            saved = existing
+        else:
+            saved = CopilotFeedback.objects.create(
+                session=session, user=request.user, client_message_id=message_id, **fields
+            )
+
+        return Response(
+            {
+                "id": str(saved.id),
+                "message_id": message_id,
+                "rating": saved.rating,
+                "note": saved.note,
+                "session_id": str(session.id),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def _feedback_session(self, workspace, session_id):
+        """The session to attach feedback to, by explicit id or the active one."""
+        user = self.request.user
+        if isinstance(session_id, str) and session_id:
+            try:
+                return CopilotSession.objects.filter(
+                    pk=session_id, user=user, workspace=workspace, deleted_at__isnull=True
+                ).first()
+            except (ValueError, TypeError):
+                return None
+        return CopilotSession.objects.filter(
+            user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
+        ).first()
+
+
+class CopilotFeedbackListEndpoint(BaseAPIView):
+    """Every copilot rating in a workspace, newest first, for workspace admins.
+
+    This is the quality-measurement surface: admins see what answers users rated
+    up or down, with the trace id linking each to the exact turn in Langfuse.
+    """
+
+    MAX_ROWS = 200
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def get(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        rows = (
+            CopilotFeedback.objects.filter(workspace=workspace)
+            .select_related("user", "session")
+            .order_by("-created_at")[: self.MAX_ROWS]
+        )
+        items = []
+        for row in rows:
+            email = row.user.email if row.user_id else ""
+            items.append(
+                {
+                    "id": str(row.id),
+                    "message_id": row.client_message_id,
+                    "rating": row.rating,
+                    "note": row.note,
+                    "trace_id": row.trace_id,
+                    "sequence": row.sequence,
+                    "message_preview": row.message_preview,
+                    "session_id": str(row.session_id) if row.session_id else None,
+                    "created_at": row.created_at.isoformat(),
+                    "user": {
+                        "id": str(row.user_id),
+                        "email": email,
+                        "display_name": (row.user.display_name or email) if row.user_id else "",
+                    },
+                }
+            )
+        return Response({"feedback": items}, status=status.HTTP_200_OK)

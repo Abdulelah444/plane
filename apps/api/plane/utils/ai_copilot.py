@@ -20,6 +20,7 @@ import difflib
 import json
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 from typing import Generator, Optional
@@ -57,6 +58,14 @@ from plane.utils.copilot_text import (
     serialize_tool_result,
 )
 from plane.utils.copilot_resilience import extract_usage, stream_completion
+from plane.utils.copilot_tracing import (
+    current_trace_id,
+    finish_span,
+    record_error,
+    start_model_span,
+    start_tool_span,
+    turn_span,
+)
 from plane.utils.exception_logger import log_exception
 
 logger = logging.getLogger("plane.api")
@@ -1424,6 +1433,9 @@ def run_loop(
                     ),
                 }
             )
+        model_span = start_model_span(model, round_index, len(tools))
+        model_started = time.monotonic()
+        round_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         try:
             stream = stream_completion(
                 client,
@@ -1435,6 +1447,8 @@ def run_loop(
             )
         except Exception as e:
             log_exception(e)
+            record_error(model_span, e)
+            finish_span(model_span, latency_ms=(time.monotonic() - model_started) * 1000)
             yield {"type": "error", "message": f"Provider error: {_safe_exception_message(e)}"}
             return
 
@@ -1452,6 +1466,9 @@ def run_loop(
                     usage["completion_tokens"] += chunk_usage["completion_tokens"]
                     usage["cached_tokens"] += chunk_usage["cached_tokens"]
                     usage["calls"] += 1
+                    round_usage["prompt_tokens"] += chunk_usage["prompt_tokens"]
+                    round_usage["completion_tokens"] += chunk_usage["completion_tokens"]
+                    round_usage["cached_tokens"] += chunk_usage["cached_tokens"]
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
@@ -1471,8 +1488,18 @@ def run_loop(
                         slot["arguments"] += call.function.arguments
         except Exception as e:
             log_exception(e)
+            record_error(model_span, e)
+            finish_span(model_span, latency_ms=(time.monotonic() - model_started) * 1000)
             yield {"type": "error", "message": f"Stream interrupted: {_safe_exception_message(e)}"}
             return
+
+        # The model finished this round cleanly: close its span with the round's
+        # latency and the token usage this round consumed.
+        finish_span(
+            model_span,
+            latency_ms=(time.monotonic() - model_started) * 1000,
+            **{f"usage_{key}": value for key, value in round_usage.items()},
+        )
 
         if not tool_calls:
             # The model wrote text but called no tool. If that text announces an
@@ -1582,6 +1609,8 @@ def run_loop(
                             item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
                         ),
                     }
+                    read_span = start_tool_span(item["call"]["name"], item["args"])
+                    read_started = time.monotonic()
                     try:
                         read_results[index] = future.result()
                     except Exception as e:  # noqa: BLE001 - a worker must not crash the turn
@@ -1589,6 +1618,8 @@ def run_loop(
                         read_results[index] = {
                             "error": f"Tool {item['call']['name']} failed: {_safe_exception_message(e)}"
                         }
+                        record_error(read_span, e)
+                    finish_span(read_span, latency_ms=(time.monotonic() - read_started) * 1000)
         else:
             for index in read_indices:
                 item = parsed[index]
@@ -1598,8 +1629,16 @@ def run_loop(
                         item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
                     ),
                 }
+                read_span = start_tool_span(item["call"]["name"], item["args"])
+                read_started = time.monotonic()
                 read_results[index] = _read_result(
                     user, slug, item["call"]["name"], item["args"], disabled_tools
+                )
+                read_error = read_results[index].get("error") if isinstance(read_results[index], dict) else None
+                finish_span(
+                    read_span,
+                    latency_ms=(time.monotonic() - read_started) * 1000,
+                    **({"tool_error": str(read_error)[:200]} if read_error else {}),
                 )
 
         # Emit results and conversation messages in the model's call order, so
@@ -1676,7 +1715,10 @@ def run_loop(
                 # on. In unit tests (a stub user with no pk) this is a silent
                 # no-op and the loop falls back to the model's tool-call id.
                 editable_fields = list(CARD_EDITABLE_KEYS.get(call["name"], ()))
+                write_span = start_tool_span(call["name"], args)
+                write_started = time.monotonic()
                 proposal = create_proposal(user, slug, call["name"], args, editable_fields)
+                finish_span(write_span, latency_ms=(time.monotonic() - write_started) * 1000, action="proposed")
                 action = {
                     "id": str(proposal.id) if proposal is not None else call["id"],
                     "tool": call["name"],
@@ -1748,18 +1790,23 @@ def _propose_turn(
     if data_message:
         conversation.append(data_message)
 
-    yield from run_loop(
-        client,
-        provider.model,
-        conversation,
-        user=user,
-        slug=slug,
-        disabled_tools=disabled_tools,
-        cap=cap,
-        context=context,
-        max_tokens=getattr(provider, "max_tokens", None),
-        parallel_tool_calls=_supports_parallel_tool_calls(provider),
-    )
+    with turn_span(slug=slug, kind="propose", model=provider.model, user_id=getattr(user, "pk", None)):
+        for event in run_loop(
+            client,
+            provider.model,
+            conversation,
+            user=user,
+            slug=slug,
+            disabled_tools=disabled_tools,
+            cap=cap,
+            context=context,
+            max_tokens=getattr(provider, "max_tokens", None),
+            parallel_tool_calls=_supports_parallel_tool_calls(provider),
+        ):
+            if event.get("type") == "done" and not event.get("trace_id"):
+                yield {**event, "trace_id": current_trace_id()}
+            else:
+                yield event
 
 
 def resume_turn(
@@ -1932,19 +1979,24 @@ def _resume_turn(
     # those tools available, exactly as the pre-approval rounds did.
     loaded_areas = _loaded_areas_from_turn(turn)
 
-    yield from run_loop(
-        client,
-        provider.model,
-        conversation,
-        user=user,
-        slug=slug,
-        disabled_tools=disabled_tools,
-        cap=cap,
-        context=context,
-        loaded_areas=loaded_areas,
-        max_tokens=getattr(provider, "max_tokens", None),
-        parallel_tool_calls=_supports_parallel_tool_calls(provider),
-    )
+    with turn_span(slug=slug, kind="resume", model=provider.model, user_id=getattr(user, "pk", None)):
+        for event in run_loop(
+            client,
+            provider.model,
+            conversation,
+            user=user,
+            slug=slug,
+            disabled_tools=disabled_tools,
+            cap=cap,
+            context=context,
+            loaded_areas=loaded_areas,
+            max_tokens=getattr(provider, "max_tokens", None),
+            parallel_tool_calls=_supports_parallel_tool_calls(provider),
+        ):
+            if event.get("type") == "done" and not event.get("trace_id"):
+                yield {**event, "trace_id": current_trace_id()}
+            else:
+                yield event
 
 
 def _outcome_for(action_id, decision: dict) -> Optional[dict]:

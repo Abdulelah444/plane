@@ -10,6 +10,7 @@ import type {
   TAIModelDiscovery,
   TAIProviderTestResult,
   TAICopilotDecision,
+  TAICopilotFeedbackList,
   TAICopilotMessage,
   TAICopilotProposalRepropose,
   TAICopilotSessionMessage,
@@ -274,6 +275,27 @@ export class AICopilotService extends APIService {
     return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`, {
       is_archived: isArchived,
     })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Thumbs up/down on an assistant message, keyed by its stable message id. */
+  async submitCopilotFeedback(
+    workspaceSlug: string,
+    data: { message_id: string; rating: "up" | "down"; note?: string; session_id?: string }
+  ): Promise<{ id: string | null; message_id: string; rating: "up" | "down" | null; session_id: string }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/feedback/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** The workspace admins' list of every copilot rating, newest first. */
+  async getCopilotFeedback(workspaceSlug: string): Promise<TAICopilotFeedbackList> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/feedback/list/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

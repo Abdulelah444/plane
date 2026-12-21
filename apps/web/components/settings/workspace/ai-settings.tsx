@@ -9,9 +9,10 @@ import { observer } from "mobx-react";
 import useSWR from "swr";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
+import { ThumbsDownOutline, ThumbsUpOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
-import type { TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
+import type { TAICopilotFeedback, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
 import { cn } from "@plane/utils";
 
 const copilotService = new AICopilotService();
@@ -25,6 +26,39 @@ type Props = {
 // `entity:write:<key>` for the per-entity switches.
 const readKey = (key: string) => `entity:read:${key}`;
 const writeKey = (key: string) => `entity:write:${key}`;
+
+/** The workspace admins' list of every copilot rating. */
+function renderFeedback(items: TAICopilotFeedback[]) {
+  if (items.length === 0) {
+    return (
+      <p className="text-caption-sm-regular text-tertiary">
+        No ratings yet. Thumbs appear on each answer in the copilot.
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col divide-y divide-subtle rounded-md border border-subtle">
+      {items.map((item) => (
+        <div key={item.id} className="flex items-start gap-3 px-4 py-3">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
+            {item.rating === "up" ? (
+              <ThumbsUpOutline className="size-4 text-accent-primary" />
+            ) : (
+              <ThumbsDownOutline className="size-4 text-danger-primary" />
+            )}
+          </span>
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <p className="truncate text-body-sm-regular text-secondary">{item.user.display_name || item.user.email}</p>
+            <p className="line-clamp-2 text-caption-sm-regular text-tertiary">
+              {item.message_preview || "A copilot answer"}
+              {item.note ? ` — ${item.note}` : ""}
+            </p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * Workspace-level copilot permissions.
@@ -46,6 +80,13 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
 
   const [draft, setDraft] = useState<Record<string, boolean> | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Admins also see every copilot rating. Fetch only when admin, so members
+  // never pay (or see) the feedback surface.
+  const feedbackKey = `WORKSPACE_COPILOT_FEEDBACK_${workspaceSlug}`;
+  const { data: feedbackData, isLoading: isFeedbackLoading } = useSWR(isAdmin ? feedbackKey : null, () =>
+    copilotService.getCopilotFeedback(workspaceSlug)
+  );
 
   const tools = useMemo(() => data?.tools ?? [], [data]);
   const entities = useMemo(() => data?.entities ?? [], [data]);
@@ -232,6 +273,23 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           {entities.map(renderEntity)}
         </div>
       </div>
+
+      {isAdmin && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1">
+            <h3 className="text-h6-medium text-primary">Feedback</h3>
+            <p className="text-body-sm-regular text-tertiary">
+              How people rate the copilot's answers in this workspace, newest first. Ratings are the signal to measure
+              quality before you ship changes.
+            </p>
+          </div>
+          {isFeedbackLoading ? (
+            <p className="text-caption-sm-regular text-tertiary">Loading ratings…</p>
+          ) : (
+            renderFeedback(feedbackData?.feedback ?? [])
+          )}
+        </div>
+      )}
 
       {isAdmin ? (
         isDirty && (

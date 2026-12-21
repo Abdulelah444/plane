@@ -5,6 +5,7 @@
 from .analytic import AnalyticView
 from .ai import (
     CopilotAuditLog,
+    CopilotFeedback,
     CopilotMessage,
     CopilotProposal,
     CopilotSession,
