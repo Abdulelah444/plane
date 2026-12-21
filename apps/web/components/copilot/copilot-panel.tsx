@@ -8,6 +8,7 @@ import { observer } from "mobx-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Link } from "react-router";
 // plane imports
+import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
 import {
   AiStar1Outline,
@@ -50,8 +51,12 @@ type Props = {
 };
 
 /** Under this viewport width the Copilot opens full screen (not a window). */
+/** The translation function the copilot components pass around (from ``useTranslation``). */
+type TTranslator = (key: string, params?: Record<string, unknown>) => string;
+
 /** A "Thinking…" line with elapsed time, shown while a turn works. */
 function ThinkingLine(props: { startedAt: number }) {
+  const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -62,7 +67,7 @@ function ThinkingLine(props: { startedAt: number }) {
   return (
     <span className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary">
       <span aria-hidden className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary" />
-      Thinking… <span className="tabular-nums">{label}</span>
+      {t("copilot.thinking")} <span className="tabular-nums">{label}</span>
     </span>
   );
 }
@@ -102,61 +107,72 @@ function formatBytes(bytes: number): string {
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  search_work_items: "searched work items",
-  get_work_item: "read a work item",
-  list_projects: "listed the projects",
-  get_project_context: "read the project's context",
-  search_pages: "searched pages",
-  read_work_item: "read a work item",
-  read_attachment: "read the attached file",
-  extract_document_structure: "extracted the document's structure",
-  list_work_item_comments: "read comments",
-  list_threads: "listed comment threads",
-  vault_list: "listed the vault",
-  vault_search: "searched the vault",
-  vault_file_info: "read a vault file's details",
-  vault_read_file: "read a vault file",
-  list_templates: "listed templates",
-  get_template: "read a template",
-  list_template_flags: "read a document's flags",
-  list_notifications: "listed notifications",
-  unread_notifications: "summarised unread notifications",
-  get_notification: "read a notification",
-  list_webhooks: "listed webhooks",
-  list_webhook_deliveries: "read webhook deliveries",
-  list_work_item_activity: "read activity history",
-  list_work_item_versions: "read version history",
-  list_archived_work_items: "listed archived work items",
-  list_deleted_work_items: "listed deleted work items",
-  list_page_versions: "listed page versions",
+const TOOL_LABEL_KEYS: Record<string, string> = {
+  search_work_items: "copilot.tools.searched_work_items",
+  get_work_item: "copilot.tools.read_a_work_item",
+  list_projects: "copilot.tools.listed_the_projects",
+  get_project_context: "copilot.tools.read_the_projects_context",
+  search_pages: "copilot.tools.searched_pages",
+  read_work_item: "copilot.tools.read_a_work_item",
+  read_attachment: "copilot.tools.read_the_attached_file",
+  extract_document_structure: "copilot.tools.extracted_the_documents_structure",
+  list_work_item_comments: "copilot.tools.read_comments",
+  list_threads: "copilot.tools.listed_comment_threads",
+  vault_list: "copilot.tools.listed_the_vault",
+  vault_search: "copilot.tools.searched_the_vault",
+  vault_file_info: "copilot.tools.read_a_vault_files_details",
+  vault_read_file: "copilot.tools.read_a_vault_file",
+  list_templates: "copilot.tools.listed_templates",
+  get_template: "copilot.tools.read_a_template",
+  list_template_flags: "copilot.tools.read_a_documents_flags",
+  list_notifications: "copilot.tools.listed_notifications",
+  unread_notifications: "copilot.tools.summarised_unread_notifications",
+  get_notification: "copilot.tools.read_a_notification",
+  list_webhooks: "copilot.tools.listed_webhooks",
+  list_webhook_deliveries: "copilot.tools.read_webhook_deliveries",
+  list_work_item_activity: "copilot.tools.read_activity_history",
+  list_work_item_versions: "copilot.tools.read_version_history",
+  list_archived_work_items: "copilot.tools.listed_archived_work_items",
+  list_deleted_work_items: "copilot.tools.listed_deleted_work_items",
+  list_page_versions: "copilot.tools.listed_page_versions",
+};
+
+const COUNT_LABEL_KEYS: Record<string, string> = {
+  projects: "copilot.tools.projects_count",
+  work_items: "copilot.tools.work_items_count",
+  pages: "copilot.tools.pages_count",
+  modules: "copilot.tools.modules_count",
+  states: "copilot.tools.states_count",
 };
 
 /** A short human summary of a read-tool result, e.g. "3 work items". */
-function summarizeResult(tool: string, result: Record<string, unknown>): string {
+function summarizeResult(t: TTranslator, tool: string, result: Record<string, unknown>): string {
   if (result.error) return String(result.error);
   // A paged read of a file: name the file and the section/page being read.
   if (tool === "read_attachment" || tool === "vault_read_file") {
     const name = typeof result.name === "string" ? result.name : "";
     const section = typeof result.section === "string" ? result.section : "";
-    const page = typeof result.page === "number" ? `page ${result.page}` : "";
+    const page = typeof result.page === "number" ? t("copilot.tools.page_number", { page: result.page }) : "";
     const parts = [name, section, page].filter(Boolean);
-    return parts.length ? parts.join(" · ") : "read the file";
+    return parts.length ? parts.join(" · ") : t("copilot.tools.read_the_file");
   }
   if (tool === "extract_document_structure") {
     const modules = Array.isArray(result.modules) ? result.modules.length : 0;
     const tasks = Array.isArray(result.tasks) ? result.tasks.length : 0;
-    return `${modules} module${modules === 1 ? "" : "s"}, ${tasks} task${tasks === 1 ? "" : "s"}`;
+    return t("copilot.tools.modules_and_tasks", { modules, tasks });
   }
   for (const key of ["projects", "work_items", "pages", "modules", "states"]) {
     const value = result[key];
-    if (Array.isArray(value)) return `${value.length} ${key.replace("_", " ")}`;
+    if (Array.isArray(value)) {
+      const labelKey = COUNT_LABEL_KEYS[key];
+      return labelKey ? t(labelKey, { count: value.length }) : `${value.length} ${key.replace("_", " ")}`;
+    }
   }
   const project = result.project;
   if (typeof project === "object" && project !== null && "name" in project) {
-    return `context for ${String((project as Record<string, unknown>).name)}`;
+    return t("copilot.tools.context_for_project", { name: String((project as Record<string, unknown>).name) });
   }
-  return "done";
+  return t("copilot.tools.done");
 }
 
 /** The "Now on" divider label for a user turn when its context changed since the
@@ -190,6 +206,7 @@ function useIsMobile(): boolean {
 
 export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { workspaceSlug } = props;
+  const { t } = useTranslation();
   const {
     isOpen,
     toggle,
@@ -219,6 +236,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     openSession,
     sessions,
     isLoadingHistory,
+    isLoadingSession,
+    sessionLoadError,
+    historyLoadError,
     suggestedPrompt,
     workspaceSlug: loadedFor,
     sessionAttachments,
@@ -280,7 +300,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const chips = contextStore.chips;
   // Example prompts for the empty state, contextual to the open entity so the
   // blank chat hints at what the copilot can reach.
-  const suggestions = useMemo(() => copilotSuggestions(contextStore.payload), [contextStore.payload]);
+  const suggestions = useMemo(() => copilotSuggestions(t, contextStore.payload), [contextStore.payload, t]);
   // Past chats are the archived sessions; the active chat stays in the main view.
   const pastChats = useMemo(() => sessions.filter((session) => session.is_archived), [sessions]);
 
@@ -398,7 +418,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         setAttachmentError(
           typeof caught === "object" && caught && "error" in caught
             ? String((caught as { error: unknown }).error)
-            : "The file could not be uploaded."
+            : t("copilot.panel.file_upload_failed")
         );
       }
     }
@@ -542,7 +562,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
           ref={panelRef}
           role="dialog"
           aria-modal={false}
-          aria-label="Copilot"
+          aria-label={t("copilot.panel.label")}
           onKeyDown={handlePanelKeyDown}
           data-testid="copilot-panel"
           className={cn(
@@ -586,20 +606,20 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="button"
                     onClick={() => setView("chat")}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Back to chat"
-                    title="Back to chat"
+                    aria-label={t("copilot.panel.back_to_chat")}
+                    title={t("copilot.panel.back_to_chat")}
                   >
                     <ChevronLeftOutline className="size-4" />
                   </button>
-                  <span className="text-body-sm-medium text-primary">History</span>
+                  <span className="text-body-sm-medium text-primary">{t("copilot.panel.history")}</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={minimise}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Minimise copilot"
-                    title="Minimise"
+                    aria-label={t("copilot.panel.minimize_copilot")}
+                    title={t("copilot.panel.minimize")}
                   >
                     <MinusOutline className="size-4" />
                   </button>
@@ -607,8 +627,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="button"
                     onClick={() => toggle(false)}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Close copilot"
-                    title="Close"
+                    aria-label={t("copilot.panel.close_copilot")}
+                    title={t("copilot.panel.close")}
                   >
                     <CloseOutline className="size-4" />
                   </button>
@@ -618,15 +638,15 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               <>
                 <div className="flex items-center gap-2">
                   <AiStar1Outline className="size-4 text-accent-primary" />
-                  <span className="text-body-sm-medium text-primary">Copilot</span>
+                  <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
                 </div>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={handleOpenHistory}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Chat history"
-                    title="Chat history"
+                    aria-label={t("copilot.panel.chat_history")}
+                    title={t("copilot.panel.chat_history")}
                   >
                     <HistoryOutline className="size-4" />
                   </button>
@@ -637,8 +657,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       "relative grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1",
                       showFiles && "bg-layer-1 text-primary"
                     )}
-                    aria-label="Files in this chat"
-                    title="Files in this chat"
+                    aria-label={t("copilot.panel.files_in_this_chat")}
+                    title={t("copilot.panel.files_in_this_chat")}
                     data-testid="copilot-files-toggle"
                   >
                     <AttachOutline className="size-4" />
@@ -652,8 +672,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="button"
                     onClick={() => void handleNewChat()}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="New chat"
-                    title="New chat"
+                    aria-label={t("copilot.panel.new_chat")}
+                    title={t("copilot.panel.new_chat")}
                   >
                     <RefreshOutline className="size-4" />
                   </button>
@@ -664,8 +684,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         type="button"
                         onClick={() => void toggleMode()}
                         className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                        aria-label={mode === "floating" ? "Dock the copilot" : "Float the copilot"}
-                        title={mode === "floating" ? "Dock side panel" : "Floating window"}
+                        aria-label={
+                          mode === "floating"
+                            ? t("copilot.panel.dock_the_copilot")
+                            : t("copilot.panel.float_the_copilot")
+                        }
+                        title={
+                          mode === "floating" ? t("copilot.panel.dock_side_panel") : t("copilot.panel.floating_window")
+                        }
                         data-testid="copilot-mode-toggle"
                       >
                         {mode === "floating" ? (
@@ -679,8 +705,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           type="button"
                           onClick={() => void toggleDockSide()}
                           className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                          aria-label="Switch dock side"
-                          title="Switch dock side"
+                          aria-label={t("copilot.panel.switch_dock_side")}
+                          title={t("copilot.panel.switch_dock_side")}
                           data-testid="copilot-dock-side"
                         >
                           {dockSide === "right" ? (
@@ -696,8 +722,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="button"
                     onClick={minimise}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Minimise copilot"
-                    title="Minimise"
+                    aria-label={t("copilot.panel.minimize_copilot")}
+                    title={t("copilot.panel.minimize")}
                   >
                     <MinusOutline className="size-4" />
                   </button>
@@ -705,8 +731,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="button"
                     onClick={() => toggle(false)}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label="Close copilot"
-                    title="Close"
+                    aria-label={t("copilot.panel.close_copilot")}
+                    title={t("copilot.panel.close")}
                   >
                     <CloseOutline className="size-4" />
                   </button>
@@ -717,9 +743,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
           {showFiles && (
             <div className="shrink-0 border-b border-subtle px-4 py-2" data-testid="copilot-files-list">
-              <p className="mb-1 text-caption-sm-medium text-tertiary">Files in this chat</p>
+              <p className="mb-1 text-caption-sm-medium text-tertiary">{t("copilot.panel.files_in_this_chat")}</p>
               {sessionAttachments.length === 0 ? (
-                <p className="text-caption-sm-regular text-tertiary">No files attached yet.</p>
+                <p className="text-caption-sm-regular text-tertiary">{t("copilot.panel.no_files_attached_yet")}</p>
               ) : (
                 <ul className="flex flex-col gap-1">
                   {sessionAttachments.map((attachment) => (
@@ -748,11 +774,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             {view === "history" ? (
               <div className="flex flex-col gap-1.5">
                 {isLoadingHistory ? (
-                  <p className="text-body-sm-regular text-tertiary">Loading past chats…</p>
+                  <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.loading_past_chats")}</p>
+                ) : historyLoadError ? (
+                  <p className="text-body-sm-regular text-danger-primary">{historyLoadError}</p>
                 ) : pastChats.length === 0 ? (
-                  <p className="text-body-sm-regular text-tertiary">
-                    No past chats yet. Starting a new chat archives this one here, where you can reopen it any time.
-                  </p>
+                  <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.no_past_chats")}</p>
                 ) : (
                   pastChats.map((session) => (
                     <button
@@ -775,25 +801,44 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             ) : setupRequired ? (
               <div className="flex grow flex-col items-center justify-center gap-3 py-8 text-center">
                 <AiStar1Outline className="size-6 text-accent-primary" />
-                <p className="text-body-sm-medium text-primary">The copilot needs your own AI provider.</p>
-                <p className="text-body-sm-regular text-tertiary">
-                  Connect a provider to use the copilot with your own keys. Keys are encrypted and never shared.
-                </p>
+                <p className="text-body-sm-medium text-primary">{t("copilot.panel.setup_needed_title")}</p>
+                <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.setup_needed_body")}</p>
                 <Link
                   to="/settings/profile/ai-providers/"
                   className="text-body-sm-medium text-accent-primary hover:underline"
                 >
-                  Add an AI provider
+                  {t("copilot.panel.add_ai_provider")}
                 </Link>
+              </div>
+            ) : isLoadingSession ? (
+              // While the persisted conversation loads, show skeleton bubbles
+              // instead of a blank chat that flickers into content.
+              <div className="flex flex-col gap-3" data-testid="copilot-session-skeleton" aria-busy="true">
+                <div className="flex justify-end">
+                  <div className="h-10 w-2/5 animate-pulse rounded-md bg-layer-2" />
+                </div>
+                <div className="h-16 w-4/5 animate-pulse rounded-md bg-layer-2" />
+                <div className="h-10 w-3/5 animate-pulse rounded-md bg-layer-2" />
+              </div>
+            ) : sessionLoadError ? (
+              <div
+                className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2"
+                data-testid="copilot-session-error"
+              >
+                <p className="grow text-caption-sm-regular text-danger-primary">{sessionLoadError}</p>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label={t("copilot.panel.retry")}
+                  onClick={() => void loadSession(workspaceSlug)}
+                />
               </div>
             ) : (
               <>
                 {turns.length === 0 && (
                   <div className="flex flex-col gap-3">
-                    <p className="text-body-sm-regular text-tertiary">
-                      Ask about work items, summarize a project, or ask me to create something. I ask before changing
-                      anything.
-                    </p>
+                    <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.empty_state_prompt")}</p>
                     <div className="flex flex-col gap-1.5">
                       {suggestions.map((suggestion) => (
                         <button
@@ -822,7 +867,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       {divider && (
                         <div className="flex w-full items-center gap-2 px-1 text-caption-sm-regular text-tertiary">
                           <span className="bg-border h-px grow" />
-                          <span>Now on: {divider}</span>
+                          <span>{t("copilot.panel.now_on", { label: divider })}</span>
                           <span className="bg-border h-px grow" />
                         </div>
                       )}
@@ -871,7 +916,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            aria-label={turn.feedback?.rating === "up" ? "Clear helpful rating" : "Mark as helpful"}
+                            aria-label={
+                              turn.feedback?.rating === "up"
+                                ? t("copilot.panel.clear_helpful_rating")
+                                : t("copilot.panel.mark_as_helpful")
+                            }
                             aria-pressed={turn.feedback?.rating === "up"}
                             className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
                             onClick={() => void rateMessage(workspaceSlug, turn.id, "up")}
@@ -885,7 +934,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           <button
                             type="button"
                             aria-label={
-                              turn.feedback?.rating === "down" ? "Clear not-helpful rating" : "Mark as not helpful"
+                              turn.feedback?.rating === "down"
+                                ? t("copilot.panel.clear_not_helpful_rating")
+                                : t("copilot.panel.mark_as_not_helpful")
                             }
                             aria-pressed={turn.feedback?.rating === "down"}
                             className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
@@ -903,13 +954,13 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       {turn.role === "assistant" && turn.state === "error" && (
                         <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">
                           <p className="grow text-caption-sm-regular text-danger-primary">
-                            {turn.error ?? "The copilot could not respond."}
+                            {turn.error ?? t("copilot.panel.copilot_could_not_respond")}
                           </p>
                           <Button
                             variant="secondary"
                             size="md"
                             stretch="auto"
-                            label="Retry"
+                            label={t("copilot.panel.retry")}
                             onClick={() => void retry(workspaceSlug, turn.id)}
                             disabled={isStreaming || isApplyingDecision}
                           />
@@ -919,39 +970,39 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       {turn.role === "assistant" && turn.budgetExhausted && turn.state === "complete" && (
                         <div className="flex w-full items-center gap-2 rounded-md border border-subtle bg-layer-1/50 px-3 py-2">
                           <p className="grow text-caption-sm-regular text-tertiary">
-                            The copilot ran out of steps before finishing.
+                            {t("copilot.panel.ran_out_of_steps")}
                           </p>
                           <Button
                             variant="secondary"
                             size="md"
                             stretch="auto"
-                            label="Continue"
+                            label={t("copilot.panel.continue")}
                             onClick={() => void continueTurn(workspaceSlug, turn.id)}
                             disabled={isStreaming || isApplyingDecision}
                           />
                         </div>
                       )}
 
-                      {turn.role === "assistant" && turn.stopped && turn.state === "complete" && (
+                      {turn.role === "assistant" && turn.state === "stopped" && (
                         <div className="flex w-full items-center gap-2 rounded-md border border-subtle bg-layer-1/50 px-3 py-2">
-                          <p className="grow text-caption-sm-regular text-tertiary">Stopped.</p>
+                          <p className="grow text-caption-sm-regular text-tertiary">{t("copilot.panel.stopped")}</p>
                         </div>
                       )}
 
                       {turn.toolResults.length > 0 && (
                         <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
                           <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
-                            Looked up {turn.toolResults.length} thing{turn.toolResults.length === 1 ? "" : "s"}
+                            {t("copilot.panel.looked_up", { count: turn.toolResults.length })}
                           </summary>
                           <ul className="mt-1 flex flex-col gap-1 pl-1">
                             {collapseToolResults(turn.toolResults).map((result) => (
                               <li key={result.id} className="text-caption-sm-regular text-secondary">
-                                {TOOL_LABELS[result.tool] ?? result.tool}:{" "}
+                                {t(TOOL_LABEL_KEYS[result.tool] ?? `copilot.tools.${result.tool}`)}:{" "}
                                 <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
-                                  {summarizeResult(result.tool, result.result)}
+                                  {summarizeResult(t, result.tool, result.result)}
                                   {(result as { pageCount?: number }).pageCount &&
                                   (result as { pageCount?: number }).pageCount! > 1
-                                    ? ` (${(result as { pageCount?: number }).pageCount} pages)`
+                                    ? ` (${t("copilot.panel.pages", { count: (result as { pageCount?: number }).pageCount })})`
                                     : ""}
                                 </span>
                                 <CopilotReadResultChips
@@ -980,12 +1031,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             <div className="border-t border-subtle p-3">
               {setupRequired ? (
                 <div className="flex items-center justify-between">
-                  <span className="text-caption-sm-regular text-tertiary">Add a provider to start chatting.</span>
+                  <span className="text-caption-sm-regular text-tertiary">
+                    {t("copilot.panel.add_provider_to_chat")}
+                  </span>
                   <Link
                     to="/settings/profile/ai-providers/"
                     className="text-body-sm-medium text-accent-primary hover:underline"
                   >
-                    Open settings
+                    {t("copilot.panel.open_settings")}
                   </Link>
                 </div>
               ) : (
@@ -994,7 +1047,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     <div
                       className="mb-2 flex flex-wrap items-center gap-1.5"
                       data-testid="copilot-context-chips"
-                      aria-label="What the copilot sees"
+                      aria-label={t("copilot.panel.what_copilot_sees")}
                     >
                       {chips.map((chip) => (
                         <span
@@ -1003,10 +1056,21 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           data-chip-key={chip.key}
                         >
                           <span className="max-w-44 truncate">{chip.title}</span>
+                          {chip.snapshotAt !== undefined && (
+                            <span className="text-tertiary">
+                              {t("copilot.panel.snapshot_from", {
+                                time: renderFormattedDate(new Date(chip.snapshotAt).toISOString()),
+                              })}
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleTogglePin(chip)}
-                            aria-label={chip.pinned ? `Unpin ${chip.title}` : `Pin ${chip.title}`}
+                            aria-label={
+                              chip.pinned
+                                ? t("copilot.panel.unpin", { name: chip.title })
+                                : t("copilot.panel.pin", { name: chip.title })
+                            }
                             aria-pressed={chip.pinned}
                             className={cn(
                               "grid size-5 place-items-center rounded-full",
@@ -1018,7 +1082,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           <button
                             type="button"
                             onClick={() => handleRemoveChip(chip)}
-                            aria-label={`Remove ${chip.title} from the copilot context`}
+                            aria-label={t("copilot.panel.remove_from_context", { name: chip.title })}
                             className="grid size-5 place-items-center rounded-full text-tertiary hover:text-danger-primary"
                           >
                             <CloseOutline className="size-3" />
@@ -1031,7 +1095,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   {isCopilotAdmin && chips.length > 0 && (
                     <details className="mb-2 rounded-md border border-subtle bg-layer-1 px-2 py-1.5">
                       <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
-                        Debug: what the copilot sees
+                        {t("copilot.panel.debug_what_copilot_sees")}
                       </summary>
                       <p className="font-mono mt-1 text-caption-xs-regular text-tertiary" data-testid="build-commit">
                         {BUILD_LABEL}
@@ -1069,14 +1133,16 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           <button
                             type="button"
                             onClick={() => removeAttachment(attachment.attachment_id)}
-                            aria-label={"Remove " + attachment.name}
+                            aria-label={t("copilot.panel.remove_attachment", { name: attachment.name })}
                             className="grid size-5 place-items-center rounded-full text-tertiary hover:text-danger-primary"
                           >
                             <CloseOutline className="size-3" />
                           </button>
                         </span>
                       ))}
-                      {isUploading && <span className="text-caption-sm-regular text-tertiary">Uploading…</span>}
+                      {isUploading && (
+                        <span className="text-caption-sm-regular text-tertiary">{t("copilot.panel.uploading")}</span>
+                      )}
                     </div>
                   )}
                   {attachmentError && (
@@ -1086,7 +1152,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   <textarea
                     ref={inputRef}
                     className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                    placeholder="Ask the copilot, paste text, or drop a file…"
+                    placeholder={t("copilot.panel.input_placeholder")}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={(e) => {
                       e.preventDefault();
@@ -1116,22 +1182,30 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1 hover:text-primary"
-                      aria-label="Attach a file"
-                      title="Attach a file"
+                      aria-label={t("copilot.panel.attach_a_file")}
+                      title={t("copilot.panel.attach_a_file")}
                     >
                       <AttachOutline className="size-4" />
                     </button>
                     <span className="grow text-caption-sm-regular text-tertiary">
-                      {isStreaming || isApplyingDecision ? "Working…" : "Enter to send · Shift+Enter for a new line"}
+                      {isStreaming || isApplyingDecision
+                        ? t("copilot.panel.working")
+                        : t("copilot.panel.enter_to_send")}
                     </span>
                     {isStreaming || isApplyingDecision ? (
-                      <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={cancel} />
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label={t("copilot.panel.stop")}
+                        onClick={cancel}
+                      />
                     ) : (
                       <Button
                         variant="primary"
                         size="md"
                         stretch="auto"
-                        label="Send"
+                        label={t("copilot.panel.send")}
                         onClick={() => void handleSend()}
                         disabled={!input.trim() && attachments.length === 0}
                       />

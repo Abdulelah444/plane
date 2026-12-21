@@ -7,6 +7,7 @@
 import { observer } from "mobx-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 // plane imports
+import { useTranslation } from "@plane/i18n";
 import { AiStar1Outline } from "@makeplane/propel/icons";
 import { cn } from "@plane/utils";
 // hooks
@@ -33,6 +34,7 @@ type Props = {
  */
 export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const { onOpen, onCaptureTextSelection, launcherRef } = props;
+  const { t } = useTranslation();
   const { isOpen, isStreaming, isApplyingDecision, needsAttention } = useCopilot();
   const { point, setPoint } = useLauncherGeometry();
 
@@ -148,13 +150,17 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // so its position persists and it fades back in on close.
   const working = isStreaming || isApplyingDecision;
   // The badge is drawn as a "1", but a screen reader needs the fuller label.
-  const attentionLabel = needsAttention && !working ? "1 approval waiting" : null;
+  const attentionLabel = needsAttention && !working ? t("copilot.launcher.one_approval_waiting") : null;
 
   return (
     <button
       ref={launcherRef}
       type="button"
-      aria-label={attentionLabel ? `Open copilot, ${attentionLabel}` : "Open copilot"}
+      aria-label={
+        attentionLabel
+          ? t("copilot.launcher.open_with_attention", { label: attentionLabel })
+          : t("copilot.launcher.open")
+      }
       data-testid="copilot-launcher"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -178,7 +184,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
           />
         )}
       </span>
-      Copilot
+      {t("copilot.panel.label")}
       {needsAttention && !working && (
         <span
           aria-hidden

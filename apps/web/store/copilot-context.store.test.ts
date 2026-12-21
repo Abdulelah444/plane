@@ -128,6 +128,22 @@ describe("CopilotContextStore", () => {
     expect(store.payload.screen[0].pinned).toBe(true);
   });
 
+  it("tags a pinned chip as a snapshot once its live screen is gone", () => {
+    store.register(workItem());
+    store.pinItem("work_item:wi-1");
+    // While the screen is still live the chip is live data, not a snapshot.
+    expect(store.chips[0].snapshotAt).toBeUndefined();
+
+    store.unregister("work_item:wi-1");
+    const chip = store.chips.find((entry) => entry.key === "work_item:wi-1");
+    expect(chip?.pinned).toBe(true);
+    expect(typeof chip?.snapshotAt).toBe("number");
+
+    // Unpinning clears both the snapshot and its timestamp.
+    store.unpinItem("work_item:wi-1");
+    expect(store.chips.find((entry) => entry.key === "work_item:wi-1")).toBeUndefined();
+  });
+
   it("excludes a removed chip from the next message and clears after", () => {
     store.register(project());
     store.register(workItem());

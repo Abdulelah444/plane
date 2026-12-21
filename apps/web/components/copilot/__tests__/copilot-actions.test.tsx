@@ -10,9 +10,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CopilotActions } from "../copilot-actions";
 
-// The batch card reads `approve`, `reject`, `skip`, `repropose`, `undo` and
-// `redo` from the copilot store; the create-work-items form reads the
-// project-state and module stores for its dropdowns.
+vi.mock("@plane/i18n", async () => await import("./test-i18n").then((module) => module.default));
+
+// The batch card reads `approve`, `reject`, `skip`, `repropose`, `undo`,
+// `redo` and `isApplyingDecision` from the copilot store; the create-work-items
+// form reads the project-state and module stores for its dropdowns.
 const copilot = vi.hoisted(() => ({
   approve: vi.fn(),
   reject: vi.fn(),
@@ -20,6 +22,7 @@ const copilot = vi.hoisted(() => ({
   repropose: vi.fn(),
   undo: vi.fn(),
   redo: vi.fn(),
+  isApplyingDecision: false,
 }));
 
 const projectState = vi.hoisted(() => ({
@@ -54,6 +57,7 @@ describe("CopilotActions batch card", () => {
     copilot.approve.mockClear();
     copilot.reject.mockClear();
     copilot.skip.mockClear();
+    copilot.isApplyingDecision = false;
   });
 
   it("edits one pending create card inside a batch and approves its edited arguments", async () => {
@@ -87,5 +91,79 @@ describe("CopilotActions batch card", () => {
     expect(firstApprove).toBeDefined();
     const override = firstApprove?.[2] as { items: Array<{ name: string }> } | undefined;
     expect(override?.items.map((item) => item.name)).toEqual(["Edited title"]);
+  });
+});
+
+const simpleAction = (overrides: Partial<Action> = {}): Action =>
+  ({
+    id: "s1",
+    tool: "add_work_item_comment",
+    arguments: { comment: "hello" },
+    description: "Add a comment",
+    status: "waiting",
+    proposed_at: new Date().toISOString(),
+    ...overrides,
+  }) as Action;
+
+const expiredAction = (overrides: Partial<Action> = {}): Action =>
+  ({
+    id: "e1",
+    tool: "create_work_item",
+    arguments: { name: "X" },
+    description: "Create X",
+    status: "expired",
+    ...overrides,
+  }) as Action;
+
+describe("CopilotActions pending cards", () => {
+  beforeEach(() => {
+    copilot.approve.mockClear();
+    copilot.reject.mockClear();
+    copilot.skip.mockClear();
+    copilot.repropose.mockClear();
+    copilot.isApplyingDecision = false;
+  });
+
+  it("approves a simple pending card", async () => {
+    const user = userEvent.setup();
+    render(<CopilotActions workspaceSlug="acme" actions={[simpleAction()]} />);
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(copilot.approve).toHaveBeenCalledTimes(1);
+    expect(copilot.approve.mock.calls[0].slice(0, 2)).toEqual(["acme", "s1"]);
+  });
+
+  it("rejects a pending card, forwarding an optional note", async () => {
+    const user = userEvent.setup();
+    render(<CopilotActions workspaceSlug="acme" actions={[simpleAction()]} />);
+
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+    await user.type(screen.getByLabelText("Rejection note"), "not now");
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect(copilot.reject).toHaveBeenCalledWith("acme", "s1", "not now");
+  });
+
+  it("re-proposes an expired card", async () => {
+    const user = userEvent.setup();
+    render(<CopilotActions workspaceSlug="acme" actions={[expiredAction()]} />);
+
+    await user.click(screen.getByRole("button", { name: "Re-propose" }));
+    expect(copilot.repropose).toHaveBeenCalledWith("acme", "e1");
+  });
+
+  it("disables the approve and reject buttons while a decision is applying", async () => {
+    copilot.isApplyingDecision = true;
+    const user = userEvent.setup();
+    render(<CopilotActions workspaceSlug="acme" actions={[simpleAction()]} />);
+
+    const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+    const reject = screen.getByRole("button", { name: "Reject" }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(reject.disabled).toBe(true);
+
+    // A disabled button cannot settle another card mid-continuation.
+    await user.click(approve);
+    expect(copilot.approve).not.toHaveBeenCalled();
   });
 });

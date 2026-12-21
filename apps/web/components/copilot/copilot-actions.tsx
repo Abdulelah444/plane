@@ -7,6 +7,7 @@
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 // plane imports
+import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
 import type { TAICopilotCardStatus } from "@plane/types";
@@ -111,24 +112,28 @@ function moduleDrafts(action: Action): ModuleDraft[] {
     .filter((draft) => draft.name.trim().length > 0);
 }
 
-function actionStatusText(action: Action): string {
-  if (action.status === "approved") return "Approved and applied.";
-  if (action.status === "rejected") return "Rejected.";
-  if (action.status === "expired") return "Expired — unanswered.";
-  if (action.status === "skipped") return "Skipped.";
-  if (action.status === "failed") return action.error ?? "Could not apply. Check permissions or try again.";
+/** The translation function the copilot components pass around (from ``useTranslation``). */
+type TTranslator = (key: string, params?: Record<string, unknown>) => string;
+
+function actionStatusText(t: TTranslator, action: Action): string {
+  if (action.status === "approved") return t("copilot.actions.approved_and_applied");
+  if (action.status === "rejected") return t("copilot.actions.rejected");
+  if (action.status === "expired") return t("copilot.actions.expired_unanswered");
+  if (action.status === "skipped") return t("copilot.actions.skipped");
+  if (action.status === "failed") return action.error ?? t("copilot.actions.could_not_apply");
   return "";
 }
 
-const STATUS_LABEL: Record<TAICopilotCardStatus, string> = {
-  waiting: "Waiting",
-  pending: "Applying…",
-  approved: "Approved",
-  rejected: "Rejected",
-  failed: "Failed",
-  expired: "Expired",
-  skipped: "Skipped",
-};
+const statusLabel = (t: TTranslator, status: TAICopilotCardStatus): string =>
+  ({
+    waiting: t("copilot.actions.waiting"),
+    pending: t("copilot.actions.applying"),
+    approved: t("copilot.actions.approved"),
+    rejected: t("copilot.actions.rejected_short"),
+    failed: t("copilot.actions.failed"),
+    expired: t("copilot.actions.expired"),
+    skipped: t("copilot.actions.skipped_short"),
+  })[status];
 
 /** Remaining time until a pending card expires, or null when already past. */
 function remainingMs(proposedAt: string | undefined, now: number): number | null {
@@ -140,6 +145,7 @@ function remainingMs(proposedAt: string | undefined, now: number): number | null
 
 /** "23h 59m" style countdown, ticking once a second while the card is pending. */
 function Countdown(props: { proposedAt?: string }) {
+  const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -151,12 +157,16 @@ function Countdown(props: { proposedAt?: string }) {
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   const label = hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
-  return <span className="text-caption-sm-regular text-tertiary">Expires in {label}</span>;
+  return <span className="text-caption-sm-regular text-tertiary">{t("copilot.actions.expires_in", { label })}</span>;
 }
 
 export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
   const { workspaceSlug, actions } = props;
-  const { approve, reject, skip, repropose, undo, redo } = useCopilot();
+  const { approve, reject, skip, repropose, undo, redo, isApplyingDecision } = useCopilot();
+  // While a continuation is applying the previous decisions, the remaining
+  // Approve/Reject buttons are disabled so a racing click cannot settle a card
+  // against a turn that is already mid-execution.
+  const disabled = isApplyingDecision;
 
   // A card the user has decided on but the server has not yet applied is
   // "pending": it renders as settled (with an "Applying…" label) rather than as
@@ -185,17 +195,31 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
             action={pending[0]}
             onApprove={approve}
             onReject={reject}
+            disabled={disabled}
           />
         ) : pending[0].tool === "create_modules" ? (
-          <CreateModulesCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+          <CreateModulesCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+            disabled={disabled}
+          />
         ) : pending[0].tool === "move_work_items" ? (
-          <MoveWorkItemsCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+          <MoveWorkItemsCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+            disabled={disabled}
+          />
         ) : pending[0].tool === "update_work_items" ? (
           <UpdateWorkItemsCard
             workspaceSlug={workspaceSlug}
             action={pending[0]}
             onApprove={approve}
             onReject={reject}
+            disabled={disabled}
           />
         ) : pending[0].tool === "archive_work_items" || pending[0].tool === "delete_work_items" ? (
           <BulkDestroyWorkItemsCard
@@ -203,9 +227,16 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
             action={pending[0]}
             onApprove={approve}
             onReject={reject}
+            disabled={disabled}
           />
         ) : (
-          <SimpleActionCard workspaceSlug={workspaceSlug} action={pending[0]} onApprove={approve} onReject={reject} />
+          <SimpleActionCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+            disabled={disabled}
+          />
         ))}
 
       {pending.length > 1 && (
@@ -215,6 +246,7 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
           onApprove={approve}
           onReject={reject}
           onSkip={skip}
+          disabled={disabled}
         />
       )}
     </div>
@@ -229,6 +261,7 @@ function SettledActionCard(props: {
   onRedo: (workspaceSlug: string, actionId: string) => void;
 }) {
   const { workspaceSlug, action, onRepropose, onUndo, onRedo } = props;
+  const { t } = useTranslation();
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
   const [expanded, setExpanded] = useState(false);
   return (
@@ -253,7 +286,7 @@ function SettledActionCard(props: {
             action.status === "expired" && "bg-layer-2 text-tertiary"
           )}
         >
-          {STATUS_LABEL[action.status]}
+          {statusLabel(t, action.status)}
         </span>
       </button>
       {expanded && (
@@ -264,7 +297,7 @@ function SettledActionCard(props: {
               action.status === "failed" ? "text-danger-primary" : "text-tertiary"
             )}
           >
-            {actionStatusText(action)}
+            {actionStatusText(t, action)}
           </p>
           {action.result && action.status === "approved" && (
             <CopilotActionResultView
@@ -282,7 +315,7 @@ function SettledActionCard(props: {
             variant="secondary"
             size="md"
             stretch="auto"
-            label="Re-propose"
+            label={t("copilot.actions.repropose")}
             onClick={() => void onRepropose(workspaceSlug, action.id)}
           />
         </div>
@@ -294,7 +327,7 @@ function SettledActionCard(props: {
               variant="secondary"
               size="md"
               stretch="auto"
-              label="Redo"
+              label={t("copilot.actions.redo")}
               onClick={() => void onRedo(workspaceSlug, action.id)}
             />
           ) : (
@@ -302,11 +335,13 @@ function SettledActionCard(props: {
               variant="secondary"
               size="md"
               stretch="auto"
-              label="Undo"
+              label={t("copilot.actions.undo")}
               onClick={() => void onUndo(workspaceSlug, action.id)}
             />
           )}
-          {action.undone && <span className="text-caption-sm-regular text-tertiary">Undone</span>}
+          {action.undone && (
+            <span className="text-caption-sm-regular text-tertiary">{t("copilot.actions.undone")}</span>
+          )}
         </div>
       )}
     </div>
@@ -316,11 +351,21 @@ function SettledActionCard(props: {
 type RejectHandler = (workspaceSlug: string, actionId: string, note?: string) => void;
 
 /** Approve/Reject controls shared by the pending cards, with an optional note on reject. */
-function RejectControl(props: { onReject: (note?: string) => void }) {
+function RejectControl(props: { onReject: (note?: string) => void; disabled?: boolean }) {
+  const { t } = useTranslation();
   const [askingNote, setAskingNote] = useState(false);
   const [note, setNote] = useState("");
   if (!askingNote) {
-    return <Button variant="secondary" size="md" stretch="auto" label="Reject" onClick={() => setAskingNote(true)} />;
+    return (
+      <Button
+        variant="secondary"
+        size="md"
+        stretch="auto"
+        label={t("copilot.actions.reject")}
+        disabled={props.disabled}
+        onClick={() => setAskingNote(true)}
+      />
+    );
   }
   return (
     <div className="flex grow items-center gap-1">
@@ -337,15 +382,16 @@ function RejectControl(props: { onReject: (note?: string) => void }) {
             else event.currentTarget.blur();
           }
         }}
-        placeholder="Why? (optional)"
-        aria-label="Rejection note"
+        placeholder={t("copilot.actions.why_optional")}
+        aria-label={t("copilot.actions.rejection_note")}
         className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
       />
       <Button
         variant="secondary"
         size="md"
         stretch="auto"
-        label="Confirm"
+        label={t("copilot.actions.confirm")}
+        disabled={props.disabled}
         onClick={() => {
           const value = note;
           setNote("");
@@ -362,8 +408,10 @@ function SimpleActionCard(props: {
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
   return (
     <div
@@ -374,7 +422,7 @@ function SimpleActionCard(props: {
     >
       {destructive && (
         <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
-          <span aria-hidden>⚠</span> This cannot be undone
+          <span aria-hidden>⚠</span> {t("copilot.actions.this_cannot_be_undone")}
         </p>
       )}
       <p className="text-body-sm-medium text-primary">{action.description}</p>
@@ -384,10 +432,11 @@ function SimpleActionCard(props: {
           variant={destructive ? "danger" : "primary"}
           size="md"
           stretch="auto"
-          label={destructive ? "Approve anyway" : "Approve"}
+          label={destructive ? t("copilot.actions.approve_anyway") : t("copilot.actions.approve")}
+          disabled={disabled}
           onClick={() => void onApprove(workspaceSlug, action.id)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -397,11 +446,13 @@ function SimpleActionCard(props: {
 }
 
 function ActionDetails(props: { action: Action }) {
+  const { action } = props;
+  const { t } = useTranslation();
   return (
     <details className="mt-1">
-      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">Details</summary>
+      <summary className="cursor-pointer text-caption-sm-regular text-tertiary">{t("copilot.actions.details")}</summary>
       <pre className="mt-1 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
-        {JSON.stringify(props.action.arguments, null, 2)}
+        {JSON.stringify(action.arguments, null, 2)}
       </pre>
     </details>
   );
@@ -421,6 +472,7 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
+  const { t } = useTranslation();
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
@@ -461,7 +513,7 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
     <div>
       {source && (
         <div className="flex flex-wrap items-center gap-1 text-caption-sm-regular">
-          <span className="text-tertiary">Create as</span>
+          <span className="text-tertiary">{t("copilot.actions.create_as")}</span>
           <button
             type="button"
             onClick={() => setMode("separate")}
@@ -471,7 +523,7 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
               mode === "separate" ? "border-accent-strong bg-accent-subtle text-primary" : "border-subtle text-tertiary"
             )}
           >
-            Separate items
+            {t("copilot.actions.separate_items")}
           </button>
           <button
             type="button"
@@ -484,7 +536,7 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
                 : "border-subtle text-tertiary"
             )}
           >
-            Sub-items of {source}
+            {t("copilot.actions.sub_items_of", { source })}
           </button>
         </div>
       )}
@@ -501,14 +553,14 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
               <input
                 type="text"
                 value={draft.name}
-                aria-label="Title"
+                aria-label={t("copilot.actions.title")}
                 onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
                 className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
               />
             </div>
             <div className="mt-1 grid grid-cols-2 gap-2">
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Priority
+                {t("copilot.actions.priority")}
                 <select
                   value={draft.priority}
                   onChange={(event) => updateDraft(draft.id, { priority: event.target.value })}
@@ -522,13 +574,13 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
                 </select>
               </label>
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                State
+                {t("copilot.actions.state")}
                 <select
                   value={draft.state_id}
                   onChange={(event) => updateDraft(draft.id, { state_id: event.target.value })}
                   className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 >
-                  <option value="">Default</option>
+                  <option value="">{t("copilot.actions.default")}</option>
                   {(states ?? []).map((state) => (
                     <option key={state.id} value={state.id}>
                       {state.name}
@@ -537,13 +589,13 @@ const CreateWorkItemsForm = observer(function CreateWorkItemsForm(props: {
                 </select>
               </label>
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Module
+                {t("copilot.actions.module")}
                 <select
                   value={draft.module_id}
                   onChange={(event) => updateDraft(draft.id, { module_id: event.target.value })}
                   className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 >
-                  <option value="">None</option>
+                  <option value="">{t("copilot.actions.none")}</option>
                   {moduleIds.map((moduleId) => (
                     <option key={moduleId} value={moduleId}>
                       {getModuleNameById(moduleId) || moduleId}
@@ -572,6 +624,7 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
+  const { t } = useTranslation();
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const {
     getUserDetails,
@@ -635,17 +688,17 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
             <input
               type="text"
               value={draft.name}
-              aria-label="Title"
+              aria-label={t("copilot.actions.title")}
               onChange={(event) => updateDraft(draft.id, { name: event.target.value })}
               className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
             />
           </div>
           <div className="mt-1 flex flex-col gap-2">
             <label className="flex flex-col gap-1 text-caption-sm-regular text-tertiary">
-              Description
+              {t("copilot.actions.description")}
               <textarea
                 value={draft.description}
-                aria-label="Description"
+                aria-label={t("copilot.actions.description")}
                 rows={2}
                 onChange={(event) => updateDraft(draft.id, { description: event.target.value })}
                 className="w-full rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"
@@ -653,7 +706,7 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Status
+                {t("copilot.actions.status")}
                 <select
                   value={draft.status}
                   onChange={(event) => updateDraft(draft.id, { status: event.target.value })}
@@ -667,13 +720,13 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
                 </select>
               </label>
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Lead
+                {t("copilot.actions.lead")}
                 <select
                   value={draft.lead_id}
                   onChange={(event) => updateDraft(draft.id, { lead_id: event.target.value })}
                   className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 >
-                  <option value="">None</option>
+                  <option value="">{t("copilot.actions.none")}</option>
                   {memberIds.map((memberId) => (
                     <option key={memberId} value={memberId}>
                       {memberLabel(memberId)}
@@ -684,21 +737,21 @@ const CreateModulesForm = observer(function CreateModulesForm(props: {
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Start date
+                {t("copilot.actions.start_date")}
                 <input
                   type="date"
                   value={draft.start_date}
-                  aria-label="Start date"
+                  aria-label={t("copilot.actions.start_date")}
                   onChange={(event) => updateDraft(draft.id, { start_date: event.target.value })}
                   className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 />
               </label>
               <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-                Target date
+                {t("copilot.actions.target_date")}
                 <input
                   type="date"
                   value={draft.target_date}
-                  aria-label="Target date"
+                  aria-label={t("copilot.actions.target_date")}
                   onChange={(event) => updateDraft(draft.id, { target_date: event.target.value })}
                   className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
                 />
@@ -738,6 +791,7 @@ const MoveWorkItemsForm = observer(function MoveWorkItemsForm(props: {
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { workspaceSlug, action, onChange, onValidityChange } = props;
+  const { t } = useTranslation();
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchModules, getProjectModuleIds, getModuleNameById } = useModule();
   const moduleIds = projectId ? (getProjectModuleIds(projectId) ?? []) : [];
@@ -759,11 +813,9 @@ const MoveWorkItemsForm = observer(function MoveWorkItemsForm(props: {
 
   return (
     <div className="mt-2 flex flex-col gap-2">
-      <p className="text-caption-sm-regular text-tertiary">
-        From <span className="text-secondary">{sourceLabel}</span>
-      </p>
+      <p className="text-caption-sm-regular text-tertiary">{t("copilot.actions.from", { source: sourceLabel })}</p>
       <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-        To
+        {t("copilot.actions.to")}
         <select
           value={targetModuleId}
           onChange={(event) => setTargetModuleId(event.target.value)}
@@ -797,6 +849,7 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
   onValidityChange?: (valid: boolean) => void;
 }) {
   const { workspaceSlug, action, onChange } = props;
+  const { t } = useTranslation();
   const projectId = typeof action.arguments.project_id === "string" ? action.arguments.project_id : "";
   const { fetchProjectStates, getProjectStates } = useProjectState();
   const states = getProjectStates(projectId || null);
@@ -833,13 +886,13 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
   return (
     <div className="mt-2 grid grid-cols-2 gap-2">
       <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-        Priority
+        {t("copilot.actions.priority")}
         <select
           value={priority}
           onChange={(event) => setPriority(event.target.value)}
           className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
         >
-          <option value="">Unchanged</option>
+          <option value="">{t("copilot.actions.unchanged")}</option>
           {PRIORITIES.map((value) => (
             <option key={value} value={value}>
               {value}
@@ -848,13 +901,13 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
         </select>
       </label>
       <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-        State
+        {t("copilot.actions.state")}
         <select
           value={stateId}
           onChange={(event) => setStateId(event.target.value)}
           className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
         >
-          <option value="">Unchanged</option>
+          <option value="">{t("copilot.actions.unchanged")}</option>
           {(states ?? []).map((state) => (
             <option key={state.id} value={state.id}>
               {state.name}
@@ -863,21 +916,21 @@ const UpdateWorkItemsForm = observer(function UpdateWorkItemsForm(props: {
         </select>
       </label>
       <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-        Start date
+        {t("copilot.actions.start_date")}
         <input
           type="date"
           value={startDate}
-          aria-label="Start date"
+          aria-label={t("copilot.actions.start_date")}
           onChange={(event) => setStartDate(event.target.value)}
           className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
         />
       </label>
       <label className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
-        Target date
+        {t("copilot.actions.target_date")}
         <input
           type="date"
           value={targetDate}
-          aria-label="Target date"
+          aria-label={t("copilot.actions.target_date")}
           onChange={(event) => setTargetDate(event.target.value)}
           className="grow rounded-sm border border-subtle bg-layer-2 px-1 py-1 text-caption-sm-regular text-primary"
         />
@@ -897,8 +950,10 @@ const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(prop
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const isDelete = action.tool === "delete_work_items";
   const identifiers = Array.isArray(action.arguments.identifiers)
     ? action.arguments.identifiers.filter((value): value is string => typeof value === "string")
@@ -906,7 +961,8 @@ const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(prop
   return (
     <div className="w-full rounded-md border border-danger-strong bg-danger-subtle/50 p-3">
       <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
-        <span aria-hidden>⚠</span> {isDelete ? "This cannot be undone" : "These items leave the active views"}
+        <span aria-hidden>⚠</span>{" "}
+        {isDelete ? t("copilot.actions.this_cannot_be_undone") : t("copilot.actions.these_items_leave_views")}
       </p>
       <p className="text-body-sm-medium text-primary">{action.description}</p>
       {identifiers.length > 0 && (
@@ -923,10 +979,11 @@ const BulkDestroyWorkItemsCard = observer(function BulkDestroyWorkItemsCard(prop
           variant="danger"
           size="md"
           stretch="auto"
-          label="Approve anyway"
+          label={t("copilot.actions.approve_anyway")}
+          disabled={disabled}
           onClick={() => void onApprove(workspaceSlug, action.id)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -945,8 +1002,10 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const source = typeof action.arguments.source_identifier === "string" ? action.arguments.source_identifier : "";
   const documentOrigin =
     typeof action.arguments.vault_path === "string"
@@ -962,10 +1021,14 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
     <div className="w-full rounded-md border border-subtle p-3">
       <p className="text-body-sm-medium text-primary">{action.description}</p>
 
-      {documentOrigin && !source && <p className="mt-1 text-caption-sm-regular text-tertiary">From {documentOrigin}</p>}
+      {documentOrigin && !source && (
+        <p className="mt-1 text-caption-sm-regular text-tertiary">
+          {t("copilot.actions.from", { source: documentOrigin })}
+        </p>
+      )}
 
       {attachmentOrigin && !source && !documentOrigin && (
-        <p className="mt-1 text-caption-sm-regular text-tertiary">The file will be attached to each item</p>
+        <p className="mt-1 text-caption-sm-regular text-tertiary">{t("copilot.actions.file_attached_to_each_item")}</p>
       )}
 
       <CreateWorkItemsForm
@@ -980,11 +1043,11 @@ const CreateWorkItemsCard = observer(function CreateWorkItemsCard(props: {
           variant="primary"
           size="md"
           stretch="auto"
-          label="Approve all"
-          disabled={!valid}
+          label={t("copilot.actions.approve_all")}
+          disabled={!valid || disabled}
           onClick={() => void onApprove(workspaceSlug, action.id, override)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -1003,8 +1066,10 @@ const CreateModulesCard = observer(function CreateModulesCard(props: {
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
   const [valid, setValid] = useState<boolean>(() => moduleDrafts(action).some((draft) => draft.include));
 
@@ -1024,11 +1089,11 @@ const CreateModulesCard = observer(function CreateModulesCard(props: {
           variant="primary"
           size="md"
           stretch="auto"
-          label="Approve all"
-          disabled={!valid}
+          label={t("copilot.actions.approve_all")}
+          disabled={!valid || disabled}
           onClick={() => void onApprove(workspaceSlug, action.id, override)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -1048,8 +1113,10 @@ const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const sourceModuleId = typeof action.arguments.source_module_id === "string" ? action.arguments.source_module_id : "";
   const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
   const [valid, setValid] = useState<boolean>(() =>
@@ -1072,11 +1139,11 @@ const MoveWorkItemsCard = observer(function MoveWorkItemsCard(props: {
           variant="primary"
           size="md"
           stretch="auto"
-          label="Approve"
-          disabled={!valid}
+          label={t("copilot.actions.approve")}
+          disabled={!valid || disabled}
           onClick={() => void onApprove(workspaceSlug, action.id, override)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -1097,8 +1164,10 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
   action: Action;
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, action, onApprove, onReject } = props;
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
   const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
 
   return (
@@ -1110,10 +1179,11 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
           variant="primary"
           size="md"
           stretch="auto"
-          label="Approve"
+          label={t("copilot.actions.approve")}
+          disabled={disabled}
           onClick={() => void onApprove(workspaceSlug, action.id, override)}
         />
-        <RejectControl onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={action.proposed_at} />
@@ -1139,6 +1209,7 @@ const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
   onChange: (override: Record<string, unknown>) => void;
 }) {
   const { workspaceSlug, action, selected, onToggle, onChange } = props;
+  const { t } = useTranslation();
   const editable = EDITABLE_FORM_TOOLS.has(action.tool);
   const [expanded, setExpanded] = useState(false);
 
@@ -1149,7 +1220,7 @@ const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
           <input
             type="checkbox"
             checked={selected}
-            aria-label="Include this change"
+            aria-label={t("copilot.actions.include_this_change")}
             onChange={(event) => onToggle(event.target.checked)}
             className="mt-0.5"
           />
@@ -1162,7 +1233,7 @@ const BatchPendingActionRow = observer(function BatchPendingActionRow(props: {
             aria-expanded={expanded}
             className="shrink-0 rounded-sm border border-subtle px-2 py-0.5 text-caption-sm-medium text-tertiary hover:text-primary"
           >
-            {expanded ? "Hide" : "Edit"}
+            {expanded ? t("copilot.actions.hide") : t("copilot.actions.edit")}
           </button>
         )}
       </div>
@@ -1200,8 +1271,10 @@ function BatchActionsCard(props: {
   onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
   onReject: RejectHandler;
   onSkip: (workspaceSlug: string, actionId: string) => void;
+  disabled?: boolean;
 }) {
-  const { workspaceSlug, actions, onApprove, onReject, onSkip } = props;
+  const { workspaceSlug, actions, onApprove, onReject, onSkip, disabled } = props;
+  const { t } = useTranslation();
   const [selected, setSelected] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(actions.map((action) => [action.id, true]))
   );
@@ -1230,7 +1303,9 @@ function BatchActionsCard(props: {
 
   return (
     <div className="w-full rounded-md border border-subtle p-3">
-      <p className="text-body-sm-medium text-primary">Propose {actions.length} changes</p>
+      <p className="text-body-sm-medium text-primary">
+        {t("copilot.actions.propose_changes", { count: actions.length })}
+      </p>
       <ul className="mt-2 flex flex-col gap-2">
         {actions.map((action) => (
           <BatchPendingActionRow
@@ -1250,11 +1325,11 @@ function BatchActionsCard(props: {
           variant="primary"
           size="md"
           stretch="auto"
-          label="Approve selected"
-          disabled={!actions.some((action) => selected[action.id] !== false)}
+          label={t("copilot.actions.approve_selected")}
+          disabled={disabled || !actions.some((action) => selected[action.id] !== false)}
           onClick={approveSelected}
         />
-        <RejectControl onReject={rejectSelected} />
+        <RejectControl disabled={disabled} onReject={rejectSelected} />
       </div>
       <div className="mt-1">
         <Countdown proposedAt={actions[0]?.proposed_at} />

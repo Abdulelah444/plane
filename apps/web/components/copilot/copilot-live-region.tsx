@@ -5,8 +5,13 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+// plane imports
+import { useTranslation } from "@plane/i18n";
 // local
 import type { TCopilotTurn } from "@/store/copilot.store";
+
+/** The translation function the copilot components pass around (from ``useTranslation``). */
+type TTranslator = (key: string, params?: Record<string, unknown>) => string;
 
 /** A compact transcript snapshot for announcing state transitions. */
 export type TCopilotTurnSnapshot = {
@@ -31,13 +36,17 @@ export const snapshotTurns = (turns: TCopilotTurn[]): TCopilotTurnSnapshot[] =>
  * Streaming deltas are deliberately ignored (content is not part of a snapshot),
  * so only a finished answer or a newly-requested approval is read aloud.
  */
-export function copilotAnnouncement(previous: TCopilotTurnSnapshot[], next: TCopilotTurnSnapshot[]): string | null {
+export function copilotAnnouncement(
+  previous: TCopilotTurnSnapshot[],
+  next: TCopilotTurnSnapshot[],
+  t: TTranslator
+): string | null {
   // A card that just started waiting for approval takes priority.
   const announcedPending = new Set(previous.flatMap((turn) => turn.pendingActionIds));
   const newPending = next.flatMap((turn) => turn.pendingActionIds).filter((id) => !announcedPending.has(id));
   if (newPending.length > 0) {
     const waiting = next.reduce((count, turn) => count + turn.pendingActionIds.length, 0);
-    return waiting === 1 ? "1 approval waiting." : `${waiting} approvals waiting.`;
+    return t("copilot.live_region.approvals_waiting", { count: waiting });
   }
 
   // A turn that was streaming and just finished (or failed) is announced once.
@@ -46,8 +55,8 @@ export function copilotAnnouncement(previous: TCopilotTurnSnapshot[], next: TCop
     if (turn.role !== "assistant") continue;
     const before = previousById.get(turn.id);
     if (before?.state !== "streaming") continue;
-    if (turn.state === "complete") return "Copilot answered.";
-    if (turn.state === "error") return "The copilot could not respond.";
+    if (turn.state === "complete") return t("copilot.live_region.answered");
+    if (turn.state === "error") return t("copilot.live_region.could_not_respond");
   }
   return null;
 }
@@ -60,6 +69,7 @@ export function copilotAnnouncement(previous: TCopilotTurnSnapshot[], next: TCop
  */
 export function CopilotLiveRegion(props: { turns: TCopilotTurn[] }) {
   const { turns } = props;
+  const { t } = useTranslation();
   const previousRef = useRef<TCopilotTurnSnapshot[] | null>(null);
   const [announcement, setAnnouncement] = useState<{ id: number; text: string }>({ id: 0, text: "" });
 
@@ -75,7 +85,7 @@ export function CopilotLiveRegion(props: { turns: TCopilotTurn[] }) {
       return;
     }
     previousRef.current = current;
-    const text = copilotAnnouncement(previous, current);
+    const text = copilotAnnouncement(previous, current, t);
     if (text) setAnnouncement((previousState) => ({ id: previousState.id + 1, text }));
   });
 

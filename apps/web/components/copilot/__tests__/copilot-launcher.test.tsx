@@ -9,6 +9,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CopilotLauncher } from "../copilot-launcher";
 
+vi.mock("@plane/i18n", async () => await import("./test-i18n").then((module) => module.default));
+
 // The launcher only reads `isOpen`, `isStreaming`, `isApplyingDecision` and
 // `needsAttention` from the store; a plain object stands in for it here.
 const store = vi.hoisted(() => ({

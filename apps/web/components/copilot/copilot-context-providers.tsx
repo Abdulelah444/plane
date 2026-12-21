@@ -58,12 +58,27 @@ export const CopilotContextProviders = observer(function CopilotContextProviders
   // about). Cleared after it has been used for a message.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onChange = () => {
-      const text = window.getSelection()?.toString() ?? "";
-      if (text.trim()) contextStore.setTextSelection(text);
+    const captureSelection = () => {
+      // The plain ``window.getSelection()`` path misses text selected inside a
+      // form control (textarea/input) — those selections fire ``select``, not
+      // ``document`` ``selectionchange``. Reading both ensures a selection made
+      // inside the copilot panel (e.g. quoting a previous answer the user typed
+      // into the input) is still captured as context.
+      const active = document.activeElement;
+      const activeValue =
+        active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement
+          ? active.value.slice(active.selectionStart ?? 0, active.selectionEnd ?? 0)
+          : "";
+      const domText = window.getSelection()?.toString() ?? "";
+      const text = (activeValue || domText).trim();
+      if (text) contextStore.setTextSelection(text);
     };
-    document.addEventListener("selectionchange", onChange);
-    return () => document.removeEventListener("selectionchange", onChange);
+    document.addEventListener("selectionchange", captureSelection);
+    document.addEventListener("select", captureSelection, true);
+    return () => {
+      document.removeEventListener("selectionchange", captureSelection);
+      document.removeEventListener("select", captureSelection, true);
+    };
   }, [contextStore]);
 
   return null;

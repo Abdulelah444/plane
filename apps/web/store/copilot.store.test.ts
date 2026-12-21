@@ -139,7 +139,9 @@ describe("stopping a turn", () => {
 
     const assistant = store.turns[1];
     expect(assistant.stopped).toBe(true);
-    expect(assistant.state).toBe("complete");
+    // A stopped turn is a distinct state, never "complete", so the panel shows
+    // the "Stopped." note instead of the finished-answer follow-ups.
+    expect(assistant.state).toBe("stopped");
     expect(assistant.content).toBe("partial answer");
   });
 
@@ -161,6 +163,53 @@ describe("stopping a turn", () => {
 
     resolveStream?.();
     await sendPromise;
+  });
+});
+
+describe("continuing a turn that ran out of steps", () => {
+  it("replays the conversation with the stored context and resets the budget flag", async () => {
+    mocks.startCopilotTurn.mockResolvedValue({ turn_id: "t1" });
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "the rest of the answer" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+    store.turns = [
+      { id: "u", role: "user", content: "hello", state: "complete", actions: [], toolResults: [], steps: [] },
+      {
+        id: "a",
+        role: "assistant",
+        content: "partial",
+        state: "complete",
+        budgetExhausted: true,
+        actions: [],
+        toolResults: [],
+        steps: [],
+      },
+    ];
+
+    await store.continueTurn("ws", "a");
+
+    expect(mocks.startCopilotTurn).toHaveBeenCalledTimes(1);
+    const turn = store.turns[1];
+    expect(turn.budgetExhausted).toBe(false);
+    expect(turn.state).toBe("complete");
+    expect(turn.content).toBe("partialthe rest of the answer");
+    // The continuation carries the last sent context, not an empty one.
+    const data = (mocks.startCopilotTurn.mock.calls[0] as [string, unknown])[1] as { context?: unknown };
+    expect("context" in data).toBe(true);
+  });
+
+  it("ignores a turn that did not run out of steps", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      { id: "u", role: "user", content: "hello", state: "complete", actions: [], toolResults: [], steps: [] },
+      { id: "a", role: "assistant", content: "done", state: "complete", actions: [], toolResults: [], steps: [] },
+    ];
+
+    await store.continueTurn("ws", "a");
+
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
   });
 });
 

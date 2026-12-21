@@ -45,8 +45,15 @@ export const useCopilotContext = (input: TCopilotContextInput | null | undefined
   }, [store, key]);
 
   // Keep the live summary fresh as observables the screen depends on change.
+  // The effect is keyed on the input's serialised content (not its identity,
+  // which is a fresh object every render) so it only fires when the summary the
+  // screen registered actually changed — never on an unrelated re-render.
+  const snapshot = input === null || input === undefined ? null : JSON.stringify(input);
   useEffect(() => {
     if (key === null || input === null || input === undefined) return;
     store.update(key, input);
-  });
+    // ``input`` is a fresh object every render; ``snapshot`` keys the effect on
+    // its actual content instead, which is the dependency that matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, key, snapshot]);
 };

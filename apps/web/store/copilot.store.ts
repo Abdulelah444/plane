@@ -31,6 +31,33 @@ export const DOCKED_DEFAULT_WIDTH = 420;
 export const DOCKED_MIN_WIDTH = 280;
 export const DOCKED_MAX_WIDTH = 720;
 const DOCKED_WIDTH_KEY = "plane:copilot:docked-width";
+/** Per-workspace store of the last turn's context, so a Retry after a reload
+ * replays into the same screen context instead of an empty one. */
+const CONTEXT_KEY = (workspaceSlug: string) => `plane:copilot:context:${workspaceSlug}`;
+
+/** Read the last persisted context for a workspace, tolerating any stored shape. */
+function readContext(workspaceSlug: string): Record<string, unknown> | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const raw = window.localStorage.getItem(CONTEXT_KEY(workspaceSlug));
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Persist the last context, dropping it on a serialization or quota failure. */
+function writeContext(workspaceSlug: string, context: Record<string, unknown> | undefined): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (context === undefined) window.localStorage.removeItem(CONTEXT_KEY(workspaceSlug));
+    else window.localStorage.setItem(CONTEXT_KEY(workspaceSlug), JSON.stringify(context));
+  } catch {
+    // Ignore quota/private-mode failures; the retry simply starts empty.
+  }
+}
 
 /** Read the docked width from localStorage, tolerating anything stored there. */
 function readDockedWidth(): number {
@@ -46,7 +73,7 @@ function readDockedWidth(): number {
   }
 }
 
-export type TCopilotMessageState = "complete" | "streaming" | "error";
+export type TCopilotMessageState = "complete" | "streaming" | "error" | "stopped";
 
 /** The most-specific item a screen-context payload names, as a short label. */
 export const copilotScreenLabel = (context?: Record<string, unknown>): string | undefined => {
@@ -122,6 +149,11 @@ export interface ICopilotStore {
   /** Which workspace the loaded/active conversation belongs to. */
   workspaceSlug: string | null;
   isLoadingSession: boolean;
+  /** Set when loading the active session failed; the panel shows it instead of
+   * silently presenting an empty chat. */
+  sessionLoadError: string | null;
+  /** Set when loading the chat history list failed. */
+  historyLoadError: string | null;
   /** The active session's identity and optimistic-concurrency token. */
   sessionId: string | null;
   sessionVersion: number;
@@ -210,6 +242,8 @@ export class CopilotStore implements ICopilotStore {
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
+  sessionLoadError: string | null = null;
+  historyLoadError: string | null = null;
   sessionId: string | null = null;
   sessionVersion = 0;
   sessionAttachments: TCopilotSessionAttachment[] = [];
@@ -241,6 +275,8 @@ export class CopilotStore implements ICopilotStore {
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
+      sessionLoadError: observable,
+      historyLoadError: observable,
       sessionId: observable,
       sessionVersion: observable,
       sessionAttachments: observable,
@@ -282,6 +318,9 @@ export class CopilotStore implements ICopilotStore {
       clearAttention: action,
       clearFocusRequest: action,
       setDockedWidth: action,
+      applyEventToNextTurn: action,
+      pushStep: action,
+      expireOverdueCards: action,
     });
     this.startExpiryTimer();
   }
@@ -436,6 +475,10 @@ export class CopilotStore implements ICopilotStore {
     this.sessionVersion = 0;
     this.sessionAttachments = [];
     this.suggestedPrompt = undefined;
+    if (this.workspaceSlug) {
+      writeContext(this.workspaceSlug, undefined);
+      this.lastContext = undefined;
+    }
   };
 
   cancel = () => {
@@ -476,12 +519,12 @@ export class CopilotStore implements ICopilotStore {
       .flatMap((turn) => turn.toolResults.map((entry) => ({ tool: entry.tool, result: entry.result })));
 
   /** Compact activity lines shown while a turn works; no blank chat. */
-  private pushStep = (turn: TCopilotTurn, text: string) => {
+  pushStep = (turn: TCopilotTurn, text: string) => {
     const step: TCopilotStep = { id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text };
     turn.steps = [...turn.steps, step].slice(-8);
   };
 
-  private applyEventToNextTurn = (workspaceSlug: string, event: unknown, turnId: string) => {
+  applyEventToNextTurn = (workspaceSlug: string, event: unknown, turnId: string) => {
     const turn = this.findTurn(turnId);
     if (!turn) return;
     const e = event as {
@@ -544,10 +587,18 @@ export class CopilotStore implements ICopilotStore {
       turn.state = "error";
       turn.error = e.message;
     } else if (e.type === "done") {
-      turn.state = "complete";
+      // A turn the server finished narrating as "done" normally completes; one
+      // that carried a stop flag is marked stopped instead, so the panel renders
+      // the "Stopped." note and never offers the idiomatic follow-ups (thumb,
+      // Continue) on a turn the user cut short. The activity dots are cleared
+      // once the turn settles, so the finished answer reads clean.
+      turn.state = e.stopped ? "stopped" : "complete";
       if (e.stopped) turn.stopped = true;
+      turn.steps = [];
     } else if (e.type === "stopped") {
       turn.stopped = true;
+      turn.state = "stopped";
+      turn.steps = [];
     }
     // Persist the evolving transcript so a mid-turn reload keeps cards.
     if (turn.state !== "streaming" || e.type === "done" || e.type === "tool_call_proposed") {
@@ -586,6 +637,8 @@ export class CopilotStore implements ICopilotStore {
 
     this.turns = [...this.turns, userTurn, assistantTurn];
     this.lastContext = context;
+    // Persist so a Retry after a reload replays into the same screen context.
+    writeContext(workspaceSlug, context);
 
     await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
   };
@@ -659,7 +712,11 @@ export class CopilotStore implements ICopilotStore {
         const current = this.findTurn(turn.id);
         if (!current) return;
         if (aborted) {
-          current.state = "complete";
+          // A user-initiated Stop aborts the stream; the turn is marked stopped,
+          // never complete, so it keeps whatever partial answer arrived and the
+          // panel shows the "Stopped." note instead of the finished-answer UI.
+          current.state = "stopped";
+          current.stopped = true;
         } else {
           current.state = "error";
           current.error = this.errorMessage(caught, "The copilot could not respond.");
@@ -1018,7 +1075,7 @@ export class CopilotStore implements ICopilotStore {
    * the panel was closed shows expired the moment it is seen. The server enforces
    * the same deadline on resume; this timer only updates the card's look.
    */
-  private expireOverdueCards = (workspaceSlug: string) => {
+  expireOverdueCards = (workspaceSlug: string) => {
     const now = Date.now();
     let changed = false;
     runInAction(() => {
@@ -1131,15 +1188,22 @@ export class CopilotStore implements ICopilotStore {
     this.workspaceSlug = workspaceSlug;
     this.turns = [];
     this.isLoadingSession = true;
+    this.sessionLoadError = null;
     try {
       const session = await copilotService.getCopilotSession(workspaceSlug);
-      runInAction(() => this.applySessionPayload(session));
-    } catch {
-      // A failed load must not block the chat; it just starts empty.
+      runInAction(() => {
+        this.applySessionPayload(session);
+        // Restore the last sent context so Retry keeps its screen after a reload.
+        this.lastContext = readContext(workspaceSlug);
+      });
+    } catch (caught) {
+      // A failed load must not block the chat; it starts empty but says so,
+      // instead of silently pretending the conversation was simply blank.
       runInAction(() => {
         this.sessionId = null;
         this.sessionVersion = 0;
         this.turns = [];
+        this.sessionLoadError = this.errorMessage(caught, "The copilot could not load this conversation.");
       });
     } finally {
       runInAction(() => {
@@ -1212,6 +1276,9 @@ export class CopilotStore implements ICopilotStore {
         this.applySessionPayload(session);
         this.isStreaming = false;
         this.isApplyingDecision = false;
+        // A fresh chat has no last turn to retry against.
+        this.lastContext = undefined;
+        writeContext(workspaceSlug, undefined);
       });
     } catch {
       // Even if starting fails, the input clears; the next save lazily creates
@@ -1229,14 +1296,16 @@ export class CopilotStore implements ICopilotStore {
   /** Load the workspace's chat history list (past chats plus the active chat). */
   listHistory = async (workspaceSlug: string) => {
     this.isLoadingHistory = true;
+    this.historyLoadError = null;
     try {
       const sessions = await copilotService.getCopilotSessions(workspaceSlug);
       runInAction(() => {
         this.sessions = sessions;
       });
-    } catch {
+    } catch (caught) {
       runInAction(() => {
         this.sessions = [];
+        this.historyLoadError = this.errorMessage(caught, "The copilot could not load past chats.");
       });
     } finally {
       runInAction(() => {

@@ -88,6 +88,9 @@ export type TCopilotContextChip = TCopilotContextItem & {
   /** ``type:id`` — the stable identity used for remove/pin. */
   key: string;
   pinned: boolean;
+  /** Epoch ms of when a pinned layer was snapshotted, present only when the
+   * layer's live screen is gone (so the chip can say "snapshot from <time>"). */
+  snapshotAt?: number;
 };
 
 const keyOf = (item: TCopilotContextItem): string => `${item.type}:${item.id}`;
@@ -273,6 +276,8 @@ export class CopilotContextStore implements ICopilotContextStore {
   liveCounts: Record<string, number> = {};
   /** Pinned snapshots that survive their screen unmounting. */
   pinned: Record<string, TCopilotContextItem> = {};
+  /** When each pinned layer was snapshotted, for the "snapshot from <time>" chip. */
+  pinnedAt: Record<string, number> = {};
   /** Chip removals, in effect for the next message only. */
   removed: string[] = [];
   /** The user's current text selection on the page (mirrored by a provider). */
@@ -283,6 +288,7 @@ export class CopilotContextStore implements ICopilotContextStore {
       liveItems: observable,
       liveCounts: observable,
       pinned: observable,
+      pinnedAt: observable,
       removed: observable,
       textSelection: observable,
       register: action,
@@ -330,11 +336,15 @@ export class CopilotContextStore implements ICopilotContextStore {
 
   pinItem = (key: string) => {
     const item = this.liveItems[key] ?? this.pinned[key];
-    if (item) this.pinned[key] = item;
+    if (item) {
+      this.pinned[key] = item;
+      this.pinnedAt[key] = Date.now();
+    }
   };
 
   unpinItem = (key: string) => {
     delete this.pinned[key];
+    delete this.pinnedAt[key];
   };
 
   setTextSelection = (text: string) => {
@@ -384,7 +394,14 @@ export class CopilotContextStore implements ICopilotContextStore {
   }
 
   get chips(): TCopilotContextChip[] {
-    return this.activeItems.map((item) => ({ ...item, key: keyOf(item), pinned: Boolean(this.pinned[keyOf(item)]) }));
+    return this.activeItems.map((item) => {
+      const key = keyOf(item);
+      const isPinned = Boolean(this.pinned[key]);
+      // A pinned layer whose live screen is gone is a frozen snapshot; tag it
+      // with the time it was snapshotted so the panel can say "snapshot from …".
+      const snapshotAt = isPinned && !this.liveItems[key] ? this.pinnedAt[key] : undefined;
+      return { ...item, key, pinned: isPinned, ...(snapshotAt !== undefined ? { snapshotAt } : {}) };
+    });
   }
 
   get payload(): TCopilotContextPayload {
