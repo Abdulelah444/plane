@@ -70,6 +70,7 @@ beforeEach(() => {
   mocks.updateUserCopilotSettings.mockImplementation(async (data) => ({
     mode: data.mode ?? "docked",
     dock_side: data.dock_side ?? "right",
+    always_show_diffs: data.always_show_diffs ?? true,
   }));
   mocks.submitCopilotFeedback.mockImplementation(async (_slug, data) => ({
     id: "f1",
@@ -446,6 +447,28 @@ describe("window mode", () => {
 
     expect(store.dockSide).toBe("left");
     expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ dock_side: "left" });
+  });
+
+  it("defaults alwaysShowDiffs to on before the preference loads", () => {
+    const store = new CopilotStore();
+    expect(store.alwaysShowDiffs).toBe(true);
+  });
+
+  it("loadWindowSettings adopts the server's always_show_diffs preference", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({ mode: "docked", dock_side: "right", always_show_diffs: false });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    expect(store.alwaysShowDiffs).toBe(false);
+  });
+
+  it("setAlwaysShowDiffs persists and updates the preference", async () => {
+    const store = new CopilotStore();
+    await store.setAlwaysShowDiffs(false);
+
+    expect(store.alwaysShowDiffs).toBe(false);
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ always_show_diffs: false });
   });
 
   it("minimise closes the panel and keeps the conversation", async () => {

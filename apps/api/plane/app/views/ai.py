@@ -178,11 +178,13 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
             payload = {
                 "mode": UserCopilotSettings.MODE_DOCKED,
                 "dock_side": UserCopilotSettings.SIDE_RIGHT,
+                "always_show_diffs": True,
             }
         else:
             payload = {
                 "mode": settings_row.mode,
                 "dock_side": settings_row.dock_side,
+                "always_show_diffs": settings_row.always_show_diffs,
             }
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -192,7 +194,11 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
         if serializer.is_valid():
             serializer.save()
             return Response(
-                {"mode": settings_row.mode, "dock_side": settings_row.dock_side},
+                {
+                    "mode": settings_row.mode,
+                    "dock_side": settings_row.dock_side,
+                    "always_show_diffs": settings_row.always_show_diffs,
+                },
                 status=status.HTTP_200_OK,
             )
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -743,6 +749,8 @@ class CopilotSessionView(BaseAPIView):
             card["status"] = proposal_card_status(proposal.status)
             card["proposed_at"] = proposal.created_at.isoformat()
             card["expires_at"] = proposal.expires_at.isoformat()
+            if proposal.preview_diff:
+                card["preview_diff"] = proposal.preview_diff
             plan = proposal.undo_plan if isinstance(proposal.undo_plan, dict) else {}
             if proposal.status == CopilotProposal.STATUS_APPLIED:
                 card["applied"] = True

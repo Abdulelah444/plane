@@ -1,0 +1,327 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Readable before/after diffs for Copilot update proposals.
+
+An approval card must show a person exactly what will change, in names they
+recognise — not a raw JSON dump of UUIDs. ``preview_diff`` computes that preview
+when a ``update_work_item`` / ``update_work_items`` proposal is created: for
+each affected work item it walks the fields the tool can change, reads the item's
+current value, resolves ids to human-readable names (state, assignees, labels,
+module, cycle, parent, estimate), and emits one ``{field, before, after}`` row
+per real change. The description is emitted as a plain-text pair so the card can
+render a word diff.
+
+The shape is JSON-safe and kept small: bulk updates cap the per-item list and
+carry a ``count`` so the card can show "priority: 14 items medium → high"
+without shipping 14 identical rows.
+"""
+
+from __future__ import annotations
+
+
+from plane.utils.copilot._helpers import _issue_identifier, _resolve_issue, _resolve_scope
+from plane.utils.copilot_text import markdown_of_html
+
+#: Fields each update tool can change, in the order the card should show them.
+#: Maps to ``_UPDATE_FIELDS``; ``description_html`` is treated as a text diff and
+#: ``estimate_point`` resolves through the estimate-point name.
+_UPDATE_DIFF_FIELDS = {
+    "update_work_item": (
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "module_id",
+        "cycle_id",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "estimate_point",
+        "description_html",
+    ),
+    "update_work_items": (
+        "priority",
+        "state_id",
+        "assignee_ids",
+        "label_ids",
+        "module_id",
+        "cycle_id",
+        "start_date",
+        "target_date",
+        "parent_id",
+        "estimate_point",
+    ),
+}
+
+#: How many resolved items a bulk preview lists before the card summarises the
+#: rest as a count.
+BULK_DIFF_ITEM_CAP = 10
+
+#: Priorities that read back to the user as themselves (already human words).
+_PRIORITY = ("urgent", "high", "medium", "low", "none")
+
+
+def _norm(value) -> str:
+    """A stable string rendering of a scalar value; empty for ``None``/``""``."""
+    if value is None:
+        return ""
+    if value == "":
+        return ""
+    return str(value)
+
+
+def _member_names(project_id: str, assignee_ids) -> str:
+    from plane.db.models import WorkspaceMember
+
+    ids = [str(i) for i in (assignee_ids or []) if i not in (None, "")]
+    if not ids:
+        return ""
+    members = WorkspaceMember.objects.filter(
+        projectmember__project_id=project_id, projectmember__is_active=True, member_id__in=ids
+    ).distinct()
+    names = {str(m.id): (m.display_name or m.email or str(m.id)) for m in members}
+    return ", ".join(names.get(i, i) for i in ids)
+
+
+def _label_names(project_id: str, label_ids) -> str:
+    from plane.db.models import Label
+
+    ids = [str(i) for i in (label_ids or []) if i not in (None, "")]
+    if not ids:
+        return ""
+    labels = Label.objects.filter(project_id=project_id, pk__in=ids, deleted_at__isnull=True)
+    names = {str(label.id): label.name for label in labels}
+    return ", ".join(names.get(i, i) for i in ids)
+
+
+def _state_name(project_id: str, state_id) -> str:
+    from plane.db.models import State
+
+    if not state_id:
+        return ""
+    state = State.objects.filter(pk=state_id, project_id=project_id).first()
+    return state.name if state is not None else str(state_id)
+
+
+def _module_name(project_id: str, module_id) -> str:
+    from plane.db.models import Module
+
+    if not module_id:
+        return ""
+    module = Module.objects.filter(pk=module_id, project_id=project_id).first()
+    return module.name if module is not None else str(module_id)
+
+
+def _cycle_name(project_id: str, cycle_id) -> str:
+    from plane.db.models import Cycle
+
+    if not cycle_id:
+        return ""
+    cycle = Cycle.objects.filter(pk=cycle_id, project_id=project_id).first()
+    return cycle.name if cycle is not None else str(cycle_id)
+
+
+def _estimate_name(project_id: str, estimate_point) -> str:
+    from plane.db.models import EstimatePoint
+
+    if not estimate_point:
+        return ""
+    point = EstimatePoint.objects.filter(pk=estimate_point, estimate__project_id=project_id).first()
+    return point.value if point is not None else str(estimate_point)
+
+
+def _parent_identifier(user, slug: str, project_id: str, parent_id) -> str:
+    from plane.db.models import Issue
+
+    if not parent_id:
+        return ""
+    parent = Issue.issue_objects.filter(pk=parent_id, project_id=project_id).first()
+    if parent is None:
+        return str(parent_id)
+    return _issue_identifier(parent)
+
+
+def _issue_by_identifier(user, slug: str, project_id: str, identifier: str):
+    return _resolve_issue(user, slug, project_id, identifier)
+
+
+def _field_diff(issue, changed_fields: dict) -> list[dict]:
+    """The per-item rows for the fields a single update actually changes."""
+    from plane.db.models import CycleIssue, ModuleIssue
+
+    rows: list[dict] = []
+    project_id = str(issue.project_id)
+
+    for field in changed_fields:
+        value = changed_fields[field]
+        if field == "description_html":
+            # A text diff: plain text before/after so the card renders words,
+            # never raw HTML.
+            before = markdown_of_html(issue.description_html)
+            after = markdown_of_html(value)
+            rows.append({"field": "description", "before": before, "after": after, "is_text": True})
+            continue
+        if field == "estimate_point":
+            rows.append(
+                {
+                    "field": "estimate",
+                    "before": _estimate_name(project_id, issue.estimate_point_id),
+                    "after": _estimate_name(project_id, value),
+                }
+            )
+            continue
+        if field == "priority":
+            rows.append(
+                {"field": "priority", "before": issue.priority if issue.priority in _PRIORITY else "", "after": value}
+            )
+            continue
+        if field == "state_id":
+            rows.append(
+                {
+                    "field": "state",
+                    "before": _state_name(project_id, issue.state_id),
+                    "after": _state_name(project_id, value),
+                }
+            )
+            continue
+        if field == "assignee_ids":
+            before_ids = [str(a) for a in issue.assignees.values_list("id", flat=True)]
+            rows.append(
+                {
+                    "field": "assignees",
+                    "before": _member_names(project_id, before_ids),
+                    "after": _member_names(project_id, value),
+                }
+            )
+            continue
+        if field == "label_ids":
+            before_ids = [str(label_id) for label_id in issue.labels.values_list("id", flat=True)]
+            rows.append(
+                {
+                    "field": "labels",
+                    "before": _label_names(project_id, before_ids),
+                    "after": _label_names(project_id, value),
+                }
+            )
+            continue
+        if field == "module_id":
+            module_id = (
+                ModuleIssue.objects.filter(issue=issue, deleted_at__isnull=True)
+                .values_list("module_id", flat=True)
+                .first()
+            )
+            rows.append(
+                {
+                    "field": "module",
+                    "before": _module_name(project_id, module_id),
+                    "after": _module_name(project_id, value),
+                }
+            )
+            continue
+        if field == "cycle_id":
+            cycle_id = (
+                CycleIssue.objects.filter(issue=issue, deleted_at__isnull=True)
+                .values_list("cycle_id", flat=True)
+                .first()
+            )
+            rows.append(
+                {"field": "cycle", "before": _cycle_name(project_id, cycle_id), "after": _cycle_name(project_id, value)}
+            )
+            continue
+        if field == "parent_id":
+            rows.append(
+                {
+                    "field": "parent",
+                    "before": _parent_identifier(None, "", project_id, issue.parent_id) if issue.parent_id else "",
+                    "after": _parent_identifier(None, "", project_id, value),
+                }
+            )
+            continue
+        if field in ("start_date", "target_date"):
+            rows.append(
+                {
+                    "field": field,
+                    "before": _norm(getattr(issue, field)),
+                    "after": _norm(value),
+                }
+            )
+            continue
+
+    # Drop rows where nothing actually changes (the model proposed the current
+    # value, or an id did not resolve). Keeps the card honest about what will move.
+    return [row for row in rows if row["before"] != row["after"]]
+
+
+def _changed_fields(tool: str, args: dict) -> dict:
+    """The fields of ``args`` that name a change, keyed by field name."""
+    fields = _UPDATE_DIFF_FIELDS[tool]
+    changed: dict = {}
+    for field in fields:
+        value = args.get(field)
+        if field == "description_html":
+            # A non-empty description is a change even when it is whitespace.
+            if value in (None, ""):
+                continue
+        elif value in (None, "", []):
+            continue
+        changed[field] = value
+    return changed
+
+
+def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
+    """Compute a readable before/after preview for an update proposal.
+
+    Returns ``{}`` for tools this module does not cover (the card then falls back
+    to its existing plain summary). For covered tools it returns
+    ``{"tool", "items", "count"}`` where ``items`` is a list of
+    ``{identifier, fields}`` rows ordered by the field order above, and ``count``
+    is the total number of affected items (which for a bulk scope may exceed
+    ``len(items)``; the card collapses past ``BULK_DIFF_ITEM_CAP``).
+    """
+    if tool not in _UPDATE_DIFF_FIELDS:
+        return {}
+
+    from plane.db.models import Issue
+
+    project_id = str(args.get("project_id") or "")
+    if not project_id:
+        return {}
+
+    changed = _changed_fields(tool, args)
+    if not changed:
+        return {}
+
+    # Resolve the affected items: a single identifier, explicit identifiers, or
+    # a scope. Mirrors the tool's own target resolution so the preview never
+    # names items the write would not touch.
+    issue_ids: list[str] = []
+    if tool == "update_work_item":
+        issue = _issue_by_identifier(user, slug, project_id, args.get("identifier", ""))
+        if issue is not None:
+            issue_ids = [str(issue.id)]
+    else:
+        identifiers = [str(i) for i in (args.get("identifiers") or []) if i not in (None, "")]
+        if args.get("scope"):
+            resolved = _resolve_scope(user, slug, project_id, args.get("scope"))
+            if resolved is not None:
+                issue_ids = list(resolved["ids"])
+            else:
+                return {}
+        else:
+            issue_ids = identifiers
+
+    if not issue_ids:
+        return {}
+
+    items: list[dict] = []
+    for issue_id in issue_ids[:BULK_DIFF_ITEM_CAP]:
+        issue = Issue.issue_objects.filter(pk=issue_id, project_id=project_id).first()
+        if issue is None:
+            continue
+        rows = _field_diff(issue, changed)
+        if rows:
+            items.append({"identifier": _issue_identifier(issue), "fields": rows})
+
+    return {"tool": tool, "items": items, "count": len(issue_ids)}

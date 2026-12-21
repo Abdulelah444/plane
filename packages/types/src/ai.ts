@@ -246,6 +246,26 @@ export type TAICopilotAction = {
   expires_at?: string;
   /** The card-editable argument keys, from the server's proposal snapshot. */
   editable_fields?: string[];
+  /** A readable before/after preview computed server-side for update proposals,
+   * so the card shows names (state, assignees, labels, …) not UUIDs. */
+  preview_diff?: TCopilotPreviewDiff;
+};
+
+/** One before/after change on a single field, resolved to human-readable names. */
+export type TCopilotDiffField = {
+  field: string;
+  before: string;
+  after: string;
+  /** True when the field is prose (the description) rendered as a word diff. */
+  is_text?: boolean;
+};
+
+/** A server-computed readable preview of an ``update_work_item(s)`` proposal. */
+export type TCopilotPreviewDiff = {
+  tool: "update_work_item" | "update_work_items";
+  /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
+  items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
+  count: number;
 };
 
 /** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
@@ -362,6 +382,8 @@ export type TCopilotDockSide = "left" | "right";
 export type TUserCopilotSettings = {
   mode: TCopilotWindowMode;
   dock_side: TCopilotDockSide;
+  /** Whether approval cards show the before/after diff by default (defaults true). */
+  always_show_diffs?: boolean;
 };
 
 /** What the settings screen sends back when the user changes their preference. */

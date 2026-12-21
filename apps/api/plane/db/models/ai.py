@@ -108,6 +108,9 @@ class UserCopilotSettings(BaseModel):
     # floating | docked. Default docked on the right for a brand-new user.
     mode = models.CharField(max_length=16, choices=MODE_CHOICES, default=MODE_DOCKED)
     dock_side = models.CharField(max_length=8, choices=SIDE_CHOICES, default=SIDE_RIGHT)
+    # Whether approval cards show before/after diffs by default. On by default;
+    # a user who finds them noisy can collapse them to the plain summary.
+    always_show_diffs = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "User Copilot Settings"
@@ -368,6 +371,10 @@ class CopilotProposal(BaseModel):
     result = models.JSONField(default=dict, blank=True, null=True)
     # Snapshot of the tool's card-editable keys at proposal time.
     editable_fields = models.JSONField(default=list, blank=True)
+    # A readable before/after preview (per-field, per-item, names not UUIDs) the
+    # approval card renders. Computed when the proposal is created for the update
+    # tools; empty for everything else.
+    preview_diff = models.JSONField(default=dict, blank=True)
     # Undo bookkeeping. ``before_snapshot`` / ``after_snapshot`` are the
     # touched fields (and created ids) captured immediately before and after the
     # write ran; ``undo_plan`` is the inverse the undo endpoint applies, or

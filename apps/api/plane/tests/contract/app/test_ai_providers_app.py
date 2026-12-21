@@ -367,7 +367,7 @@ class TestUserCopilotSettingsEndpoint:
         response = session_client.get(reverse("user-copilot-settings"))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"mode": "docked", "dock_side": "right"}
+        assert response.data == {"mode": "docked", "dock_side": "right", "always_show_diffs": True}
         # A read must not create a row.
         assert UserCopilotSettings.objects.filter(user=create_user).count() == 0
 
@@ -378,7 +378,7 @@ class TestUserCopilotSettingsEndpoint:
         response = session_client.patch(reverse("user-copilot-settings"), {"mode": "floating"}, format="json")
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"mode": "floating", "dock_side": "right"}
+        assert response.data == {"mode": "floating", "dock_side": "right", "always_show_diffs": True}
         assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
 
     @pytest.mark.django_db
@@ -389,7 +389,7 @@ class TestUserCopilotSettingsEndpoint:
         response = session_client.get(reverse("user-copilot-settings"))
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data == {"mode": "docked", "dock_side": "left"}
+        assert response.data == {"mode": "docked", "dock_side": "left", "always_show_diffs": True}
 
     @pytest.mark.django_db
     def test_rejects_an_unknown_mode(self, session_client, create_user):
@@ -410,4 +410,4 @@ class TestUserCopilotSettingsEndpoint:
         response = session_client.get(reverse("user-copilot-settings"))
 
         # The other user's floating/left preference never leaks into this user's default.
-        assert response.data == {"mode": "docked", "dock_side": "right"}
+        assert response.data == {"mode": "docked", "dock_side": "right", "always_show_diffs": True}

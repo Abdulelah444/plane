@@ -159,7 +159,7 @@ class UserCopilotSettingsSerializer(BaseSerializer):
 
     class Meta:
         model = UserCopilotSettings
-        fields = ["mode", "dock_side"]
+        fields = ["mode", "dock_side", "always_show_diffs"]
         read_only_fields: list[str] = []
 
     def validate_mode(self, value):

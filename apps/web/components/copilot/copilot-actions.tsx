@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
 import { cn } from "@plane/utils";
-import type { TAICopilotCardStatus } from "@plane/types";
+import type { TAICopilotCardStatus, TCopilotDiffField, TCopilotPreviewDiff } from "@plane/types";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useMember } from "@/hooks/store/use-member";
@@ -445,9 +445,143 @@ function SimpleActionCard(props: {
   );
 }
 
+/** Split ``before``/``after`` prose into added/removed words for a text diff. */
+function wordDiff(before: string, after: string): { removed: string; added: string } {
+  const beforeWords = before.split(/(\s+)/);
+  const afterWords = after.split(/(\s+)/);
+  const beforeSet = new Set(beforeWords);
+  const afterSet = new Set(afterWords);
+  return {
+    removed: beforeWords.filter((word) => !afterSet.has(word)).join(""),
+    added: afterWords.filter((word) => !beforeSet.has(word)).join(""),
+  };
+}
+
+/** A single before → after row for one field. Prose renders as a word diff. */
+function DiffRow(props: { field: TCopilotDiffField }) {
+  const { field } = props;
+  if (field.is_text) {
+    const { removed, added } = wordDiff(field.before, field.after);
+    return (
+      <div className="grid grid-cols-[6rem_1fr] gap-2 px-2 py-1">
+        <span className="text-caption-sm-regular text-tertiary capitalize">{field.field}</span>
+        <span className="min-w-0 text-caption-sm-regular text-secondary">
+          {removed && <del className="text-danger-primary">{removed}</del>}
+          {removed && added ? " " : ""}
+          {added && <ins className="text-primary no-underline">{added}</ins>}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="grid grid-cols-[8rem_1fr_1fr] gap-2 px-2 py-1">
+      <span className="text-caption-sm-regular text-tertiary capitalize">{field.field}</span>
+      <span className="min-w-0 truncate text-caption-sm-regular text-tertiary line-through">{field.before || "—"}</span>
+      <span className="min-w-0 truncate text-caption-sm-regular text-primary">→ {field.after || "—"}</span>
+    </div>
+  );
+}
+
+/** The readable before/after table for one item, or a shared single-item view. */
+function DiffFieldList(props: { fields: TCopilotDiffField[] }) {
+  if (!props.fields.length) return null;
+  return (
+    <div className="mt-1 divide-y divide-subtle rounded-sm bg-layer-2">
+      {props.fields.map((field) => (
+        <DiffRow key={field.field} field={field} />
+      ))}
+    </div>
+  );
+}
+
+const BULK_DIFF_ITEM_CAP = 10;
+
+/**
+ * The readable diff for an ``update_work_item(s)`` proposal. A single item shows
+ * one field list; a bulk update shows per-item rows, collapsing past ten and
+ * summarising the rest as a count per field ("priority: 14 items medium → high").
+ */
+function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
+  const { diff } = props;
+  const [expanded, setExpanded] = useState(false);
+
+  if (diff.tool === "update_work_item") {
+    const item = diff.items[0];
+    if (!item) return null;
+    return <DiffFieldList fields={item.fields} />;
+  }
+
+  // Bulk: aggregate the "same change applied everywhere" case into one summary
+  // row per field, then list per-item rows (collapsed past the cap).
+  const visible = expanded ? diff.items : diff.items.slice(0, BULK_DIFF_ITEM_CAP);
+  const hiddenCount = diff.count - diff.items.length;
+  const first = diff.items[0];
+  return (
+    <div className="mt-1">
+      {first && diff.items.length > 1 && <DiffFieldList fields={first.fields} />}
+      <ul className="mt-1 divide-y divide-subtle rounded-sm bg-layer-2">
+        {visible.map((item) => (
+          <li key={item.identifier} className="px-2 py-1">
+            <span className="text-caption-sm-medium text-secondary">{item.identifier}</span>
+            {item.fields.map((field) => {
+              if (field.is_text) {
+                const { removed, added } = wordDiff(field.before, field.after);
+                return (
+                  <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
+                    {field.field}: <del className="text-danger-primary">{removed}</del>
+                    {removed && added ? " " : ""}
+                    <ins className="text-primary no-underline">{added}</ins>
+                  </span>
+                );
+              }
+              return (
+                <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
+                  {field.field}: {field.before || "—"} → {field.after || "—"}
+                </span>
+              );
+            })}
+          </li>
+        ))}
+      </ul>
+      {(hiddenCount > 0 || diff.items.length > BULK_DIFF_ITEM_CAP) && (
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-1 text-caption-sm-regular text-tertiary underline hover:text-primary"
+        >
+          {expanded ? "Show fewer" : `Show all ${diff.count} items`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The details for one card. When the server computed a ``preview_diff`` and the
+ * user has diffs on (the default), it renders the readable before/after table
+ * and tucks the raw arguments behind a "technical details" toggle; otherwise it
+ * shows the raw JSON as before.
+ */
 function ActionDetails(props: { action: Action }) {
   const { action } = props;
   const { t } = useTranslation();
+  const { alwaysShowDiffs } = useCopilot();
+  const diff = action.preview_diff;
+
+  if (diff && alwaysShowDiffs) {
+    return (
+      <div className="mt-1">
+        <PreviewDiff diff={diff} />
+        <details className="mt-1">
+          <summary className="cursor-pointer text-caption-sm-regular text-tertiary">Technical details</summary>
+          <pre className="mt-1 max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
+            {JSON.stringify(action.arguments, null, 2)}
+          </pre>
+        </details>
+      </div>
+    );
+  }
+
   return (
     <details className="mt-1">
       <summary className="cursor-pointer text-caption-sm-regular text-tertiary">{t("copilot.actions.details")}</summary>
@@ -1168,11 +1302,13 @@ const UpdateWorkItemsCard = observer(function UpdateWorkItemsCard(props: {
 }) {
   const { workspaceSlug, action, onApprove, onReject, disabled } = props;
   const { t } = useTranslation();
+  const { alwaysShowDiffs } = useCopilot();
   const [override, setOverride] = useState<Record<string, unknown>>(() => ({ ...action.arguments }));
 
   return (
     <div className="w-full rounded-md border border-subtle p-3">
       <p className="text-body-sm-medium text-primary">{action.description}</p>
+      {action.preview_diff && alwaysShowDiffs && <PreviewDiff diff={action.preview_diff} />}
       <UpdateWorkItemsForm workspaceSlug={workspaceSlug} action={action} onChange={setOverride} />
       <div className="mt-2 flex items-center gap-2">
         <Button

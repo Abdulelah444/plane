@@ -584,6 +584,8 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     session = active_copilot_session(user, slug)
     if session is None:
         return None
+    from plane.utils.copilot_diff import preview_diff
+
     return CopilotProposal.objects.create(
         session=session,
         user=user,
@@ -591,6 +593,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         tool=tool,
         arguments=dict(arguments) if isinstance(arguments, dict) else {},
         editable_fields=list(editable_fields or []),
+        preview_diff=preview_diff(user, slug, tool, arguments) or {},
         expires_at=timezone.now() + PROPOSAL_TTL,
     )
 
@@ -1726,6 +1729,8 @@ def run_loop(
                     "description": describe_action(user, slug, call["name"], args),
                     "editable_fields": editable_fields,
                 }
+                if proposal is not None and proposal.preview_diff:
+                    action["preview_diff"] = proposal.preview_diff
                 if proposal is not None:
                     action["proposed_at"] = proposal.created_at.isoformat()
                     action["expires_at"] = proposal.expires_at.isoformat()

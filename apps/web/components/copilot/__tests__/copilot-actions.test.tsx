@@ -23,6 +23,7 @@ const copilot = vi.hoisted(() => ({
   undo: vi.fn(),
   redo: vi.fn(),
   isApplyingDecision: false,
+  alwaysShowDiffs: true,
 }));
 
 const projectState = vi.hoisted(() => ({
@@ -165,5 +166,121 @@ describe("CopilotActions pending cards", () => {
     // A disabled button cannot settle another card mid-continuation.
     await user.click(approve);
     expect(copilot.approve).not.toHaveBeenCalled();
+  });
+});
+
+const updateAction = (overrides: Partial<Action> = {}): Action =>
+  ({
+    id: "u1",
+    tool: "update_work_item",
+    arguments: { project_id: "proj-1", identifier: "CAP-1", priority: "high" },
+    description: "Update CAP-1 (priority)",
+    status: "waiting",
+    proposed_at: new Date().toISOString(),
+    ...overrides,
+  }) as Action;
+
+describe("CopilotActions preview diff", () => {
+  beforeEach(() => {
+    copilot.approve.mockClear();
+    copilot.reject.mockClear();
+    copilot.isApplyingDecision = false;
+    copilot.alwaysShowDiffs = true;
+  });
+
+  it("renders a readable diff for a single update instead of raw JSON", () => {
+    render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          updateAction({
+            preview_diff: {
+              tool: "update_work_item",
+              items: [
+                {
+                  identifier: "CAP-1",
+                  fields: [{ field: "priority", before: "medium", after: "high" }],
+                },
+              ],
+              count: 1,
+            },
+          }),
+        ]}
+      />
+    );
+
+    // The names "medium" and "high" appear, and the raw JSON is tucked away.
+    expect(screen.getByText("→ high")).toBeTruthy();
+    expect(screen.getByText("medium")).toBeTruthy();
+    expect(screen.queryByText('"priority"')).toBeNull();
+  });
+
+  it("tucks raw arguments behind the technical-details toggle", async () => {
+    const user = userEvent.setup();
+    render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          updateAction({
+            preview_diff: {
+              tool: "update_work_item",
+              items: [{ identifier: "CAP-1", fields: [{ field: "priority", before: "medium", after: "high" }] }],
+              count: 1,
+            },
+          }),
+        ]}
+      />
+    );
+
+    await user.click(screen.getByText("Technical details"));
+    // The raw JSON surface becomes visible once expanded.
+    expect(screen.getByText(/"priority"/)).toBeTruthy();
+  });
+
+  it("collapses a bulk diff past ten items with a show-all control", async () => {
+    const user = userEvent.setup();
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      identifier: `CAP-${index + 1}`,
+      fields: [{ field: "priority", before: "medium", after: "high" }],
+    }));
+    render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          updateAction({
+            tool: "update_work_items",
+            arguments: { project_id: "proj-1", priority: "high" },
+            preview_diff: { tool: "update_work_items", items, count: 12 },
+          }),
+        ]}
+      />
+    );
+
+    // Only the first ten identifiers render until the user asks for more.
+    expect(screen.getByText("CAP-1")).toBeTruthy();
+    expect(screen.queryByText("CAP-12")).toBeNull();
+    const showAll = screen.getByText("Show all 12 items");
+    await user.click(showAll);
+    expect(screen.getByText("CAP-12")).toBeTruthy();
+  });
+
+  it("hides the diff entirely when the user turned diffs off", () => {
+    copilot.alwaysShowDiffs = false;
+    render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          updateAction({
+            preview_diff: {
+              tool: "update_work_item",
+              items: [{ identifier: "CAP-1", fields: [{ field: "priority", before: "medium", after: "high" }] }],
+              count: 1,
+            },
+          }),
+        ]}
+      />
+    );
+
+    expect(screen.queryByText("→ high")).toBeNull();
   });
 });

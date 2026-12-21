@@ -169,6 +169,8 @@ export interface ICopilotStore {
   mode: TCopilotWindowMode;
   /** left | right, for the docked mode. Server-backed. */
   dockSide: TCopilotDockSide;
+  /** Whether approval cards show before/after diffs by default. Server-backed. */
+  alwaysShowDiffs: boolean;
   /** True while the panel is collapsed to the launcher (conversation kept). */
   minimised: boolean;
   /** True while the user's window-mode preference is still loading. */
@@ -222,6 +224,8 @@ export interface ICopilotStore {
   setMode: (mode: TCopilotWindowMode) => Promise<void>;
   /** Persist a changed dock side to the server and update the live panel. */
   setDockSide: (side: TCopilotDockSide) => Promise<void>;
+  /** Persist whether approval cards show before/after diffs by default. */
+  setAlwaysShowDiffs: (value: boolean) => Promise<void>;
   /** Collapse the panel back to the launcher, keeping the conversation. */
   minimise: () => void;
   /** Re-open the panel from the launcher (aliases toggle(true)). */
@@ -252,6 +256,7 @@ export class CopilotStore implements ICopilotStore {
   suggestedPrompt: string | undefined = undefined;
   mode: TCopilotWindowMode = "docked";
   dockSide: TCopilotDockSide = "right";
+  alwaysShowDiffs = true;
   minimised = false;
   isLoadingWindowSettings = false;
   dockedWidth = readDockedWidth();
@@ -285,6 +290,7 @@ export class CopilotStore implements ICopilotStore {
       suggestedPrompt: observable.ref,
       mode: observable,
       dockSide: observable,
+      alwaysShowDiffs: observable,
       minimised: observable,
       isLoadingWindowSettings: observable,
       dockedWidth: observable,
@@ -313,6 +319,7 @@ export class CopilotStore implements ICopilotStore {
       loadWindowSettings: action,
       setMode: action,
       setDockSide: action,
+      setAlwaysShowDiffs: action,
       minimise: action,
       restore: action,
       clearAttention: action,
@@ -411,6 +418,7 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.mode = settings.mode ?? "docked";
         this.dockSide = settings.dock_side ?? "right";
+        this.alwaysShowDiffs = settings.always_show_diffs ?? true;
       });
     } catch {
       // Keep the current value; defaults already stand in.
@@ -459,6 +467,21 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.mode = saved.mode ?? this.mode;
         this.dockSide = saved.dock_side ?? side;
+      });
+    } catch {
+      // Keep the optimistic value.
+    }
+  };
+
+  /** Persist whether approval cards show before/after diffs by default. */
+  setAlwaysShowDiffs = async (value: boolean) => {
+    runInAction(() => {
+      this.alwaysShowDiffs = value;
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({ always_show_diffs: value });
+      runInAction(() => {
+        this.alwaysShowDiffs = saved.always_show_diffs ?? value;
       });
     } catch {
       // Keep the optimistic value.
