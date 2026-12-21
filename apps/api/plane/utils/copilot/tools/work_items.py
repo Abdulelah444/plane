@@ -1416,7 +1416,12 @@ TOOLS = [
             "type": "function",
             "function": {
                 "name": "create_work_item",
-                "description": "Propose creating a work item. Requires user approval.",
+                "description": (
+                    "Propose creating one work item with a name, an optional HTML description "
+                    "(description_html), and optional priority, state_id, module_id and parent_id "
+                    "(to make it a sub-item). Returns the created item's id and its PROJ-12 "
+                    "identifier. Requires user approval."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1547,8 +1552,11 @@ TOOLS = [
             "type": "function",
             "function": {
                 "name": "update_work_item",
-                "description": "Propose changing a work item's name, description, priority or state. "
-                "Requires approval.",
+                "description": "Propose changing one work item. The fields you can change are: name, "
+                "description_html, priority, state_id, assignee_ids, label_ids, start_date, "
+                "target_date, parent_id, module_id, cycle_id, estimate_point. Fields left out "
+                "are left unchanged, and assignee_ids/label_ids replace the whole set. Requires "
+                "approval.",
                 "parameters": {
                     "type": "object",
                     "properties": {

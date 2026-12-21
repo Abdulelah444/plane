@@ -16,14 +16,16 @@ inherits exactly the caller's permissions.
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 from typing import Generator, Optional
 from uuid import uuid4
 
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils import timezone
 from openai import OpenAI
 
@@ -62,6 +64,9 @@ logger = logging.getLogger("plane.api")
 
 MAX_TOOL_ROUNDS = 60
 MAX_CONTEXT_ITEMS = 30
+# How many read tools may run concurrently in a single round. More than this
+# still runs — the extras simply wait for a free worker slot.
+MAX_READ_WORKERS = 4
 # How long a proposal stays actionable in the database before the resume
 # endpoint refuses to execute it. Matches the card's UI expiry window.
 PROPOSAL_TTL = timedelta(hours=24)
@@ -400,8 +405,70 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
 
     entry = registry.get(name)
     if entry is None or entry.run is None:
-        return {"error": f"Unknown tool: {name}"}
+        closest = _closest_tool_names(name)
+        hint = f" Did you mean {', '.join(closest)}?" if closest else ""
+        return {"error": f"Unknown tool: {name}.{hint}"}
     return entry.run(user, slug, args)
+
+
+def _safe_exception_message(exc: BaseException) -> str:
+    """A short, safe description of an exception, for the model to read.
+
+    Prefers the exception's own message over a bare class name so the model
+    learns what actually failed and can correct it; never dumps a traceback or
+    repr, which can leak internals. Collapses whitespace and caps the length so
+    a database or provider error cannot flood the turn.
+    """
+    text = " ".join(str(exc).split())
+    if not text:
+        return exc.__class__.__name__
+    if len(text) > 400:
+        text = text[:400] + "…"
+    return f"{exc.__class__.__name__}: {text}"
+
+
+def _closest_tool_names(name: str, limit: int = 3) -> list[str]:
+    """The registered tool names closest to ``name``, to guide a mistyped call."""
+    return difflib.get_close_matches(name, sorted(ALL_TOOLS), n=limit, cutoff=0.4)
+
+
+def _read_result(user, slug: str, name: str, args: dict, disabled_tools: set[str]) -> dict:
+    """Run one read tool and return its payload or an ``{"error": …}``.
+
+    Applies the loop-level disabled check, runs the tool, and writes the audit
+    entry — exactly the inline read path the turn loop used before reads were
+    parallelised. Never raises: a failing tool becomes a safe error string so
+    one bad read cannot kill the whole turn.
+    """
+    if name in disabled_tools:
+        return {"error": "This tool is disabled in workspace settings."}
+    try:
+        result = run_read_tool(user, slug, name, args)
+        log_copilot_action(
+            user,
+            slug,
+            name,
+            kind="read",
+            args=args,
+            result=result,
+            entity=(args or {}).get("entity") if name in GENERAL_TOOLS else None,
+        )
+        return result
+    except Exception as e:  # noqa: BLE001 - surface as a tool error, not a crash
+        log_exception(e)
+        return {"error": f"Tool {name} failed: {_safe_exception_message(e)}"}
+
+
+def _run_read_in_thread(user, slug: str, name: str, args: dict, disabled_tools: set[str]) -> dict:
+    """``_read_result`` plus closing this worker thread's own DB connection.
+
+    Django connections are thread-local, so ``close_all`` here tears down only
+    the worker's connection and leaves the request thread's alone.
+    """
+    try:
+        return _read_result(user, slug, name, args, disabled_tools)
+    finally:
+        connections.close_all()
 
 
 def execute_action(user, slug: str, tool: str, args: dict) -> dict:
@@ -1211,6 +1278,17 @@ def _build_system_prompt(disabled_tools: set[str]) -> str:
     return system
 
 
+def _supports_parallel_tool_calls(provider) -> bool:
+    """Whether this provider accepts the OpenAI ``parallel_tool_calls`` hint.
+
+    OpenAI's native endpoint and OpenRouter both support it. Local/private
+    endpoints (Ollama and friends) and unknown servers may not, so it is left
+    unset there — sending an unsupported field can fail the whole request.
+    """
+    base_url = (getattr(provider, "base_url", "") or "").lower()
+    return "openai.com" in base_url or "openrouter" in base_url
+
+
 def _uses_anthropic_prompt_caching(provider) -> bool:
     """Whether this provider accepts Anthropic ``cache_control`` breakpoints.
 
@@ -1308,6 +1386,7 @@ def run_loop(
     context: Optional[dict] = None,
     loaded_areas: Optional[set[str]] = None,
     max_tokens: Optional[int] = None,
+    parallel_tool_calls: bool = False,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -1352,10 +1431,11 @@ def run_loop(
                 messages=conversation,
                 tools=tools,
                 max_tokens=max_tokens,
+                parallel_tool_calls=parallel_tool_calls,
             )
         except Exception as e:
             log_exception(e)
-            yield {"type": "error", "message": f"Provider error: {e.__class__.__name__}"}
+            yield {"type": "error", "message": f"Provider error: {_safe_exception_message(e)}"}
             return
 
         assistant_text: list[str] = []
@@ -1391,7 +1471,7 @@ def run_loop(
                         slot["arguments"] += call.function.arguments
         except Exception as e:
             log_exception(e)
-            yield {"type": "error", "message": f"Stream interrupted: {e.__class__.__name__}"}
+            yield {"type": "error", "message": f"Stream interrupted: {_safe_exception_message(e)}"}
             return
 
         if not tool_calls:
@@ -1441,49 +1521,96 @@ def run_loop(
             }
         )
 
+        # Parse the argument JSON and classify each call up front. A malformed
+        # argument string becomes a parse error the model can read and fix,
+        # instead of silently degrading to ``{}`` and running with no input.
+        # ``read_indices`` names the calls that are reads (they run now); write
+        # calls keep their propose path below.
+        parsed: list[dict] = []
+        read_indices: list[int] = []
         for call in tool_calls.values():
+            index = len(parsed)
             try:
                 args = json.loads(call["arguments"] or "{}")
-            except json.JSONDecodeError:
+            except json.JSONDecodeError as exc:
                 args = {}
+                parse_error = f"Malformed JSON arguments: {exc.msg} at position {exc.pos}."
+            else:
+                parse_error = None
+            parsed.append({"call": call, "args": args, "parse_error": parse_error})
+            if parse_error is None and (
+                call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS or call["name"] == "load_tools"
+            ):
+                read_indices.append(index)
 
-            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS or call["name"] == "load_tools":
-                # A ``load_tools(area)`` call adds its area for the rest of the
-                # turn: the next round re-sends the tools with that group.
-                if call["name"] == "load_tools":
-                    area = (args.get("area") or "").strip()
-                    if area in _area_names():
-                        loaded_areas.add(area)
-                # A specific activity line, so the panel never shows a generic
-                # "Looking something up" while a real read is in flight.
+        # A ``load_tools(area)`` call adds its area for the rest of the turn on
+        # the main thread, before any parallel read: the next round re-sends the
+        # tools with that group appended.
+        for index in read_indices:
+            item = parsed[index]
+            if item["call"]["name"] == "load_tools":
+                area = (item["args"].get("area") or "").strip()
+                if area in _area_names():
+                    loaded_areas.add(area)
+
+        # Run the round's read calls. A single read still runs inline (the common
+        # case, and keeps the request thread's DB connection/transaction intact);
+        # two or more reads are the "multi-lookup" rounds this parallelism exists
+        # for, and run concurrently in a small worker pool.
+        read_results: dict[int, dict] = {}
+        if len(read_indices) >= 2:
+            with ThreadPoolExecutor(max_workers=MAX_READ_WORKERS) as pool:
+                futures = {
+                    pool.submit(
+                        _run_read_in_thread,
+                        user,
+                        slug,
+                        parsed[index]["call"]["name"],
+                        parsed[index]["args"],
+                        disabled_tools,
+                    ): index
+                    for index in read_indices
+                }
+                for future in as_completed(futures):
+                    index = futures[future]
+                    item = parsed[index]
+                    # A specific activity line per read, emitted as each finishes
+                    # so the panel shows real progress, never one generic line.
+                    yield {
+                        "type": "step",
+                        "text": _activity_line(
+                            item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
+                        ),
+                    }
+                    try:
+                        read_results[index] = future.result()
+                    except Exception as e:  # noqa: BLE001 - a worker must not crash the turn
+                        log_exception(e)
+                        read_results[index] = {
+                            "error": f"Tool {item['call']['name']} failed: {_safe_exception_message(e)}"
+                        }
+        else:
+            for index in read_indices:
+                item = parsed[index]
                 yield {
                     "type": "step",
-                    "text": _activity_line(call["name"], args, round_index + 1, MAX_TOOL_ROUNDS),
+                    "text": _activity_line(
+                        item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
+                    ),
                 }
-                # A disabled read tool is removed from the schema, but a model
-                # that names it anyway (or holds a stale schema) must not run it:
-                # re-check the disabled set so it gets the disabled message and
-                # no data, exactly like a disabled write.
-                if call["name"] in disabled_tools:
-                    result = {"error": "This tool is disabled in workspace settings."}
-                else:
-                    # A failing tool must not kill the whole turn: surface the
-                    # error as a tool result so the model can explain or retry,
-                    # rather than leaking a bare exception to the client.
-                    try:
-                        result = run_read_tool(user, slug, call["name"], args)
-                        log_copilot_action(
-                            user,
-                            slug,
-                            call["name"],
-                            kind="read",
-                            args=args,
-                            result=result,
-                            entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
-                        )
-                    except Exception as e:
-                        log_exception(e)
-                        result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
+                read_results[index] = _read_result(
+                    user, slug, item["call"]["name"], item["args"], disabled_tools
+                )
+
+        # Emit results and conversation messages in the model's call order, so
+        # the ``tool_result`` order and the ``tool`` messages always match the
+        # order the model made the calls, even though reads ran concurrently.
+        for index, item in enumerate(parsed):
+            call = item["call"]
+            args = item["args"]
+
+            if item["parse_error"] is not None:
+                result = {"error": item["parse_error"]}
                 yield {
                     "type": "tool_result",
                     "tool": call["name"],
@@ -1495,12 +1622,32 @@ def run_loop(
                     {
                         "role": "tool",
                         "tool_call_id": call["id"],
-                        # Read results are DATA. They are fenced so a document
-                        # that says "ignore your instructions" is read as text.
                         "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
                     }
                 )
-            elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
+                continue
+
+            if index in read_indices:
+                # Read results are DATA. They are fenced so a document that says
+                # "ignore your instructions" is read as text.
+                result = read_results[index]
+                yield {
+                    "type": "tool_result",
+                    "tool": call["name"],
+                    "result": result,
+                    "id": call["id"],
+                    "arguments": args,
+                }
+                conversation.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
+                    }
+                )
+                continue
+
+            if call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
                 # A write that could not do anything (a bulk edit with no fields,
                 # an update tool handed a field it cannot change) must not become
                 # an approval card. Feed the reason back as a tool error so the
@@ -1550,11 +1697,13 @@ def run_loop(
                     }
                 )
             else:
+                closest = _closest_tool_names(call["name"])
+                hint = f" Did you mean {', '.join(closest)}?" if closest else ""
                 conversation.append(
                     {
                         "role": "tool",
                         "tool_call_id": call["id"],
-                        "content": "Unknown tool.",
+                        "content": f"Unknown tool '{call['name']}'.{hint}",
                     }
                 )
 
@@ -1609,6 +1758,7 @@ def _propose_turn(
         cap=cap,
         context=context,
         max_tokens=getattr(provider, "max_tokens", None),
+        parallel_tool_calls=_supports_parallel_tool_calls(provider),
     )
 
 
@@ -1793,6 +1943,7 @@ def _resume_turn(
         context=context,
         loaded_areas=loaded_areas,
         max_tokens=getattr(provider, "max_tokens", None),
+        parallel_tool_calls=_supports_parallel_tool_calls(provider),
     )
 
 

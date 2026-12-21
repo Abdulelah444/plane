@@ -446,6 +446,163 @@ class TestProposeTurnToolRound:
 
 
 @pytest.mark.unit
+class TestParallelReads:
+    def _provider(self):
+        return type(
+            "P",
+            (),
+            {"api_key": "k", "base_url": "https://api.openai.com/v1", "model": "m", "label": "x", "source": "user"},
+        )()
+
+    def test_three_reads_run_concurrently_and_keep_order(self, monkeypatch):
+        """Three reads in one round overlap in time, yet their results stay in call order.
+
+        A ``threading.Barrier`` only releases when all three reads are in flight
+        at once: a sequential run would block one worker forever and blow the
+        barrier's timeout, failing the test instead of passing it.
+        """
+        import threading
+
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(0, id="call_1", name="list_projects", arguments="{}"),
+                                _ToolCall(1, id="call_2", name="get_project_context", arguments='{"project_id": "p"}'),
+                                _ToolCall(2, id="call_3", name="search_work_items", arguments='{"project_id": "p"}'),
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        barrier = threading.Barrier(3)
+
+        def fake_run_read_tool(user, slug, name, args):
+            barrier.wait(timeout=5)
+            return {"tool": name}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
+
+        events = list(ai_copilot.propose_turn(self._provider(), _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        results = [e for e in events if e["type"] == "tool_result"]
+        assert [r["tool"] for r in results] == ["list_projects", "get_project_context", "search_work_items"]
+        assert [r["id"] for r in results] == ["call_1", "call_2", "call_3"]
+        assert events[-1]["type"] == "done"
+
+    def test_malformed_json_arguments_yield_a_parse_error(self, monkeypatch):
+        """A tool call with invalid JSON is a parse error, not a silent ``{}`` run."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(
+                                    0,
+                                    id="call_1",
+                                    name="search_work_items",
+                                    arguments='{"project_id": p, "query": "x"}',
+                                )
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        ran = {}
+
+        def record_read(user, slug, name, args):
+            ran["name"] = name
+            return {"work_items": []}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", record_read)
+
+        events = list(ai_copilot.propose_turn(self._provider(), _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        tool_result = next(e for e in events if e["type"] == "tool_result")
+        assert "Malformed JSON arguments" in tool_result["result"]["error"]
+        assert "name" not in ran, "a malformed-argument call must not run the tool"
+        assert events[-1]["type"] == "done"
+
+    def test_malformed_json_on_a_write_is_a_parse_error_too(self, monkeypatch):
+        """Ungrammatical arguments on a write become a parse error, never a bad card."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(0, id="call_1", name="create_work_item", arguments='{"name": broken}')
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+
+        events = list(ai_copilot.propose_turn(self._provider(), _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        tool_result = next(e for e in events if e["type"] == "tool_result")
+        assert "Malformed JSON arguments" in tool_result["result"]["error"]
+        assert not [e for e in events if e["type"] == "tool_call_proposed"]
+        assert events[-1]["type"] == "done"
+
+    def test_unknown_tool_suggests_the_closest_valid_name(self, monkeypatch):
+        """An unknown tool name tells the model the nearest real tool, not just 'Unknown tool.'."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(tool_calls=[_ToolCall(0, id="call_1", name="search_work_item", arguments="{}")])
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        sent_messages = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                sent_messages["messages"] = kwargs["messages"]
+                if not hasattr(self, "_n"):
+                    self._n = 0
+                self._n += 1
+                return _FakeStream([chunks_round1, chunks_round2][self._n - 1])
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(ai_copilot.propose_turn(self._provider(), _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        tool_msg = next(m for m in sent_messages["messages"] if m["role"] == "tool")
+        assert "search_work_items" in tool_msg["content"]
+
+
+@pytest.mark.unit
 class TestReadMemoryInjection:
     def test_memory_is_injected_into_a_fenced_user_message(self, monkeypatch):
         """A follow-up turn replays prior reads as fenced user data, never system instructions."""

@@ -381,7 +381,10 @@ TOOLS = [
             "type": "function",
             "function": {
                 "name": "create_page",
-                "description": "Propose creating a Page in a project. Requires approval.",
+                "description": (
+                    "Propose creating a Page in a project, with a name and an optional HTML body "
+                    "(description_html). Returns the created page's id and name. Requires approval."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {

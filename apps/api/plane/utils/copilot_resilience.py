@@ -137,6 +137,7 @@ def stream_completion(
     max_tokens: Optional[int] = None,
     temperature: Optional[float] = None,
     max_retries: int = DEFAULT_MAX_RETRIES,
+    parallel_tool_calls: Optional[bool] = None,
     sleep=time.sleep,
 ):
     """Stream ``client.chat.completions`` with ``include_usage`` and retries.
@@ -161,6 +162,11 @@ def stream_completion(
         kwargs["max_tokens"] = max_tokens
     if temperature is not None:
         kwargs["temperature"] = temperature
+    # Ask the provider to emit several tool calls per turn, so the copilot's
+    # read fan-out rounds are a single round trip. Only forwarded when set: a
+    # provider that does not support the flag must never receive it.
+    if parallel_tool_calls is not None:
+        kwargs["parallel_tool_calls"] = parallel_tool_calls
 
     last_exc: Optional[BaseException] = None
     for attempt in range(max_retries + 1):

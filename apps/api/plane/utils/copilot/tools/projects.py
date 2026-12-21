@@ -401,7 +401,12 @@ TOOLS = [
             "type": "function",
             "function": {
                 "name": "get_project_context",
-                "description": "Get a project's states, members, modules and work item counts.",
+                "description": (
+                    "Read a project's context: its project (id, name, identifier), states, "
+                    "members (id, name, email), labels, modules, cycles, estimate-point options, "
+                    "and active/archived work-item counts. Use the returned ids/names when "
+                    "proposing changes. Pass project_id as its UUID or its identifier (e.g. OWNIT)."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {"project_id": {"type": "string"}},
