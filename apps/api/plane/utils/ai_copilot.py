@@ -561,15 +561,20 @@ def disabled_tools_for(workspace) -> set[str]:
     return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default | entity_write_disabled
 
 
-# A coarse ordering for the area tools under the per-turn budget. Project-
-# scoped tools are preferred when a project is on screen; reads before writes,
-# destructive last. The budget must hold the whole catalogue (107 area tools,
-# 111 with the four general tools, and growing): a tool that is silently
-# dropped is one the model can never call, so the cap is a generous ceiling,
-# not a selection. ``tool_schemas`` warns if the catalogue ever outgrows it,
-# and a unit test fails the build first.
+# A coarse ordering for the area tools under the per-turn budget. Reads before
+# writes, destructive last, and within a tier tools sort by name — a *stable*
+# order that never depends on what is on screen, so the tool list is
+# byte-identical across turns and can be prompt-cached. The budget must hold the
+# whole catalogue (107 area tools, 111 with the four general tools, and
+# growing): a tool that is silently dropped is one the model can never call, so
+# the cap is a generous ceiling, not a selection. ``tool_schemas`` warns if the
+# catalogue ever outgrows it, and a unit test fails the build first.
 _MAX_TOOLS_PER_TURN = 128
 
+# The tools scoped to a single project (as opposed to workspace-wide). Kept as a
+# named set so the catalogue tests can assert a new project tool is registered
+# here; the turn loop no longer reorders by it, since a context-dependent order
+# would break prompt caching.
 _PROJECT_AREA_TOOLS = {
     "search_work_items",
     "get_work_item",
@@ -649,24 +654,21 @@ def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = Non
     """The tools offered to the model for one turn.
 
     The four general tools are always present. The area tools fill the rest of
-    the budget, ordered by what is on screen: when the context names a project,
-    the project's own tools come first; reads precede writes; destructive tools
-    come last. Anything the workspace disabled is dropped from the area tools
-    (but never the general tools).
+    the budget in a *stable* order — reads precede writes, destructive tools
+    come last, and within a tier tools sort by name. The order never depends on
+    what is on screen, so the tool list is byte-identical across turns with
+    different context and the provider can cache it as part of the fixed prefix.
+    Anything the workspace disabled is dropped from the area tools (but never
+    the general tools).
     """
     disabled = disabled or set()
     general = _general_tool_schemas()
 
-    in_project = bool(
-        context and isinstance(context, dict) and (context.get("project") or _screen_has(context, "project"))
-    )
     areas = [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
 
     def priority(schema: dict) -> tuple[int, str]:
         name = schema["function"]["name"]
-        if in_project and name in _PROJECT_AREA_TOOLS:
-            tier = 0
-        elif name in READ_TOOLS:
+        if name in READ_TOOLS:
             tier = 1
         elif name in DESTRUCTIVE_TOOLS:
             tier = 3
@@ -1184,6 +1186,37 @@ def _build_system_prompt(disabled_tools: set[str]) -> str:
     return system
 
 
+def _uses_anthropic_prompt_caching(provider) -> bool:
+    """Whether this provider accepts Anthropic ``cache_control`` breakpoints.
+
+    OpenRouter exposes Anthropic models through its OpenAI-compatible endpoint;
+    prompt caching there is requested with Anthropic's ``cache_control`` field on
+    a message, which OpenRouter passes through. Detect by base URL + model name
+    so a local Anthropic-compatible endpoint is not mis-tagged, and a plain
+    OpenAI model is never sent a field it would reject.
+    """
+    base_url = (getattr(provider, "base_url", "") or "").lower()
+    model = (getattr(provider, "model", "") or "").lower()
+    return "openrouter" in base_url and model.startswith("anthropic/")
+
+
+def _apply_cache_breakpoints(conversation: list[dict], provider) -> None:
+    """Mark the stable prefix for prompt caching on Anthropic-via-OpenRouter.
+
+    The system message (into which OpenRouter folds the tool schemas) and the
+    last stable message before the volatile context message each get an
+    ephemeral ``cache_control`` breakpoint, so the fixed prefix — system prompt,
+    tools and conversation — is reused across turns and only the trailing
+    context message is re-read. A no-op for every other provider.
+    """
+    if not _uses_anthropic_prompt_caching(provider) or not conversation:
+        return
+    conversation[0]["cache_control"] = {"type": "ephemeral"}
+    # The last message before the context message is the last stable one.
+    if len(conversation) > 1:
+        conversation[-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def propose_turn(
     provider: ResolvedAIProvider,
     user,
@@ -1517,11 +1550,16 @@ def _propose_turn(
 
     disabled_tools = disabled_tools or set()
     system = _build_system_prompt(disabled_tools)
+    # Order matters for prompt caching: the static system prompt and the
+    # conversation come first, and the volatile context message (screen,
+    # attachments, memory) is appended *last*, so the fixed prefix is
+    # byte-identical across turns and only the trailing message changes.
     conversation: list[dict] = [{"role": "system", "content": system}]
+    conversation.extend(messages)
+    _apply_cache_breakpoints(conversation, provider)
     data_message = _build_context_message(context, memory, session_attachments)
     if data_message:
         conversation.append(data_message)
-    conversation.extend(messages)
 
     yield from run_loop(
         client,
@@ -1603,9 +1641,6 @@ def _resume_turn(
         prior = prior[:-1]
 
     conversation: list[dict] = [{"role": "system", "content": system}]
-    data_message = _build_context_message(context, memory, session_attachments)
-    if data_message:
-        conversation.append(data_message)
     conversation.extend(prior)
 
     # Rebuild the assistant's tool-call turn and the tool results for every call
@@ -1694,6 +1729,15 @@ def _resume_turn(
         ]
         if notes:
             conversation.append({"role": "user", "content": "The user rejected your proposal. " + " ".join(notes)})
+
+    # Order matters for prompt caching: the static system prompt and the rebuilt
+    # conversation come first, and the volatile context message (screen,
+    # attachments, memory) is appended *last*, so the fixed prefix is
+    # byte-identical across turns and only the trailing message changes.
+    _apply_cache_breakpoints(conversation, provider)
+    data_message = _build_context_message(context, memory, session_attachments)
+    if data_message:
+        conversation.append(data_message)
 
     yield from run_loop(
         client,

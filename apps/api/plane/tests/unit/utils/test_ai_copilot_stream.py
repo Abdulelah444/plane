@@ -474,6 +474,145 @@ class TestSystemPromptPromptCaching:
         systems = [next(m for m in msgs if m["role"] == "system")["content"] for msgs in captured]
         assert len(set(systems)) == 1
 
+    def test_context_message_is_appended_last(self, monkeypatch):
+        """The volatile context message comes after the conversation, not before it.
+
+        Prompt caching reuses the fixed prefix — system prompt, tools and
+        conversation — and only re-reads the trailing context message. If the
+        context were injected before the conversation, every turn would shift the
+        whole conversation and the cache would never hit.
+        """
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+                return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])])
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+
+        list(
+            ai_copilot.propose_turn(
+                provider_obj,
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "hi"}],
+                context={"screen": [{"type": "work_item", "id": "wi-1", "title": "Fix login"}]},
+            )
+        )
+
+        messages = captured["messages"]
+        # The user's real message comes before the fenced context message.
+        user_indexes = [i for i, m in enumerate(messages) if m["role"] == "user"]
+        assert len(user_indexes) == 2
+        real_user, context_user = user_indexes
+        assert messages[real_user]["content"] == "hi"
+        assert "<screen_context>" in messages[context_user]["content"]
+        assert real_user < context_user
+
+    def test_tool_list_is_identical_across_different_context(self):
+        """The tool list is byte-identical whether or not a project is on screen.
+
+        A context-dependent order (project tools first) would change the tool
+        list between turns and break the cache, so the order must be stable.
+        """
+        no_context = ai_copilot.tool_schemas()
+        with_project = ai_copilot.tool_schemas(context={"project": {"id": "p"}})
+        with_screen = ai_copilot.tool_schemas(context={"screen": [{"type": "project", "id": "p"}]})
+        assert no_context == with_project
+        assert no_context == with_screen
+
+
+@pytest.mark.unit
+class TestAnthropicPromptCaching:
+    def _provider(self, base_url="https://openrouter.ai/api/v1", model="anthropic/claude-sonnet-4"):
+        return type(
+            "P", (), {"api_key": "k", "base_url": base_url, "model": model, "label": "x", "source": "user"}
+        )()
+
+    def test_detects_anthropic_via_openrouter(self):
+        assert ai_copilot._uses_anthropic_prompt_caching(self._provider())
+        assert ai_copilot._uses_anthropic_prompt_caching(
+            self._provider(model="anthropic/claude-3.5-sonnet")
+        )
+        # A non-Anthropic model on OpenRouter, or Anthropic elsewhere, is not tagged.
+        assert not ai_copilot._uses_anthropic_prompt_caching(self._provider(model="openai/gpt-4o"))
+        assert not ai_copilot._uses_anthropic_prompt_caching(
+            self._provider(base_url="https://api.anthropic.com/v1", model="claude-sonnet-4")
+        )
+        assert not ai_copilot._uses_anthropic_prompt_caching(
+            self._provider(base_url="https://api.openai.com/v1", model="anthropic/claude-sonnet-4")
+        )
+
+    def test_breakpoints_mark_system_and_last_stable_message(self):
+        conversation = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "second"},
+        ]
+        ai_copilot._apply_cache_breakpoints(conversation, self._provider())
+        assert conversation[0]["cache_control"] == {"type": "ephemeral"}
+        assert conversation[-1]["cache_control"] == {"type": "ephemeral"}
+        assert "cache_control" not in conversation[1]
+
+    def test_breakpoints_are_a_noop_for_other_providers(self):
+        conversation = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+        ai_copilot._apply_cache_breakpoints(conversation, self._provider(model="openai/gpt-4o"))
+        assert all("cache_control" not in m for m in conversation)
+
+    def test_single_message_marks_only_system(self):
+        conversation = [{"role": "system", "content": "sys"}]
+        ai_copilot._apply_cache_breakpoints(conversation, self._provider())
+        assert conversation[0]["cache_control"] == {"type": "ephemeral"}
+
+    def test_propose_turn_emits_breakpoints_for_anthropic(self, monkeypatch):
+        """An Anthropic-via-OpenRouter turn sends cache_control on the stable prefix."""
+        captured = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                captured["messages"] = kwargs["messages"]
+                return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])])
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        list(
+            ai_copilot.propose_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "hi"}],
+                context={"screen": [{"type": "work_item", "id": "wi-1", "title": "Fix login"}]},
+            )
+        )
+
+        messages = captured["messages"]
+        assert messages[0]["cache_control"] == {"type": "ephemeral"}
+        # The last stable message (the user's "hi") is marked; the trailing
+        # context message is not.
+        assert messages[1]["cache_control"] == {"type": "ephemeral"}
+        assert "cache_control" not in messages[-1]
+
 
 @pytest.mark.contract
 class TestRealReadToolsAgainstDb:
