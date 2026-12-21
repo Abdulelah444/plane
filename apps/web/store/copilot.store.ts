@@ -11,6 +11,7 @@ import { AICopilotService } from "@plane/services";
 import type {
   TAICopilotAction,
   TAICopilotCardStatus,
+  TAICopilotDecision,
   TAICopilotDecisionOutcome,
   TAICopilotMessage,
   TAICopilotMessageFeedback,
@@ -20,6 +21,7 @@ import type {
   TAICopilotToolResult,
   TCopilotAttachment,
   TCopilotDockSide,
+  TCopilotPlan,
   TCopilotSessionAttachment,
   TCopilotWindowMode,
 } from "@plane/types";
@@ -120,6 +122,8 @@ export type TCopilotTurn = TAICopilotMessage & {
   })[];
   /** Read-tool lookups the model made, shown for transparency. */
   toolResults: TAICopilotToolResult[];
+  /** The grouped plan this turn proposed, when the job was reviewed as one card. */
+  planId?: string;
   /** Compact activity lines shown while the turn works. */
   steps: TCopilotStep[];
   /** True when the step budget ran out before the turn finished; the panel
@@ -554,6 +558,7 @@ export class CopilotStore implements ICopilotStore {
       type: string;
       text?: string;
       action?: TAICopilotAction;
+      plan?: TCopilotPlan;
       tool?: string;
       result?: Record<string, unknown>;
       id?: string;
@@ -576,6 +581,18 @@ export class CopilotStore implements ICopilotStore {
         proposed_at: e.action.proposed_at ?? new Date().toISOString(),
       });
       this.pushStep(turn, "Proposing a change");
+    } else if (e.type === "plan_proposed" && e.plan) {
+      // A grouped job: each step becomes a card, and the plan id is recorded so
+      // the decision can carry ``plan_id`` and the server runs the steps in order.
+      turn.planId = e.plan.id;
+      for (const step of e.plan.steps) {
+        turn.actions.push({
+          ...step,
+          status: "waiting",
+          proposed_at: step.proposed_at ?? new Date().toISOString(),
+        });
+      }
+      this.pushStep(turn, `Proposing a plan of ${e.plan.steps.length} steps`);
     } else if (e.type === "tool_result") {
       turn.toolResults.push({
         id: e.id ?? `${e.tool}-${Date.now()}`,
@@ -850,6 +867,11 @@ export class CopilotStore implements ICopilotStore {
       return { id: a.id, skipped: true };
     });
 
+    // A grouped plan carries its plan id so the server runs the steps in order
+    // and stops at the first failure, instead of treating them as loose cards.
+    const decision: TAICopilotDecision = { outcomes };
+    if (turn.planId) decision.plan_id = turn.planId;
+
     const controller = new AbortController();
     this.abortController = controller;
     this.isStreaming = true;
@@ -876,7 +898,7 @@ export class CopilotStore implements ICopilotStore {
               result: t.result,
             })),
           },
-          decision: { outcomes },
+          decision,
         },
         {
           signal: controller.signal,

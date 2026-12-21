@@ -268,6 +268,22 @@ export type TCopilotPreviewDiff = {
   count: number;
 };
 
+/** One step of a grouped plan: a write with its own items and diff. */
+export type TCopilotPlanStep = TAICopilotAction & {
+  /** How many entities this step touches, for the plan's total. */
+  item_count?: number;
+};
+
+/** A grouped job reviewed as one card: ordered steps plus a total. */
+export type TCopilotPlan = {
+  id: string;
+  kind: "plan";
+  steps: TCopilotPlanStep[];
+  total: { items: number; steps: number };
+  proposed_at: string;
+  expires_at: string;
+};
+
 /** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
 export type TAICopilotCardStatus = "waiting" | "approved" | "rejected" | "failed" | "expired" | "pending" | "skipped";
 
@@ -281,6 +297,8 @@ export type TAICopilotDecisionOutcome =
 /** The whole decision for a turn — one request settles every card at once. */
 export type TAICopilotDecision = {
   outcomes: TAICopilotDecisionOutcome[];
+  /** Present when the turn was grouped into a plan: the server runs the steps in order. */
+  plan_id?: string;
 };
 
 /** Per-card execution result streamed by the resume endpoint before the model continuation. */
@@ -324,6 +342,7 @@ export type TAICopilotStreamEvent =
       arguments: Record<string, unknown>;
     }
   | { type: "tool_call_proposed"; action: TAICopilotAction }
+  | { type: "plan_proposed"; plan: TCopilotPlan }
   | TAICopilotCardStatusEvent
   | { type: "error"; message: string }
   | { type: "stopped" }

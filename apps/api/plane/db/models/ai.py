@@ -375,6 +375,15 @@ class CopilotProposal(BaseModel):
     # approval card renders. Computed when the proposal is created for the update
     # tools; empty for everything else.
     preview_diff = models.JSONField(default=dict, blank=True)
+    # The plan this proposal is a step of, when the turn was grouped into one
+    # plan card instead of individual cards. Null for a standalone proposal.
+    plan = models.ForeignKey(
+        "db.CopilotPlan",
+        on_delete=models.CASCADE,
+        related_name="proposals",
+        null=True,
+        blank=True,
+    )
     # Undo bookkeeping. ``before_snapshot`` / ``after_snapshot`` are the
     # touched fields (and created ids) captured immediately before and after the
     # write ran; ``undo_plan`` is the inverse the undo endpoint applies, or
@@ -601,3 +610,70 @@ class CopilotFeedback(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.rating}> by {self.user_id} on {self.client_message_id or 'message'}"
+
+
+class CopilotPlan(BaseModel):
+    """One grouped job: several writes reviewed and approved as a single plan.
+
+    A turn that proposes a large job (many cards, or cards touching many items)
+    is grouped into a plan instead of a stream of cards. Each step is a
+    ``CopilotProposal`` (linked through its ``plan`` foreign key), so a step
+    keeps its own tool, arguments, diff and undo bookkeeping; the plan is the
+    ordered container the panel renders as one card with one Approve. The plan's
+    uuid is the idempotency key the resume endpoint locks on, exactly as a
+    proposal's is for a single write.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_APPROVED = "approved"
+    STATUS_REJECTED = "rejected"
+    STATUS_APPLIED = "applied"
+    STATUS_FAILED = "failed"
+    STATUS_EXPIRED = "expired"
+
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending"),
+        (STATUS_APPROVED, "Approved"),
+        (STATUS_REJECTED, "Rejected"),
+        (STATUS_APPLIED, "Applied"),
+        (STATUS_FAILED, "Failed"),
+        (STATUS_EXPIRED, "Expired"),
+    )
+
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.CASCADE,
+        related_name="plans",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_plans",
+    )
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_plans",
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    expires_at = models.DateTimeField()
+    decided_at = models.DateTimeField(null=True, blank=True)
+    # The ordered step ids (proposal uuids) in execution order. Kept as a list so
+    # the plan's order survives even though the proposals are separate rows.
+    step_ids = models.JSONField(default=list, blank=True)
+    # A compact total for the card ("143 items in 3 projects"), computed at
+    # grouping time so the panel never has to re-derive it.
+    total = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Plan"
+        verbose_name_plural = "Copilot Plans"
+        db_table = "copilot_plans"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "user", "-created_at"], name="coplan_ws_user_idx"),
+            models.Index(fields=["session", "status"], name="coplan_session_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <plan:{self.status}> by {self.user_id}"

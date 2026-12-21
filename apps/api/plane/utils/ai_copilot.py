@@ -49,6 +49,13 @@ from plane.utils.copilot_undo import (
     diff_snapshots,
 )
 from plane.utils.copilot_memory import render_memory
+from plane.utils.copilot_plan import (
+    build_plan_payload,
+    count_items,
+    over_cap,
+    should_group,
+    total_items,
+)
 from plane.utils.copilot_registry import (
     describe_entity,
     entity as registry_entity,
@@ -566,13 +573,14 @@ def active_copilot_session(user, slug: str):
         ).first()
 
 
-def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None):
+def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None):
     """Persist a pending write proposal and return the row, or ``None`` in tests.
 
     The proposal is the server's record of the write; its uuid is the id the
     approval card is keyed on and the idempotency key for execution. A missing
     user/workspace/session (a stub user, an unknown slug) is a silent no-op so
-    the streaming loop stays unit-testable without a database.
+    the streaming loop stays unit-testable without a database. ``plan`` links the
+    proposal to a grouped plan when the turn was reviewed as one job.
     """
     if getattr(user, "pk", None) is None:
         return None
@@ -594,6 +602,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         arguments=dict(arguments) if isinstance(arguments, dict) else {},
         editable_fields=list(editable_fields or []),
         preview_diff=preview_diff(user, slug, tool, arguments) or {},
+        plan=plan,
         expires_at=timezone.now() + PROPOSAL_TTL,
     )
 
@@ -625,6 +634,41 @@ def proposal_card_status(status: Optional[str]) -> str:
 CARD_EDITABLE_KEYS: dict[str, frozenset[str]] = {
     tool.name: tool.editable_fields for tool in registry if tool.editable_fields
 }
+
+
+def create_plan(user, slug: str, actions: list[dict]):
+    """Persist a grouped plan and link its step proposals, or ``None`` in tests.
+
+    Each ``action`` is a proposed write already persisted as a ``CopilotProposal``
+    (its ``id`` is the proposal uuid). The plan is the ordered container: its
+    ``step_ids`` record the execution order, and each proposal's ``plan`` foreign
+    key points back. A missing user/workspace/session is a silent no-op so the
+    streaming loop stays unit-testable without a database.
+    """
+    if getattr(user, "pk", None) is None:
+        return None
+    from plane.db.models import CopilotPlan, CopilotProposal, Workspace
+
+    workspace = Workspace.objects.filter(slug=slug).first()
+    if workspace is None:
+        return None
+    session = active_copilot_session(user, slug)
+    if session is None:
+        return None
+
+    step_ids = [str(a["id"]) for a in actions if a.get("id")]
+    plan = CopilotPlan.objects.create(
+        session=session,
+        user=user,
+        workspace=workspace,
+        step_ids=step_ids,
+        total={"items": total_items(actions), "steps": len(actions)},
+        expires_at=timezone.now() + PROPOSAL_TTL,
+    )
+    # Link each step proposal to the plan so a reload and the resume endpoint can
+    # resolve the plan's steps from their proposal rows.
+    CopilotProposal.objects.filter(pk__in=step_ids, user=user, workspace=workspace).update(plan=plan)
+    return plan
 
 
 def disabled_tools_for(workspace) -> set[str]:
@@ -1713,6 +1757,31 @@ def run_loop(
                         }
                     )
                     continue
+                # The hard item cap: a single write touching more items than the
+                # workspace allows is refused before it becomes a card or a plan
+                # step, so the model can split it instead of silently doing too
+                # much. Best-effort: without a database there is no cap to read.
+                try:
+                    cap_problem = over_cap(_resolve_workspace(slug), call["name"], args)
+                except Exception:  # noqa: BLE001 - a missing database must not block a write
+                    cap_problem = None
+                if cap_problem is not None:
+                    result = {"error": cap_problem}
+                    yield {
+                        "type": "tool_result",
+                        "tool": call["name"],
+                        "result": result,
+                        "id": call["id"],
+                        "arguments": args,
+                    }
+                    conversation.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": call["id"],
+                            "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
+                        }
+                    )
+                    continue
                 # The proposal is the server's record of this write: its uuid is
                 # the card id and the idempotency key the resume endpoint locks
                 # on. In unit tests (a stub user with no pk) this is a silent
@@ -1735,7 +1804,6 @@ def run_loop(
                     action["proposed_at"] = proposal.created_at.isoformat()
                     action["expires_at"] = proposal.expires_at.isoformat()
                 proposed.append(action)
-                yield {"type": "tool_call_proposed", "action": action}
                 conversation.append(
                     {
                         "role": "tool",
@@ -1764,6 +1832,31 @@ def run_loop(
             "type": "budget_exhausted",
             "message": "The copilot ran out of steps before finishing. Continue to let it keep going.",
         }
+
+    # Emit the proposed writes now that the turn is settled. A large job — many
+    # cards, or cards touching many items — is grouped into one plan card instead
+    # of a stream of individual cards, so the user reviews and approves it once.
+    plan = None
+    try:
+        workspace = _resolve_workspace(slug)
+    except Exception:  # noqa: BLE001 - a missing database means no grouping
+        workspace = None
+    if proposed and should_group(workspace, proposed):
+        plan = create_plan(user, slug, proposed)
+        if plan is not None:
+            steps = []
+            for action in proposed:
+                step = dict(action)
+                step["item_count"] = count_items(action.get("tool") or "", action.get("arguments") or {})
+                steps.append(step)
+            yield {"type": "plan_proposed", "plan": build_plan_payload(plan, steps)}
+        else:
+            # No database (unit tests): fall back to individual cards.
+            for action in proposed:
+                yield {"type": "tool_call_proposed", "action": action}
+    else:
+        for action in proposed:
+            yield {"type": "tool_call_proposed", "action": action}
 
     yield {"type": "done", "proposed": proposed, "usage": usage}
 
@@ -2205,6 +2298,147 @@ def decide_proposal(
             "arguments": args,
             "undoable": proposal.undo_plan.get("undoable") is True,
         }
+
+
+def decide_plan(user, workspace, plan_id: str, decision: dict, disabled_tools: Optional[set[str]] = None) -> dict:
+    """Resolve a plan decision: run its approved steps in order, stop at the first failure.
+
+    A plan is a grouped job reviewed as one card. ``decision["outcomes"]`` carries
+    one ruling per step (``{id, approved, arguments?}``, ``{id, skipped}`` or
+    ``{id, rejected, note?}``), keyed by the step's proposal id. Steps run in the
+    plan's recorded order; the first step that fails stops the run and the rest
+    are left un-applied, so a plan never half-applies silently. Each step is
+    resolved through ``decide_proposal``, so a step keeps its own idempotency,
+    expiry and undo bookkeeping.
+
+    Returns ``{status, results, failed_at}`` where ``results`` is the per-step
+    outcome list in order and ``failed_at`` is the index of the first failing
+    step (or ``None``).
+    """
+    from plane.db.models import CopilotPlan, CopilotProposal
+
+    disabled_tools = disabled_tools or set()
+    with transaction.atomic():
+        plan = CopilotPlan.objects.select_for_update().filter(pk=plan_id, user=user, workspace=workspace).first()
+        if plan is None:
+            return {"status": "failed", "error": "Unknown plan", "results": []}
+
+        # A plan already applied replays its stored results; it never runs twice.
+        if plan.status == CopilotPlan.STATUS_APPLIED:
+            return {"status": "applied", "results": [], "replayed": True}
+
+        # Expiry is enforced here too, so a stale client cannot approve a plan
+        # past its window.
+        if plan.status == CopilotPlan.STATUS_EXPIRED or plan.expires_at <= timezone.now():
+            if plan.status == CopilotPlan.STATUS_PENDING:
+                plan.status = CopilotPlan.STATUS_EXPIRED
+                plan.decided_at = timezone.now()
+                plan.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "expired", "error": "This plan expired before it was approved.", "results": []}
+
+        # Reject the whole plan: record it, never execute.
+        if decision.get("rejected"):
+            if plan.status == CopilotPlan.STATUS_PENDING:
+                plan.status = CopilotPlan.STATUS_REJECTED
+                plan.decided_at = timezone.now()
+                plan.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "rejected", "results": []}
+
+        # Resolve the steps in the plan's recorded order. A step the user unticked
+        # is skipped; a step the user rejected is recorded and skipped. The first
+        # step that fails stops the run.
+        step_ids = plan.step_ids if isinstance(plan.step_ids, list) else []
+        outcomes_by_id = {
+            str(o.get("id")): o for o in (decision.get("outcomes") or []) if isinstance(o, dict) and o.get("id")
+        }
+        results: list[dict] = []
+        failed_at: Optional[int] = None
+        any_applied = False
+        for index, step_id in enumerate(step_ids):
+            proposal = (
+                CopilotProposal.objects.select_for_update()
+                .filter(pk=step_id, user=user, workspace=workspace)
+                .first()
+            )
+            if proposal is None:
+                results.append({"id": step_id, "status": "failed", "error": "Unknown step"})
+                failed_at = index
+                break
+            outcome = outcomes_by_id.get(str(step_id))
+            if outcome is None or outcome.get("skipped") or outcome.get("rejected"):
+                # Unticked or rejected step: record the skip, never execute.
+                if outcome is not None and outcome.get("rejected"):
+                    if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                        proposal.status = CopilotProposal.STATUS_REJECTED
+                        proposal.decided_at = timezone.now()
+                        proposal.save(update_fields=["status", "decided_at", "updated_at"])
+                    results.append({"id": step_id, "status": "rejected"})
+                else:
+                    if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                        proposal.status = CopilotProposal.STATUS_SKIPPED
+                        proposal.decided_at = timezone.now()
+                        proposal.save(update_fields=["status", "decided_at", "updated_at"])
+                    results.append({"id": step_id, "status": "skipped"})
+                continue
+            # Approved step: resolve it through the single-proposal path so it
+            # keeps its own idempotency, expiry and undo bookkeeping.
+            step_outcome = dict(outcome)
+            step_outcome["approved"] = True
+            decided = decide_proposal(user, workspace, str(step_id), step_outcome, disabled_tools)
+            results.append({"id": step_id, "status": decided.get("status"), "result": decided.get("result")})
+            if decided.get("status") == "applied":
+                any_applied = True
+            elif decided.get("status") == "failed":
+                failed_at = index
+                break
+
+        if failed_at is not None:
+            plan.status = CopilotPlan.STATUS_FAILED
+            plan.decided_at = timezone.now()
+            plan.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "failed", "results": results, "failed_at": failed_at}
+
+        plan.status = CopilotPlan.STATUS_APPLIED if any_applied else CopilotPlan.STATUS_REJECTED
+        plan.decided_at = timezone.now()
+        plan.save(update_fields=["status", "decided_at", "updated_at"])
+        return {"status": plan.status, "results": results}
+
+
+def undo_plan(user, workspace, plan_id: str, mode: str = "default") -> dict:
+    """Undo every applied step of a plan, in reverse order.
+
+    Undo covers the whole plan: each applied step's stored inverse is applied as
+    the acting user, newest first, so a plan is undone as one unit. A step that
+    was never applied (skipped, rejected, or after a failure) has nothing to
+    undo and is passed over. Returns a summary of how many steps were undone.
+    """
+    from plane.db.models import CopilotPlan, CopilotProposal
+
+    with transaction.atomic():
+        plan = CopilotPlan.objects.select_for_update().filter(pk=plan_id, user=user, workspace=workspace).first()
+        if plan is None:
+            return {"status": "failed", "error": "Plan not found"}
+
+        step_ids = plan.step_ids if isinstance(plan.step_ids, list) else []
+        undone = 0
+        errors: list[str] = []
+        for step_id in reversed(step_ids):
+            proposal = (
+                CopilotProposal.objects.select_for_update()
+                .filter(pk=step_id, user=user, workspace=workspace)
+                .first()
+            )
+            if proposal is None or proposal.status != CopilotProposal.STATUS_APPLIED:
+                continue
+            if proposal.undone_at is not None:
+                continue
+            result = undo_proposal(user, workspace, str(step_id), mode)
+            if result.get("status") == "undone":
+                undone += 1
+            elif result.get("status") not in ("conflict", "not_undoable"):
+                errors.append(result.get("error") or "Undo failed")
+
+        return {"status": "undone" if undone else "failed", "undone": undone, "errors": errors}
 
 
 def _strip_conflicted_fields(plan: dict, changed_fields: list[str]) -> dict:

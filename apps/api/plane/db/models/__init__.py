@@ -7,6 +7,7 @@ from .ai import (
     CopilotAuditLog,
     CopilotFeedback,
     CopilotMessage,
+    CopilotPlan,
     CopilotProposal,
     CopilotSession,
     CopilotTurn,

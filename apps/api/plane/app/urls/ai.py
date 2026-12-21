@@ -8,6 +8,7 @@ from plane.app.views import (
     CopilotAttachmentEndpoint,
     CopilotFeedbackListEndpoint,
     CopilotFeedbackSubmitEndpoint,
+    CopilotPlanUndoEndpoint,
     CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
     CopilotProposalUndoEndpoint,
@@ -157,6 +158,12 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/proposals/<uuid:proposal_id>/redo/",
         CopilotProposalRedoEndpoint.as_view(),
         name="copilot-proposal-redo",
+    ),
+    # Undo every applied step of a grouped plan, in reverse order.
+    path(
+        "workspaces/<str:slug>/ai/copilot/plans/<uuid:plan_id>/undo/",
+        CopilotPlanUndoEndpoint.as_view(),
+        name="copilot-plan-undo",
     ),
     path(
         "workspaces/<str:slug>/ai/copilot/attachments/",

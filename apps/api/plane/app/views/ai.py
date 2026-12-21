@@ -446,6 +446,11 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             # show and edit them. Blank means the provider's default limit.
             "token_budget": settings.get(WORKSPACE_TOKEN_BUDGET_KEY),
             "user_token_budget": settings.get(USER_TOKEN_BUDGET_KEY),
+            # Plan grouping thresholds and the hard per-change item cap, so the
+            # settings screen can show and edit them.
+            "plan_threshold_cards": settings.get("plan_threshold_cards"),
+            "plan_threshold_items": settings.get("plan_threshold_items"),
+            "max_items_per_change": settings.get("max_items_per_change"),
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -524,6 +529,25 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             next_settings[WORKSPACE_TOKEN_BUDGET_KEY] = token_budget
         if USER_TOKEN_BUDGET_KEY in request.data or user_token_budget is not None:
             next_settings[USER_TOKEN_BUDGET_KEY] = user_token_budget
+
+        # Plan grouping thresholds and the hard per-change item cap. Each is a
+        # positive whole number; blank/absent leaves the current value untouched.
+        for key in ("plan_threshold_cards", "plan_threshold_items", "max_items_per_change"):
+            if key not in request.data:
+                continue
+            raw = request.data.get(key)
+            if raw in (None, ""):
+                next_settings.pop(key, None)
+                continue
+            if isinstance(raw, bool):
+                return Response({"error": f"{key} must be a whole number"}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                number = int(raw)
+            except (TypeError, ValueError):
+                return Response({"error": f"{key} must be a whole number"}, status=status.HTTP_400_BAD_REQUEST)
+            if number < 1:
+                return Response({"error": f"{key} must be at least 1"}, status=status.HTTP_400_BAD_REQUEST)
+            next_settings[key] = number
 
         workspace.ai_settings = next_settings
         workspace.save(update_fields=["ai_settings", "updated_at"])

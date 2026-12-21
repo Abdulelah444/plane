@@ -54,6 +54,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-proposal-repropose": "copilot",
     "copilot-proposal-undo": "copilot",
     "copilot-proposal-redo": "copilot",
+    "copilot-plan-undo": "copilot",
     "copilot-attachments": "copilot",
     "copilot-turn-events": "copilot",
     "copilot-turn-cancel": "copilot",

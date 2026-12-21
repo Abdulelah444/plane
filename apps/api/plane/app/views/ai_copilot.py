@@ -23,6 +23,7 @@ from plane.db.models import (
 )
 from plane.throttles.copilot import CopilotTurnRateThrottle
 from plane.utils.ai_copilot import (
+    decide_plan,
     decide_proposal,
     describe_action,
     disabled_tools_for,
@@ -295,55 +296,103 @@ class CopilotResumeEndpoint(BaseAPIView):
         memory = _sanitize_read_memory(request.data.get("read_memory"))
         attachments = session_attachments(user, slug)
 
-        # The server is the authority on every write: the proposal row carries the
-        # tool and arguments exactly as proposed, so a decision cannot smuggle a
-        # different tool or a non-editable argument past the approval card. Each
-        # outcome is resolved under ``select_for_update`` — a double approve
-        # replays the stored result instead of running the write twice, and an
-        # expired proposal is refused here, not by a client-side timer.
         card_status_events: list[dict] = []
         reconstructed_actions: list[dict] = []
-        for outcome in outcomes:
-            if not isinstance(outcome, dict):
-                continue
-            proposal_id = outcome.get("id")
-            if not proposal_id:
-                continue
 
-            decided = decide_proposal(user, workspace, str(proposal_id), outcome, disabled_tools)
-
-            tool = decided.get("tool")
-            if tool is not None:
-                # Rebuild the assistant turn's write calls from the server's own
-                # record, so the model continuation sees the tool and arguments
-                # that actually ran (or the proposal, for an un-applied ruling) —
-                # never whatever the client re-sent.
+        # A plan decision (a grouped job reviewed as one card) carries a
+        # ``plan_id``; its steps run in order through ``decide_plan``, which stops
+        # at the first failing step. A plain decision (individual cards) carries
+        # only ``outcomes`` and is resolved per proposal below.
+        plan_id = decision.get("plan_id") if isinstance(decision, dict) else None
+        if plan_id:
+            plan_result = decide_plan(user, workspace, str(plan_id), decision, disabled_tools)
+            # Rebuild the assistant turn's write calls from the plan's step
+            # proposals, so the model continuation sees the tools and arguments
+            # that actually ran — never whatever the client re-sent.
+            for step in plan_result.get("results") or []:
+                if not isinstance(step, dict):
+                    continue
+                step_id = step.get("id")
+                if not step_id:
+                    continue
+                proposal = CopilotProposal.objects.filter(pk=step_id, user=user, workspace=workspace).first()
+                if proposal is None:
+                    continue
                 reconstructed_actions.append(
-                    {"id": str(proposal_id), "tool": tool, "arguments": decided.get("arguments") or {}}
+                    {
+                        "id": str(step_id),
+                        "tool": proposal.tool,
+                        "arguments": proposal.edited_arguments or proposal.arguments or {},
+                    }
                 )
-                outcome["arguments"] = decided.get("arguments") or {}
+                if step.get("status") == "applied":
+                    card_status_events.append(
+                        _card_status_event(
+                            str(step_id),
+                            "applied",
+                            result=step.get("result"),
+                            undoable=proposal.undo_plan.get("undoable") is True
+                            if isinstance(proposal.undo_plan, dict)
+                            else False,
+                        )
+                    )
+                elif step.get("status") == "failed":
+                    card_status_events.append(
+                        _card_status_event(
+                            str(step_id),
+                            "failed",
+                            error=step.get("error") or (step.get("result") or {}).get("error"),
+                            result=step.get("result"),
+                        )
+                    )
+        else:
+            # The server is the authority on every write: the proposal row carries the
+            # tool and arguments exactly as proposed, so a decision cannot smuggle a
+            # different tool or a non-editable argument past the approval card. Each
+            # outcome is resolved under ``select_for_update`` — a double approve
+            # replays the stored result instead of running the write twice, and an
+            # expired proposal is refused here, not by a client-side timer.
+            for outcome in outcomes:
+                if not isinstance(outcome, dict):
+                    continue
+                proposal_id = outcome.get("id")
+                if not proposal_id:
+                    continue
 
-            status_value = decided.get("status")
-            if status_value == "applied":
-                card_status_events.append(
-                    _card_status_event(
-                        str(proposal_id),
-                        "applied",
-                        result=decided.get("result"),
-                        undoable=decided.get("undoable") is True,
+                decided = decide_proposal(user, workspace, str(proposal_id), outcome, disabled_tools)
+
+                tool = decided.get("tool")
+                if tool is not None:
+                    # Rebuild the assistant turn's write calls from the server's own
+                    # record, so the model continuation sees the tool and arguments
+                    # that actually ran (or the proposal, for an un-applied ruling) —
+                    # never whatever the client re-sent.
+                    reconstructed_actions.append(
+                        {"id": str(proposal_id), "tool": tool, "arguments": decided.get("arguments") or {}}
                     )
-                )
-            elif status_value == "failed":
-                card_status_events.append(
-                    _card_status_event(
-                        str(proposal_id),
-                        "failed",
-                        error=decided.get("error"),
-                        result=decided.get("result"),
+                    outcome["arguments"] = decided.get("arguments") or {}
+
+                status_value = decided.get("status")
+                if status_value == "applied":
+                    card_status_events.append(
+                        _card_status_event(
+                            str(proposal_id),
+                            "applied",
+                            result=decided.get("result"),
+                            undoable=decided.get("undoable") is True,
+                        )
                     )
-                )
-            # rejected / skipped / expired: no per-card event, mirroring the
-            # pre-proposal flow — those cards were already decided in the panel.
+                elif status_value == "failed":
+                    card_status_events.append(
+                        _card_status_event(
+                            str(proposal_id),
+                            "failed",
+                            error=decided.get("error"),
+                            result=decided.get("result"),
+                        )
+                    )
+                # rejected / skipped / expired: no per-card event, mirroring the
+                # pre-proposal flow — those cards were already decided in the panel.
 
         # The continuation is fed the proposal-backed turn (writes) plus the
         # client's captured read results, which are read-only data and safe.
@@ -521,6 +570,39 @@ class CopilotProposalRedoEndpoint(BaseAPIView):
             return Response({"error": result["error"], "code": "bad_request"}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response({"redone": True, "result": result.get("result")}, status=status.HTTP_200_OK)
+
+
+class CopilotPlanUndoEndpoint(BaseAPIView):
+    """Undo every applied step of a grouped plan, in reverse order.
+
+    Undo covers the whole plan: each applied step's stored inverse is applied as
+    the acting user, newest first, so a plan is undone as one unit. A step that
+    was never applied (skipped, rejected, or after a failure) has nothing to undo.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, plan_id):
+        from plane.utils.ai_copilot import undo_plan
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        mode = request.data.get("mode") if isinstance(request.data, dict) else None
+        if mode not in (None, "", "default", "force", "untouched"):
+            return Response({"error": "mode must be 'force' or 'untouched'"}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = undo_plan(request.user, workspace, str(plan_id), mode or "default")
+        if result.get("status") == "failed":
+            return Response(
+                {"error": result.get("error") or "Nothing to undo", "code": "bad_request"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {"undone": True, "undone_steps": result.get("undone"), "errors": result.get("errors")},
+            status=status.HTTP_200_OK,
+        )
 
 
 class CopilotAttachmentEndpoint(BaseAPIView):
