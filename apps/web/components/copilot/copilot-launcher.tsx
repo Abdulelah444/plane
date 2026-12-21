@@ -19,6 +19,8 @@ type Props = {
   onOpen: () => void;
   /** Captures any selected text before the panel opens. */
   onCaptureTextSelection: () => void;
+  /** The panel focuses this button when it closes, so keyboard focus returns to the launcher. */
+  launcherRef?: React.RefObject<HTMLButtonElement | null>;
 };
 
 /**
@@ -30,7 +32,7 @@ type Props = {
  * Hidden while the panel is open (except on a phone, where the panel covers it).
  */
 export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
-  const { onOpen, onCaptureTextSelection } = props;
+  const { onOpen, onCaptureTextSelection, launcherRef } = props;
   const { isOpen, isStreaming, isApplyingDecision, needsAttention } = useCopilot();
   const { point, setPoint } = useLauncherGeometry();
 
@@ -41,7 +43,6 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   );
 
   // On first mount with no stored position, place at the default bottom-right.
-  const rootRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (drawn) return;
     if (typeof window === "undefined") return;
@@ -55,6 +56,9 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     origin: TCopilotLauncherPoint;
     moved: boolean;
   } | null>(null);
+  // True from the moment a drag ends until the browser fires its click, so that
+  // click is recognised as "end of a drag" and never reopens the panel.
+  const justDraggedRef = useRef(false);
 
   // Snap a point to the nearest edge and persist it.
   const settle = useCallback(
@@ -75,6 +79,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
 
   const handlePointerDown = (e: React.PointerEvent) => {
     onCaptureTextSelection();
+    justDraggedRef.current = false;
     dragState.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
@@ -100,12 +105,24 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     if (!state || state.pointerId !== e.pointerId) return;
     dragState.current = null;
     if (state.moved) {
+      justDraggedRef.current = true;
       const dx = e.clientX - state.startX;
       const dy = e.clientY - state.startY;
       settle({ x: state.origin.x + dx, y: state.origin.y + dy });
-    } else {
-      onOpen();
     }
+    // A click without movement falls through to ``onClick``, which opens the
+    // panel for both mouse and keyboard (Enter/Space) activation.
+  };
+
+  // Opens the panel on activation. The button is the drag handle too, so a click
+  // that immediately follows a finished drag is suppressed — otherwise a drag
+  // would reopen the panel the moment the pointer lifts.
+  const handleClick = () => {
+    if (justDraggedRef.current) {
+      justDraggedRef.current = false;
+      return;
+    }
+    onOpen();
   };
 
   // Keep it on-screen if the browser is resized or rotated. The launcher is
@@ -130,17 +147,20 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // The launcher stays mounted (it fades to opacity-0 while the panel is open)
   // so its position persists and it fades back in on close.
   const working = isStreaming || isApplyingDecision;
+  // The badge is drawn as a "1", but a screen reader needs the fuller label.
+  const attentionLabel = needsAttention && !working ? "1 approval waiting" : null;
 
   return (
     <button
-      ref={rootRef}
+      ref={launcherRef}
       type="button"
-      aria-label="Open copilot"
+      aria-label={attentionLabel ? `Open copilot, ${attentionLabel}` : "Open copilot"}
       data-testid="copilot-launcher"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={() => (dragState.current = null)}
+      onClick={handleClick}
       className={cn(
         "copilot-launcher shadow-lg fixed z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
         isOpen ? "pointer-events-none opacity-0" : "opacity-100",

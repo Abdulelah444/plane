@@ -33,6 +33,7 @@ import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
+import { CopilotLiveRegion } from "./copilot-live-region";
 import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
 import { CopilotReadResultChips } from "./copilot-result";
@@ -249,6 +250,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
+  const launcherRef = useRef<HTMLButtonElement>(null);
   const isMobile = useIsMobile();
 
   // Floating-window geometry (device-local, persisted separately).
@@ -311,6 +313,16 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
       clearFocusRequest();
     }
   }, [isOpen, focusInputOnOpen, clearFocusRequest]);
+
+  // Focus returns to the launcher whenever the panel closes, so a keyboard user
+  // who closed it (Esc or the Close button) lands back on a known, reachable
+  // element instead of wherever the focus happened to be inside the panel.
+  const wasOpenRef = useRef(isOpen);
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (wasOpen && !isOpen) launcherRef.current?.focus();
+  }, [isOpen]);
 
   // Esc closes a menu first (bubbling stops there); here it only handles the
   // panel itself, and never closes on a key pressed inside an open menu.
@@ -514,7 +526,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
   return (
     <>
-      <CopilotLauncher onOpen={() => toggle(true)} onCaptureTextSelection={() => contextStore.captureTextSelection()} />
+      <CopilotLauncher
+        launcherRef={launcherRef}
+        onOpen={() => toggle(true)}
+        onCaptureTextSelection={() => contextStore.captureTextSelection()}
+      />
 
       {isOpen && (
         <aside
@@ -1036,7 +1052,16 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.key === "Escape") {
+                        // Esc clears a typed draft first, then blurs; it never
+                        // closes the whole panel from inside the input.
+                        e.stopPropagation();
+                        if (input) {
+                          setInput("");
+                        } else {
+                          e.currentTarget.blur();
+                        }
+                      } else if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
                         void handleSend();
                       }
@@ -1097,6 +1122,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               data-testid="copilot-dock-resize"
             />
           )}
+
+          {/* Polite announcements for finished answers and approval requests. */}
+          <CopilotLiveRegion turns={turns} />
         </aside>
       )}
     </>

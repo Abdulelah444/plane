@@ -293,6 +293,15 @@ function RejectControl(props: { onReject: (note?: string) => void }) {
         type="text"
         value={note}
         onChange={(event) => setNote(event.target.value)}
+        onKeyDown={(event) => {
+          // Esc clears the note first, then blurs; it never closes the whole
+          // panel from inside the input.
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            if (note) setNote("");
+            else event.currentTarget.blur();
+          }
+        }}
         placeholder="Why? (optional)"
         aria-label="Rejection note"
         className="min-w-0 grow rounded-sm border border-subtle bg-layer-2 px-2 py-1 text-caption-sm-regular text-primary outline-none focus:border-accent-strong"

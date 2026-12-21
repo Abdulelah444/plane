@@ -1,0 +1,82 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { CopilotLauncher } from "../copilot-launcher";
+
+// The launcher only reads `isOpen`, `isStreaming`, `isApplyingDecision` and
+// `needsAttention` from the store; a plain object stands in for it here.
+const store = vi.hoisted(() => ({
+  isOpen: false,
+  isStreaming: false,
+  isApplyingDecision: false,
+  needsAttention: false,
+}));
+
+vi.mock("@/hooks/store/use-copilot", () => ({
+  useCopilot: () => store,
+}));
+
+const renderLauncher = (overrides: { onOpen?: () => void } = {}) =>
+  render(<CopilotLauncher onOpen={overrides.onOpen ?? vi.fn()} onCaptureTextSelection={vi.fn()} />);
+
+describe("CopilotLauncher", () => {
+  beforeEach(() => {
+    store.isOpen = false;
+    store.isStreaming = false;
+    store.isApplyingDecision = false;
+    store.needsAttention = false;
+  });
+
+  it("opens when activated with Enter", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    renderLauncher({ onOpen });
+
+    const launcher = screen.getByTestId("copilot-launcher");
+    launcher.focus();
+    await user.keyboard("{Enter}");
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens when activated with Space", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    renderLauncher({ onOpen });
+
+    const launcher = screen.getByTestId("copilot-launcher");
+    launcher.focus();
+    await user.keyboard(" ");
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens when clicked with a pointer", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    renderLauncher({ onOpen });
+
+    await user.click(screen.getByTestId("copilot-launcher"));
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the badge as '1 approval waiting' when attention is needed", () => {
+    store.needsAttention = true;
+    renderLauncher();
+
+    expect(screen.getByTestId("copilot-launcher").getAttribute("aria-label")).toBe("Open copilot, 1 approval waiting");
+  });
+
+  it("reads a plain 'Open copilot' label when nothing needs attention", () => {
+    renderLauncher();
+
+    expect(screen.getByTestId("copilot-launcher").getAttribute("aria-label")).toBe("Open copilot");
+  });
+});
