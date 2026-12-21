@@ -17,6 +17,7 @@ inherits exactly the caller's permissions.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Generator, Optional
 from uuid import uuid4
 
@@ -65,6 +66,8 @@ from plane.utils.copilot_text import (
     serialize_tool_result,
 )
 from plane.utils.exception_logger import log_exception
+
+logger = logging.getLogger("plane.api")
 
 MAX_TOOL_ROUNDS = 60
 MAX_CONTEXT_ITEMS = 30
@@ -4969,9 +4972,11 @@ def disabled_tools_for(workspace) -> set[str]:
 
 # A coarse ordering for the area tools under the per-turn budget. Project-
 # scoped tools are preferred when a project is on screen; reads before writes,
-# destructive last. The budget must hold the whole catalogue (94 area tools and
-# growing): a tool that is silently dropped is one the model can never call, so
-# the cap is a generous ceiling, not a selection.
+# destructive last. The budget must hold the whole catalogue (107 area tools,
+# 111 with the four general tools, and growing): a tool that is silently
+# dropped is one the model can never call, so the cap is a generous ceiling,
+# not a selection. ``tool_schemas`` warns if the catalogue ever outgrows it,
+# and a unit test fails the build first.
 _MAX_TOOLS_PER_TURN = 128
 
 _PROJECT_AREA_TOOLS = {
@@ -5079,7 +5084,23 @@ def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = Non
         return (tier, name)
 
     areas = sorted(areas, key=priority)
-    return general + areas[: _MAX_TOOLS_PER_TURN - len(general)]
+
+    area_budget = _MAX_TOOLS_PER_TURN - len(general)
+    if len(areas) > area_budget:
+        # Adding a tool must never silently remove others: the catalogue has
+        # outgrown the per-turn budget, so the lowest-ranked (destructive) tools
+        # would be dropped without warning. Log it loudly so the regression is
+        # caught in production, not only by the unit test.
+        dropped = [schema["function"]["name"] for schema in areas[area_budget:]]
+        logger.warning(
+            "Copilot tool catalogue exceeds the per-turn budget: %d area tools, "
+            "budget %d; dropping %d tools (%s). Raise _MAX_TOOLS_PER_TURN.",
+            len(areas),
+            area_budget,
+            len(dropped),
+            ", ".join(dropped),
+        )
+    return general + areas[:area_budget]
 
 
 def _audit_summary(result) -> dict:

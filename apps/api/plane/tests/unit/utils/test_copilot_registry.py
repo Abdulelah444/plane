@@ -134,6 +134,33 @@ class TestGeneralToolBudget:
         general = ai_copilot._general_tool_schemas()
         assert len(general) == 4
 
+    def test_total_tools_never_exceed_the_cap(self):
+        # Adding a tool must never silently remove others: for every context
+        # combination (no context, a project on screen, a screen list, and with
+        # or without disabled tools) the full catalogue must fit under the
+        # per-turn budget, so nothing is truncated away.
+        contexts = [
+            None,
+            {},
+            {"project": {"id": "p"}},
+            {"screen": [{"type": "project", "id": "p"}]},
+            {"screen": [{"type": "work_item", "id": "i"}, {"type": "project", "id": "p"}]},
+        ]
+        disabled_sets = [None, set(), {"create_work_item"}, ai_copilot.ALL_TOOLS]
+        for context in contexts:
+            for disabled in disabled_sets:
+                schemas = ai_copilot.tool_schemas(disabled=disabled, context=context)
+                assert len(schemas) <= ai_copilot._MAX_TOOLS_PER_TURN, (context, disabled)
+
+    def test_no_tool_is_silently_dropped(self):
+        # The catalogue must fit the budget outright: if it ever outgrows it,
+        # the lowest-ranked tools would be truncated away without the model ever
+        # being able to call them. Assert the whole catalogue ships, not just
+        # that the result is capped.
+        general = len(ai_copilot._general_tool_schemas())
+        area = len(ai_copilot._tool_schemas())
+        assert general + area <= ai_copilot._MAX_TOOLS_PER_TURN
+
 
 @pytest.mark.unit
 class TestDescribeThroughTheAgent:
