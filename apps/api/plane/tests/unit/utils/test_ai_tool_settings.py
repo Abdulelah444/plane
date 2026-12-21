@@ -193,26 +193,7 @@ class TestWorkspaceAISettingsEndpoint:
 
 
 @pytest.mark.contract
-class TestDisabledActionCannotExecute:
-    @pytest.mark.django_db
-    def test_disabled_write_tool_is_refused_by_the_execute_endpoint(self, session_client, create_user, workspace):
-        """A proposal rendered before the tool was disabled must not run."""
-        workspace.ai_settings = {"disabled_tools": ["create_work_item"]}
-        workspace.save(update_fields=["ai_settings"])
-
-        session_client.force_authenticate(user=create_user)
-        response = session_client.post(
-            reverse("copilot-execute", kwargs={"slug": workspace.slug}),
-            {
-                "tool": "create_work_item",
-                "arguments": {"project_id": "00000000-0000-0000-0000-000000000000", "name": "x"},
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "disabled" in response.data["error"]
-
+class TestAISettingsPersist:
     @pytest.mark.django_db
     def test_settings_persist_across_reads(self, session_client, create_user, workspace):
         session_client.force_authenticate(user=create_user)

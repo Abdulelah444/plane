@@ -272,7 +272,6 @@ from .ai import (
     WorkspaceAISettingsEndpoint,
 )
 from .ai_copilot import (
-    CopilotActionEndpoint,
     CopilotAttachmentEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,

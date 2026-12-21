@@ -18,6 +18,7 @@ from plane.utils.ai_copilot import (
     is_destructive,
     log_copilot_action,
     propose_turn,
+    resume_arguments,
     resume_turn,
     session_attachments,
 )
@@ -71,7 +72,7 @@ class CopilotStreamEndpoint(BaseAPIView):
     """Stream one copilot turn as server-sent events.
 
     Read-only turns answer directly. Any write is emitted as
-    ``tool_call_proposed`` and executed later through ``CopilotActionEndpoint``
+    ``tool_call_proposed`` and executed later through ``CopilotResumeEndpoint``
     once the user approves it.
     """
 
@@ -230,10 +231,13 @@ class CopilotResumeEndpoint(BaseAPIView):
             action_id = outcome.get("id")
             action = actions_by_id.get(str(action_id)) if action_id else None
             tool = action.get("tool") if action else None
-            args = (
-                outcome.get("arguments")
-                if isinstance(outcome.get("arguments"), dict)
-                else (action.get("arguments") if action and isinstance(action.get("arguments"), dict) else {})
+            # Only the keys the card actually edits may override the proposal;
+            # everything else is the server's own arguments, so a tampered
+            # decision cannot redirect a write (e.g. swap project_id).
+            args = resume_arguments(
+                tool,
+                action.get("arguments") if action else None,
+                outcome.get("arguments"),
             )
             if not tool:
                 outcome["result"] = {"error": "Unknown action"}
@@ -313,41 +317,6 @@ class CopilotResumeEndpoint(BaseAPIView):
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
         return response
-
-
-class CopilotActionEndpoint(BaseAPIView):
-    """Execute one approved copilot action."""
-
-    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
-    def post(self, request, slug):
-        tool = request.data.get("tool")
-        args = request.data.get("arguments")
-        if not tool or not isinstance(args, dict):
-            return Response({"error": "tool and arguments are required"}, status=status.HTTP_400_BAD_REQUEST)
-
-        # The tool list may have been narrowed after the proposal was rendered;
-        # re-check here so an old panel cannot execute a now-disabled action.
-        workspace = Workspace.objects.filter(slug=slug).first()
-        if tool in disabled_tools_for(workspace):
-            return Response(
-                {"error": "This action is disabled in workspace settings."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        result = execute_action(request.user, slug, tool, args)
-        # The audit log records the action as the signed-in user, whether it
-        # succeeded or was refused: a receipt of what the Copilot was asked to do.
-        log_copilot_action(
-            request.user,
-            slug,
-            tool,
-            kind="destructive" if is_destructive(tool) else "write",
-            args=args,
-            result=result,
-        )
-        if result.get("error"):
-            return Response(result, status=status.HTTP_400_BAD_REQUEST)
-        return Response(result, status=status.HTTP_200_OK)
 
 
 class CopilotAttachmentEndpoint(BaseAPIView):

@@ -220,19 +220,93 @@ class TestCopilotResumeEndpoint:
         assert [entry[:2] for entry in recorder["logged"]] == [("create_module", "write")]
 
     @pytest.mark.django_db
-    def test_outcome_arguments_override_are_executed(self, session_client, create_user, workspace, monkeypatch):
-        """The decision's arguments win, so card edits execute, not the original proposal."""
+    def test_card_editable_keys_are_applied_from_the_override(
+        self, session_client, create_user, workspace, monkeypatch
+    ):
+        """The card-edited fields win, so the user's edits execute, not the original proposal."""
+        recorder = self._patch(monkeypatch)
+
+        action = {
+            "id": "call_1",
+            "tool": "update_work_items",
+            "arguments": {
+                "project_id": "real-project",
+                "identifiers": ["TENANCY-1"],
+                "priority": "low",
+            },
+        }
+        response = self._post(
+            session_client,
+            workspace,
+            [action],
+            [{"id": "call_1", "approved": True, "arguments": {"priority": "high"}}],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        tool, args = recorder["executed"][0]
+        assert tool == "update_work_items"
+        # The edited field is picked up...
+        assert args["priority"] == "high"
+        # ...and the rest of the proposal is preserved, not replaced by the override.
+        assert args["project_id"] == "real-project"
+        assert args["identifiers"] == ["TENANCY-1"]
+
+    @pytest.mark.django_db
+    def test_non_editable_argument_override_is_ignored(self, session_client, create_user, workspace, monkeypatch):
+        """A decision cannot swap a field the card never exposes, e.g. project_id."""
+        recorder = self._patch(monkeypatch)
+
+        action = {
+            "id": "call_1",
+            "tool": "create_work_items",
+            "arguments": {
+                "project_id": "real-project",
+                "source_identifier": "TENANCY-4",
+                "mode": "separate",
+                "items": [{"name": "One"}],
+            },
+        }
+        response = self._post(
+            session_client,
+            workspace,
+            [action],
+            [
+                {
+                    "id": "call_1",
+                    "approved": True,
+                    "arguments": {
+                        "project_id": "evil-project",
+                        "source_identifier": "EVIL-999",
+                        "mode": "sub_items",
+                        "items": [{"name": "Two"}],
+                    },
+                }
+            ],
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        tool, args = recorder["executed"][0]
+        assert tool == "create_work_items"
+        # Only the editable keys (mode, items) are taken from the client.
+        assert args["project_id"] == "real-project"
+        assert args["source_identifier"] == "TENANCY-4"
+        assert args["mode"] == "sub_items"
+        assert args["items"] == [{"name": "Two"}]
+
+    @pytest.mark.django_db
+    def test_tool_without_card_ignores_any_override(self, session_client, create_user, workspace, monkeypatch):
+        """Tools with no editable card run the proposal verbatim, whatever the client sends."""
         recorder = self._patch(monkeypatch)
 
         response = self._post(
             session_client,
             workspace,
-            [ACTIONS[2]],
-            [{"id": "call_3", "approved": True, "arguments": {"name": "Edited C"}}],
+            [{"id": "call_1", "tool": "create_page", "arguments": {"name": "C"}}],
+            [{"id": "call_1", "approved": True, "arguments": {"name": "Edited C", "project_id": "evil"}}],
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert recorder["executed"] == [("create_page", {"name": "Edited C"})]
+        assert recorder["executed"] == [("create_page", {"name": "C"})]
 
     @pytest.mark.django_db
     def test_requires_outcomes_list(self, session_client, workspace):

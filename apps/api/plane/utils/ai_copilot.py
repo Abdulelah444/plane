@@ -4586,6 +4586,37 @@ def _change_fields(tool: str, args: dict) -> list[str]:
     return [field for field in fields if args.get(field)]
 
 
+# The keys each approval card lets the user edit before approving. A resume
+# decision may override only these; every other argument must come from the
+# server's own proposal, so a client cannot smuggle a field the card never
+# exposed — a ``project_id`` swap, a changed origin, an extra identifier —
+# past the approval UI. Tools without an editable card (the plain approve /
+# reject ones) allow nothing: their arguments are the proposal, verbatim.
+CARD_EDITABLE_KEYS: dict[str, frozenset[str]] = {
+    "create_work_items": frozenset({"mode", "items"}),
+    "create_modules": frozenset({"items"}),
+    "move_work_items": frozenset({"target_module_id"}),
+    "update_work_items": frozenset({"priority", "state_id", "start_date", "target_date"}),
+}
+
+
+def resume_arguments(tool: str, proposed: dict | None, override: dict | None) -> dict:
+    """The arguments a resume may run, merging only card-editable overrides.
+
+    ``proposed`` is the server's record of what the model asked to write;
+    ``override`` is whatever the client claims the user changed on the card.
+    Only the keys in ``CARD_EDITABLE_KEYS[tool]`` may differ from the proposal.
+    For every other tool — and every other key — the proposal is used
+    unchanged, so a tampered decision cannot redirect a write.
+    """
+    merged = dict(proposed) if isinstance(proposed, dict) else {}
+    if isinstance(override, dict):
+        for key in CARD_EDITABLE_KEYS.get(tool, ()):
+            if key in override:
+                merged[key] = override[key]
+    return merged
+
+
 def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
     """Why a proposed write must not reach an approval card, or ``None``.
 

@@ -295,17 +295,6 @@ export class AICopilotService extends APIService {
       });
   }
 
-  async executeAction(
-    workspaceSlug: string,
-    data: { tool: string; arguments: Record<string, unknown> }
-  ): Promise<Record<string, unknown>> {
-    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/execute/`, data)
-      .then((response) => response?.data)
-      .catch((error) => {
-        throw error?.response?.data;
-      });
-  }
-
   /**
    * Continue a turn after the user approved or rejected a card. Streams the
    * model's continuation with the same event shapes as ``streamCopilotTurn``.

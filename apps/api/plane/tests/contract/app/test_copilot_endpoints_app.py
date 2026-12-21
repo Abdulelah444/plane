@@ -9,8 +9,8 @@ Every copilot route takes only ``slug`` on the path. They once used
 ``kwargs["project_id"]`` and raised KeyError — surfaced to the user as the
 mystifying "The required key does not exist." even when their model was fine.
 
-These tests pin that both the streaming and the execute path pass permission
-and reach their own validation, never the KeyError fallback.
+These tests pin that the streaming path passes permission and reaches its own
+validation, never the KeyError fallback.
 """
 
 import pytest
@@ -86,17 +86,12 @@ class TestCopilotEndpointsAreWorkspaceScoped:
         assert "required" in response.data.get("error", "").lower()
 
     @pytest.mark.django_db
-    def test_execute_endpoint_validates_payload(self, session_client, create_user, workspace):
-        session_client.force_authenticate(user=create_user)
+    def test_legacy_execute_endpoint_is_gone(self, session_client, workspace):
+        """The unguarded `execute/` route was removed: writes only run via resume."""
+        from django.urls import NoReverseMatch
 
-        response = session_client.post(
-            reverse("copilot-execute", kwargs={"slug": workspace.slug}),
-            {},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert response.data.get("error") == "tool and arguments are required"
+        with pytest.raises(NoReverseMatch):
+            reverse("copilot-execute", kwargs={"slug": workspace.slug})
 
     @pytest.mark.django_db
     def test_non_member_is_refused_by_permission_not_keyerror(self, session_client):

@@ -48,7 +48,6 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-sessions": "copilot",
     "copilot-session-detail": "copilot",
     "copilot-stream": "copilot",
-    "copilot-execute": "copilot",
     "copilot-resume": "copilot",
     "copilot-attachments": "copilot",
     "user-copilot-settings": "copilot",
