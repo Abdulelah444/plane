@@ -185,6 +185,32 @@
       "fallback_open": "Co jest otwarte w tym projekcie?",
       "fallback_summarize": "Podsumuj ten projekt",
       "fallback_capabilities": "Co potrafisz?"
+    },
+    "history": {
+      "title": "Zmiany copilota",
+      "subtitle": "Każda zmiana wprowadzona przez copilota (lub regułę) w tym obszarze roboczym, od najnowszej.",
+      "empty": "Brak zmian. Zastosowane zmiany copilota pojawią się tutaj, gdzie możesz zobaczyć, co się zmieniło, i je cofnąć.",
+      "loading": "Ładowanie zmian…",
+      "who": "Kto",
+      "what": "Zmiana",
+      "when": "Kiedy",
+      "source": "Źródło",
+      "chat": "Czat",
+      "rule": "Reguła",
+      "undone": "Cofnięta",
+      "not_undone": "Zastosowana",
+      "undo": "Cofnij",
+      "redo": "Ponów",
+      "why": "Dlaczego ta zmiana",
+      "filters": {
+        "user": "Członek",
+        "project": "Projekt",
+        "tool": "Narzędzie",
+        "source": "Źródło",
+        "undone": "Status",
+        "all": "Wszystkie"
+      },
+      "affected_items": "{count, plural, one{# element} few{# elementy} many{# elementów} other{# elementu}}"
     }
   }
 }

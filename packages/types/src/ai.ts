@@ -332,6 +332,55 @@ export type TAICopilotProposalRepropose = {
   editable_fields: string[];
 };
 
+/** One row of the change-history screen: a copilot (or rule) change, undoable. */
+export type TAICopilotChange = {
+  id: string;
+  tool: string;
+  /** The human-readable "what changed" summary, resolved server-side. */
+  description: string;
+  /** Where the change came from: ``chat`` or ``rule``. */
+  source: "chat" | "rule" | string;
+  status: string;
+  /** How many items the write touched, from its diff or arguments. */
+  affected_count: number;
+  /** The project the write acted on, when its arguments name one. */
+  project_id: string | null;
+  /** The readable before/after diff (card 23), when the write has one. */
+  preview_diff: TCopilotPreviewDiff | null;
+  /** The grouped plan the change was a step of, when reviewed as one job. */
+  plan_id: string | null;
+  /** The originating conversation, for "why did this happen". */
+  session_id: string | null;
+  message_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+  /** Set when the change was later undone; the row's undo/redo affordance. */
+  undone_at: string | null;
+  user: { id: string; email: string; display_name: string };
+};
+
+/** The change-history endpoint's paginated payload. */
+export type TAICopilotChangeHistory = {
+  changes: TAICopilotChange[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+};
+
+/** Filters the change-history screen applies to the list. */
+export type TAICopilotChangeHistoryFilters = {
+  user?: string;
+  project?: string;
+  tool?: string;
+  source?: "chat" | "rule";
+  undone?: boolean;
+  after?: string;
+  before?: string;
+  page?: number;
+  page_size?: number;
+};
+
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }
   | {

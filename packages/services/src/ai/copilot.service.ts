@@ -9,6 +9,8 @@ import { API_BASE_URL } from "@plane/constants";
 import type {
   TAIModelDiscovery,
   TAIProviderTestResult,
+  TAICopilotChangeHistory,
+  TAICopilotChangeHistoryFilters,
   TAICopilotDecision,
   TAICopilotFeedbackList,
   TAICopilotMessage,
@@ -297,6 +299,26 @@ export class AICopilotService extends APIService {
   /** The workspace admins' list of every copilot rating, newest first. */
   async getCopilotFeedback(workspaceSlug: string): Promise<TAICopilotFeedbackList> {
     return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/feedback/list/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
+   * The workspace's applied copilot changes, filtered and paginated. Admins see
+   * the whole workspace; members see their own. Pass filters as query params.
+   */
+  async getCopilotChangeHistory(
+    workspaceSlug: string,
+    filters: TAICopilotChangeHistoryFilters = {}
+  ): Promise<TAICopilotChangeHistory> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+      if (value !== undefined && value !== null) params.set(key, String(value));
+    }
+    const query = params.toString();
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/changes/${query ? `?${query}` : ""}`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

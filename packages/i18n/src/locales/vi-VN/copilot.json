@@ -185,6 +185,32 @@
       "fallback_open": "Dự án này có gì đang mở?",
       "fallback_summarize": "Tóm tắt dự án này",
       "fallback_capabilities": "Bạn có thể làm gì?"
+    },
+    "history": {
+      "title": "Thay đổi của copilot",
+      "subtitle": "Mọi thay đổi mà copilot (hoặc một quy tắc) đã thực hiện trong không gian làm việc này, từ mới nhất đến cũ nhất.",
+      "empty": "Chưa có thay đổi nào. Các thay đổi đã áp dụng của copilot xuất hiện ở đây, nơi bạn có thể xem điều gì đã thay đổi và hoàn tác.",
+      "loading": "Đang tải các thay đổi…",
+      "who": "Ai",
+      "what": "Thay đổi",
+      "when": "Khi nào",
+      "source": "Nguồn",
+      "chat": "Trò chuyện",
+      "rule": "Quy tắc",
+      "undone": "Đã hoàn tác",
+      "not_undone": "Đã áp dụng",
+      "undo": "Hoàn tác",
+      "redo": "Làm lại",
+      "why": "Vì sao có thay đổi này",
+      "filters": {
+        "user": "Thành viên",
+        "project": "Dự án",
+        "tool": "Công cụ",
+        "source": "Nguồn",
+        "undone": "Trạng thái",
+        "all": "Tất cả"
+      },
+      "affected_items": "{count} mục"
     }
   }
 }

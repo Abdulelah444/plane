@@ -185,6 +185,32 @@
       "fallback_open": "Čo je otvorené v tomto projekte?",
       "fallback_summarize": "Zhrňte tento projekt",
       "fallback_capabilities": "Čo dokážete?"
+    },
+    "history": {
+      "title": "Zmeny copilota",
+      "subtitle": "Každá zmena, ktorú copilot (alebo pravidlo) v tomto pracovnom priestore vykonal, od najnovšej.",
+      "empty": "Zatiaľ žiadne zmeny. Použité zmeny copilota sa zobrazia tu, kde môžete vidieť, čo sa zmenilo, a vrátiť ich späť.",
+      "loading": "Načítavanie zmien…",
+      "who": "Kto",
+      "what": "Zmena",
+      "when": "Kedy",
+      "source": "Zdroj",
+      "chat": "Chat",
+      "rule": "Pravidlo",
+      "undone": "Vrátené späť",
+      "not_undone": "Použité",
+      "undo": "Vrátiť späť",
+      "redo": "Vykonať znova",
+      "why": "Prečo k tejto zmene došlo",
+      "filters": {
+        "user": "Člen",
+        "project": "Projekt",
+        "tool": "Nástroj",
+        "source": "Zdroj",
+        "undone": "Stav",
+        "all": "Všetko"
+      },
+      "affected_items": "{count, plural, one{# položka} few{# položky} many{# položky} other{# položiek}}"
     }
   }
 }

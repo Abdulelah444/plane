@@ -260,6 +260,7 @@ from .user.base import AccountEndpoint, ProfileEndpoint, UserSessionEndpoint
 from .timezone.base import TimezoneEndpoint
 
 from .ai import (
+    CopilotChangeHistoryEndpoint,
     CopilotFeedbackListEndpoint,
     CopilotFeedbackSubmitEndpoint,
     CopilotSessionDetailEndpoint,

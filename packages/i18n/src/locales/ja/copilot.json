@@ -185,6 +185,32 @@
       "fallback_open": "このプロジェクトで未完了の項目は何ですか？",
       "fallback_summarize": "このプロジェクトを要約してください",
       "fallback_capabilities": "何ができますか？"
+    },
+    "history": {
+      "title": "Copilot の変更",
+      "subtitle": "Copilot（またはルール）がこのワークスペースで行ったすべての変更を新しい順に表示します。",
+      "empty": "まだ変更はありません。Copilot が適用した変更がここに表示され、何が変わったかを確認して元に戻せます。",
+      "loading": "変更を読み込み中…",
+      "who": "誰が",
+      "what": "変更内容",
+      "when": "いつ",
+      "source": "元",
+      "chat": "チャット",
+      "rule": "ルール",
+      "undone": "元に戻しました",
+      "not_undone": "適用済み",
+      "undo": "元に戻す",
+      "redo": "やり直す",
+      "why": "この変更が行われた理由",
+      "filters": {
+        "user": "メンバー",
+        "project": "プロジェクト",
+        "tool": "ツール",
+        "source": "元",
+        "undone": "ステータス",
+        "all": "すべて"
+      },
+      "affected_items": "{count, plural, other{# 項目}}"
     }
   }
 }

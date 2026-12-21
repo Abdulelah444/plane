@@ -19,11 +19,12 @@ from uuid import uuid4
 
 from plane.bgtasks.cleanup_task import (
     delete_api_logs,
+    delete_copilot_read_audit_logs,
     delete_email_notification_logs,
     delete_webhook_logs,
     process_cleanup_task,
 )
-from plane.db.models import APIActivityLog, EmailNotificationLog, WebhookLog
+from plane.db.models import APIActivityLog, CopilotAuditLog, EmailNotificationLog, WebhookLog
 from plane.tests.factories import UserFactory, WorkspaceFactory
 
 
@@ -124,6 +125,46 @@ class TestDeleteEmailLogs:
         delete_email_notification_logs()
 
         assert EmailNotificationLog.all_objects.filter(pk=recent.pk).exists()
+
+
+def _make_copilot_audit(workspace, user, kind, created_at):
+    log = CopilotAuditLog.objects.create(workspace=workspace, user=user, tool="get", kind=kind)
+    CopilotAuditLog.all_objects.filter(pk=log.pk).update(created_at=created_at)
+    return log
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+class TestDeleteCopilotReadAuditLogs:
+    def test_expired_reads_are_hard_deleted(self):
+        workspace = WorkspaceFactory()
+        user = UserFactory()
+        retention_days = settings.COPILOT_AUDIT_READ_RETENTION_DAYS
+        expired = _make_copilot_audit(workspace, user, CopilotAuditLog.KIND_READ, timezone.now() - timedelta(days=retention_days + 1))
+
+        delete_copilot_read_audit_logs()
+
+        assert not CopilotAuditLog.all_objects.filter(pk=expired.pk).exists()
+
+    def test_recent_reads_are_retained(self):
+        workspace = WorkspaceFactory()
+        user = UserFactory()
+        retention_days = settings.COPILOT_AUDIT_READ_RETENTION_DAYS
+        recent = _make_copilot_audit(workspace, user, CopilotAuditLog.KIND_READ, timezone.now() - timedelta(days=retention_days - 1))
+
+        delete_copilot_read_audit_logs()
+
+        assert CopilotAuditLog.all_objects.filter(pk=recent.pk).exists()
+
+    def test_writes_are_kept_regardless_of_age(self):
+        workspace = WorkspaceFactory()
+        user = UserFactory()
+        retention_days = settings.COPILOT_AUDIT_READ_RETENTION_DAYS
+        old_write = _make_copilot_audit(workspace, user, CopilotAuditLog.KIND_WRITE, timezone.now() - timedelta(days=retention_days + 100))
+
+        delete_copilot_read_audit_logs()
+
+        assert CopilotAuditLog.all_objects.filter(pk=old_write.pk).exists()
 
 
 @pytest.mark.unit

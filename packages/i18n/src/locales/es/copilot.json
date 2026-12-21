@@ -185,6 +185,32 @@
       "fallback_open": "¿Qué hay abierto en este proyecto?",
       "fallback_summarize": "Resuma este proyecto",
       "fallback_capabilities": "¿Qué puede hacer?"
+    },
+    "history": {
+      "title": "Cambios del copiloto",
+      "subtitle": "Cada cambio que el copiloto (o una regla) realizó en este espacio de trabajo, del más reciente al más antiguo.",
+      "empty": "Aún no hay cambios. Los cambios aplicados por el copiloto aparecen aquí, donde puedes ver qué cambió y deshacerlo.",
+      "loading": "Cargando cambios…",
+      "who": "Quién",
+      "what": "Qué cambió",
+      "when": "Cuándo",
+      "source": "Origen",
+      "chat": "Chat",
+      "rule": "Regla",
+      "undone": "Deshecho",
+      "not_undone": "Aplicado",
+      "undo": "Deshacer",
+      "redo": "Rehacer",
+      "why": "Por qué se realizó este cambio",
+      "filters": {
+        "user": "Miembro",
+        "project": "Proyecto",
+        "tool": "Herramienta",
+        "source": "Origen",
+        "undone": "Estado",
+        "all": "Todos"
+      },
+      "affected_items": "{count, plural, one{# elemento} other{# elementos}}"
     }
   }
 }

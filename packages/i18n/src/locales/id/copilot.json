@@ -185,6 +185,32 @@
       "fallback_open": "Apa yang terbuka di proyek ini?",
       "fallback_summarize": "Buat ringkasan proyek ini",
       "fallback_capabilities": "Apa yang bisa Anda lakukan?"
+    },
+    "history": {
+      "title": "Perubahan copilot",
+      "subtitle": "Setiap perubahan yang dilakukan copilot (atau sebuah aturan) di ruang kerja ini, dari yang terbaru.",
+      "empty": "Belum ada perubahan. Perubahan copilot yang diterapkan muncul di sini, tempat Anda dapat melihat apa yang berubah dan membatalkannya.",
+      "loading": "Memuat perubahan…",
+      "who": "Siapa",
+      "what": "Perubahan",
+      "when": "Kapan",
+      "source": "Sumber",
+      "chat": "Obrolan",
+      "rule": "Aturan",
+      "undone": "Dibatalkan",
+      "not_undone": "Diterapkan",
+      "undo": "Batalkan",
+      "redo": "Ulangi",
+      "why": "Mengapa perubahan ini terjadi",
+      "filters": {
+        "user": "Anggota",
+        "project": "Proyek",
+        "tool": "Alat",
+        "source": "Sumber",
+        "undone": "Status",
+        "all": "Semua"
+      },
+      "affected_items": "{count} item"
     }
   }
 }

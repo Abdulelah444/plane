@@ -185,6 +185,32 @@
       "fallback_open": "Bu projede neler açık?",
       "fallback_summarize": "Bu projeyi özetle",
       "fallback_capabilities": "Neler yapabilirsin?"
+    },
+    "history": {
+      "title": "Copilot değişiklikleri",
+      "subtitle": "Copilotun (veya bir kuralın) bu çalışma alanında yaptığı her değişiklik, en yeniden eskiye.",
+      "empty": "Henüz değişiklik yok. Copilotun uygulanan değişiklikleri burada görünür; neyin değiştiğini görebilir ve geri alabilirsiniz.",
+      "loading": "Değişiklikler yükleniyor…",
+      "who": "Kim",
+      "what": "Değişiklik",
+      "when": "Ne zaman",
+      "source": "Kaynak",
+      "chat": "Sohbet",
+      "rule": "Kural",
+      "undone": "Geri alındı",
+      "not_undone": "Uygulandı",
+      "undo": "Geri al",
+      "redo": "Yinele",
+      "why": "Bu değişiklik neden yapıldı",
+      "filters": {
+        "user": "Üye",
+        "project": "Proje",
+        "tool": "Araç",
+        "source": "Kaynak",
+        "undone": "Durum",
+        "all": "Tümü"
+      },
+      "affected_items": "{count} öğe"
     }
   }
 }

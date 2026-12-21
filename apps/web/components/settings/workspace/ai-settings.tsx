@@ -14,6 +14,8 @@ import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
 import type { TAICopilotFeedback, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
 import { cn } from "@plane/utils";
+// local imports
+import { CopilotChangeHistory } from "./copilot-change-history";
 
 const copilotService = new AICopilotService();
 
@@ -301,6 +303,8 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
       ) : (
         <p className="text-caption-sm-regular text-tertiary">Only workspace admins can change these settings.</p>
       )}
+
+      <CopilotChangeHistory workspaceSlug={workspaceSlug} />
     </div>
   );
 });

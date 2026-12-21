@@ -18,6 +18,7 @@ from celery import shared_task
 
 # Module imports
 from plane.db.models import (
+    CopilotAuditLog,
     EmailNotificationLog,
     PageVersion,
     APIActivityLog,
@@ -158,6 +159,23 @@ def get_webhook_logs_queryset():
     )
 
 
+def get_copilot_read_audit_queryset():
+    """Get copilot audit *read* rows older than the read retention window.
+
+    Only ``KIND_READ`` rows are purged — they are the high-volume look-ups the
+    copilot runs on every turn. Writes, undos and redos are the change history
+    and are kept indefinitely.
+    """
+    cutoff_time = timezone.now() - timedelta(days=settings.COPILOT_AUDIT_READ_RETENTION_DAYS)
+    logger.info(f"Copilot read-audit cutoff time: {cutoff_time}")
+    return (
+        CopilotAuditLog.all_objects.filter(created_at__lte=cutoff_time, kind=CopilotAuditLog.KIND_READ)
+        .order_by("created_at")
+        .values_list("id", flat=True)
+        .iterator(chunk_size=BATCH_SIZE)
+    )
+
+
 @shared_task
 def delete_api_logs():
     """Delete old API activity logs."""
@@ -205,4 +223,14 @@ def delete_webhook_logs():
         queryset_func=get_webhook_logs_queryset,
         model=WebhookLog,
         task_name="Webhook Log",
+    )
+
+
+@shared_task
+def delete_copilot_read_audit_logs():
+    """Delete old copilot audit read rows; writes are kept."""
+    process_cleanup_task(
+        queryset_func=get_copilot_read_audit_queryset,
+        model=CopilotAuditLog,
+        task_name="Copilot Read Audit Log",
     )

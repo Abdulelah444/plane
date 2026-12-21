@@ -395,6 +395,14 @@ class CopilotProposal(BaseModel):
     after_snapshot = models.JSONField(default=dict, blank=True)
     undo_plan = models.JSONField(default=dict, blank=True, null=True)
     undone_at = models.DateTimeField(null=True, blank=True)
+    # Where the change came from: ``chat`` (an interactive conversation) or
+    # ``rule`` (an automation from the proactive-rules feature). The change
+    # history filters on this so a viewer can tell a person's edit from an
+    # automation's. New proposals are ``chat``; card 47 sets ``rule`` when a
+    # rule run proposes the write. A rule's identity is carried in ``arguments``
+    # (``_rule_id``) until the rules data model lands, so no foreign key is
+    # added here yet.
+    source = models.CharField(max_length=16, default="chat", blank=True)
 
     class Meta:
         verbose_name = "Copilot Proposal"

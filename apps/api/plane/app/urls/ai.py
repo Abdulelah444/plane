@@ -6,6 +6,7 @@ from django.urls import path
 
 from plane.app.views import (
     CopilotAttachmentEndpoint,
+    CopilotChangeHistoryEndpoint,
     CopilotFeedbackListEndpoint,
     CopilotFeedbackSubmitEndpoint,
     CopilotPlanUndoEndpoint,
@@ -107,6 +108,13 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/feedback/list/",
         CopilotFeedbackListEndpoint.as_view(),
         name="copilot-feedback-list",
+    ),
+    # The workspace's applied copilot changes, with filters and pagination, for
+    # the change-history screen (settings -> AI -> History).
+    path(
+        "workspaces/<str:slug>/ai/copilot/changes/",
+        CopilotChangeHistoryEndpoint.as_view(),
+        name="copilot-change-history",
     ),
     # Copilot chat history: list past chats and start a new one.
     path(

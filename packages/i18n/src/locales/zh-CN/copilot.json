@@ -185,6 +185,32 @@
       "fallback_open": "这个项目中有哪些进行中的工作？",
       "fallback_summarize": "总结这个项目",
       "fallback_capabilities": "你能做什么？"
+    },
+    "history": {
+      "title": "Copilot 更改",
+      "subtitle": "Copilot（或规则）在此工作区所做的每项更改，按最新到最旧排序。",
+      "empty": "暂无更改。Copilot 应用的更改会显示在这里，您可以查看发生了什么更改并可将其撤销。",
+      "loading": "正在加载更改…",
+      "who": "谁",
+      "what": "更改内容",
+      "when": "时间",
+      "source": "来源",
+      "chat": "聊天",
+      "rule": "规则",
+      "undone": "已撤销",
+      "not_undone": "已应用",
+      "undo": "撤销",
+      "redo": "重做",
+      "why": "为什么发生此更改",
+      "filters": {
+        "user": "成员",
+        "project": "项目",
+        "tool": "工具",
+        "source": "来源",
+        "undone": "状态",
+        "all": "全部"
+      },
+      "affected_items": "{count, plural, other{# 个项目}}"
     }
   }
 }

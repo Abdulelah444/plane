@@ -24,9 +24,10 @@ from plane.db.models import (
     UserAIProvider,
     UserCopilotSettings,
     Workspace,
+    WorkspaceMember,
 )
 from plane.license.utils.encryption import decrypt_data
-from plane.utils.ai_copilot import proposal_card_status
+from plane.utils.ai_copilot import describe_action, proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
 from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
 
@@ -1155,3 +1156,164 @@ class CopilotFeedbackListEndpoint(BaseAPIView):
                 }
             )
         return Response({"feedback": items}, status=status.HTTP_200_OK)
+
+
+def _proposal_project_id(proposal) -> str | None:
+    """The project a proposal's write acted on, when its arguments name one.
+
+    Writes carry the project through ``project_id`` in the arguments (or the
+    edited arguments when the user changed them before approving). Workspace-level
+    tools (members, webhooks, vault at the workspace root) have none.
+    """
+    for args in (proposal.edited_arguments, proposal.arguments):
+        if isinstance(args, dict) and args.get("project_id"):
+            return str(args["project_id"])
+    return None
+
+
+def _proposal_affected_count(proposal) -> int:
+    """How many items a write touched, from its diff or arguments.
+
+    The preview diff (card 23) already carries the resolved count for update
+    tools; for a create the count is one, and for tools that name a scope of
+    identifiers the count is the number of identifiers. Zero when unknown.
+    """
+    if isinstance(proposal.preview_diff, dict) and proposal.preview_diff.get("count"):
+        return int(proposal.preview_diff["count"])
+    for args in (proposal.edited_arguments, proposal.arguments):
+        if not isinstance(args, dict):
+            continue
+        if isinstance(args.get("identifiers"), list):
+            return len(args["identifiers"])
+        if args.get("identifier") or args.get("project_id"):
+            return 1
+    return 0
+
+
+def _proposal_history_row(proposal) -> dict:
+    """One change-history row: who changed what, when, and how to undo it.
+
+    The row is self-contained so the history screen renders it without further
+    lookups: the acting user, the tool and its human summary, the plan (when the
+    change was a step of a grouped job), the readable before/after diff, and the
+    undo state. ``session_id``/``message_id`` let the screen open the originating
+    conversation ("why did this happen"). Undo/redo go through the existing
+    endpoints, keyed by ``id``.
+    """
+    args = proposal.edited_arguments or proposal.arguments or {}
+    description = describe_action(proposal.user, proposal.workspace.slug, proposal.tool, args or {})
+    return {
+        "id": str(proposal.id),
+        "tool": proposal.tool,
+        "description": description,
+        "source": proposal.source or "chat",
+        "status": proposal.status,
+        "affected_count": _proposal_affected_count(proposal),
+        "project_id": _proposal_project_id(proposal),
+        "preview_diff": proposal.preview_diff if isinstance(proposal.preview_diff, dict) else None,
+        "plan_id": str(proposal.plan_id) if proposal.plan_id else None,
+        "session_id": str(proposal.session_id) if proposal.session_id else None,
+        "message_id": str(proposal.message_id) if proposal.message_id else None,
+        "created_at": proposal.created_at.isoformat(),
+        "decided_at": proposal.decided_at.isoformat() if proposal.decided_at else None,
+        "undone_at": proposal.undone_at.isoformat() if proposal.undone_at else None,
+        "user": {
+            "id": str(proposal.user_id),
+            "email": proposal.user.email if proposal.user_id else "",
+            "display_name": (proposal.user.display_name or proposal.user.email) if proposal.user_id else "",
+        },
+    }
+
+
+class CopilotChangeHistoryEndpoint(BaseAPIView):
+    """The workspace's applied copilot changes, for review and undo.
+
+    One place to see, explain and undo every change the copilot made: each row is
+    an applied (or undone) proposal — who, when, which tool, what it touched, and
+    whether it was later undone. Admins see the whole workspace; members see only
+    their own changes. Filters narrow by user, project, tool, source (chat vs
+    rule), undone state and date, and the list pages by ``page``/``page_size``.
+    """
+
+    DEFAULT_PAGE_SIZE = 50
+    MAX_PAGE_SIZE = 200
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        is_admin = WorkspaceMember.objects.filter(
+            member=request.user, workspace=workspace, role=ROLE.ADMIN.value, is_active=True
+        ).exists()
+
+        # A member sees only their own changes; an admin sees the workspace's.
+        queryset = CopilotProposal.objects.filter(workspace=workspace).select_related("user")
+        if not is_admin:
+            queryset = queryset.filter(user=request.user)
+
+        # A change history row is an *applied* write (or a write that was applied
+        # and later undone); pending/rejected/skipped/expired proposals are not
+        # changes and never surface here.
+        queryset = queryset.filter(
+            status__in=[CopilotProposal.STATUS_APPLIED, CopilotProposal.STATUS_FAILED]
+        )
+
+        # Filters.
+        user_id = request.query_params.get("user")
+        if user_id:
+            # Admins may narrow to a member; members are already scoped to self,
+            # so a mismatched ``user`` filter just returns nothing.
+            queryset = queryset.filter(user_id=user_id)
+        project_id = request.query_params.get("project")
+        if project_id:
+            # ``_proposal_project_id`` needs the arguments in memory; filter on
+            # the JSON field instead so the query stays a database filter.
+            queryset = queryset.filter(
+                arguments__project_id=project_id
+            ) | queryset.filter(edited_arguments__project_id=project_id)
+            queryset = queryset.distinct()
+        tool = request.query_params.get("tool")
+        if tool:
+            queryset = queryset.filter(tool=tool)
+        source = request.query_params.get("source")
+        if source:
+            queryset = queryset.filter(source=source)
+        undone = request.query_params.get("undone")
+        if undone is not None:
+            if undone.lower() in ("true", "1", "yes"):
+                queryset = queryset.filter(undone_at__isnull=False)
+            elif undone.lower() in ("false", "0", "no"):
+                queryset = queryset.filter(undone_at__isnull=True)
+        after = request.query_params.get("after")
+        if after:
+            queryset = queryset.filter(created_at__gte=after)
+        before = request.query_params.get("before")
+        if before:
+            queryset = queryset.filter(created_at__lte=before)
+
+        try:
+            page = max(int(request.query_params.get("page", 1)), 1)
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            requested = int(request.query_params.get("page_size", self.DEFAULT_PAGE_SIZE))
+            page_size = min(max(requested, 1), self.MAX_PAGE_SIZE)
+        except (TypeError, ValueError):
+            page_size = self.DEFAULT_PAGE_SIZE
+
+        total = queryset.count()
+        rows = queryset.order_by("-created_at")[(page - 1) * page_size : page * page_size]
+
+        items = [_proposal_history_row(proposal) for proposal in rows]
+        return Response(
+            {
+                "changes": items,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "has_more": page * page_size < total,
+            },
+            status=status.HTTP_200_OK,
+        )

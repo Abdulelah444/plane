@@ -185,6 +185,32 @@
       "fallback_open": "Qu’est-ce qui est ouvert dans ce projet ?",
       "fallback_summarize": "Résumez ce projet",
       "fallback_capabilities": "Que pouvez-vous faire ?"
+    },
+    "history": {
+      "title": "Modifications du copilote",
+      "subtitle": "Chaque modification effectuée par le copilote (ou une règle) dans cet espace de travail, de la plus récente à la plus ancienne.",
+      "empty": "Aucune modification pour le moment. Les modifications appliquées par le copilote s'affichent ici, où vous pouvez voir ce qui a changé et l'annuler.",
+      "loading": "Chargement des modifications…",
+      "who": "Qui",
+      "what": "Modification",
+      "when": "Quand",
+      "source": "Source",
+      "chat": "Discussion",
+      "rule": "Règle",
+      "undone": "Annulée",
+      "not_undone": "Appliquée",
+      "undo": "Annuler",
+      "redo": "Rétablir",
+      "why": "Pourquoi cette modification",
+      "filters": {
+        "user": "Membre",
+        "project": "Projet",
+        "tool": "Outil",
+        "source": "Source",
+        "undone": "Statut",
+        "all": "Tous"
+      },
+      "affected_items": "{count, plural, one{# élément} other{# éléments}}"
     }
   }
 }

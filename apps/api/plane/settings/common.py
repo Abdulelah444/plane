@@ -530,6 +530,12 @@ WEBHOOK_LOG_RETENTION_DAYS = _retention_days("WEBHOOK_LOG_RETENTION_DAYS", 14)
 # Email notification logs are retained on their own window.
 EMAIL_LOG_RETENTION_DAYS = _retention_days("EMAIL_LOG_RETENTION_DAYS", 7)
 
+# Copilot audit *reads* are transient: they log every look-up the copilot makes
+# during a turn and are only useful for a short diagnostic window. Writes (the
+# change history) are kept indefinitely — ``KIND_READ`` rows only are purged
+# after this many days, everything else in ``copilot_audit_logs`` stays.
+COPILOT_AUDIT_READ_RETENTION_DAYS = _retention_days("COPILOT_AUDIT_READ_RETENTION_DAYS", 30)
+
 # Instance Changelog URL
 INSTANCE_CHANGELOG_URL = os.environ.get("INSTANCE_CHANGELOG_URL", "")
 

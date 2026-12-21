@@ -185,6 +185,32 @@
       "fallback_open": "Ce este deschis în acest proiect?",
       "fallback_summarize": "Rezumă acest proiect",
       "fallback_capabilities": "Ce poți face?"
+    },
+    "history": {
+      "title": "Modificări ale copilotului",
+      "subtitle": "Fiecare modificare făcută de copilot (sau de o regulă) în acest spațiu de lucru, începând cu cea mai recentă.",
+      "empty": "Nicio modificare încă. Modificările aplicate de copilot apar aici, unde poți vedea ce s-a schimbat și le poți anula.",
+      "loading": "Se încarcă modificările…",
+      "who": "Cine",
+      "what": "Ce s-a schimbat",
+      "when": "Când",
+      "source": "Sursă",
+      "chat": "Chat",
+      "rule": "Regulă",
+      "undone": "Anulată",
+      "not_undone": "Aplicată",
+      "undo": "Anulează",
+      "redo": "Refă",
+      "why": "De ce s-a produs această modificare",
+      "filters": {
+        "user": "Membru",
+        "project": "Proiect",
+        "tool": "Instrument",
+        "source": "Sursă",
+        "undone": "Stare",
+        "all": "Toate"
+      },
+      "affected_items": "{count, plural, one{# element} few{# elemente} other{# de elemente}}"
     }
   }
 }

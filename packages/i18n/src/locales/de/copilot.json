@@ -185,6 +185,32 @@
       "fallback_open": "Was ist in diesem Projekt offen?",
       "fallback_summarize": "Fassen Sie dieses Projekt zusammen",
       "fallback_capabilities": "Was können Sie?"
+    },
+    "history": {
+      "title": "Copilot-Änderungen",
+      "subtitle": "Jede Änderung, die der Copilot (oder eine Regel) in diesem Workspace vorgenommen hat, neueste zuerst.",
+      "empty": "Noch keine Änderungen. Angewendete Copilot-Änderungen erscheinen hier; Sie können sehen, was sich geändert hat, und sie rückgängig machen.",
+      "loading": "Änderungen werden geladen…",
+      "who": "Wer",
+      "what": "Änderung",
+      "when": "Wann",
+      "source": "Quelle",
+      "chat": "Chat",
+      "rule": "Regel",
+      "undone": "Rückgängig gemacht",
+      "not_undone": "Angewendet",
+      "undo": "Rückgängig",
+      "redo": "Erneut ausführen",
+      "why": "Warum diese Änderung",
+      "filters": {
+        "user": "Mitglied",
+        "project": "Projekt",
+        "tool": "Tool",
+        "source": "Quelle",
+        "undone": "Status",
+        "all": "Alle"
+      },
+      "affected_items": "{count, plural, one{# Element} other{# Elemente}}"
     }
   }
 }

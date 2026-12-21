@@ -185,6 +185,32 @@
       "fallback_open": "Wat is er open in dit project?",
       "fallback_summarize": "Vat dit project samen",
       "fallback_capabilities": "Wat kun je doen?"
+    },
+    "history": {
+      "title": "Copilot-wijzigingen",
+      "subtitle": "Elke wijziging die de copilot (of een regel) in deze werkruimte heeft gemaakt, nieuwste eerst.",
+      "empty": "Nog geen wijzigingen. Toegepaste copilot-wijzigingen verschijnen hier, waar je kunt zien wat er is veranderd en het ongedaan kunt maken.",
+      "loading": "Wijzigingen laden…",
+      "who": "Wie",
+      "what": "Wijziging",
+      "when": "Wanneer",
+      "source": "Bron",
+      "chat": "Chat",
+      "rule": "Regel",
+      "undone": "Ongedaan gemaakt",
+      "not_undone": "Toegepast",
+      "undo": "Ongedaan maken",
+      "redo": "Opnieuw uitvoeren",
+      "why": "Waarom deze wijziging",
+      "filters": {
+        "user": "Lid",
+        "project": "Project",
+        "tool": "Tool",
+        "source": "Bron",
+        "undone": "Status",
+        "all": "Alle"
+      },
+      "affected_items": "{count, plural, one{# item} other{# items}}"
     }
   }
 }

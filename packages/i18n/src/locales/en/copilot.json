@@ -154,6 +154,32 @@
       "modules_count": "{count, plural, one{# module} other{# modules}}",
       "states_count": "{count, plural, one{# state} other{# states}}"
     },
+    "history": {
+      "title": "Copilot changes",
+      "subtitle": "Every change the copilot (or a rule) made in this workspace, newest first.",
+      "empty": "No changes yet. The copilot's applied changes appear here, where you can see what changed and undo it.",
+      "loading": "Loading changes…",
+      "who": "Who",
+      "what": "What changed",
+      "when": "When",
+      "source": "Source",
+      "chat": "Chat",
+      "rule": "Rule",
+      "undone": "Undone",
+      "not_undone": "Applied",
+      "undo": "Undo",
+      "redo": "Redo",
+      "why": "Why did this happen",
+      "filters": {
+        "user": "Member",
+        "project": "Project",
+        "tool": "Tool",
+        "source": "Source",
+        "undone": "Status",
+        "all": "All"
+      },
+      "affected_items": "{count, plural, one{# item} other{# items}}"
+    },
     "suggestions": {
       "work_item_summarize": "Summarize \"{name}\" and suggest next steps",
       "work_item_draft_subtasks": "Draft sub-tasks for \"{name}\"",
