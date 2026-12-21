@@ -156,7 +156,7 @@ function Countdown(props: { proposedAt?: string }) {
 
 export const CopilotActions = observer(function CopilotActions(props: { workspaceSlug: string; actions: Action[] }) {
   const { workspaceSlug, actions } = props;
-  const { approve, reject, skip, repropose } = useCopilot();
+  const { approve, reject, skip, repropose, undo, redo } = useCopilot();
 
   // A card the user has decided on but the server has not yet applied is
   // "pending": it renders as settled (with an "Applying…" label) rather than as
@@ -168,7 +168,14 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
   return (
     <div className="flex flex-col gap-2">
       {settled.map((action) => (
-        <SettledActionCard key={action.id} workspaceSlug={workspaceSlug} action={action} onRepropose={repropose} />
+        <SettledActionCard
+          key={action.id}
+          workspaceSlug={workspaceSlug}
+          action={action}
+          onRepropose={repropose}
+          onUndo={undo}
+          onRedo={redo}
+        />
       ))}
 
       {pending.length === 1 &&
@@ -218,8 +225,10 @@ function SettledActionCard(props: {
   workspaceSlug: string;
   action: Action;
   onRepropose: (workspaceSlug: string, actionId: string) => void;
+  onUndo: (workspaceSlug: string, actionId: string) => void;
+  onRedo: (workspaceSlug: string, actionId: string) => void;
 }) {
-  const { workspaceSlug, action, onRepropose } = props;
+  const { workspaceSlug, action, onRepropose, onUndo, onRedo } = props;
   const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
   const [expanded, setExpanded] = useState(false);
   return (
@@ -276,6 +285,28 @@ function SettledActionCard(props: {
             label="Re-propose"
             onClick={() => void onRepropose(workspaceSlug, action.id)}
           />
+        </div>
+      )}
+      {action.status === "approved" && action.applied && action.undoable && (
+        <div className="mt-2 flex items-center gap-2">
+          {action.undone ? (
+            <Button
+              variant="secondary"
+              size="md"
+              stretch="auto"
+              label="Redo"
+              onClick={() => void onRedo(workspaceSlug, action.id)}
+            />
+          ) : (
+            <Button
+              variant="secondary"
+              size="md"
+              stretch="auto"
+              label="Undo"
+              onClick={() => void onUndo(workspaceSlug, action.id)}
+            />
+          )}
+          {action.undone && <span className="text-caption-sm-regular text-tertiary">Undone</span>}
         </div>
       )}
     </div>

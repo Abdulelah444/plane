@@ -130,10 +130,14 @@ class CopilotAuditLog(BaseModel):
     KIND_READ = "read"
     KIND_WRITE = "write"
     KIND_DESTRUCTIVE = "destructive"
+    KIND_UNDO = "undo"
+    KIND_REDO = "redo"
     KIND_CHOICES = (
         (KIND_READ, "Read"),
         (KIND_WRITE, "Write"),
         (KIND_DESTRUCTIVE, "Destructive"),
+        (KIND_UNDO, "Undo"),
+        (KIND_REDO, "Redo"),
     )
 
     workspace = models.ForeignKey(
@@ -364,6 +368,17 @@ class CopilotProposal(BaseModel):
     result = models.JSONField(default=dict, blank=True, null=True)
     # Snapshot of the tool's card-editable keys at proposal time.
     editable_fields = models.JSONField(default=list, blank=True)
+    # Undo bookkeeping. ``before_snapshot`` / ``after_snapshot`` are the
+    # touched fields (and created ids) captured immediately before and after the
+    # write ran; ``undo_plan`` is the inverse the undo endpoint applies, or
+    # ``{"undoable": false, "reason": …}`` when the write cannot be undone. The
+    # undo endpoint diffs the live state against ``after_snapshot`` to detect a
+    # conflict before applying. ``undone_at`` is set when the change was undone;
+    # the redo endpoint re-runs the write and clears it.
+    before_snapshot = models.JSONField(default=dict, blank=True)
+    after_snapshot = models.JSONField(default=dict, blank=True)
+    undo_plan = models.JSONField(default=dict, blank=True, null=True)
+    undone_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Copilot Proposal"

@@ -66,13 +66,15 @@ def _sanitize_read_memory(raw) -> list[dict]:
     return trim_memory(records, DEFAULT_MEMORY_CHARS)
 
 
-def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=None) -> dict:
+def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=None, undoable=False) -> dict:
     """Build one per-card ``card_status`` SSE event for the resume stream."""
     event: dict = {"type": "card_status", "id": action_id, "status": applied_or_failed}
     if result is not None:
         event["result"] = result
     if error is not None:
         event["error"] = str(error)
+    if applied_or_failed == "applied":
+        event["undoable"] = bool(undoable)
     return event
 
 
@@ -323,7 +325,14 @@ class CopilotResumeEndpoint(BaseAPIView):
 
             status_value = decided.get("status")
             if status_value == "applied":
-                card_status_events.append(_card_status_event(str(proposal_id), "applied", result=decided.get("result")))
+                card_status_events.append(
+                    _card_status_event(
+                        str(proposal_id),
+                        "applied",
+                        result=decided.get("result"),
+                        undoable=decided.get("undoable") is True,
+                    )
+                )
             elif status_value == "failed":
                 card_status_events.append(
                     _card_status_event(
@@ -446,6 +455,72 @@ class CopilotProposalReproposeEndpoint(BaseAPIView):
             "description": describe_action(request.user, slug, fresh.tool, fresh.arguments or {}),
         }
         return Response(payload, status=status.HTTP_201_CREATED)
+
+
+class CopilotProposalUndoEndpoint(BaseAPIView):
+    """Undo an applied copilot change, any time, from the change history.
+
+    Applies the proposal's stored inverse as the acting user. The live state is
+    diffed against the post-write snapshot first: when it still matches the
+    change is undone; when someone edited the touched fields since, the endpoint
+    returns ``409`` with ``changed_fields`` and the caller chooses to undo only
+    the untouched fields (``mode="untouched"``) or to undo anyway (``mode="force"``).
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, proposal_id):
+        from plane.utils.ai_copilot import undo_proposal
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        mode = request.data.get("mode") if isinstance(request.data, dict) else None
+        if mode not in (None, "", "default", "force", "untouched"):
+            return Response({"error": "mode must be 'force' or 'untouched'"}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = undo_proposal(request.user, workspace, str(proposal_id), mode or "default")
+
+        if result.get("status") == "conflict":
+            return Response(
+                {"error": result.get("error") or "These fields were changed after the copilot's edit.",
+                 "code": "conflict",
+                 "changed_fields": result.get("changed_fields") or []},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if result.get("status") == "not_undoable":
+            return Response({"error": result["error"], "code": "not_undoable"}, status=status.HTTP_409_CONFLICT)
+        if result.get("status") == "failed":
+            code = "bad_request"
+            return Response({"error": result["error"], "code": code}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "undone": True,
+                "summary": result.get("summary"),
+                "applied": result.get("applied"),
+                "error": result.get("error"),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CopilotProposalRedoEndpoint(BaseAPIView):
+    """Re-run an undone copilot change, as the user, so undo remains reversible."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, proposal_id):
+        from plane.utils.ai_copilot import redo_proposal
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        result = redo_proposal(request.user, workspace, str(proposal_id))
+        if result.get("status") == "failed":
+            return Response({"error": result["error"], "code": "bad_request"}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({"redone": True, "result": result.get("result")}, status=status.HTTP_200_OK)
 
 
 class CopilotAttachmentEndpoint(BaseAPIView):

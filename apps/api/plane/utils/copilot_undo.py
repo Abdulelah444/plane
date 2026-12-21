@@ -1,0 +1,1626 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Undo for every Copilot write.
+
+Each write tool registers a ``snapshot`` (the before/after state of the fields
+it touches, captured around execution) and an ``inverse`` (a pure function that
+maps ``(args, before, result)`` to a *plan* of concrete steps that reverse the
+write, or ``{"undoable": false, "reason": …}``). The plan is stored on the
+``CopilotProposal`` when the write is applied; the undo endpoint diffs the live
+state against ``after_snapshot`` to detect a conflict, then applies the plan as
+the acting user. ``apply_plan`` is the only place a plan becomes database
+writes — the steps are a small, auditable DSL of entity-level reversals.
+
+Adding or changing a write tool therefore touches two tables below:
+``SNAPSHOT`` (how to read its before/after state) and ``INVERSE`` (how to turn
+that state back). A tool that genuinely cannot be undone is listed in
+``NOT_UNDOABLE`` with a one-line reason shown on its card.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date
+from functools import partial
+from typing import Callable
+
+from django.db import transaction
+from django.utils import timezone
+
+from plane.utils.copilot._helpers import (
+    _bulk_targets,
+    _issue_identifier,
+    _resolve_draft,
+    _resolve_issue,
+    _resolve_module,
+    _resolve_notification,
+    _resolve_page,
+    _resolve_project,
+    _resolve_quick_link,
+    _resolve_sticky,
+    _resolve_view,
+    _resolve_webhook,
+    _resolve_workspace_project,
+    _set_issue_assignees,
+    _set_issue_labels,
+)
+
+
+def _plan(steps: list[dict], summary: str) -> dict:
+    return {"undoable": True, "steps": steps, "summary": summary}
+
+
+def _not_undoable(reason: str) -> dict:
+    return {"undoable": False, "reason": reason}
+
+
+@contextmanager
+def _acting(user):
+    """Run a block as ``user`` for authorship/activity via ``crum``."""
+    from crum import get_current_user, set_current_user
+
+    previous = get_current_user()
+    set_current_user(user)
+    try:
+        yield
+    finally:
+        if previous is None:
+            set_current_user(None)
+        else:
+            set_current_user(previous)
+
+
+def _norm(value):
+    """A JSON-safe rendering of a model value (dates/UUIDs become strings)."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (date,)):
+        return value.isoformat()
+    return str(value)
+
+
+def _fields_of(instance, names) -> dict:
+    return {name: _norm(getattr(instance, name, None)) for name in names}
+
+
+# ---------------------------------------------------------------------------
+# Snapshot functions — ``(user, slug, args, project, project_id) -> dict``.
+# Called before execute (``before``) and after execute (``after``). Anything the
+# undo diff must compare has to live here, so a later edit of the same fields
+# shows up as a conflict.
+# ---------------------------------------------------------------------------
+
+_ISSUE_FIELDS = (
+    "name",
+    "description_html",
+    "priority",
+    "state_id",
+    "start_date",
+    "target_date",
+    "parent_id",
+    "estimate_point_id",
+)
+
+
+def _issue_item(issue) -> dict:
+    """The undo-relevant state of one work item."""
+    from plane.db.models import CycleIssue, ModuleIssue
+
+    module = (
+        ModuleIssue.objects.filter(issue=issue, deleted_at__isnull=True).values_list("module_id", flat=True).first()
+    )
+    cycle = CycleIssue.objects.filter(issue=issue, deleted_at__isnull=True).values_list("cycle_id", flat=True).first()
+    assignee_ids = [str(a) for a in issue.assignees.values_list("id", flat=True)]
+    label_ids = [str(label_id) for label_id in issue.labels.values_list("id", flat=True)]
+    return {
+        "id": str(issue.id),
+        "identifier": _issue_identifier(issue),
+        "fields": _fields_of(issue, _ISSUE_FIELDS),
+        "assignee_ids": assignee_ids,
+        "label_ids": label_ids,
+        "module_id": str(module) if module else None,
+        "cycle_id": str(cycle) if cycle else None,
+    }
+
+
+def _resolve_issue_ids(user, slug, project_id, args) -> list[str]:
+    error, identifiers = _bulk_targets(user, slug, project_id, args)
+    if error:
+        return []
+    issue_ids: list[str] = []
+    for raw in identifiers:
+        issue = _resolve_issue(user, slug, project_id, str(raw))
+        if issue is not None and str(issue.id) not in issue_ids:
+            issue_ids.append(str(issue.id))
+    return issue_ids
+
+
+def _snap_update_work_item(user, slug, args, project, project_id):
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    return {"project_id": project_id, "items": [_issue_item(issue)]}
+
+
+def _snap_update_work_items(user, slug, args, project, project_id):
+    issue_ids = _resolve_issue_ids(user, slug, project_id, args)
+    items = []
+    from plane.db.models import Issue
+
+    for issue_id in issue_ids:
+        issue = Issue.objects.filter(pk=issue_id).first()
+        if issue is not None:
+            items.append(_issue_item(issue))
+    return {"project_id": project_id, "items": items}
+
+
+def _snap_issue_id(user, slug, project_id, identifier):
+    issue = _resolve_issue(user, slug, project_id, identifier, include_archived=True)
+    if issue is None:
+        return None
+    return {"id": str(issue.id), "archived": issue.archived_at is not None}
+
+
+def _snap_single_archivable(user, slug, args, project, project_id, *, identifier_key):
+    entry = _snap_issue_id(user, slug, project_id, args.get(identifier_key, ""))
+    if entry is None:
+        return {}
+    return {"project_id": project_id, "ids": [entry["id"]], "archived": {entry["id"]: entry["archived"]}}
+
+
+def _snap_bulk_issues(user, slug, args, project, project_id):
+    issue_ids = _resolve_issue_ids(user, slug, project_id, args)
+    from plane.db.models import Issue
+
+    archived = {}
+    for issue_id in issue_ids:
+        issue = Issue.objects.filter(pk=issue_id).first()
+        if issue is not None:
+            archived[issue_id] = issue.archived_at is not None
+    return {"project_id": project_id, "ids": issue_ids, "archived": archived}
+
+
+def _snap_relation(user, slug, args, project, project_id):
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    related_ids = []
+    for raw in args.get("identifiers") or []:
+        target = _resolve_issue(user, slug, project_id, str(raw))
+        if target is not None and target.id != issue.id and str(target.id) not in related_ids:
+            related_ids.append(str(target.id))
+    return {"issue_id": str(issue.id), "related_ids": related_ids, "relation_type": args.get("relation_type")}
+
+
+def _snap_relation_remove(user, slug, args, project, project_id):
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    related = _resolve_issue(user, slug, project_id, args.get("related_identifier", ""))
+    if issue is None or related is None:
+        return {}
+    return {
+        "issue_id": str(issue.id),
+        "related_id": str(related.id),
+        "relation_type": args.get("relation_type") or "relates_to",
+    }
+
+
+def _snap_issue_keyed(user, slug, args, project, project_id):
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    return {"issue_id": str(issue.id), "reaction": args.get("reaction"), "user_ids": args.get("user_ids")}
+
+
+def _snap_resolve_thread(user, slug, args, project, project_id):
+    from plane.db.models import IssueCommentAnchor
+
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    thread_id = str(args.get("thread_id") or "")
+    anchors = IssueCommentAnchor.objects.filter(issue_id=issue.id, thread_id=thread_id)
+    if not anchors.exists():
+        return {}
+    resolved = anchors.filter(resolved_at__isnull=False).exists()
+    return {"issue_id": str(issue.id), "thread_id": thread_id, "resolved": resolved}
+
+
+def _snap_create(user, slug, args, project, project_id):
+    return {"project_id": project_id}
+
+
+def _snap_module_archivable(user, slug, args, project, project_id, *, include_archived=False):
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "", include_archived=include_archived)
+    if module is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "ids": [str(module.id)],
+        "archived": {str(module.id): module.archived_at is not None},
+    }
+
+
+def _snap_module_update(user, slug, args, project, project_id):
+    from plane.db.models import ModuleMember
+
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {}
+    member_ids = [
+        str(m)
+        for m in ModuleMember.objects.filter(module=module, deleted_at__isnull=True).values_list("member_id", flat=True)
+    ]
+    return {
+        "project_id": project_id,
+        "items": [
+            {
+                "id": str(module.id),
+                "fields": _fields_of(module, ("name", "description", "status", "lead_id", "start_date", "target_date")),
+                "member_ids": member_ids,
+            }
+        ],
+    }
+
+
+def _snap_module_membership(user, slug, args, project, project_id):
+    from plane.db.models import ModuleIssue
+
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {}
+    ids = _resolve_issue_ids(user, slug, project_id, args)
+    present = [
+        str(i)
+        for i in ModuleIssue.objects.filter(module=module, issue_id__in=ids, deleted_at__isnull=True).values_list(
+            "issue_id", flat=True
+        )
+    ]
+    return {"project_id": project_id, "module_id": str(module.id), "ids": ids, "present": present}
+
+
+def _snap_move_work_items(user, slug, args, project, project_id):
+    from plane.db.models import ModuleIssue
+
+    source = _resolve_module(user, slug, project_id, args.get("source_module_id") or "")
+    target = _resolve_module(user, slug, project_id, args.get("target_module_id") or "")
+    if source is None or target is None:
+        return {}
+    if args.get("identifiers") or args.get("scope"):
+        ids = _resolve_issue_ids(user, slug, project_id, args)
+    else:
+        ids = [
+            str(i)
+            for i in ModuleIssue.objects.filter(module=source, deleted_at__isnull=True).values_list(
+                "issue_id", flat=True
+            )
+        ]
+    return {
+        "project_id": project_id,
+        "source_module_id": str(source.id),
+        "target_module_id": str(target.id),
+        "ids": ids,
+    }
+
+
+def _snap_page_update(user, slug, args, project, project_id):
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(page.id), "fields": _fields_of(page, ("name", "description_html"))}],
+    }
+
+
+def _snap_page_simple(user, slug, args, project, project_id, *, fields):
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "", include_archived=True)
+    if page is None:
+        return {}
+    return {"project_id": project_id, "items": [{"id": str(page.id), "fields": _fields_of(page, fields)}]}
+
+
+def _snap_page_archivable(user, slug, args, project, project_id):
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "", include_archived=True)
+    if page is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "ids": [str(page.id)],
+        "archived": {str(page.id): page.archived_at is not None},
+    }
+
+
+def _snap_project_update(user, slug, args, project, project_id):
+    project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+    if project is None:
+        return {}
+    return {
+        "project_id": str(project.id),
+        "items": [{"id": str(project.id), "fields": _fields_of(project, ("name", "description", "network"))}],
+    }
+
+
+def _snap_project_archivable(user, slug, args, project, project_id):
+    project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+    if project is None:
+        return {}
+    return {
+        "project_id": str(project.id),
+        "ids": [str(project.id)],
+        "archived": {str(project.id): project.archived_at is not None},
+    }
+
+
+def _snap_project_members(user, slug, args, project, project_id):
+    from plane.db.models import ProjectMember
+
+    project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+    if project is None:
+        return {}
+    member_ids = [str(mid) for mid in (args.get("member_ids") or args.get("members") or [])]
+    if not member_ids and args.get("member_id"):
+        member_ids = [str(args.get("member_id"))]
+    members = [
+        {"member_id": str(mid), "role": role, "is_active": is_active}
+        for mid, role, is_active in ProjectMember.objects.filter(
+            project_id=project.id, member_id__in=member_ids
+        ).values_list("member_id", "role", "is_active")
+    ]
+    return {"project_id": str(project.id), "members": members}
+
+
+def _snap_user_entity(user, slug, args, project, project_id, *, resolver, fields):
+    instance = resolver(user, slug, args.get("id") if args else None)
+    if instance is None:
+        return {}
+    return {"items": [{"id": str(instance.id), "fields": _fields_of(instance, fields)}]}
+
+
+def _snap_sticky(user, slug, args, project, project_id):
+    sticky = _resolve_sticky(user, slug, args.get("sticky_id") or "")
+    if sticky is None:
+        return {}
+    return {
+        "items": [
+            {
+                "id": str(sticky.id),
+                "fields": _fields_of(sticky, ("name", "description_html", "color", "background_color")),
+            }
+        ]
+    }
+
+
+def _snap_quick_link(user, slug, args, project, project_id):
+    link = _resolve_quick_link(user, slug, args.get("quick_link_id") or "")
+    if link is None:
+        return {}
+    return {"items": [{"id": str(link.id), "fields": _fields_of(link, ("title", "url"))}]}
+
+
+def _snap_draft(user, slug, args, project, project_id):
+    draft = _resolve_draft(user, slug, args.get("draft_id") or "")
+    if draft is None:
+        return {}
+    return {
+        "items": [
+            {
+                "id": str(draft.id),
+                "fields": _fields_of(
+                    draft, ("name", "description_html", "priority", "start_date", "target_date", "state_id")
+                ),
+            }
+        ]
+    }
+
+
+def _snap_view(user, slug, args, project, project_id):
+    view = _resolve_view(user, slug, args.get("view_id") or "", project_id)
+    if view is None:
+        return {}
+    return {
+        "items": [
+            {
+                "id": str(view.id),
+                "fields": _fields_of(
+                    view,
+                    (
+                        "name",
+                        "description",
+                        "access",
+                        "filters",
+                        "rich_filters",
+                        "display_filters",
+                        "display_properties",
+                    ),
+                ),
+            }
+        ]
+    }
+
+
+def _snap_webhook(user, slug, args, project, project_id):
+    webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+    if webhook is None:
+        return {}
+    return {
+        "items": [
+            {
+                "id": str(webhook.id),
+                "fields": _fields_of(webhook, ("url", "project", "issue", "module", "cycle", "issue_comment")),
+                "is_active": webhook.is_active,
+            }
+        ]
+    }
+
+
+def _snap_webhook_active(user, slug, args, project, project_id):
+    webhook = _resolve_webhook(user, slug, args.get("webhook_id") or "")
+    if webhook is None:
+        return {}
+    return {"is_active": {str(webhook.id): webhook.is_active}}
+
+
+def _snap_notification(user, slug, args, project, project_id):
+    notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+    if notification is None:
+        return {}
+    return {"read": {str(notification.id): notification.read_at is not None}}
+
+
+def _snap_all_notifications(user, slug, args, project, project_id):
+    from plane.db.models import Notification
+
+    read = {
+        str(nid): read_at is not None
+        for nid, read_at in Notification.objects.filter(
+            workspace__slug=slug, receiver=user, read_at__isnull=False
+        ).values_list("id", "read_at")
+    }
+    return {"read": read}
+
+
+# ---------------------------------------------------------------------------
+# Inverse functions — pure ``(args, before, result) -> plan``.
+# ---------------------------------------------------------------------------
+
+
+def _inv_create_issues(args, before, result):
+    ids = [item.get("id") for item in (result.get("created") or []) if isinstance(item, dict) and item.get("id")]
+    if not ids:
+        return _not_undoable("Nothing was created, so there is nothing to undo.")
+    return _plan(
+        [{"op": "archive_issues", "project_id": before.get("project_id"), "ids": ids}],
+        f"Archive the {len(ids)} created work item(s)",
+    )
+
+
+def _inv_create_issue(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The work item was not created.")
+    issue_id = result.get("id")
+    if not issue_id:
+        return _not_undoable("Nothing was created, so there is nothing to undo.")
+    return _plan(
+        [{"op": "archive_issues", "project_id": before.get("project_id"), "ids": [str(issue_id)]}],
+        f"Archive {result.get('identifier') or 'the created work item'}",
+    )
+
+
+def _inv_restore_issues(args, before, result):
+    items = before.get("items") or []
+    if items:
+        return _plan(
+            [{"op": "set_issues", "project_id": before.get("project_id"), "items": items}],
+            "Restore the previous values of the changed work item(s)",
+        )
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "restore_issues", "project_id": before.get("project_id"), "ids": ids}],
+        "Restore the archived work item(s)",
+    )
+
+
+def _inv_archive_again(args, before, result):
+    ids = [_normalise_id(i) for i in (before.get("ids") or [])]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "archive_issues", "project_id": before.get("project_id"), "ids": ids}],
+        "Archive the restored work item(s)",
+    )
+
+
+def _inv_add_relation(args, before, result):
+    if not before.get("issue_id") or not before.get("related_ids"):
+        return _not_undoable("The relation could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "remove_relations",
+                "issue_id": before["issue_id"],
+                "related_ids": before["related_ids"],
+                "relation_type": before.get("relation_type"),
+            }
+        ],
+        "Remove the work item relation",
+    )
+
+
+def _inv_remove_relation(args, before, result):
+    if not before.get("issue_id") or not before.get("related_id"):
+        return _not_undoable("The relation could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "add_relation",
+                "issue_id": before["issue_id"],
+                "related_id": before["related_id"],
+                "relation_type": before.get("relation_type"),
+            }
+        ],
+        "Restore the work item relation",
+    )
+
+
+def _inv_remove_link(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The link was not added.")
+    if not result.get("id"):
+        return _not_undoable("Nothing was added, so there is nothing to undo.")
+    return _plan([{"op": "remove_issue_link", "id": str(result["id"])}], "Remove the work item link")
+
+
+def _inv_remove_attachment(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("Nothing was attached, so there is nothing to undo.")
+    return _plan([{"op": "remove_issue_attachment", "id": str(result["id"])}], "Remove the work item attachment")
+
+
+def _inv_remove_reaction(args, before, result):
+    if not before.get("issue_id"):
+        return _not_undoable("The reaction could not be undone.")
+    return _plan(
+        [{"op": "remove_reaction", "issue_id": before["issue_id"], "reaction": before.get("reaction")}],
+        "Remove the reaction",
+    )
+
+
+def _inv_add_reaction(args, before, result):
+    if not before.get("issue_id"):
+        return _not_undoable("The reaction could not be undone.")
+    return _plan(
+        [{"op": "add_reaction", "issue_id": before["issue_id"], "reaction": before.get("reaction")}],
+        "Restore the reaction",
+    )
+
+
+def _inv_remove_subscribers(args, before, result):
+    if not before.get("issue_id"):
+        return _not_undoable("The subscribers could not be undone.")
+    return _plan(
+        [{"op": "remove_subscribers", "issue_id": before["issue_id"], "user_ids": before.get("user_ids") or []}],
+        "Remove the subscribers",
+    )
+
+
+def _inv_add_subscribers(args, before, result):
+    if not before.get("issue_id"):
+        return _not_undoable("The subscribers could not be undone.")
+    return _plan(
+        [{"op": "add_subscribers", "issue_id": before["issue_id"], "user_ids": before.get("user_ids") or []}],
+        "Restore the subscribers",
+    )
+
+
+def _inv_delete_comment(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The comment was not added.")
+    return _plan(
+        [{"op": "delete_comment", "id": str(result["id"]), "anchored": "thread_id" in result}],
+        "Delete the comment",
+    )
+
+
+def _inv_resolve_thread(args, before, result):
+    if not before.get("issue_id") or not before.get("thread_id"):
+        return _not_undoable("The thread state could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "set_thread_resolved",
+                "issue_id": before["issue_id"],
+                "thread_id": before["thread_id"],
+                "resolved": bool(before.get("resolved")),
+            }
+        ],
+        "Restore the thread resolution state",
+    )
+
+
+def _inv_create_module(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The module was not created.")
+    return _plan(
+        [{"op": "delete_modules", "project_id": before.get("project_id"), "ids": [str(result["id"])]}],
+        f"Delete the created module “{result.get('name') or ''}”",
+    )
+
+
+def _inv_create_modules(args, before, result):
+    ids = [item.get("id") for item in (result.get("created") or []) if isinstance(item, dict) and item.get("id")]
+    if not ids:
+        return _not_undoable("No modules were created.")
+    return _plan(
+        [{"op": "delete_modules", "project_id": before.get("project_id"), "ids": [str(i) for i in ids]}],
+        f"Delete the {len(ids)} created module(s)",
+    )
+
+
+def _inv_restore_modules(args, before, result):
+    items = before.get("items") or []
+    if items:
+        return _plan(
+            [{"op": "set_modules", "project_id": before.get("project_id"), "items": items}],
+            "Restore the previous values of the module",
+        )
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "restore_modules", "project_id": before.get("project_id"), "ids": ids}], "Restore the archived module"
+    )
+
+
+def _inv_archive_modules(args, before, result):
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "archive_modules", "project_id": before.get("project_id"), "ids": ids}], "Archive the restored module"
+    )
+
+
+def _inv_add_module_link(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The link was not added.")
+    return _plan([{"op": "remove_module_link", "id": str(result["id"])}], "Remove the module link")
+
+
+def _inv_restore_module_link(args, before, result):
+    return _plan(
+        [
+            {
+                "op": "add_module_link",
+                "module_id": args.get("module_id"),
+                "url": args.get("url"),
+                "title": args.get("title"),
+            }
+        ],
+        "Restore the module link",
+    )
+
+
+def _inv_add_items_to_module(args, before, result):
+    if not before.get("module_id"):
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "remove_items_from_module",
+                "project_id": before.get("project_id"),
+                "module_id": before["module_id"],
+                "ids": before.get("ids") or [],
+            }
+        ],
+        "Remove the work items from the module",
+    )
+
+
+def _inv_remove_items_from_module(args, before, result):
+    if not before.get("module_id"):
+        return _not_undoable("The change could not be undone.")
+    ids = [i for i in before.get("ids") or [] if i in (before.get("present") or [])]
+    return _plan(
+        [
+            {
+                "op": "add_items_to_module",
+                "project_id": before.get("project_id"),
+                "module_id": before["module_id"],
+                "ids": ids,
+            }
+        ],
+        "Restore the work items to the module",
+    )
+
+
+def _inv_move_work_items(args, before, result):
+    if not before.get("source_module_id") or not before.get("target_module_id") or not before.get("ids"):
+        return _not_undoable("The move could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "move_items",
+                "project_id": before.get("project_id"),
+                "source_module_id": before["target_module_id"],
+                "target_module_id": before["source_module_id"],
+                "ids": before["ids"],
+            }
+        ],
+        "Move the work items back",
+    )
+
+
+def _inv_delete_page(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The page was not created.")
+    return _plan(
+        [{"op": "archive_pages", "project_id": before.get("project_id"), "ids": [str(result["id"])]}],
+        f"Archive the “{result.get('name') or ''}” page",
+    )
+
+
+def _inv_restore_pages(args, before, result):
+    items = before.get("items") or []
+    if items:
+        return _plan(
+            [{"op": "set_pages", "project_id": before.get("project_id"), "items": items}],
+            "Restore the page",
+        )
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "restore_pages", "project_id": before.get("project_id"), "ids": ids}], "Restore the archived page"
+    )
+
+
+def _inv_restore_page_fields(args, before, result):
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The change could not be undone.")
+    return _plan([{"op": "set_pages", "project_id": before.get("project_id"), "items": items}], "Restore the page")
+
+
+def _inv_archive_project(args, before, result):
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan([{"op": "archive_projects", "ids": ids}], "Archive the restored project")
+
+
+def _inv_restore_projects(args, before, result):
+    items = before.get("items") or []
+    if items:
+        return _plan([{"op": "set_projects", "items": items}], "Restore the previous project settings")
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan([{"op": "restore_projects", "ids": ids}], "Restore the archived project")
+
+
+def _inv_project_members(args, before, result):
+    if not before.get("project_id") or not before.get("members"):
+        return _not_undoable("The membership change could not be undone.")
+    return _plan(
+        [{"op": "set_project_members", "project_id": before["project_id"], "members": before["members"]}],
+        "Restore the project members",
+    )
+
+
+def _inv_create_project(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The project was not created.")
+    return _plan(
+        [{"op": "archive_projects", "ids": [str(result["id"])]}],
+        f"Archive the created project “{result.get('name') or ''}”",
+    )
+
+
+def _inv_restore_entity_fields(args, before, result, *, op, entity_label):
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The change could not be undone.")
+    return _plan([{"op": op, "project_id": before.get("project_id"), "items": items}], f"Restore the {entity_label}")
+
+
+def _inv_delete_entity(args, before, result, *, op, entity_label):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable(f"The {entity_label} was not created.")
+    return _plan([{"op": op, "items": [{"id": str(result["id"])}]}], f"Delete the created {entity_label}")
+
+
+def _inv_webhook_active(args, before, result):
+    is_active = before.get("is_active") or {}
+    if not is_active:
+        return _not_undoable("The webhook state could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "set_webhook_active",
+                "items": [{"id": wid, "is_active": active} for wid, active in is_active.items()],
+            }
+        ],
+        "Restore the webhook state",
+    )
+
+
+def _inv_notification_unread(args, before, result):
+    read = before.get("read") or {}
+    ids = [nid for nid, was_read in read.items() if not was_read]
+    if not ids:
+        return _not_undoable("The notification was already read.")
+    return _plan([{"op": "mark_unread", "ids": ids}], "Mark the notification(s) unread")
+
+
+def _normalise_id(value) -> str:
+    if isinstance(value, dict):
+        value = value.get("id")
+    return str(value)
+
+
+# ---------------------------------------------------------------------------
+# Step appliers. ``apply_plan`` runs each step under the acting user, so
+# authorship and activity logging behave exactly as a write from the UI.
+# ---------------------------------------------------------------------------
+
+
+def _apply_archive_issues(user, step):
+    from plane.db.models import Issue
+
+    with _acting(user):
+        Issue.objects.filter(pk__in=step["ids"]).exclude(archived_at__isnull=False).update(
+            archived_at=timezone.now(), updated_at=timezone.now()
+        )
+
+
+def _apply_restore_issues(user, step):
+    from plane.db.models import Issue
+
+    with _acting(user):
+        Issue.objects.filter(pk__in=step["ids"]).update(archived_at=None, updated_at=timezone.now())
+
+
+def _apply_set_issues(user, step):
+    from plane.db.models import CycleIssue, Issue, Label, ModuleIssue
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            issue = Issue.objects.filter(pk=item.get("id")).first()
+            if issue is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(issue, field, value)
+            issue.save()
+            if "assignee_ids" in item:
+                _set_issue_assignees(issue, item.get("assignee_ids") or [])
+            if "label_ids" in item:
+                labels = list(Label.objects.filter(pk__in=item.get("label_ids") or [], deleted_at__isnull=True))
+                _set_issue_labels(issue, labels)
+            if "module_id" in item:
+                ModuleIssue.objects.filter(issue=issue, deleted_at__isnull=True).delete()
+                if item["module_id"]:
+                    ModuleIssue.objects.create(
+                        module_id=item["module_id"],
+                        issue=issue,
+                        project_id=issue.project_id,
+                        workspace_id=issue.workspace_id,
+                    )
+            if "cycle_id" in item:
+                CycleIssue.objects.filter(issue=issue, deleted_at__isnull=True).delete()
+                if item["cycle_id"]:
+                    CycleIssue.objects.get_or_create(
+                        cycle_id=item["cycle_id"],
+                        issue=issue,
+                        project_id=issue.project_id,
+                        workspace_id=issue.workspace_id,
+                    )
+
+
+def _apply_remove_relations(user, step):
+    from django.db.models import Q
+
+    from plane.db.models import IssueRelation
+
+    relation_type = step.get("relation_type") or "relates_to"
+    issue_id = step["issue_id"]
+    with _acting(user):
+        for related_id in step.get("related_ids") or []:
+            if relation_type == "blocks":
+                # The add tool stores "this blocks target" as target blocked_by this.
+                queryset = IssueRelation.objects.filter(
+                    issue_id=related_id, related_issue_id=issue_id, relation_type="blocked_by"
+                )
+            elif relation_type == "blocked_by":
+                queryset = IssueRelation.objects.filter(
+                    issue_id=issue_id, related_issue_id=related_id, relation_type="blocked_by"
+                )
+            else:
+                queryset = IssueRelation.objects.filter(relation_type=relation_type).filter(
+                    Q(issue_id=issue_id, related_issue_id=related_id)
+                    | Q(issue_id=related_id, related_issue_id=issue_id)
+                )
+            queryset.delete()
+
+
+def _apply_add_relation(user, step):
+    from django.db import IntegrityError
+
+    from plane.db.models import IssueRelation
+
+    relation_type = step.get("relation_type") or "relates_to"
+    issue_id = step["issue_id"]
+    related_id = step["related_id"]
+    if relation_type == "blocks":
+        stored_issue, stored_related, stored_type = related_id, issue_id, "blocked_by"
+    elif relation_type == "blocked_by":
+        stored_issue, stored_related, stored_type = issue_id, related_id, "blocked_by"
+    else:
+        stored_issue, stored_related, stored_type = issue_id, related_id, relation_type
+
+    with _acting(user):
+        try:
+            IssueRelation.objects.create(
+                issue_id=stored_issue,
+                related_issue_id=stored_related,
+                relation_type=stored_type,
+                created_by=user,
+                updated_by=user,
+            )
+        except IntegrityError:
+            pass
+
+
+def _apply_remove_issue_link(user, step):
+    from plane.db.models import IssueLink
+
+    with _acting(user):
+        IssueLink.objects.filter(pk=step["id"]).delete()
+
+
+def _apply_remove_issue_attachment(user, step):
+    from plane.db.models import FileAsset
+
+    with _acting(user):
+        FileAsset.objects.filter(pk=step["id"]).delete()
+
+
+def _apply_remove_reaction(user, step):
+    from plane.db.models import IssueReaction
+
+    with _acting(user):
+        IssueReaction.objects.filter(issue_id=step["issue_id"], reaction=step.get("reaction")).delete()
+
+
+def _apply_add_reaction(user, step):
+    from plane.db.models import IssueReaction
+
+    with _acting(user):
+        IssueReaction.objects.get_or_create(
+            issue_id=step["issue_id"],
+            actor=user,
+            reaction=step.get("reaction"),
+        )
+
+
+def _apply_remove_subscribers(user, step):
+    from plane.db.models import IssueSubscriber
+
+    with _acting(user):
+        IssueSubscriber.objects.filter(issue_id=step["issue_id"], subscriber_id__in=step.get("user_ids") or []).delete()
+
+
+def _apply_add_subscribers(user, step):
+    from plane.db.models import IssueSubscriber
+
+    with _acting(user):
+        for user_id in step.get("user_ids") or []:
+            IssueSubscriber.objects.get_or_create(issue_id=step["issue_id"], subscriber_id=str(user_id))
+
+
+def _apply_delete_comment(user, step):
+    from plane.db.models import IssueComment, IssueCommentAnchor
+
+    with _acting(user):
+        if step.get("anchored"):
+            IssueCommentAnchor.objects.filter(comment_id=step["id"]).delete()
+        IssueComment.objects.filter(pk=step["id"]).delete()
+
+
+def _apply_set_thread_resolved(user, step):
+    from plane.db.models import IssueCommentAnchor
+
+    resolved = step.get("resolved")
+    with _acting(user):
+        IssueCommentAnchor.objects.filter(issue_id=step["issue_id"], thread_id=step["thread_id"]).update(
+            resolved_at=timezone.now() if resolved else None,
+            resolved_by=user if resolved else None,
+            updated_at=timezone.now(),
+        )
+
+
+def _apply_delete_modules(user, step):
+    from plane.db.models import Module, ModuleIssue
+
+    with _acting(user):
+        ModuleIssue.objects.filter(module_id__in=step["ids"]).delete()
+        Module.objects.filter(pk__in=step["ids"]).delete()
+
+
+def _apply_restore_modules(user, step):
+    from plane.db.models import Module
+
+    with _acting(user):
+        Module.objects.filter(pk__in=step["ids"]).update(archived_at=None, updated_at=timezone.now())
+
+
+def _apply_archive_modules(user, step):
+    from plane.db.models import Module
+
+    with _acting(user):
+        Module.objects.filter(pk__in=step["ids"]).update(archived_at=timezone.now(), updated_at=timezone.now())
+
+
+def _apply_set_modules(user, step):
+    from plane.db.models import Module, ModuleMember
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            module = Module.objects.filter(pk=item.get("id")).first()
+            if module is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(module, field, value)
+            module.save()
+            if "member_ids" in item:
+                ModuleMember.objects.filter(module=module, deleted_at__isnull=True).delete()
+                for member_id in item.get("member_ids") or []:
+                    ModuleMember.objects.create(
+                        module=module,
+                        member_id=member_id,
+                        project_id=module.project_id,
+                        workspace_id=module.workspace_id,
+                    )
+
+
+def _apply_remove_module_link(user, step):
+    from plane.db.models import ModuleLink
+
+    with _acting(user):
+        ModuleLink.objects.filter(pk=step["id"]).delete()
+
+
+def _apply_add_module_link(user, step):
+    from plane.db.models import ModuleLink
+
+    with _acting(user):
+        if step.get("module_id"):
+            ModuleLink.objects.get_or_create(
+                module_id=step["module_id"], url=step.get("url") or "", defaults={"title": step.get("title")}
+            )
+
+
+def _apply_remove_items_from_module(user, step):
+    from plane.db.models import ModuleIssue
+
+    with _acting(user):
+        ModuleIssue.objects.filter(
+            module_id=step["module_id"], issue_id__in=step.get("ids") or [], deleted_at__isnull=True
+        ).delete()
+
+
+def _apply_add_items_to_module(user, step):
+    from plane.db.models import ModuleIssue
+
+    with _acting(user):
+        for issue_id in step.get("ids") or []:
+            ModuleIssue.objects.get_or_create(module_id=step["module_id"], issue_id=issue_id)
+
+
+def _apply_move_items(user, step):
+    from plane.db.models import ModuleIssue
+
+    with _acting(user):
+        with transaction.atomic():
+            for issue_id in step.get("ids") or []:
+                ModuleIssue.objects.get_or_create(module_id=step["target_module_id"], issue_id=issue_id)
+                ModuleIssue.objects.filter(
+                    module_id=step["source_module_id"], issue_id=issue_id, deleted_at__isnull=True
+                ).delete()
+
+
+def _apply_archive_pages(user, step):
+    from plane.db.models import Page
+
+    with _acting(user):
+        Page.objects.filter(pk__in=step["ids"]).update(archived_at=timezone.now(), updated_at=timezone.now())
+
+
+def _apply_restore_pages(user, step):
+    from plane.db.models import Page
+
+    with _acting(user):
+        Page.objects.filter(pk__in=step["ids"]).update(archived_at=None, updated_at=timezone.now())
+
+
+def _apply_set_pages(user, step):
+    from plane.db.models import Page
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            page = Page.objects.filter(pk=item.get("id")).first()
+            if page is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(page, field, value)
+            page.save()
+
+
+def _apply_archive_projects(user, step):
+    from plane.db.models import Project
+
+    with _acting(user):
+        Project.objects.filter(pk__in=step["ids"]).update(archived_at=timezone.now(), updated_at=timezone.now())
+
+
+def _apply_restore_projects(user, step):
+    from plane.db.models import Project
+
+    with _acting(user):
+        Project.objects.filter(pk__in=step["ids"]).update(archived_at=None, updated_at=timezone.now())
+
+
+def _apply_set_projects(user, step):
+    from plane.db.models import Project
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            project = Project.objects.filter(pk=item.get("id")).first()
+            if project is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(project, field, value)
+            project.save()
+
+
+def _apply_set_project_members(user, step):
+    from plane.db.models import ProjectMember
+
+    with _acting(user):
+        for member in step.get("members") or []:
+            ProjectMember.objects.filter(project_id=step["project_id"], member_id=member.get("member_id")).update(
+                role=member.get("role"), is_active=member.get("is_active", True), updated_at=timezone.now()
+            )
+
+
+def _apply_delete_sticky(user, step):
+    from plane.db.models import Sticky
+
+    with _acting(user):
+        Sticky.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_set_stickies(user, step):
+    from plane.db.models import Sticky
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            sticky = Sticky.objects.filter(pk=item.get("id")).first()
+            if sticky is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(sticky, field, value)
+            sticky.save()
+
+
+def _apply_delete_quick_links(user, step):
+    from plane.db.models import WorkspaceUserLink
+
+    with _acting(user):
+        WorkspaceUserLink.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_set_quick_links(user, step):
+    from plane.db.models import WorkspaceUserLink
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            link = WorkspaceUserLink.objects.filter(pk=item.get("id")).first()
+            if link is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(link, field, value)
+            link.save()
+
+
+def _apply_delete_drafts(user, step):
+    from plane.db.models import DraftIssue
+
+    with _acting(user):
+        DraftIssue.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_set_drafts(user, step):
+    from plane.db.models import DraftIssue
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            draft = DraftIssue.objects.filter(pk=item.get("id")).first()
+            if draft is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(draft, field, value)
+            draft.save()
+
+
+def _apply_delete_views(user, step):
+    from plane.db.models import IssueView
+
+    with _acting(user):
+        IssueView.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_set_views(user, step):
+    from plane.db.models import IssueView
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            view = IssueView.objects.filter(pk=item.get("id")).first()
+            if view is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(view, field, value)
+            view.save()
+
+
+def _apply_delete_webhooks(user, step):
+    from plane.db.models import Webhook
+
+    with _acting(user):
+        Webhook.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_set_webhooks(user, step):
+    from plane.db.models import Webhook
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            webhook = Webhook.objects.filter(pk=item.get("id")).first()
+            if webhook is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(webhook, field, value)
+            webhook.save()
+
+
+def _apply_set_webhook_active(user, step):
+    from plane.db.models import Webhook
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            Webhook.objects.filter(pk=item.get("id")).update(
+                is_active=bool(item.get("is_active")), updated_at=timezone.now()
+            )
+
+
+def _apply_mark_unread(user, step):
+    from plane.db.models import Notification
+
+    with _acting(user):
+        Notification.objects.filter(pk__in=step["ids"]).update(read_at=None, updated_at=timezone.now())
+
+
+_OPS = {
+    "archive_issues": _apply_archive_issues,
+    "restore_issues": _apply_restore_issues,
+    "set_issues": _apply_set_issues,
+    "remove_relations": _apply_remove_relations,
+    "add_relation": _apply_add_relation,
+    "remove_issue_link": _apply_remove_issue_link,
+    "remove_issue_attachment": _apply_remove_issue_attachment,
+    "remove_reaction": _apply_remove_reaction,
+    "add_reaction": _apply_add_reaction,
+    "remove_subscribers": _apply_remove_subscribers,
+    "add_subscribers": _apply_add_subscribers,
+    "delete_comment": _apply_delete_comment,
+    "set_thread_resolved": _apply_set_thread_resolved,
+    "delete_modules": _apply_delete_modules,
+    "restore_modules": _apply_restore_modules,
+    "archive_modules": _apply_archive_modules,
+    "set_modules": _apply_set_modules,
+    "remove_module_link": _apply_remove_module_link,
+    "add_module_link": _apply_add_module_link,
+    "remove_items_from_module": _apply_remove_items_from_module,
+    "add_items_to_module": _apply_add_items_to_module,
+    "move_items": _apply_move_items,
+    "archive_pages": _apply_archive_pages,
+    "restore_pages": _apply_restore_pages,
+    "set_pages": _apply_set_pages,
+    "archive_projects": _apply_archive_projects,
+    "restore_projects": _apply_restore_projects,
+    "set_projects": _apply_set_projects,
+    "set_project_members": _apply_set_project_members,
+    "delete_stickies": _apply_delete_sticky,
+    "set_stickies": _apply_set_stickies,
+    "delete_quick_links": _apply_delete_quick_links,
+    "set_quick_links": _apply_set_quick_links,
+    "delete_drafts": _apply_delete_drafts,
+    "set_drafts": _apply_set_drafts,
+    "delete_views": _apply_delete_views,
+    "set_views": _apply_set_views,
+    "delete_webhooks": _apply_delete_webhooks,
+    "set_webhooks": _apply_set_webhooks,
+    "set_webhook_active": _apply_set_webhook_active,
+    "mark_unread": _apply_mark_unread,
+}
+
+
+#: Write tools that cannot be undone, with the one-line reason shown on the card.
+NOT_UNDOABLE: dict[str, str] = {
+    "delete_work_item": "Work items are deleted permanently and cannot be restored.",
+    "delete_work_items": "Work items are deleted permanently and cannot be restored.",
+    "insert_html_block": "This splices HTML into a description in place and cannot be reversed automatically.",
+    "create_work_items_from_table": "The rows created from a table cannot be reversed as one unit.",
+    "delete_module": "Modules are deleted permanently and cannot be restored.",
+    "delete_page": "Pages are deleted permanently and cannot be restored.",
+    "restore_page_version": (
+        "This overwrites the page with an older version; restore the newer version from version history instead."
+    ),
+    "delete_sticky": "Stickies are deleted permanently and cannot be restored.",
+    "sticky_to_work_item": "A sticky converted into a work item removes the sticky; it cannot be undone automatically.",
+    "delete_quick_link": "Quick links are deleted permanently and cannot be restored.",
+    "delete_draft": "Drafts are deleted permanently and cannot be restored.",
+    "draft_to_work_item": "A draft converted into a work item removes the draft; it cannot be undone automatically.",
+    "delete_view": "Saved views are deleted permanently and cannot be restored.",
+    "delete_webhook": "Webhooks are deleted permanently and cannot be restored.",
+    "vault_create_folder": "Vault folder operations are not reversible via undo.",
+    "vault_save_file": "Vault file writes are not reversible via undo.",
+    "vault_rename": "Vault renames are not reversible via undo.",
+    "vault_move": "Vault moves are not reversible via undo.",
+    "vault_delete": "Vault deletions are permanent and cannot be restored.",
+    "export_work_items": "An export has no persistent state to undo.",
+    "create_document_from_template": "A generated document has no stable identity to undo back to.",
+    "regenerate_template_section": "Generated section text has no prior state to restore.",
+    "edit_template_card": "Template card edits have no prior state to restore.",
+    "edit_template_row": "Template row edits have no prior state to restore.",
+}
+
+
+SNAPSHOT: dict[str, Callable] = {
+    "create_work_item": _snap_create,
+    "create_work_items": _snap_create,
+    "update_work_item": _snap_update_work_item,
+    "update_work_items": _snap_update_work_items,
+    "archive_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
+    "delete_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
+    "archive_work_items": _snap_bulk_issues,
+    "delete_work_items": _snap_bulk_issues,
+    "restore_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
+    "add_work_item_relation": _snap_relation,
+    "remove_work_item_relation": _snap_relation_remove,
+    "add_work_item_link": _snap_issue_keyed,
+    "add_work_item_attachment": _snap_issue_keyed,
+    "add_work_item_reaction": _snap_issue_keyed,
+    "remove_work_item_reaction": _snap_issue_keyed,
+    "add_work_item_subscribers": _snap_issue_keyed,
+    "remove_work_item_subscribers": _snap_issue_keyed,
+    "add_work_item_comment": _snap_create,
+    "add_anchored_comment": _snap_create,
+    "resolve_thread": _snap_resolve_thread,
+    "create_module": _snap_create,
+    "create_modules": _snap_create,
+    "update_module": _snap_module_update,
+    "add_module_link": _snap_create,
+    "remove_module_link": _snap_create,
+    "remove_work_items_from_module": _snap_module_membership,
+    "add_work_items_to_module": _snap_module_membership,
+    "move_work_items": _snap_move_work_items,
+    "restore_module": partial(_snap_module_archivable, include_archived=True),
+    "archive_module": _snap_module_archivable,
+    "create_page": _snap_create,
+    "update_page": _snap_page_update,
+    "append_page_section": _snap_page_update,
+    "duplicate_page": _snap_create,
+    "set_page_lock": partial(_snap_page_simple, fields=("is_locked",)),
+    "set_page_access": partial(_snap_page_simple, fields=("access",)),
+    "archive_page": _snap_page_archivable,
+    "create_project": _snap_create,
+    "update_project": _snap_project_update,
+    "archive_project": _snap_project_archivable,
+    "restore_project": _snap_project_archivable,
+    "add_project_members": _snap_project_members,
+    "remove_project_members": _snap_project_members,
+    "change_project_member_role": _snap_project_members,
+    "create_sticky": _snap_create,
+    "update_sticky": _snap_sticky,
+    "create_quick_link": _snap_create,
+    "update_quick_link": _snap_quick_link,
+    "create_draft": _snap_create,
+    "update_draft": _snap_draft,
+    "create_view": _snap_create,
+    "update_view": _snap_view,
+    "create_webhook": _snap_create,
+    "update_webhook": _snap_webhook,
+    "enable_webhook": _snap_webhook_active,
+    "disable_webhook": _snap_webhook_active,
+    "mark_notification_read": _snap_notification,
+    "mark_all_notifications_read": _snap_all_notifications,
+}
+
+
+INVERSE: dict[str, Callable] = {
+    "create_work_item": _inv_create_issue,
+    "create_work_items": _inv_create_issues,
+    "update_work_item": _inv_restore_issues,
+    "update_work_items": _inv_restore_issues,
+    "archive_work_item": _inv_restore_issues,
+    "archive_work_items": _inv_restore_issues,
+    "restore_work_item": _inv_archive_again,
+    "add_work_item_relation": _inv_add_relation,
+    "remove_work_item_relation": _inv_remove_relation,
+    "add_work_item_link": _inv_remove_link,
+    "add_work_item_attachment": _inv_remove_attachment,
+    "add_work_item_reaction": _inv_remove_reaction,
+    "remove_work_item_reaction": _inv_add_reaction,
+    "add_work_item_subscribers": _inv_remove_subscribers,
+    "remove_work_item_subscribers": _inv_add_subscribers,
+    "add_work_item_comment": _inv_delete_comment,
+    "add_anchored_comment": _inv_delete_comment,
+    "resolve_thread": _inv_resolve_thread,
+    "create_module": _inv_create_module,
+    "create_modules": _inv_create_modules,
+    "update_module": _inv_restore_modules,
+    "add_module_link": _inv_add_module_link,
+    "remove_module_link": _inv_restore_module_link,
+    "remove_work_items_from_module": _inv_remove_items_from_module,
+    "add_work_items_to_module": _inv_add_items_to_module,
+    "move_work_items": _inv_move_work_items,
+    "restore_module": _inv_archive_modules,
+    "archive_module": _inv_restore_modules,
+    "create_page": _inv_delete_page,
+    "update_page": _inv_restore_page_fields,
+    "append_page_section": _inv_restore_page_fields,
+    "duplicate_page": _inv_delete_page,
+    "set_page_lock": _inv_restore_page_fields,
+    "set_page_access": _inv_restore_page_fields,
+    "archive_page": _inv_restore_pages,
+    "create_project": _inv_create_project,
+    "update_project": _inv_restore_projects,
+    "archive_project": _inv_restore_projects,
+    "restore_project": _inv_archive_project,
+    "add_project_members": _inv_project_members,
+    "remove_project_members": _inv_project_members,
+    "change_project_member_role": _inv_project_members,
+    "create_sticky": partial(_inv_delete_entity, op="delete_stickies", entity_label="sticky"),
+    "update_sticky": partial(_inv_restore_entity_fields, op="set_stickies", entity_label="sticky"),
+    "create_quick_link": partial(_inv_delete_entity, op="delete_quick_links", entity_label="quick link"),
+    "update_quick_link": partial(_inv_restore_entity_fields, op="set_quick_links", entity_label="quick link"),
+    "create_draft": partial(_inv_delete_entity, op="delete_drafts", entity_label="draft"),
+    "update_draft": partial(_inv_restore_entity_fields, op="set_drafts", entity_label="draft"),
+    "create_view": partial(_inv_delete_entity, op="delete_views", entity_label="view"),
+    "update_view": partial(_inv_restore_entity_fields, op="set_views", entity_label="view"),
+    "create_webhook": partial(_inv_delete_entity, op="delete_webhooks", entity_label="webhook"),
+    "update_webhook": partial(_inv_restore_entity_fields, op="set_webhooks", entity_label="webhook"),
+    "enable_webhook": _inv_webhook_active,
+    "disable_webhook": _inv_webhook_active,
+    "mark_notification_read": _inv_notification_unread,
+    "mark_all_notifications_read": _inv_notification_unread,
+}
+
+
+def annotate(registry) -> None:
+    """Wire ``snapshot`` / ``inverse`` / ``undoable`` onto every write tool.
+
+    Called once after all area modules have registered. A write tool that ends up
+    with neither an inverse nor an explicit ``undoable=False`` is a coverage
+    error, caught by ``test_ai_copilot_undo``.
+    """
+    for tool in registry:
+        if tool.is_read:
+            continue
+        if tool.name in SNAPSHOT:
+            tool.snapshot = SNAPSHOT[tool.name]
+        if tool.name in INVERSE:
+            tool.inverse = INVERSE[tool.name]
+        if tool.name in NOT_UNDOABLE:
+            tool.undoable = False
+            tool.no_undo_reason = NOT_UNDOABLE[tool.name]
+        elif tool.inverse is not None:
+            tool.undoable = True
+        else:
+            tool.undoable = None
+
+
+def capture(user, slug: str, tool: str, args: dict) -> dict:
+    """Run a tool's snapshot for the acting user, swallowing lookup errors.
+
+    ``before`` is captured pre-execution and ``after`` post-execution; the undo
+    endpoint compares the two to detect a conflicting edit made in between.
+    """
+    from plane.utils.copilot.base import registry
+
+    entry = registry.get(tool)
+    if entry is None or entry.snapshot is None:
+        return {}
+    project = _resolve_project(user, slug, args.get("project_id"))
+    project_id = str(project.id) if project is not None else None
+    try:
+        return entry.snapshot(user, slug, args, project, project_id) or {}
+    except Exception:  # noqa: BLE001 - a snapshot failure must never block a write
+        return {}
+
+
+def build_plan(tool: str, args: dict, before: dict, result: dict) -> dict:
+    """The undo plan for an applied write, or ``{"undoable": false, …}``."""
+    from plane.utils.copilot.base import registry
+
+    entry = registry.get(tool)
+    if entry is None:
+        return _not_undoable("This change cannot be undone.")
+    if entry.inverse is None:
+        return _not_undoable(entry.no_undo_reason or "This change cannot be undone.")
+    try:
+        plan = entry.inverse(args, before, result)
+    except Exception:  # noqa: BLE001 - a bad inverse degrades to not-undoable, never crashes
+        return _not_undoable("This change cannot be undone.")
+    if not isinstance(plan, dict) or "undoable" not in plan:
+        return _not_undoable("This change cannot be undone.")
+    return plan
+
+
+def apply_plan(user, slug: str, plan: dict) -> dict:
+    """Apply an undo plan as the acting user. Returns ``{"error": …}`` on failure."""
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    if not steps:
+        return {"error": "Nothing to undo."}
+    applied = 0
+    errors = []
+    for step in steps:
+        op = step.get("op") if isinstance(step, dict) else None
+        handler = _OPS.get(op)
+        if handler is None:
+            errors.append(f"Unknown undo step {op}")
+            continue
+        try:
+            handler(user, step)
+            applied += 1
+        except Exception as exc:  # noqa: BLE001 - record and carry on; other steps still run
+            errors.append(f"{op}: {exc.__class__.__name__}")
+    result: dict = {"applied": applied}
+    if errors:
+        result["error"] = "; ".join(errors)
+    return result
+
+
+def diff_snapshots(after: dict, current: dict, prefix: str = "") -> list[str]:
+    """The dotted paths whose value differs between ``after`` and ``current``.
+
+    Used by the undo endpoint to name the fields a third party changed since the
+    copilot's edit, before offering "undo untouched / undo anyway / cancel".
+    """
+    return _diff(after, current, prefix)
+
+
+def _diff(after, current, prefix: str) -> list[str]:
+    changed: list[str] = []
+    if isinstance(after, dict) and isinstance(current, dict):
+        for key, after_value in after.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if key not in current:
+                changed.append(path)
+            else:
+                changed.extend(_diff(after_value, current[key], path))
+        for key in current:
+            if key not in after:
+                changed.append(f"{prefix}.{key}" if prefix else key)
+    elif isinstance(after, list) and isinstance(current, list):
+        if len(after) != len(current):
+            changed.append(f"{prefix}.length" if prefix else "length")
+        for index, (a, c) in enumerate(zip(after, current)):
+            changed.extend(_diff(a, c, f"{prefix}.{index}" if prefix else str(index)))
+    elif after != current:
+        changed.append(prefix or ".")
+    return changed

@@ -743,9 +743,12 @@ class CopilotSessionView(BaseAPIView):
             card["status"] = proposal_card_status(proposal.status)
             card["proposed_at"] = proposal.created_at.isoformat()
             card["expires_at"] = proposal.expires_at.isoformat()
+            plan = proposal.undo_plan if isinstance(proposal.undo_plan, dict) else {}
             if proposal.status == CopilotProposal.STATUS_APPLIED:
                 card["applied"] = True
                 card["error"] = None
+                card["undoable"] = plan.get("undoable") is True
+                card["undone"] = proposal.undone_at is not None
             elif proposal.status == CopilotProposal.STATUS_FAILED:
                 card["applied"] = False
                 result = proposal.result if isinstance(proposal.result, dict) else {}

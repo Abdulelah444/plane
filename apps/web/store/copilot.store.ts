@@ -6,6 +6,7 @@
 
 import { action, computed, makeObservable, observable, runInAction } from "mobx";
 // plane imports
+import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
 import type {
   TAICopilotAction,
@@ -85,6 +86,10 @@ export type TCopilotTurn = TAICopilotMessage & {
     result?: Record<string, unknown>;
     /** True once the server reported this write executed, so a retry never runs it twice. */
     applied?: boolean;
+    /** True when the server says this change can be undone (has a stored inverse). */
+    undoable?: boolean;
+    /** True when the change has been undone (the card offers Redo instead). */
+    undone?: boolean;
   })[];
   /** Read-tool lookups the model made, shown for transparency. */
   toolResults: TAICopilotToolResult[];
@@ -167,6 +172,10 @@ export interface ICopilotStore {
   skip: (workspaceSlug: string, actionId: string) => Promise<void>;
   /** Reset an expired card to pending with a fresh proposal timestamp. */
   repropose: (workspaceSlug: string, actionId: string) => Promise<void>;
+  /** Undo an applied change, resolving a conflict with ``force`` when asked. */
+  undo: (workspaceSlug: string, actionId: string, force?: boolean) => Promise<void>;
+  /** Re-run an undone change, as the user. */
+  redo: (workspaceSlug: string, actionId: string) => Promise<void>;
   /** Rate an assistant message up or down; sending the same rating clears it. */
   rateMessage: (workspaceSlug: string, turnId: string, rating: "up" | "down") => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
@@ -258,6 +267,8 @@ export class CopilotStore implements ICopilotStore {
       reject: action,
       skip: action,
       repropose: action,
+      undo: action,
+      redo: action,
       rateMessage: action,
       loadSession: action,
       newChat: action,
@@ -485,6 +496,7 @@ export class CopilotStore implements ICopilotStore {
       status?: "applied" | "failed";
       error?: string;
       stopped?: boolean;
+      undoable?: boolean;
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
@@ -519,6 +531,8 @@ export class CopilotStore implements ICopilotStore {
           card.result = e.result;
           card.error = undefined;
           card.applied = true;
+          card.undoable = e.undoable;
+          card.undone = false;
         } else if (e.status === "failed") {
           card.status = "failed";
           card.error = e.error ?? "Could not apply. Check permissions or try again.";
@@ -916,6 +930,55 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
+  /** Undo an applied change; the server confirms — or reports a conflict. */
+  undo = async (workspaceSlug: string, actionId: string, force = false) => {
+    const resolvedAction = this.findAction(actionId);
+    if (!resolvedAction || resolvedAction.status !== "approved" || !resolvedAction.applied) return;
+
+    try {
+      const result = await copilotService.undoProposal(workspaceSlug, actionId, force ? "force" : undefined);
+      runInAction(() => {
+        resolvedAction.undone = true;
+        resolvedAction.result = undefined;
+      });
+      setToast({ type: "success", title: "Change undone", message: result.summary });
+      this.persist(workspaceSlug);
+      this.refreshPages(workspaceSlug);
+    } catch (caught) {
+      // A conflict: surface the fields; the caller may re-issue with ``force``.
+      const payload = caught as { code?: string; changed_fields?: string[]; error?: string };
+      if (payload?.code === "conflict") {
+        setToast({
+          type: "warning",
+          title: "Edited since the copilot's change",
+          message: payload.error ?? "Undo only the untouched fields, or undo anyway.",
+        });
+      } else {
+        setToast({ type: "error", title: "Could not undo", message: payload?.error ?? "Try again." });
+      }
+    }
+  };
+
+  /** Re-run an undone change, so it is applied again (and undoable again). */
+  redo = async (workspaceSlug: string, actionId: string) => {
+    const resolvedAction = this.findAction(actionId);
+    if (!resolvedAction || !resolvedAction.undone) return;
+
+    try {
+      const result = await copilotService.redoProposal(workspaceSlug, actionId);
+      runInAction(() => {
+        resolvedAction.undone = false;
+        resolvedAction.result = result.result;
+      });
+      setToast({ type: "success", title: "Change reapplied" });
+      this.persist(workspaceSlug);
+      this.refreshPages(workspaceSlug);
+    } catch (caught) {
+      const payload = caught as { error?: string };
+      setToast({ type: "error", title: "Could not redo", message: payload?.error ?? "Try again." });
+    }
+  };
+
   /**
    * Rate an assistant message up or down. Optimistic: the thumb flips at once,
    * the server records (or clears, when the same rating is sent again) the row,
@@ -1043,6 +1106,8 @@ export class CopilotStore implements ICopilotStore {
           error: typeof c.error === "string" ? c.error : undefined,
           result: c.result as Record<string, unknown> | undefined,
           applied: c.applied === true,
+          undoable: c.undoable === true,
+          undone: c.undone === true,
         };
       }),
       toolResults: (message.tool_results ?? []).map((entry: unknown) => {

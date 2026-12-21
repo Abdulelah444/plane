@@ -62,6 +62,20 @@ class Tool:
     # The copilot_registry entity this tool reads (general tools only).
     workspace: bool = False
     # True when the tool is scoped to the acting user/workspace, not a project.
+    snapshot: Optional[Callable] = None
+    # ``(user, slug, args, project, project_id) -> dict``: the before/after state
+    # of the touched fields, captured around execution for the undo diff.
+    inverse: Optional[Callable] = None
+    # ``(args, before, result) -> dict``: a pure function returning the undo plan
+    # — ``{"undoable": true, "steps": […], "summary": "…"}`` or, for a write that
+    # cannot be undone, ``{"undoable": false, "reason": "…"}``. ``None`` on a
+    # write tool that neither implements an inverse nor opts out is a coverage
+    # error, caught by ``test_ai_copilot_undo``.
+    undoable: Optional[bool] = None
+    # ``False`` marks a write as explicitly not undoable (its card says so); any
+    # other value is derived from whether ``inverse`` is set.
+    no_undo_reason: str = ""
+    # Why a ``undoable=False`` tool cannot be undone, shown on the applied card.
 
     #: Whether the tool is destructive (drives the red approval card).
     @property
@@ -72,6 +86,11 @@ class Tool:
     @property
     def is_read(self) -> bool:
         return self.tier == READ
+
+    #: Whether a write is undoable (has an inverse) — read tools are never undoable.
+    @property
+    def is_undoable(self) -> bool:
+        return self.inverse is not None
 
 
 ToolHandler = Callable[[object, str, dict], dict]

@@ -265,7 +265,7 @@ export type TAICopilotDecision = {
 
 /** Per-card execution result streamed by the resume endpoint before the model continuation. */
 export type TAICopilotCardStatusEvent =
-  | { type: "card_status"; id: string; status: "applied"; result: Record<string, unknown> }
+  | { type: "card_status"; id: string; status: "applied"; result: Record<string, unknown>; undoable?: boolean }
   | {
       type: "card_status";
       id: string;
@@ -273,6 +273,14 @@ export type TAICopilotCardStatusEvent =
       error: string;
       result?: Record<string, unknown>;
     };
+
+/** The undo endpoint's success payload; a conflict or not-undoable refusal throws instead. */
+export type TAICopilotUndoResult = {
+  undone: boolean;
+  summary?: string;
+  applied?: number;
+  error?: string;
+};
 
 /** A freshly re-proposed card, minted under a new server proposal id. */
 export type TAICopilotProposalRepropose = {

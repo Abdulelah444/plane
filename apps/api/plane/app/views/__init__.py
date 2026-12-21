@@ -275,7 +275,9 @@ from .ai import (
 )
 from .ai_copilot import (
     CopilotAttachmentEndpoint,
+    CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
+    CopilotProposalUndoEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
     CopilotTurnCancelEndpoint,

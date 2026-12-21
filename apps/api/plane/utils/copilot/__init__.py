@@ -23,6 +23,11 @@ from plane.utils.copilot.base import (
 )
 from plane.utils.copilot import tools as _tools  # noqa: F401  (registers areas)
 
+# Undo annotation (``copilot_undo.annotate``) runs in ``plane.utils.ai_copilot``
+# once every area has imported — keeping it out of this package avoids a
+# ``copilot_undo`` → ``copilot`` → ``copilot_undo`` import cycle, since
+# ``copilot_undo`` itself imports ``_helpers`` from this package.
+
 
 def _derive_sets():
     """Return the tier/work sets derived from the registered tools."""

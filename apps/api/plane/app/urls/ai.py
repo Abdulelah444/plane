@@ -8,7 +8,9 @@ from plane.app.views import (
     CopilotAttachmentEndpoint,
     CopilotFeedbackListEndpoint,
     CopilotFeedbackSubmitEndpoint,
+    CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
+    CopilotProposalUndoEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
     CopilotTurnCancelEndpoint,
@@ -144,6 +146,17 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/proposals/<uuid:proposal_id>/repropose/",
         CopilotProposalReproposeEndpoint.as_view(),
         name="copilot-proposal-repropose",
+    ),
+    # Undo / redo an applied change, any time, from the change history.
+    path(
+        "workspaces/<str:slug>/ai/copilot/proposals/<uuid:proposal_id>/undo/",
+        CopilotProposalUndoEndpoint.as_view(),
+        name="copilot-proposal-undo",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/proposals/<uuid:proposal_id>/redo/",
+        CopilotProposalRedoEndpoint.as_view(),
+        name="copilot-proposal-redo",
     ),
     path(
         "workspaces/<str:slug>/ai/copilot/attachments/",

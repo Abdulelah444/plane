@@ -17,6 +17,7 @@ import type {
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
   TAICopilotStreamEvent,
+  TAICopilotUndoResult,
   TAIProvider,
   TAIProviderInput,
   TAISectionGenerationResult,
@@ -385,6 +386,31 @@ export class AICopilotService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data ?? { error: "The proposal could not be re-proposed." };
+      });
+  }
+
+  /** Undo an applied copilot change; ``mode`` resolves a conflict (force/untouched). */
+  async undoProposal(
+    workspaceSlug: string,
+    proposalId: string,
+    mode?: "force" | "untouched"
+  ): Promise<TAICopilotUndoResult> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/undo/`, { mode })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The change could not be undone." };
+      });
+  }
+
+  /** Re-run an undone copilot change, as the user, so it can be undone again. */
+  async redoProposal(
+    workspaceSlug: string,
+    proposalId: string
+  ): Promise<{ redone: boolean; result: Record<string, unknown> }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/redo/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The change could not be redone." };
       });
   }
 

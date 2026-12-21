@@ -143,7 +143,13 @@ class TestCopilotResumeEndpoint:
         # A per-card status event streams for each *executed* write, ahead of text.
         card_status = [e for e in events if e["type"] == "card_status"]
         assert card_status == [
-            {"type": "card_status", "id": ids[0], "status": "applied", "result": {"id": "created"}}
+            {
+                "type": "card_status",
+                "id": ids[0],
+                "status": "applied",
+                "result": {"id": "created"},
+                "undoable": True,
+            }
         ]
         assert events[0]["type"] == "card_status"
         assert [e["type"] for e in events] == ["card_status", "text_delta", "done"]
@@ -385,6 +391,7 @@ class TestCopilotResumeEndpoint:
                 "id": ids[0],
                 "status": "applied",
                 "result": {"id": "created", "identifier": "TENANCY-1"},
+                "undoable": True,
             }
         ]
 

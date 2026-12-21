@@ -41,6 +41,13 @@ from plane.utils.copilot import (
     registry,
 )
 from plane.utils.copilot._helpers import _resolve_project, _resolve_workspace
+from plane.utils.copilot_undo import (
+    annotate,
+    apply_plan,
+    build_plan,
+    capture,
+    diff_snapshots,
+)
 from plane.utils.copilot_memory import render_memory
 from plane.utils.copilot_registry import (
     describe_entity,
@@ -69,6 +76,12 @@ from plane.utils.copilot_tracing import (
 from plane.utils.exception_logger import log_exception
 
 logger = logging.getLogger("plane.api")
+
+# Wire each write tool's ``snapshot`` / ``inverse`` / ``undoable`` marker once
+# the whole area catalogue is registered. Done here (not in
+# ``plane.utils.copilot``) because ``copilot_undo`` imports the package's
+# ``_helpers``, so annotating inside the package would be a circular import.
+annotate(registry)
 
 
 MAX_TOOL_ROUNDS = 60
@@ -510,7 +523,6 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
     return entry.execute(user, slug, args, project, project_id)
 
 
-
 def resume_arguments(tool: str, proposed: dict | None, override: dict | None) -> dict:
     """The arguments a resume may run, merging only card-editable overrides.
 
@@ -633,10 +645,7 @@ def disabled_tools_for(workspace) -> set[str]:
     # Entity-level write switches fold their tools in: disabling writes to an
     # entity also disables every tool that mutates it.
     entity_write_disabled = {
-        tool
-        for key in write_disabled_entities(workspace)
-        for tool in entity_write_tools(key)
-        if tool in ALL_TOOLS
+        tool for key in write_disabled_entities(workspace) for tool in entity_write_tools(key) if tool in ALL_TOOLS
     }
     # Ignore unknown keys so a stale setting cannot break a turn.
     return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default | entity_write_disabled
@@ -1044,12 +1053,9 @@ def session_attachments(user, slug: str) -> list[dict]:
     """
     from plane.db.models import CopilotSession, FileAsset
 
-    session = (
-        CopilotSession.objects.filter(
-            user=user, workspace__slug=slug, is_archived=False, deleted_at__isnull=True
-        )
-        .first()
-    )
+    session = CopilotSession.objects.filter(
+        user=user, workspace__slug=slug, is_archived=False, deleted_at__isnull=True
+    ).first()
     if session is None:
         return []
     assets = FileAsset.objects.filter(
@@ -1605,9 +1611,7 @@ def run_loop(
                     # so the panel shows real progress, never one generic line.
                     yield {
                         "type": "step",
-                        "text": _activity_line(
-                            item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
-                        ),
+                        "text": _activity_line(item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
@@ -1625,15 +1629,11 @@ def run_loop(
                 item = parsed[index]
                 yield {
                     "type": "step",
-                    "text": _activity_line(
-                        item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS
-                    ),
+                    "text": _activity_line(item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()
-                read_results[index] = _read_result(
-                    user, slug, item["call"]["name"], item["args"], disabled_tools
-                )
+                read_results[index] = _read_result(user, slug, item["call"]["name"], item["args"], disabled_tools)
                 read_error = read_results[index].get("error") if isinstance(read_results[index], dict) else None
                 finish_span(
                     read_span,
@@ -1904,9 +1904,7 @@ def _resume_turn(
             }
         )
         results_by_id[str(call_id)] = {
-            "content": "<tool_result>\n"
-            + serialize_tool_result(entry.get("result") or {}, cap)
-            + "\n</tool_result>"
+            "content": "<tool_result>\n" + serialize_tool_result(entry.get("result") or {}, cap) + "\n</tool_result>"
         }
 
     # Proposed write calls, plus their outcome from the decision.
@@ -1949,9 +1947,7 @@ def _resume_turn(
             content = results_by_id.get(call["id"])
             if content is None:
                 content = {"content": "No result."}
-            conversation.append(
-                {"role": "tool", "tool_call_id": call["id"], "content": content["content"]}
-            )
+            conversation.append({"role": "tool", "tool_call_id": call["id"], "content": content["content"]})
     else:
         # No tool calls to reconstruct (a text-only turn): restore the assistant
         # text, then surface any rejection notes the decision carried.
@@ -2028,9 +2024,7 @@ def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
         return {"content": text}
     # Approved: hand the model the executed result, success or failure alike.
     payload = outcome.get("result") or {}
-    return {
-        "content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"
-    }
+    return {"content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"}
 
 
 def decide_proposal(
@@ -2057,9 +2051,7 @@ def decide_proposal(
     disabled_tools = disabled_tools or set()
     with transaction.atomic():
         proposal = (
-            CopilotProposal.objects.select_for_update()
-            .filter(pk=proposal_id, user=user, workspace=workspace)
-            .first()
+            CopilotProposal.objects.select_for_update().filter(pk=proposal_id, user=user, workspace=workspace).first()
         )
         if proposal is None:
             outcome["result"] = {"error": "Unknown proposal"}
@@ -2116,7 +2108,15 @@ def decide_proposal(
         if proposal.status == CopilotProposal.STATUS_APPLIED:
             result = proposal.result if isinstance(proposal.result, dict) else {}
             outcome["result"] = result
-            return {"status": "applied", "result": result, "tool": tool, "arguments": original}
+            plan = proposal.undo_plan if isinstance(proposal.undo_plan, dict) else {}
+            return {
+                "status": "applied",
+                "result": result,
+                "tool": tool,
+                "arguments": original,
+                "undoable": plan.get("undoable") is True,
+                "undone": proposal.undone_at is not None,
+            }
 
         if proposal.status == CopilotProposal.STATUS_FAILED:
             result = proposal.result if isinstance(proposal.result, dict) else {}
@@ -2156,13 +2156,17 @@ def decide_proposal(
         # the proposal. The merged arguments are what actually run and are
         # recorded as ``edited_arguments`` for the original-vs-edited trail.
         args = resume_arguments(tool, original, outcome.get("arguments"))
+        # Capture the touched fields *before* the write so its inverse can
+        # restore them (and the undo endpoint can diff against ``after`` later).
+        before = capture(user, workspace.slug, tool, args)
         result = execute_action(user, workspace.slug, tool, args)
         outcome["result"] = result
 
         proposal.edited_arguments = args if args != original else {}
         proposal.result = result
         proposal.decided_at = timezone.now()
-        update_fields = ["result", "edited_arguments", "decided_at", "status", "updated_at"]
+        proposal.before_snapshot = before
+        update_fields = ["result", "edited_arguments", "decided_at", "status", "updated_at", "before_snapshot"]
         if result.get("error"):
             proposal.status = CopilotProposal.STATUS_FAILED
             proposal.save(update_fields=update_fields)
@@ -2177,7 +2181,9 @@ def decide_proposal(
             )
             return {"status": "failed", "error": result["error"], "result": result, "tool": tool, "arguments": args}
         proposal.status = CopilotProposal.STATUS_APPLIED
-        proposal.save(update_fields=update_fields)
+        proposal.after_snapshot = capture(user, workspace.slug, tool, args)
+        proposal.undo_plan = build_plan(tool, args, before, result)
+        proposal.save(update_fields=update_fields + ["after_snapshot", "undo_plan"])
         log_copilot_action(
             user,
             workspace.slug,
@@ -2187,4 +2193,168 @@ def decide_proposal(
             result=result,
             action_id=str(proposal.id),
         )
-        return {"status": "applied", "result": result, "tool": tool, "arguments": args}
+        return {
+            "status": "applied",
+            "result": result,
+            "tool": tool,
+            "arguments": args,
+            "undoable": proposal.undo_plan.get("undoable") is True,
+        }
+
+
+def _strip_conflicted_fields(plan: dict, changed_fields: list[str]) -> dict:
+    """Drop the conflicted fields from a plan's restore steps, for ``mode=untouched``.
+
+    ``changed_fields`` are dotted paths (``items.0.fields.name``); the field name
+    is the last segment after a ``fields`` step. Everything a ``set_*`` step
+    restores by name — ``fields``, ``assignee_ids``, ``label_ids``,
+    ``module_id``, ``cycle_id``, ``member_ids`` — is skipped when that key was
+    changed after the copilot's edit, so "undo only untouched fields" never
+    clobbers a newer edit.
+    """
+    plan = dict(plan)
+    changed = set(changed_fields or [])
+    leaf_keys = set()
+    for path in changed:
+        if ".fields." in path:
+            leaf_keys.add(path.rsplit(".", 1)[-1])
+        elif path.endswith(("assignee_ids", "label_ids", "module_id", "cycle_id", "member_ids")):
+            leaf_keys.add(path.rsplit(".", 1)[-1])
+    if not leaf_keys:
+        return plan
+    steps = []
+    for step in plan.get("steps") or []:
+        if not isinstance(step, dict) or not step.get("op", "").startswith("set_"):
+            steps.append(step)
+            continue
+        items = step.get("items")
+        if not isinstance(items, list):
+            steps.append(step)
+            continue
+        kept = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item = dict(item)
+            fields = item.get("fields")
+            if isinstance(fields, dict):
+                item["fields"] = {k: v for k, v in fields.items() if k not in leaf_keys}
+            for key in ("assignee_ids", "label_ids", "module_id", "cycle_id", "member_ids"):
+                if key in leaf_keys:
+                    item.pop(key, None)
+            if item.get("fields") or "fields" not in item:
+                kept.append(item)
+        step = dict(step)
+        step["items"] = kept
+        if kept:
+            steps.append(step)
+    plan["steps"] = steps
+    return plan
+
+
+def undo_proposal(user, workspace, proposal_id: str, mode: str = "default") -> dict:
+    """Undo an applied proposal, applying its stored inverse.
+
+    Under a lock it diffes the live state against ``after_snapshot``. When the
+    fields still match (or the caller forced it) the inverse runs as the acting
+    user; when someone changed them since, the call returns ``status=conflict``
+    with the changed fields unless ``mode`` is ``"force"`` or ``"untouched"``
+    (which skips only the conflicted fields). The undo itself is audited.
+    """
+    from plane.db.models import CopilotProposal
+
+    with transaction.atomic():
+        proposal = (
+            CopilotProposal.objects.select_for_update().filter(pk=proposal_id, user=user, workspace=workspace).first()
+        )
+        if proposal is None:
+            return {"status": "failed", "error": "Proposal not found"}
+        if proposal.status != CopilotProposal.STATUS_APPLIED:
+            return {"status": "failed", "error": "Only an applied change can be undone."}
+        if proposal.undone_at is not None:
+            return {"status": "failed", "error": "This change was already undone."}
+
+        plan = proposal.undo_plan if isinstance(proposal.undo_plan, dict) else {}
+        if plan.get("undoable") is False:
+            return {"status": "not_undoable", "error": plan.get("reason") or "This change cannot be undone."}
+
+        args = proposal.edited_arguments or proposal.arguments or {}
+        current = capture(user, workspace.slug, proposal.tool, args)
+        changed_fields = diff_snapshots(proposal.after_snapshot or {}, current or {})
+
+        if changed_fields and mode not in ("force", "untouched"):
+            return {"status": "conflict", "changed_fields": changed_fields}
+
+        plan_to_apply = plan
+        if mode == "untouched" and changed_fields:
+            plan_to_apply = _strip_conflicted_fields(plan, changed_fields)
+
+        outcome = apply_plan(user, workspace.slug, plan_to_apply)
+        proposal.undone_at = timezone.now()
+        proposal.save(update_fields=["undone_at", "updated_at"])
+        # ``action_id`` is left empty so the undo receipt does not collide with
+        # the write's audit row (which used the proposal id as its idempotency
+        # key); the proposal is still linked through ``entity``/``entity_id``.
+        log_copilot_action(
+            user,
+            workspace.slug,
+            proposal.tool,
+            kind="undo",
+            args=args,
+            result=outcome,
+            entity="proposal",
+            entity_id=str(proposal.id),
+        )
+        return {
+            "status": "undone",
+            "summary": plan_to_apply.get("summary") or plan.get("summary") or "Undid the change",
+            "applied": outcome.get("applied"),
+            "error": outcome.get("error"),
+        }
+
+
+def redo_proposal(user, workspace, proposal_id: str) -> dict:
+    """Re-run an undone proposal's write, as the user, and clear ``undone_at``.
+
+    Redo re-executes the original write through ``execute_action`` (re-checking
+    permissions against the current user) and records fresh snapshots and an
+    undo plan, so the change can be undone again. Audited as ``redo``.
+    """
+    from plane.db.models import CopilotProposal
+
+    with transaction.atomic():
+        proposal = (
+            CopilotProposal.objects.select_for_update().filter(pk=proposal_id, user=user, workspace=workspace).first()
+        )
+        if proposal is None:
+            return {"status": "failed", "error": "Proposal not found"}
+        if proposal.status != CopilotProposal.STATUS_APPLIED:
+            return {"status": "failed", "error": "Only an applied change can be redone."}
+        if proposal.undone_at is None:
+            return {"status": "failed", "error": "This change is not undone, so there is nothing to redo."}
+
+        args = proposal.edited_arguments or proposal.arguments or {}
+        before = capture(user, workspace.slug, proposal.tool, args)
+        result = execute_action(user, workspace.slug, proposal.tool, args)
+        if result.get("error"):
+            return {"status": "failed", "error": result["error"], "result": result}
+
+        proposal.before_snapshot = before
+        proposal.after_snapshot = capture(user, workspace.slug, proposal.tool, args)
+        proposal.undo_plan = build_plan(proposal.tool, args, before, result)
+        proposal.result = result
+        proposal.undone_at = None
+        proposal.save(
+            update_fields=["before_snapshot", "after_snapshot", "undo_plan", "result", "undone_at", "updated_at"]
+        )
+        log_copilot_action(
+            user,
+            workspace.slug,
+            proposal.tool,
+            kind="redo",
+            args=args,
+            result=result,
+            entity="proposal",
+            entity_id=str(proposal.id),
+        )
+        return {"status": "redone", "result": result}
