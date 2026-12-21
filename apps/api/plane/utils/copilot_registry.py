@@ -34,6 +34,11 @@ from typing import Callable, Optional
 # cursor this returns; `MAX_CONTEXT_ITEMS` in ai_copilot is the older hard cap.
 LIST_PAGE_SIZE = 25
 
+# Upper bound on the pages a single search() walks per entity. Generous: beyond
+# this many rows a workspace is pathological, and the bound only guards against
+# a reader that failed to advance its cursor (which would otherwise loop).
+_SEARCH_MAX_PAGES = 1000
+
 
 @dataclass(frozen=True)
 class Entity:
@@ -687,6 +692,136 @@ def apply_issue_filters(qs, filters: Optional[dict]):
     return qs
 
 
+# ---------------------------------------------------------------------------
+# Row mappers: the JSON shape each entity's list and get readers share. Keeping
+# them as module-level functions (not closures inside the list readers) lets
+# get() return exactly the same rows as list() without duplicating the shape.
+# ---------------------------------------------------------------------------
+
+
+def _comment_row(c):
+    from plane.utils.copilot_work_item_reader import text_of as _text_of
+
+    return {
+        "id": str(c.id),
+        "author": c.actor.email if c.actor else None,
+        "work_item": issue_identifier(c.issue) if c.issue else None,
+        "text": _text_of(c.comment_html),
+        "created_at": c.created_at.isoformat(),
+    }
+
+
+def _view_row(v):
+    return {
+        "id": str(v.id),
+        "name": v.name,
+        "access": v.access,
+        "owned_by": str(v.owned_by_id) if v.owned_by_id else None,
+        "query": v.query_data if hasattr(v, "query_data") else getattr(v, "query", None),
+    }
+
+
+def _page_row(p):
+    return {
+        "id": str(p.id),
+        "name": p.name,
+        "owned_by": _display(p.owned_by) if p.owned_by else None,
+        "updated_at": p.updated_at.isoformat(),
+    }
+
+
+def _sticky_row(s):
+    return {
+        "id": str(s.id),
+        "name": s.name or "",
+        "description": (s.description_stripped or ""),
+        "description_text": (s.description_stripped or ""),
+        "color": s.color,
+        "background_color": s.background_color,
+    }
+
+
+def _quick_link_row(link):
+    return {"id": str(link.id), "title": link.title, "url": link.url}
+
+
+def _draft_row(d):
+    return {
+        "id": str(d.id),
+        "name": d.name or "",
+        "project": d.project.identifier if d.project else None,
+        "state": d.state.name if d.state else None,
+        "priority": d.priority,
+        "target_date": d.target_date.isoformat() if d.target_date else None,
+    }
+
+
+def _notification_row(n):
+    return {
+        "id": str(n.id),
+        "title": n.title,
+        "entity_name": n.entity_name,
+        "read_at": n.read_at.isoformat() if n.read_at else None,
+        "archived_at": n.archived_at.isoformat() if n.archived_at else None,
+        "created_at": n.created_at.isoformat(),
+    }
+
+
+def _project_row(p):
+    return {"id": str(p.id), "name": p.name, "identifier": p.identifier, "description": p.description or ""}
+
+
+def _member_row(m):
+    return {
+        "id": str(m.id),
+        "member_id": str(m.member_id),
+        "display_name": _display(m.member),
+        "email": m.member.email,
+        "role": m.role,
+        "is_active": m.is_active,
+    }
+
+
+def _export_row(e):
+    return {
+        "id": str(e.id),
+        "name": e.name or "",
+        "provider": e.provider,
+        "status": e.status,
+        "url": e.url,
+        "created_at": e.created_at.isoformat(),
+    }
+
+
+def _webhook_row(w):
+    return {
+        "id": str(w.id),
+        "url": w.url,
+        "is_active": w.is_active,
+        "project": w.project,
+        "issue": w.issue,
+        "module": w.module,
+        "cycle": w.cycle,
+        "issue_comment": w.issue_comment,
+    }
+
+
+def _template_row(t):
+    return {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
+
+
+def _label_row(lbl):
+    return {"id": str(lbl.id), "name": lbl.name, "color": lbl.color, "description": lbl.description or ""}
+
+
+def _state_row(s):
+    return {"id": str(s.id), "name": s.name, "group": s.group, "color": s.color, "default": s.default}
+
+
+def _estimate_row(e):
+    return {"id": str(e.id), "name": e.name, "type": e.type, "description": e.description or ""}
+
+
 def _list_work_items(user, slug, filters, cursor):
     project = resolve_project(user, slug, filters.get("project_id"))
     qs = Issue.issue_objects.select_related("project", "state").filter(workspace__slug=slug)
@@ -727,18 +862,7 @@ def _list_comments(user, slug, filters, cursor):
     if query:
         qs = qs.filter(comment_html__icontains=query)
     qs = qs.select_related("actor", "issue").order_by("-created_at")
-    from plane.utils.copilot_work_item_reader import text_of as _text_of
-
-    def row(c):
-        return {
-            "id": str(c.id),
-            "author": c.actor.email if c.actor else None,
-            "work_item": issue_identifier(c.issue) if c.issue else None,
-            "text": _text_of(c.comment_html),
-            "created_at": c.created_at.isoformat(),
-        }
-
-    return _page_result("comments", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("comments", page_queryset(qs, cursor, row_mapper=_comment_row))
 
 
 def _module_row(module) -> dict:
@@ -789,16 +913,7 @@ def _list_views(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-created_at")
 
-    def row(v):
-        return {
-            "id": str(v.id),
-            "name": v.name,
-            "access": v.access,
-            "owned_by": str(v.owned_by_id) if v.owned_by_id else None,
-            "query": v.query_data if hasattr(v, "query_data") else getattr(v, "query", None),
-        }
-
-    return _page_result("views", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("views", page_queryset(qs, cursor, row_mapper=_view_row))
 
 
 def _list_pages(user, slug, filters, cursor):
@@ -824,15 +939,7 @@ def _list_pages(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-updated_at")
 
-    def row(p):
-        return {
-            "id": str(p.id),
-            "name": p.name,
-            "owned_by": _display(p.owned_by) if p.owned_by else None,
-            "updated_at": p.updated_at.isoformat(),
-        }
-
-    return _page_result("pages", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("pages", page_queryset(qs, cursor, row_mapper=_page_row))
 
 
 def _list_stickies(user, slug, filters, cursor):
@@ -846,17 +953,7 @@ def _list_stickies(user, slug, filters, cursor):
         qs = qs.filter(Q(name__icontains=query) | Q(description_stripped__icontains=query))
     qs = qs.order_by("-sort_order")
 
-    def row(s):
-        return {
-            "id": str(s.id),
-            "name": s.name or "",
-            "description": (s.description_stripped or ""),
-            "description_text": (s.description_stripped or ""),
-            "color": s.color,
-            "background_color": s.background_color,
-        }
-
-    return _page_result("stickies", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("stickies", page_queryset(qs, cursor, row_mapper=_sticky_row))
 
 
 def _list_quick_links(user, slug, filters, cursor):
@@ -868,10 +965,7 @@ def _list_quick_links(user, slug, filters, cursor):
         qs = qs.filter(title__icontains=query)
     qs = qs.order_by("-created_at")
 
-    def row(link):
-        return {"id": str(link.id), "title": link.title, "url": link.url}
-
-    return _page_result("quick_links", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("quick_links", page_queryset(qs, cursor, row_mapper=_quick_link_row))
 
 
 def _list_drafts(user, slug, filters, cursor):
@@ -887,17 +981,7 @@ def _list_drafts(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.select_related("project", "state").order_by("-created_at")
 
-    def row(d):
-        return {
-            "id": str(d.id),
-            "name": d.name or "",
-            "project": d.project.identifier if d.project else None,
-            "state": d.state.name if d.state else None,
-            "priority": d.priority,
-            "target_date": d.target_date.isoformat() if d.target_date else None,
-        }
-
-    return _page_result("drafts", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("drafts", page_queryset(qs, cursor, row_mapper=_draft_row))
 
 
 def _list_notifications(user, slug, filters, cursor):
@@ -915,17 +999,7 @@ def _list_notifications(user, slug, filters, cursor):
         qs = qs.filter(archived_at__isnull=not filters["archived"])
     qs = qs.order_by("-created_at")
 
-    def row(n):
-        return {
-            "id": str(n.id),
-            "title": n.title,
-            "entity_name": n.entity_name,
-            "read_at": n.read_at.isoformat() if n.read_at else None,
-            "archived_at": n.archived_at.isoformat() if n.archived_at else None,
-            "created_at": n.created_at.isoformat(),
-        }
-
-    return _page_result("notifications", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("notifications", page_queryset(qs, cursor, row_mapper=_notification_row))
 
 
 def _list_projects(user, slug, filters, cursor):
@@ -937,10 +1011,7 @@ def _list_projects(user, slug, filters, cursor):
         qs = qs.filter(Q(name__icontains=query) | Q(identifier__icontains=query))
     qs = qs.order_by("-created_at")
 
-    def row(p):
-        return {"id": str(p.id), "name": p.name, "identifier": p.identifier, "description": p.description or ""}
-
-    return _page_result("projects", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("projects", page_queryset(qs, cursor, row_mapper=_project_row))
 
 
 def _list_members(user, slug, filters, cursor):
@@ -952,17 +1023,7 @@ def _list_members(user, slug, filters, cursor):
         qs = qs.filter(Q(member__display_name__icontains=query) | Q(member__email__icontains=query))
     qs = qs.order_by("member__display_name")
 
-    def row(m):
-        return {
-            "id": str(m.id),
-            "member_id": str(m.member_id),
-            "display_name": _display(m.member),
-            "email": m.member.email,
-            "role": m.role,
-            "is_active": m.is_active,
-        }
-
-    return _page_result("members", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("members", page_queryset(qs, cursor, row_mapper=_member_row))
 
 
 def _list_exports(user, slug, filters, cursor):
@@ -974,17 +1035,7 @@ def _list_exports(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("-created_at")
 
-    def row(e):
-        return {
-            "id": str(e.id),
-            "name": e.name or "",
-            "provider": e.provider,
-            "status": e.status,
-            "url": e.url,
-            "created_at": e.created_at.isoformat(),
-        }
-
-    return _page_result("exports", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("exports", page_queryset(qs, cursor, row_mapper=_export_row))
 
 
 def _list_webhooks(user, slug, filters, cursor):
@@ -996,19 +1047,7 @@ def _list_webhooks(user, slug, filters, cursor):
         qs = qs.filter(url__icontains=query)
     qs = qs.order_by("-created_at")
 
-    def row(w):
-        return {
-            "id": str(w.id),
-            "url": w.url,
-            "is_active": w.is_active,
-            "project": w.project,
-            "issue": w.issue,
-            "module": w.module,
-            "cycle": w.cycle,
-            "issue_comment": w.issue_comment,
-        }
-
-    return _page_result("webhooks", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("webhooks", page_queryset(qs, cursor, row_mapper=_webhook_row))
 
 
 def _list_vault_files(user, slug, filters, cursor):
@@ -1069,10 +1108,7 @@ def _list_templates(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sort_order", "name")
 
-    def row(t):
-        return {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
-
-    return _page_result("templates", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("templates", page_queryset(qs, cursor, row_mapper=_template_row))
 
 
 def _list_labels(user, slug, filters, cursor):
@@ -1087,10 +1123,7 @@ def _list_labels(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sort_order", "name")
 
-    def row(lbl):
-        return {"id": str(lbl.id), "name": lbl.name, "color": lbl.color, "description": lbl.description or ""}
-
-    return _page_result("labels", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("labels", page_queryset(qs, cursor, row_mapper=_label_row))
 
 
 def _list_states(user, slug, filters, cursor):
@@ -1103,10 +1136,7 @@ def _list_states(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("sequence", "name")
 
-    def row(s):
-        return {"id": str(s.id), "name": s.name, "group": s.group, "color": s.color, "default": s.default}
-
-    return _page_result("states", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("states", page_queryset(qs, cursor, row_mapper=_state_row))
 
 
 def _list_estimates(user, slug, filters, cursor):
@@ -1121,10 +1151,7 @@ def _list_estimates(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     qs = qs.order_by("name")
 
-    def row(e):
-        return {"id": str(e.id), "name": e.name, "type": e.type, "description": e.description or ""}
-
-    return _page_result("estimates", page_queryset(qs, cursor, row_mapper=row))
+    return _page_result("estimates", page_queryset(qs, cursor, row_mapper=_estimate_row))
 
 
 LIST_READERS: dict[str, Callable] = {
@@ -1224,18 +1251,211 @@ def _get_module(user, slug, filters, identifier):
     return _module_row(module)
 
 
-def _get_generic(user, slug, spec, filters, identifier):
-    """A shared single-object fetcher for the simple entities."""
-    reader = LIST_READERS.get(spec.key)
-    # Find the row from the (unpaged) list by id.
-    result = reader(user, slug, {"project_id": filters.get("project_id")}, None)
-    rows = result.get(spec.result_key)
-    if not isinstance(rows, list):
-        return result
-    for row in rows:
-        if row.get("id") == identifier or row.get("name") == identifier or row.get("path") == identifier:
-            return row
-    return {"error": f"{spec.label} not found or access denied"}
+# ---------------------------------------------------------------------------
+# get() readers: a direct lookup by UUID, then by exact (case-insensitive) name.
+# This replaces the old scan of the first list page, which hid any row past the
+# first 25 (for example label/state/template #26 and beyond).
+# ---------------------------------------------------------------------------
+
+
+def _direct_pick(qs, ref, row_mapper, name_fields):
+    """Return ``row_mapper`` of the row matching ``ref`` by pk or exact name.
+
+    ``filter(pk=<non-uuid>)`` raises ``ValidationError`` on a UUIDField, so the
+    pk branch runs only for UUID-shaped refs and stays guarded otherwise. Name
+    matching is exact and case-insensitive per ``name_fields``, so a partial or
+    wrong-cased name never returns the wrong row.
+    """
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    if _is_uuid(ref):
+        try:
+            obj = qs.filter(pk=ref).first()
+        except Exception:
+            obj = None
+        if obj is not None:
+            return row_mapper(obj)
+    if not name_fields:
+        return None
+    from django.db.models import Q
+
+    matcher = Q()
+    for field in name_fields:
+        matcher |= Q(**{f"{field}__iexact": ref})
+    obj = qs.filter(matcher).first()
+    return row_mapper(obj) if obj is not None else None
+
+
+def _get_view(user, slug, filters, identifier):
+    from plane.db.models import IssueView
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is not None:
+        qs = IssueView.objects.filter(project_id=project.id, deleted_at__isnull=True)
+    else:
+        qs = IssueView.objects.filter(
+            project_id__in=accessible_projects(user, slug).values_list("id", flat=True),
+            deleted_at__isnull=True,
+        )
+    qs = qs.order_by("-created_at")
+    return _direct_pick(qs, identifier, _view_row, ("name",)) or {"error": "View not found or access denied"}
+
+
+def _get_page(user, slug, filters, identifier):
+    from django.db.models import Q
+
+    from plane.db.models import Page, ProjectPage
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is not None:
+        page_ids = ProjectPage.objects.filter(project_id=project.id, deleted_at__isnull=True).values_list(
+            "page_id", flat=True
+        )
+    else:
+        page_ids = ProjectPage.objects.filter(
+            project_id__in=accessible_projects(user, slug).values_list("id", flat=True),
+            deleted_at__isnull=True,
+        ).values_list("page_id", flat=True)
+    qs = Page.objects.filter(workspace__slug=slug, pk__in=page_ids, archived_at__isnull=True)
+    qs = qs.filter(Q(owned_by=user) | Q(access=Page.PUBLIC_ACCESS)).order_by("-updated_at")
+    return _direct_pick(qs, identifier, _page_row, ("name",)) or {"error": "Page not found or access denied"}
+
+
+def _get_comment(user, slug, filters, identifier):
+    from plane.db.models import IssueComment
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to get a comment"}
+    qs = IssueComment.objects.filter(workspace__slug=slug, project_id=project.id, deleted_at__isnull=True)
+    qs = qs.select_related("actor", "issue").order_by("-created_at")
+    return _direct_pick(qs, identifier, _comment_row, ()) or {"error": "Comment not found or access denied"}
+
+
+def _get_sticky(user, slug, filters, identifier):
+    from plane.db.models import Sticky
+
+    qs = Sticky.objects.filter(workspace__slug=slug, owner=user).order_by("-sort_order")
+    return _direct_pick(qs, identifier, _sticky_row, ("name",)) or {"error": "Sticky not found or access denied"}
+
+
+def _get_quick_link(user, slug, filters, identifier):
+    from plane.db.models import WorkspaceUserLink
+
+    qs = WorkspaceUserLink.objects.filter(workspace__slug=slug, owner=user).order_by("-created_at")
+    return _direct_pick(qs, identifier, _quick_link_row, ("title",)) or {"error": "Quick link not found or access denied"}
+
+
+def _get_draft(user, slug, filters, identifier):
+    from plane.db.models import DraftIssue
+
+    qs = DraftIssue.objects.filter(workspace__slug=slug, created_by=user)
+    if filters.get("project_id"):
+        project = resolve_project(user, slug, filters.get("project_id"))
+        if project is not None:
+            qs = qs.filter(project_id=project.id)
+    qs = qs.select_related("project", "state").order_by("-created_at")
+    return _direct_pick(qs, identifier, _draft_row, ("name",)) or {"error": "Draft not found or access denied"}
+
+
+def _get_notification(user, slug, filters, identifier):
+    from plane.db.models import Notification
+
+    qs = Notification.objects.filter(workspace__slug=slug, receiver=user).order_by("-created_at")
+    return _direct_pick(qs, identifier, _notification_row, ()) or {"error": "Notification not found or access denied"}
+
+
+def _get_project(user, slug, filters, identifier):
+    qs = accessible_projects(user, slug).order_by("-created_at")
+    return _direct_pick(qs, identifier, _project_row, ("name", "identifier")) or {
+        "error": "Project not found or access denied"
+    }
+
+
+def _get_member(user, slug, filters, identifier):
+    from plane.db.models import WorkspaceMember
+
+    qs = WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).select_related("member")
+    qs = qs.order_by("member__display_name")
+    return _direct_pick(qs, identifier, _member_row, ("member__display_name", "member__email")) or {
+        "error": "Member not found or access denied"
+    }
+
+
+def _get_export(user, slug, filters, identifier):
+    from plane.db.models import ExporterHistory
+
+    qs = ExporterHistory.objects.filter(workspace__slug=slug, initiated_by=user).order_by("-created_at")
+    return _direct_pick(qs, identifier, _export_row, ("name",)) or {"error": "Export not found or access denied"}
+
+
+def _get_webhook(user, slug, filters, identifier):
+    from plane.db.models import Webhook
+
+    qs = Webhook.objects.filter(workspace__slug=slug).order_by("-created_at")
+    return _direct_pick(qs, identifier, _webhook_row, ("url",)) or {"error": "Webhook not found or access denied"}
+
+
+def _get_template(user, slug, filters, identifier):
+    from plane.db.models import ProjectTemplate
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    qs = ProjectTemplate.objects.filter(workspace__slug=slug)
+    if project is not None:
+        qs = qs.filter(project_id=project.id)
+    elif filters.get("project_id"):
+        # A specific project was named but the user cannot reach it.
+        return {"error": "Project not found or access denied"}
+    qs = qs.order_by("sort_order", "name")
+    return _direct_pick(qs, identifier, _template_row, ("name",)) or {"error": "Template not found or access denied"}
+
+
+def _get_label(user, slug, filters, identifier):
+    from plane.db.models import Label as LabelModel
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to get a label"}
+    qs = LabelModel.objects.filter(project_id=project.id).order_by("sort_order", "name")
+    return _direct_pick(qs, identifier, _label_row, ("name",)) or {"error": "Label not found or access denied"}
+
+
+def _get_state(user, slug, filters, identifier):
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to get a state"}
+    qs = State.objects.filter(project_id=project.id).order_by("sequence", "name")
+    return _direct_pick(qs, identifier, _state_row, ("name",)) or {"error": "State not found or access denied"}
+
+
+def _get_estimate(user, slug, filters, identifier):
+    from plane.db.models import Estimate
+
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is None:
+        return {"error": "A project_id is required to get an estimate"}
+    qs = Estimate.objects.filter(project_id=project.id).order_by("name")
+    return _direct_pick(qs, identifier, _estimate_row, ("name",)) or {"error": "Estimate not found or access denied"}
+
+
+GET_READERS: dict[str, Callable] = {
+    "comment": _get_comment,
+    "view": _get_view,
+    "page": _get_page,
+    "sticky": _get_sticky,
+    "quick_link": _get_quick_link,
+    "draft": _get_draft,
+    "notification": _get_notification,
+    "project": _get_project,
+    "member": _get_member,
+    "export": _get_export,
+    "webhook": _get_webhook,
+    "template": _get_template,
+    "label": _get_label,
+    "state": _get_state,
+    "estimate": _get_estimate,
+}
 
 
 def _get_vault_file(user, slug, filters, identifier):
@@ -1270,7 +1490,10 @@ def get_entity(user, slug: str, key: str, identifier: str, filters: Optional[dic
         return _get_module(user, slug, filters, identifier)
     if spec.key == "vault_file":
         return _get_vault_file(user, slug, filters, identifier)
-    return _get_generic(user, slug, spec, filters, identifier)
+    reader = GET_READERS.get(spec.key)
+    if reader is None:
+        return {"error": f"Getting {spec.key} is not supported yet"}
+    return reader(user, slug, filters, identifier)
 
 
 # ---------------------------------------------------------------------------
@@ -1324,22 +1547,39 @@ def search_entities(
             except Exception:
                 results[key] = []
 
+    errors: dict = {}
+
     for key in requested:
         if key in global_keys:
             continue
         reader = LIST_READERS.get(key)
         if reader is None:
             continue
-        try:
-            outcome = reader(user, slug, {"query": query}, None)
-        except Exception:
-            outcome = {"error": "search failed"}
-        if "error" in outcome:
-            results[key] = []
-            continue
-        results[key] = outcome.get(REGISTRY[key].result_key, [])
+        # Walk every page, not just the first 25 rows, and keep a reader error
+        # (e.g. "a project_id is required") visible instead of swallowing it
+        # into an empty list that looks like "no matches".
+        rows = []
+        problem = None
+        cursor = None
+        for _ in range(_SEARCH_MAX_PAGES):
+            try:
+                outcome = reader(user, slug, {"query": query}, cursor)
+            except Exception:
+                problem = "search failed"
+                break
+            if "error" in outcome:
+                problem = outcome["error"]
+                break
+            rows.extend(outcome.get(REGISTRY[key].result_key, []))
+            cursor = outcome.get("next_cursor")
+            if not cursor:
+                break
+        if problem:
+            errors[key] = problem
+        else:
+            results[key] = rows
 
-    return {"query": query, "results": results}
+    return {"query": query, "results": results, "errors": errors}
 
 
 class _FakeRequest:

@@ -11,7 +11,7 @@ per-tool Matrix of allowed, permission-refused, not-found and paging.
 
 import pytest
 
-from plane.db.models import Issue, Module, Project, ProjectMember, Sticky, User
+from plane.db.models import Issue, Label, Module, Project, ProjectMember, ProjectTemplate, State, Sticky, User
 from plane.utils.copilot_registry import get_entity, list_entities, search_entities
 
 
@@ -207,3 +207,101 @@ class TestSearch:
     @pytest.mark.django_db
     def test_search_requires_a_query(self, workspace, create_user):
         assert "error" in search_entities(create_user, workspace.slug, "")
+
+
+@pytest.mark.contract
+class TestGetPastFirstPage:
+    """get() must find a record by UUID or exact name anywhere in the page, not
+    just within the first 25 rows the old list-scan saw."""
+
+    @pytest.mark.django_db
+    def test_gets_the_30th_label_by_id_and_name(self, project, create_user):
+        for index in range(1, 31):
+            Label.objects.create(
+                name=f"Label {index}", project=project, workspace=project.workspace, color="#000000"
+            )
+
+        target = Label.objects.get(name="Label 30")
+        by_id = get_entity(
+            create_user, project.workspace.slug, "label", str(target.id), {"project_id": str(project.id)}
+        )
+        by_name = get_entity(
+            create_user, project.workspace.slug, "label", "Label 30", {"project_id": str(project.id)}
+        )
+
+        assert by_id["id"] == str(target.id)
+        assert by_id["name"] == "Label 30"
+        assert by_name["id"] == str(target.id)
+
+    @pytest.mark.django_db
+    def test_gets_the_30th_state_by_id_and_name_case_insensitively(self, project, create_user):
+        for index in range(1, 31):
+            State.objects.create(
+                name=f"State {index}", project=project, workspace=project.workspace, group="backlog", color="#000000"
+            )
+
+        target = State.objects.get(name="State 30")
+        by_id = get_entity(
+            create_user, project.workspace.slug, "state", str(target.id), {"project_id": str(project.id)}
+        )
+        by_name = get_entity(
+            create_user, project.workspace.slug, "state", "state 30", {"project_id": str(project.id)}
+        )
+
+        assert by_id["id"] == str(target.id)
+        assert by_name["id"] == str(target.id)
+
+    @pytest.mark.django_db
+    def test_gets_the_30th_template_by_id_and_name(self, project, create_user):
+        for index in range(1, 31):
+            ProjectTemplate.objects.create(
+                name=f"Template {index}", project=project, workspace=project.workspace, kind="task"
+            )
+
+        target = ProjectTemplate.objects.get(name="Template 30")
+        by_id = get_entity(
+            create_user, project.workspace.slug, "template", str(target.id), {"project_id": str(project.id)}
+        )
+        by_name = get_entity(
+            create_user, project.workspace.slug, "template", "Template 30", {"project_id": str(project.id)}
+        )
+
+        assert by_id["id"] == str(target.id)
+        assert by_id["name"] == "Template 30"
+        assert by_name["id"] == str(target.id)
+
+    @pytest.mark.django_db
+    def test_get_of_a_project_scoped_entity_without_project_id_is_clear(self, project, create_user):
+        label = Label.objects.create(name="Only label", project=project, workspace=project.workspace, color="#000")
+
+        result = get_entity(create_user, project.workspace.slug, "label", str(label.id))
+
+        assert "error" in result
+        assert "project_id" in result["error"]
+
+
+@pytest.mark.contract
+class TestSearchPagingAndErrors:
+    """search() walks every page and reports, rather than hides, a reader that
+    needs a project_id."""
+
+    @pytest.mark.django_db
+    def test_search_pages_past_the_first_page(self, workspace, create_user):
+        for index in range(30):
+            Sticky.objects.create(workspace=workspace, owner=create_user, name=f"Sticky {index}")
+
+        result = search_entities(create_user, workspace.slug, "Sticky", entities=["sticky"])
+
+        assert "error" not in result
+        assert len(result["results"]["sticky"]) == 30
+
+    @pytest.mark.django_db
+    def test_search_without_project_id_reports_the_project_scoped_entity(self, project, create_user):
+        Label.objects.create(name="Bug", project=project, workspace=project.workspace, color="#000")
+
+        result = search_entities(create_user, project.workspace.slug, "bug", entities=["label"])
+
+        assert "error" not in result
+        assert "label" in result["errors"]
+        assert "project_id" in result["errors"]["label"]
+        assert "label" not in result["results"]
