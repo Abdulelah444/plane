@@ -19,6 +19,7 @@ from typing import Optional
 from django.utils import timezone
 
 from plane.db.models import (
+    Cycle,
     DraftIssue,
     Issue,
     Label,
@@ -155,6 +156,23 @@ def _resolve_module(user, slug: str, project_id: str, ref: str, include_archived
         module = queryset.filter(pk=ref).first()
         if module is not None:
             return module
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_cycle(user, slug: str, project_id: str, ref: str, include_archived: bool = False):
+    """A cycle in the project, by UUID or name, or None."""
+    queryset = Cycle.objects.filter(workspace__slug=slug, project_id=project_id)
+    if not include_archived:
+        queryset = queryset.filter(archived_at__isnull=True)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        cycle = queryset.filter(pk=ref).first()
+        if cycle is not None:
+            return cycle
     except Exception:
         pass
     return queryset.filter(name__iexact=ref).first()

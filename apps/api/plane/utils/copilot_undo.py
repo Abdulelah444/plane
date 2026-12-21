@@ -415,6 +415,54 @@ def _snap_draft(user, slug, args, project, project_id):
     }
 
 
+def _snap_cycle_update(user, slug, args, project, project_id):
+    from plane.utils.copilot._helpers import _resolve_cycle
+
+    cycle = _resolve_cycle(user, slug, project_id, args.get("cycle_id") or "")
+    if cycle is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [
+            {
+                "id": str(cycle.id),
+                "fields": _fields_of(cycle, ("name", "description", "start_date", "end_date")),
+            }
+        ],
+    }
+
+
+def _snap_cycle_archivable(user, slug, args, project, project_id, *, include_archived=False):
+    from plane.utils.copilot._helpers import _resolve_cycle
+
+    cycle = _resolve_cycle(user, slug, project_id, args.get("cycle_id") or "", include_archived=include_archived)
+    if cycle is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "ids": [str(cycle.id)],
+        "archived": {str(cycle.id): cycle.archived_at is not None},
+    }
+
+
+def _snap_cycle_membership(user, slug, args, project, project_id):
+    from plane.db.models import CycleIssue
+
+    from plane.utils.copilot._helpers import _resolve_cycle
+
+    cycle = _resolve_cycle(user, slug, project_id, args.get("cycle_id") or "")
+    if cycle is None:
+        return {}
+    ids = _resolve_issue_ids(user, slug, project_id, args)
+    present = [
+        str(i)
+        for i in CycleIssue.objects.filter(cycle=cycle, issue_id__in=ids, deleted_at__isnull=True).values_list(
+            "issue_id", flat=True
+        )
+    ]
+    return {"project_id": project_id, "cycle_id": str(cycle.id), "ids": ids, "present": present}
+
+
 def _snap_view(user, slug, args, project, project_id):
     view = _resolve_view(user, slug, args.get("view_id") or "", project_id)
     if view is None:
@@ -751,6 +799,74 @@ def _inv_move_work_items(args, before, result):
             }
         ],
         "Move the work items back",
+    )
+
+
+def _inv_create_cycle(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The cycle was not created.")
+    return _plan(
+        [{"op": "delete_cycles", "project_id": before.get("project_id"), "ids": [str(result["id"])]}],
+        f"Delete the created cycle “{result.get('name') or ''}”",
+    )
+
+
+def _inv_restore_cycles(args, before, result):
+    items = before.get("items") or []
+    if items:
+        return _plan(
+            [{"op": "set_cycles", "project_id": before.get("project_id"), "items": items}],
+            "Restore the previous values of the cycle",
+        )
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "restore_cycles", "project_id": before.get("project_id"), "ids": ids}],
+        "Restore the archived cycle",
+    )
+
+
+def _inv_archive_cycles(args, before, result):
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [{"op": "archive_cycles", "project_id": before.get("project_id"), "ids": ids}],
+        "Archive the restored cycle",
+    )
+
+
+def _inv_add_items_to_cycle(args, before, result):
+    if not before.get("cycle_id"):
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "remove_items_from_cycle",
+                "project_id": before.get("project_id"),
+                "cycle_id": before["cycle_id"],
+                "ids": before.get("ids") or [],
+            }
+        ],
+        "Remove the work items from the cycle",
+    )
+
+
+def _inv_remove_items_from_cycle(args, before, result):
+    if not before.get("cycle_id"):
+        return _not_undoable("The change could not be undone.")
+    ids = [i for i in before.get("ids") or [] if i in (before.get("present") or [])]
+    return _plan(
+        [
+            {
+                "op": "add_items_to_cycle",
+                "project_id": before.get("project_id"),
+                "cycle_id": before["cycle_id"],
+                "ids": ids,
+            }
+        ],
+        "Restore the work items to the cycle",
     )
 
 
@@ -1132,6 +1248,58 @@ def _apply_move_items(user, step):
                 ).delete()
 
 
+def _apply_delete_cycles(user, step):
+    from plane.db.models import Cycle, CycleIssue
+
+    with _acting(user):
+        CycleIssue.objects.filter(cycle_id__in=step["ids"]).delete(soft=False)
+        Cycle.objects.filter(pk__in=step["ids"]).delete(soft=False)
+
+
+def _apply_restore_cycles(user, step):
+    from plane.db.models import Cycle
+
+    with _acting(user):
+        Cycle.objects.filter(pk__in=step["ids"]).update(archived_at=None, updated_at=timezone.now())
+
+
+def _apply_archive_cycles(user, step):
+    from plane.db.models import Cycle
+
+    with _acting(user):
+        Cycle.objects.filter(pk__in=step["ids"]).update(archived_at=timezone.now(), updated_at=timezone.now())
+
+
+def _apply_set_cycles(user, step):
+    from plane.db.models import Cycle
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            cycle = Cycle.objects.filter(pk=item.get("id")).first()
+            if cycle is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(cycle, field, value)
+            cycle.save()
+
+
+def _apply_add_items_to_cycle(user, step):
+    from plane.db.models import CycleIssue
+
+    with _acting(user):
+        for issue_id in step.get("ids") or []:
+            CycleIssue.objects.get_or_create(cycle_id=step["cycle_id"], issue_id=issue_id)
+
+
+def _apply_remove_items_from_cycle(user, step):
+    from plane.db.models import CycleIssue
+
+    with _acting(user):
+        CycleIssue.objects.filter(
+            cycle_id=step["cycle_id"], issue_id__in=step.get("ids") or [], deleted_at__isnull=True
+        ).delete()
+
+
 def _apply_archive_pages(user, step):
     from plane.db.models import Page
 
@@ -1336,6 +1504,12 @@ _OPS = {
     "remove_items_from_module": _apply_remove_items_from_module,
     "add_items_to_module": _apply_add_items_to_module,
     "move_items": _apply_move_items,
+    "delete_cycles": _apply_delete_cycles,
+    "restore_cycles": _apply_restore_cycles,
+    "archive_cycles": _apply_archive_cycles,
+    "set_cycles": _apply_set_cycles,
+    "add_items_to_cycle": _apply_add_items_to_cycle,
+    "remove_items_from_cycle": _apply_remove_items_from_cycle,
     "archive_pages": _apply_archive_pages,
     "restore_pages": _apply_restore_pages,
     "set_pages": _apply_set_pages,
@@ -1365,6 +1539,10 @@ NOT_UNDOABLE: dict[str, str] = {
     "insert_html_block": "This splices HTML into a description in place and cannot be reversed automatically.",
     "create_work_items_from_table": "The rows created from a table cannot be reversed as one unit.",
     "delete_module": "Modules are deleted permanently and cannot be restored.",
+    "transfer_unfinished_work": (
+        "Transferring unfinished work overwrites the source cycle's progress snapshot and moves "
+        "work items between cycles, which cannot be reversed automatically."
+    ),
     "delete_page": "Pages are deleted permanently and cannot be restored.",
     "restore_page_version": (
         "This overwrites the page with an older version; restore the newer version from version history instead."
@@ -1420,6 +1598,12 @@ SNAPSHOT: dict[str, Callable] = {
     "move_work_items": _snap_move_work_items,
     "restore_module": partial(_snap_module_archivable, include_archived=True),
     "archive_module": _snap_module_archivable,
+    "create_cycle": _snap_create,
+    "update_cycle": _snap_cycle_update,
+    "add_work_items_to_cycle": _snap_cycle_membership,
+    "remove_work_items_from_cycle": _snap_cycle_membership,
+    "restore_cycle": partial(_snap_cycle_archivable, include_archived=True),
+    "archive_cycle": _snap_cycle_archivable,
     "create_page": _snap_create,
     "update_page": _snap_page_update,
     "append_page_section": _snap_page_update,
@@ -1480,6 +1664,12 @@ INVERSE: dict[str, Callable] = {
     "move_work_items": _inv_move_work_items,
     "restore_module": _inv_archive_modules,
     "archive_module": _inv_restore_modules,
+    "create_cycle": _inv_create_cycle,
+    "update_cycle": _inv_restore_cycles,
+    "add_work_items_to_cycle": _inv_add_items_to_cycle,
+    "remove_work_items_from_cycle": _inv_remove_items_from_cycle,
+    "restore_cycle": _inv_archive_cycles,
+    "archive_cycle": _inv_restore_cycles,
     "create_page": _inv_delete_page,
     "update_page": _inv_restore_page_fields,
     "append_page_section": _inv_restore_page_fields,

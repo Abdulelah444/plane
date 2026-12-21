@@ -19,9 +19,10 @@ Two tables, keyed by URL ``name``:
   tools in ``ai_copilot``), so the Copilot's declared reach is exactly the
   registry plus its own endpoints.
 * ``EXCLUDED_ROUTES`` — routes the Copilot deliberately does *not* touch, each
-  with the reason. The mandated categories come first (cycles, intake, editing
-  labels/states/estimates, favourites, analytics, API tokens, sessions, account
-  and sign-in settings, instance admin), then the infrastructure the Copilot
+  with the reason. The mandated categories come first (per-user cycle/display
+  preferences, intake, editing labels/states/estimates, favourites, analytics,
+  API tokens, sessions, account and sign-in settings, instance admin), then the
+  infrastructure the Copilot
   bypasses by design (raw file assets, global search, timezones, unsplash, the
   legacy AI assistant, workspace membership and per-user UI preferences).
 """
@@ -100,6 +101,13 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project-issue-module-links": "entity:module",
     "issue-module": "entity:module",
     "workspace-modules": "entity:module",
+    # Cycles.
+    "project-cycle": "entity:cycle",
+    "project-cycle-date": "entity:cycle",
+    "cycle-archive-unarchive": "entity:cycle",
+    "project-issue-cycle": "entity:cycle",
+    "transfer-issues": "entity:cycle",
+    "workspace-cycles": "entity:cycle",
     # Saved views.
     "project-view": "entity:view",
     "global-view": "entity:view",
@@ -179,14 +187,9 @@ REGISTERED_ROUTES: dict[str, str] = {
 # ---------------------------------------------------------------------------
 
 EXCLUDED_ROUTES: dict[str, str] = {
-    # Cycles — the Copilot has no cycle entity or tool.
-    "project-cycle": "Cycles are not managed by the Copilot (no cycle entity or tools).",
-    "project-cycle-date": "Cycles are not managed by the Copilot (no cycle entity or tools).",
-    "cycle-archive-unarchive": "Cycles are not managed by the Copilot (no cycle entity or tools).",
+    # Per-user cycle display properties — the Copilot reaches cycles through the
+    # cycle entity, but never writes a user's personal display preferences.
     "cycle-user-filters": "Per-user cycle and module display properties, not the Copilot's data surface.",
-    "project-issue-cycle": "Cycles are not managed by the Copilot (no cycle entity or tools).",
-    "transfer-issues": "Cycles are not managed by the Copilot (no cycle entity or tools).",
-    "workspace-cycles": "Cycles are not managed by the Copilot (no cycle entity or tools).",
     # Intake / inbox.
     "inbox": "Intake and inbox submissions are not managed by the Copilot.",
     "inbox-issue": "Intake and inbox submissions are not managed by the Copilot.",

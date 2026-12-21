@@ -30,6 +30,8 @@ import json
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from django.utils import timezone
+
 # How many rows a single `list` page returns. The caller walks pages with the
 # cursor this returns; `MAX_CONTEXT_ITEMS` in ai_copilot is the older hard cap.
 LIST_PAGE_SIZE = 25
@@ -118,6 +120,17 @@ REGISTRY: dict[str, Entity] = {
             ("id", "name", "access", "owned_by", "query"),
             ("issue_view", "view"),
             "A saved filter (view) over a project's work items.",
+        ),
+        Entity(
+            "cycle",
+            "Cycle",
+            "project",
+            "cycles",
+            False,
+            ("project_id", "query", "status", "start_date", "end_date", "target_date"),
+            ("id", "name", "description", "status", "start_date", "end_date", "total_issues", "completed_issues"),
+            ("cycle",),
+            "A time-boxed sprint of work items in a project, with dates, a status and progress counts.",
         ),
         Entity(
             "page",
@@ -333,6 +346,17 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
         }
     ),
     "view": frozenset({"create_view", "update_view", "delete_view"}),
+    "cycle": frozenset(
+        {
+            "create_cycle",
+            "update_cycle",
+            "add_work_items_to_cycle",
+            "remove_work_items_from_cycle",
+            "transfer_unfinished_work",
+            "restore_cycle",
+            "archive_cycle",
+        }
+    ),
     "page": frozenset(
         {
             "create_page",
@@ -580,6 +604,7 @@ def describe_entity(spec: Entity) -> dict:
 # ---------------------------------------------------------------------------
 
 from plane.db.models import (  # noqa: E402
+    Cycle,
     Issue,
     Module,
     State,
@@ -897,6 +922,84 @@ def _list_modules(user, slug, filters, cursor):
     return _page_result("modules", page_queryset(qs, cursor, row_mapper=_module_row))
 
 
+def _cycle_row(cycle) -> dict:
+    status = cycle.status if hasattr(cycle, "status") else None
+    if status == "CURRENT":
+        status = "current"
+    elif status is not None:
+        status = cycle.status.lower()
+    total = getattr(cycle, "total_issues", None)
+    completed = getattr(cycle, "completed_issues", None)
+    return {
+        "id": str(cycle.id),
+        "name": cycle.name,
+        "description": cycle.description or "",
+        "status": status,
+        "start_date": cycle.start_date.isoformat() if getattr(cycle, "start_date", None) else None,
+        "end_date": cycle.end_date.isoformat() if getattr(cycle, "end_date", None) else None,
+        "total_issues": total,
+        "completed_issues": completed,
+    }
+
+
+def _list_cycles(user, slug, filters, cursor):
+    project = resolve_project(user, slug, filters.get("project_id"))
+    if project is not None:
+        qs = Cycle.objects.filter(workspace__slug=slug, project_id=project.id, archived_at__isnull=True)
+    else:
+        qs = Cycle.objects.filter(
+            workspace__slug=slug,
+            project_id__in=accessible_projects(user, slug).values_list("id", flat=True),
+            archived_at__isnull=True,
+        )
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(name__icontains=query)
+    status = (filters.get("status") or "").strip().lower()
+    if status:
+        now = timezone.now()
+        if status in ("current", "active"):
+            qs = qs.filter(start_date__lte=now, end_date__gte=now)
+        elif status == "upcoming":
+            qs = qs.filter(start_date__gt=now)
+        elif status == "completed":
+            qs = qs.filter(end_date__lt=now)
+        elif status == "draft":
+            qs = qs.filter(start_date__isnull=True, end_date__isnull=True)
+    if filters.get("start_date"):
+        qs = qs.filter(start_date__gte=filters["start_date"])
+    if filters.get("end_date") or filters.get("target_date"):
+        qs = qs.filter(end_date__lte=filters.get("end_date") or filters.get("target_date"))
+    qs = qs.order_by("-created_at")
+
+    def row(cycle):
+        from django.db.models import Count
+        from django.db.models import Q
+
+        annotated = Cycle.objects.filter(pk=cycle.pk).annotate(
+            total_issues=Count(
+                "issue_cycle",
+                filter=Q(
+                    issue_cycle__deleted_at__isnull=True,
+                    issue_cycle__issue__archived_at__isnull=True,
+                    issue_cycle__issue__deleted_at__isnull=True,
+                ),
+            ),
+            completed_issues=Count(
+                "issue_cycle",
+                filter=Q(
+                    issue_cycle__deleted_at__isnull=True,
+                    issue_cycle__issue__archived_at__isnull=True,
+                    issue_cycle__issue__deleted_at__isnull=True,
+                    issue_cycle__issue__state__group="completed",
+                ),
+            ),
+        ).first()
+        return _cycle_row(annotated if annotated is not None else cycle)
+
+    return _page_result("cycles", page_queryset(qs, cursor, row_mapper=row))
+
+
 def _list_views(user, slug, filters, cursor):
     from plane.db.models import IssueView
 
@@ -1159,6 +1262,7 @@ LIST_READERS: dict[str, Callable] = {
     "comment": _list_comments,
     "module": _list_modules,
     "view": _list_views,
+    "cycle": _list_cycles,
     "page": _list_pages,
     "sticky": _list_stickies,
     "quick_link": _list_quick_links,
@@ -1249,6 +1353,41 @@ def _get_module(user, slug, filters, identifier):
     if module is None:
         return {"error": "Module not found or access denied"}
     return _module_row(module)
+
+
+def _get_cycle(user, slug, filters, identifier):
+    accessible = accessible_projects(user, slug).values_list("id", flat=True)
+    from django.db.models import Count
+    from django.db.models import Q
+
+    qs = Cycle.objects.filter(workspace__slug=slug, project_id__in=accessible, archived_at__isnull=True).annotate(
+        total_issues=Count(
+            "issue_cycle",
+            filter=Q(
+                issue_cycle__deleted_at__isnull=True,
+                issue_cycle__issue__archived_at__isnull=True,
+                issue_cycle__issue__deleted_at__isnull=True,
+            ),
+        ),
+        completed_issues=Count(
+            "issue_cycle",
+            filter=Q(
+                issue_cycle__deleted_at__isnull=True,
+                issue_cycle__issue__archived_at__isnull=True,
+                issue_cycle__issue__deleted_at__isnull=True,
+                issue_cycle__issue__state__group="completed",
+            ),
+        ),
+    )
+    try:
+        cycle = qs.filter(pk=identifier).first()
+    except Exception:
+        cycle = None
+    if cycle is None:
+        cycle = qs.filter(name__iexact=identifier).first()
+    if cycle is None:
+        return {"error": "Cycle not found or access denied"}
+    return _cycle_row(cycle)
 
 
 # ---------------------------------------------------------------------------
@@ -1441,6 +1580,7 @@ def _get_estimate(user, slug, filters, identifier):
 
 GET_READERS: dict[str, Callable] = {
     "comment": _get_comment,
+    "cycle": _get_cycle,
     "view": _get_view,
     "page": _get_page,
     "sticky": _get_sticky,

@@ -18,6 +18,8 @@ import { useCycle } from "@/hooks/store/use-cycle";
 import { useProject } from "@/hooks/store/use-project";
 import { useAppRouter } from "@/hooks/use-app-router";
 import useLocalStorage from "@/hooks/use-local-storage";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
+import { useCycleScreenContext } from "@/hooks/copilot/use-cycle-screen-context";
 import type { Route } from "./+types/page";
 
 function CycleDetailPage({ params }: Route.ComponentProps) {
@@ -37,10 +39,13 @@ function CycleDetailPage({ params }: Route.ComponentProps) {
     cycleId,
   });
   // derived values
-  const isSidebarCollapsed = storedValue ? (storedValue === true ? true : false) : false;
+  const isSidebarCollapsed = storedValue === true;
   const cycle = getCycleById(cycleId);
   const project = getProjectById(projectId);
   const pageTitle = project?.name && cycle?.name ? `${project?.name} - ${cycle?.name}` : undefined;
+  // register the open cycle as a copilot screen-context layer.
+  const cycleContext = useCycleScreenContext(cycle);
+  useCopilotContext(cycleContext);
 
   /**
    * Toggles the sidebar

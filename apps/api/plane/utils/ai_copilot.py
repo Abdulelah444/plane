@@ -731,6 +731,7 @@ _SCREEN_AREA = {
     "page": "pages",
     "module": "modules",
     "view": "views",
+    "cycle": "cycles",
     "vault_file": "vault",
     "vault_folder": "vault",
     "templates": "templates",

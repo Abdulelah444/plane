@@ -336,6 +336,15 @@ COPILOT_TOOL_CATALOGUE = {
     "restore_module": {"label": "Restore archived modules", "kind": "write"},
     "archive_module": {"label": "Archive modules (reversible)", "kind": "destructive"},
     "delete_module": {"label": "Delete modules", "kind": "destructive"},
+    # Cycles
+    "create_cycle": {"label": "Create cycles", "kind": "write"},
+    "update_cycle": {"label": "Edit cycles (name, description, dates)", "kind": "write"},
+    "add_work_items_to_cycle": {"label": "Add work items to cycles", "kind": "write"},
+    "remove_work_items_from_cycle": {"label": "Remove work items from cycles", "kind": "write"},
+    "transfer_unfinished_work": {"label": "Transfer unfinished work to another cycle", "kind": "write"},
+    "restore_cycle": {"label": "Restore archived cycles", "kind": "write"},
+    "archive_cycle": {"label": "Archive cycles (reversible)", "kind": "destructive"},
+    "get_cycle_progress": {"label": "Read a cycle's progress", "kind": "read"},
     # Saved views
     "create_view": {"label": "Create saved views", "kind": "write"},
     "update_view": {"label": "Edit saved views (filters, grouping)", "kind": "write"},
