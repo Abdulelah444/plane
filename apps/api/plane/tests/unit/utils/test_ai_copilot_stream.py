@@ -370,8 +370,8 @@ class TestProposeTurnToolRound:
 
 @pytest.mark.unit
 class TestReadMemoryInjection:
-    def test_memory_is_injected_into_the_system_prompt(self, monkeypatch):
-        """A follow-up turn replays prior reads so no re-fetch is needed."""
+    def test_memory_is_injected_into_a_fenced_user_message(self, monkeypatch):
+        """A follow-up turn replays prior reads as fenced user data, never system instructions."""
         captured = {}
 
         class Completions:
@@ -416,10 +416,63 @@ class TestReadMemoryInjection:
         )
 
         system = next(m for m in captured["messages"] if m["role"] == "system")
-        assert "OWNIT-8" in system["content"]
-        assert "h1" in system["content"]
-        assert "- One" in system["content"]
-        assert "empty" in system["content"]
+        # Memory is DATA — it must not reach the system prompt.
+        assert "OWNIT-8" not in system["content"]
+        data = next(m for m in captured["messages"] if m["role"] == "user" and "<memory>" in m["content"])
+        assert "<memory>" in data["content"]
+        assert "OWNIT-8" in data["content"]
+        assert "h1" in data["content"]
+        assert "- One" in data["content"]
+        assert "empty" in data["content"]
+
+
+@pytest.mark.unit
+class TestSystemPromptPromptCaching:
+    def test_system_prompt_is_identical_across_different_context(self, monkeypatch):
+        """Two turns with different context share one byte-identical system prompt.
+
+        Only the fenced user message differs, so the provider can cache the
+        system prompt (prep for prompt caching).
+        """
+        captured = []
+
+        class Completions:
+            def create(self, **kwargs):
+                captured.append(kwargs["messages"])
+                return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])])
+
+        class Chat:
+            def __init__(self):
+                self.completions = Completions()
+
+        class Client:
+            def __init__(self):
+                self.chat = Chat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: Client())
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+
+        contexts = [
+            None,
+            {
+                "screen": [
+                    {"type": "work_item", "id": "wi-1", "title": "Fix login", "summary": {"identifier": "OWNIT-12"}}
+                ]
+            },
+            {"screen": [{"type": "project", "id": "p-1", "title": "Ownit", "summary": {"identifier": "OWNIT"}}]},
+        ]
+        for context in contexts:
+            list(
+                ai_copilot.propose_turn(
+                    provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}], context=context
+                )
+            )
+
+        systems = [next(m for m in msgs if m["role"] == "system")["content"] for msgs in captured]
+        assert len(set(systems)) == 1
 
 
 @pytest.mark.contract
