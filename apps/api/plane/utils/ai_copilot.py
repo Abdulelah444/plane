@@ -32,6 +32,7 @@ from plane.db.models import (
     Issue,
     IssueComment,
     IssueCommentAnchor,
+    Label,
     Module,
     ModuleIssue,
     Notification,
@@ -1220,8 +1221,16 @@ def _tool_schemas() -> list[dict]:
                         "description_html": {"type": "string"},
                         "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
                         "state_id": {"type": "string"},
-                        "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                        "label_ids": {"type": "array", "items": {"type": "string"}},
+                        "assignee_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Project member id, email, or display name (from get_project_context)",
+                        },
+                        "label_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Label id or name (from get_project_context)",
+                        },
                         "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                         "target_date": {"type": "string", "description": "YYYY-MM-DD"},
                         "parent_id": {"type": "string", "description": "UUID of the parent work item"},
@@ -1587,8 +1596,16 @@ def _tool_schemas() -> list[dict]:
                         },
                         "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
                         "state_id": {"type": "string"},
-                        "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                        "label_ids": {"type": "array", "items": {"type": "string"}},
+                        "assignee_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Project member id, email, or display name (from get_project_context)",
+                        },
+                        "label_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Label id or name (from get_project_context)",
+                        },
                         "start_date": {"type": "string", "description": "YYYY-MM-DD"},
                         "target_date": {"type": "string", "description": "YYYY-MM-DD"},
                         "parent_id": {"type": "string"},
@@ -3654,6 +3671,117 @@ def _scope_card_label(entries: list[dict]) -> tuple[int, str]:
     return len(entries), listed
 
 
+def _is_uuid(value) -> bool:
+    """True when ``value`` parses as a UUID (mirrors ``copilot_registry._is_uuid``)."""
+    from uuid import UUID
+
+    try:
+        UUID(str(value))
+        return True
+    except Exception:
+        return False
+
+
+def _resolve_member_ids(project_id, refs) -> tuple[list, list]:
+    """Resolve assignee references to the UUIDs of *active members of this project*.
+
+    A reference may be a member UUID, an email address, or a display name — the
+    three shapes ``get_project_context`` returns — so "assign to Bob" works
+    whether the model hands back the id, the email or the printed name. Email
+    and UUID match at most one member; a display name must match exactly one
+    project member or it is left unresolved.
+
+    Returns ``(resolved_ids, problems)``; ``problems`` holds ``"not a project
+    member: <ref>"`` for every reference that did not resolve to an active
+    project member, so a silently-dropped assignee becomes a clear error.
+    """
+    refs = [str(ref).strip() for ref in refs if ref not in (None, "")]
+    if not refs:
+        return [], []
+
+    members = list(
+        ProjectMember.objects.filter(project_id=project_id, is_active=True).select_related("member")
+    )
+    by_id = {}
+    by_email = {}
+    by_name = {}
+    for pm in members:
+        member_id = str(pm.member_id)
+        by_id[member_id] = member_id
+        if pm.member.email:
+            by_email[pm.member.email.lower()] = member_id
+        name = _display_name(pm.member).strip().lower()
+        if name:
+            by_name.setdefault(name, []).append(member_id)
+
+    resolved, problems = [], []
+    for ref in refs:
+        member_id = None
+        if _is_uuid(ref):
+            member_id = by_id.get(ref)
+        else:
+            member_id = by_email.get(ref.lower())
+            if member_id is None:
+                matches = by_name.get(ref.lower())
+                if matches and len(matches) == 1:
+                    member_id = matches[0]
+        if member_id is None:
+            problems.append(f"not a project member: {ref}")
+        elif member_id not in resolved:
+            resolved.append(member_id)
+    return resolved, problems
+
+
+def _resolve_label_objects(project_id, refs) -> tuple[list, list]:
+    """Resolve label references (a label UUID or its name) to this project's labels.
+
+    Mirrors the member resolution: the registry filters a list by label name,
+    so the matching write must accept a name too. Returns ``(labels, problems)``
+    where ``problems`` holds ``"label not found: <ref>"`` for anything that did
+    not resolve to a label of the project.
+    """
+    refs = [str(ref).strip() for ref in refs if ref not in (None, "")]
+    if not refs:
+        return [], []
+
+    labels, problems = [], []
+    seen = set()
+    for ref in refs:
+        qs = Label.objects.filter(project_id=project_id, deleted_at__isnull=True)
+        label = qs.filter(pk=ref).first() if _is_uuid(ref) else qs.filter(name__iexact=ref).first()
+        if label is None:
+            problems.append(f"label not found: {ref}")
+        elif label.id not in seen:
+            seen.add(label.id)
+            labels.append(label)
+    return labels, problems
+
+
+def _assignee_label_problems(user, slug, project_ref, assignee_refs, label_refs) -> list:
+    """Human-readable messages for member/label references that cannot be resolved.
+
+    Side-effect-free (used by ``_proposal_problem`` so a doomed assignment is
+    rejected *before* an approval card appears) and safe to call with a project
+    reference the caller has not yet validated: an unresolvable project simply
+    yields no messages here and is reported by the execution path instead.
+    """
+    problems = []
+    assignee_refs = assignee_refs or []
+    label_refs = label_refs or []
+    if not assignee_refs and not label_refs:
+        return problems
+    project = _resolve_project(user, slug, project_ref)
+    if project is None:
+        return problems
+    if assignee_refs:
+        _, member_problems = _resolve_member_ids(project.id, assignee_refs)
+        problems.extend(member_problems)
+    if label_refs:
+        _, label_problems = _resolve_label_objects(project.id, label_refs)
+        problems.extend(label_problems)
+    return problems
+
+
 def _set_issue_assignees(issue, assignee_ids) -> None:
     """Replace an issue's assignees through ``IssueAssignee``.
 
@@ -4070,9 +4198,20 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
                 }
             )
         members = [
-            {"id": str(member.member_id), "name": _display_name(member.member)}
-            for member in WorkspaceMember.objects.filter(workspace__slug=slug, is_active=True).select_related("member")
+            {
+                "id": str(member.member_id),
+                "name": _display_name(member.member),
+                "email": member.member.email or "",
+            }
+            for member in ProjectMember.objects.filter(project_id=project.id, is_active=True).select_related("member")
         ]
+        labels = [
+            {"id": str(label.id), "name": label.name}
+            for label in Label.objects.filter(project_id=project.id, deleted_at__isnull=True).order_by("name")
+        ]
+        labels_total = Label.objects.filter(project_id=project.id, deleted_at__isnull=True).count()
+        labels_truncated = labels_total > MAX_CONTEXT_ITEMS
+        labels = labels[:MAX_CONTEXT_ITEMS]
         active_count = Issue.issue_objects.filter(project_id=project.id, workspace__slug=slug).count()
         archived_count = Issue.objects.filter(
             project_id=project.id, workspace__slug=slug, archived_at__isnull=False, is_draft=False
@@ -4086,6 +4225,8 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
             "cycles_truncated": cycles_truncated,
             "estimates": estimates,
             "members": members,
+            "labels": labels,
+            "labels_truncated": labels_truncated,
             "work_item_counts": {"active": active_count, "archived": archived_count},
         }
 
@@ -4433,7 +4574,8 @@ def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
 
     Cheap, side-effect-free checks for the obvious no-ops — a bulk edit with
     nothing to change, a name or description handed to ``update_work_items``
-    (a tool that cannot change them), an update tool with no field set — so the
+    (a tool that cannot change them), an update tool with no field set, or an
+    assignee / label reference that does not resolve to this project — so the
     user is never asked to approve a change that could not do anything. Real
     validation still lives in ``execute_action``; this only rejects before a
     card exists.
@@ -4451,6 +4593,15 @@ def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
         if not _change_fields(tool, args):
             allowed = ", ".join(_UPDATE_FIELDS[tool])
             return f"Nothing to change: name at least one field to update ({allowed})."
+        # An assignee or label the write cannot resolve must not become a card
+        # the user approves only to learn it changed nothing: reject now with the
+        # same clear message the execution path would report.
+        if tool in ("update_work_item", "update_work_items"):
+            problems = _assignee_label_problems(
+                user, slug, args.get("project_id"), args.get("assignee_ids"), args.get("label_ids")
+            )
+            if problems:
+                return "; ".join(problems)
     return None
 
 
@@ -6336,22 +6487,27 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         if not updates and assignees is None and labels is None and not module_id and not cycle_id:
             return {"error": "Nothing to update"}
 
+        # Resolve members (UUID, email or display name) and labels (UUID or
+        # name) before touching the item, so anything that does not map to this
+        # project is reported instead of silently dropped.
+        problems = []
+        valid_assignees = None
+        if assignees is not None:
+            valid_assignees, problems = _resolve_member_ids(project_id, assignees)
+        valid_labels = None
+        if labels is not None:
+            valid_labels, label_problems = _resolve_label_objects(project_id, labels)
+            problems.extend(label_problems)
+
         set_current_user(user)
         try:
             for field, value in updates.items():
                 setattr(issue, field, value)
             issue.save()
             if assignees is not None:
-                # Only real members of this project can be assigned.
-                allowed = ProjectMember.objects.filter(project_id=project_id, member_id__in=assignees).values_list(
-                    "member_id", flat=True
-                )
-                _set_issue_assignees(issue, list(allowed))
+                _set_issue_assignees(issue, valid_assignees)
             if labels is not None:
-                from plane.db.models import Label
-
-                valid = Label.objects.filter(pk__in=labels, project_id=project_id)
-                _set_issue_labels(issue, list(valid))
+                _set_issue_labels(issue, valid_labels)
             if module_id:
                 ModuleIssue.objects.get_or_create(
                     module_id=module_id,
@@ -6379,7 +6535,10 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
             changed.append("module")
         if cycle_id:
             changed.append("cycle")
-        return {"id": str(issue.id), "identifier": _issue_identifier(issue), "updated": changed}
+        result = {"id": str(issue.id), "identifier": _issue_identifier(issue), "updated": changed}
+        if problems:
+            result["unresolved"] = problems
+        return result
 
     if tool == "add_work_item_comment":
         from plane.utils.content_validator import validate_html_content
@@ -6776,17 +6935,17 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         if not updates and assignees is None and labels is None and not module_id and not cycle_id:
             return {"error": "Nothing to update"}
 
+        # Resolve members (UUID, email or display name) and labels (UUID or
+        # name) once, then apply the same set to every item; anything that does
+        # not map to this project is reported instead of silently dropped.
+        problems = []
+        valid_assignees = None
         if assignees is not None:
-            valid_assignees = list(
-                ProjectMember.objects.filter(
-                    project_id=project_id, member_id__in=assignees, is_active=True
-                ).values_list("member_id", flat=True)
-            )
+            valid_assignees, problems = _resolve_member_ids(project_id, assignees)
         valid_labels = None
         if labels is not None:
-            from plane.db.models import Label
-
-            valid_labels = list(Label.objects.filter(pk__in=labels, project_id=project_id))
+            valid_labels, label_problems = _resolve_label_objects(project_id, labels)
+            problems.extend(label_problems)
 
         set_current_user(user)
         updated = []
@@ -6822,6 +6981,8 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         result = {"updated": updated, "updated_count": len(updated), "missing": missing}
         if updates:
             result["fields"] = list(updates)
+        if problems:
+            result["unresolved"] = problems
         return result
 
     if tool == "add_work_item_relation":

@@ -501,6 +501,35 @@ class TestIssueIdentifierNotAField:
         assert result["states"][0]["name"] == "Backlog"
         assert result["modules"][0]["name"] == "API"
 
+    @pytest.mark.django_db
+    def test_get_project_context_lists_project_members_and_labels(self, workspace, create_user):
+        """Members are the project's (id, name, email), labels are (id, name) —
+        and a workspace member who is *not* in the project stays out, so the
+        write path can resolve every member reference it is handed."""
+        from uuid import uuid4
+
+        from plane.db.models import Label, Project, ProjectMember, User, WorkspaceMember
+        from plane.utils.ai_copilot import run_read_tool
+
+        project = Project.objects.create(name="Ownit", identifier="OWNIT", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        outsider = User.objects.create(
+            email="outsider@example.com", username=f"outsider-{uuid4().hex[:6]}", display_name="Outsider"
+        )
+        WorkspaceMember.objects.create(workspace=workspace, member=outsider, role=5, is_active=True)
+        Label.objects.create(name="Bug", project=project, workspace=workspace, color="#f00")
+
+        result = run_read_tool(
+            create_user, workspace.slug, "get_project_context", {"project_id": "OWNIT"}
+        )
+
+        assert result["members"] == [
+            {"id": str(create_user.id), "name": create_user.display_name, "email": create_user.email}
+        ]
+        assert [lbl["name"] for lbl in result["labels"]] == ["Bug"]
+        assert all(set(lbl) == {"id", "name"} for lbl in result["labels"])
+        assert [m for m in result["members"] if m["email"] == "outsider@example.com"] == []
+
 
 @pytest.mark.unit
 class TestResumeTurn:

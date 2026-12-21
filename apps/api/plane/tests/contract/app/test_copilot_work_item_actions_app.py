@@ -40,6 +40,17 @@ from plane.utils.ai_copilot import (
 )
 
 
+def _member(project, create_user, email, display_name=None):
+    """An active project member distinct from the caller, for assignee tests."""
+    user = User.objects.create(
+        email=email,
+        username=f"{email.split('@')[0]}-{uuid.uuid4().hex[:6]}",
+        display_name=display_name or "",
+    )
+    ProjectMember.objects.create(workspace=project.workspace, project=project, member=user, role=15, is_active=True)
+    return user
+
+
 @pytest.fixture
 def project(workspace, create_user):
     project = Project.objects.create(name="Cap", identifier="CAP", workspace=workspace)
@@ -149,6 +160,102 @@ class TestSingleEdit:
         assert "error" not in result, result
         item.refresh_from_db()
         assert list(item.assignees.values_list("id", flat=True)) == [create_user.id]
+
+
+@pytest.mark.contract
+class TestAssigneeLabelResolution:
+    """"Assign to X" resolves a member by UUID, email or display name, and a
+    label by UUID or name — and reports anything that does not map to this
+    project instead of dropping it silently."""
+
+    @pytest.mark.django_db
+    def test_assignee_resolves_by_email(self, project, item, create_user):
+        bob = _member(project, create_user, "bob@example.com")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "assignee_ids": ["bob@example.com"]},
+        )
+        assert "error" not in result, result
+        assert result.get("unresolved") is None
+        item.refresh_from_db()
+        assert list(item.assignees.values_list("id", flat=True)) == [bob.id]
+
+    @pytest.mark.django_db
+    def test_assignee_resolves_by_display_name(self, project, item, create_user):
+        bob = _member(project, create_user, "bob@example.com", display_name="Bob Smith")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "assignee_ids": ["Bob Smith"]},
+        )
+        assert "error" not in result, result
+        assert result.get("unresolved") is None
+        item.refresh_from_db()
+        assert list(item.assignees.values_list("id", flat=True)) == [bob.id]
+
+    @pytest.mark.django_db
+    def test_non_member_is_rejected_with_a_clear_message(self, project, item, create_user):
+        from plane.utils.ai_copilot import _proposal_problem
+
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "assignee_ids": ["nobody@example.com"]},
+        )
+        # The item still updates, but the bad reference is reported, not dropped.
+        assert "error" not in result, result
+        assert result["unresolved"] == ["not a project member: nobody@example.com"]
+        item.refresh_from_db()
+        assert item.assignees.count() == 0
+
+        # The same reference is rejected at proposal time, before a card exists.
+        problem = _proposal_problem(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "assignee_ids": ["nobody@example.com"]},
+        )
+        assert problem == "not a project member: nobody@example.com"
+
+    @pytest.mark.django_db
+    def test_label_resolves_by_name(self, project, item, create_user):
+        label = Label.objects.create(name="Bug", project=project, workspace=project.workspace, color="#f00")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": str(project.id), "identifier": str(item.id), "label_ids": ["Bug"]},
+        )
+        assert "error" not in result, result
+        assert result.get("unresolved") is None
+        item.refresh_from_db()
+        assert list(item.labels.values_list("id", flat=True)) == [label.id]
+
+    @pytest.mark.django_db
+    def test_bulk_update_resolves_by_email_and_reports_unknown(self, project, item, create_user):
+        bob = _member(project, create_user, "bob@example.com")
+        second = _other_item(project, create_user, "Second")
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": str(project.id),
+                "identifiers": [str(item.id), str(second.id)],
+                "assignee_ids": ["bob@example.com", "nobody@example.com"],
+            },
+        )
+        assert "error" not in result, result
+        assert result["updated_count"] == 2
+        assert result["unresolved"] == ["not a project member: nobody@example.com"]
+        item.refresh_from_db()
+        second.refresh_from_db()
+        assert list(item.assignees.values_list("id", flat=True)) == [bob.id]
+        assert list(second.assignees.values_list("id", flat=True)) == [bob.id]
 
 
 @pytest.mark.contract
