@@ -59,12 +59,19 @@ class TestNewToolsAreRegistered:
         names = {schema["function"]["name"] for schema in ai_copilot._tool_schemas()}
         assert NEW_TOOLS <= names
 
-    def test_every_new_tool_is_offered_to_the_model(self):
-        names = {schema["function"]["name"] for schema in ai_copilot.tool_schemas()}
+    def test_every_new_tool_is_reachable(self):
+        # The bulk tools are area tools: they are offered once their area is
+        # loaded (here, by loading every area), never silently dropped.
+        names = {s["function"]["name"] for s in ai_copilot.tool_schemas(loaded_areas=ai_copilot._area_names())}
         assert NEW_TOOLS <= names
 
-    def test_every_new_tool_is_in_the_project_area(self):
-        assert NEW_TOOLS <= ai_copilot._PROJECT_AREA_TOOLS
+    def test_every_new_tool_is_in_an_area(self):
+        # Every new tool belongs to a loadable area group, so the model can
+        # reach it with ``load_tools``.
+        from plane.utils.copilot import registry
+
+        areas = {tool.area for tool in registry if tool.name in NEW_TOOLS}
+        assert areas <= ai_copilot._area_names()
 
 
 @pytest.mark.unit

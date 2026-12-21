@@ -367,6 +367,83 @@ class TestProposeTurnToolRound:
         assert "name" not in ran, "run_read_tool must not execute a disabled tool"
         assert events[-1]["type"] == "done"
 
+    def test_load_tools_adds_an_area_for_the_next_round(self, monkeypatch):
+        """load_tools("modules") makes the module tools available next round.
+
+        The first round calls ``load_tools``; the second round calls a module
+        tool that was not in the first round's tool list, proving the area was
+        added for the rest of the turn.
+        """
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[_ToolCall(0, id="call_1", name="load_tools", arguments='{"area": "modules"}')]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[
+                                _ToolCall(0, id="call_2", name="create_module", arguments='{"name": "API"}')
+                            ]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round3 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Created module API."))])]
+
+        sent_tools = []
+
+        class _CapturingCompletions:
+            def __init__(self, rounds):
+                self._rounds = rounds
+                self.calls = 0
+
+            def create(self, **kwargs):
+                sent_tools.append(kwargs.get("tools") or [])
+                chunks = self._rounds[self.calls]
+                self.calls += 1
+                return _FakeStream(chunks)
+
+        class _CapturingChat:
+            def __init__(self, rounds):
+                self.completions = _CapturingCompletions(rounds)
+
+        class _CapturingClient:
+            def __init__(self, rounds):
+                self.chat = _CapturingChat(rounds)
+
+        fake = _CapturingClient([chunks_round1, chunks_round2, chunks_round3])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(
+            ai_copilot,
+            "run_read_tool",
+            lambda user, slug, name, args: {"area": "modules", "tools": ["create_module"]},
+        )
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        round1_names = {t["function"]["name"] for t in sent_tools[0]}
+        round2_names = {t["function"]["name"] for t in sent_tools[1]}
+        assert "load_tools" in round1_names
+        assert "create_module" not in round1_names
+        assert "create_module" in round2_names
+        # The module tool was proposed (a write), proving it was dispatched.
+        proposed = [e for e in events if e["type"] == "tool_call_proposed"]
+        assert [p["action"]["tool"] for p in proposed] == ["create_module"]
+        assert events[-1]["type"] == "done"
+
 
 @pytest.mark.unit
 class TestReadMemoryInjection:
@@ -522,17 +599,21 @@ class TestSystemPromptPromptCaching:
         assert "<screen_context>" in messages[context_user]["content"]
         assert real_user < context_user
 
-    def test_tool_list_is_identical_across_different_context(self):
-        """The tool list is byte-identical whether or not a project is on screen.
+    def test_core_prefix_is_identical_across_different_context(self):
+        """The core prefix is byte-identical whether or not a project is on screen.
 
-        A context-dependent order (project tools first) would change the tool
-        list between turns and break the cache, so the order must be stable.
+        Area tools are appended after the core prefix based on what is on screen,
+        so the core prefix stays stable and can be prompt-cached; only the
+        trailing area groups change with context.
         """
         no_context = ai_copilot.tool_schemas()
         with_project = ai_copilot.tool_schemas(context={"project": {"id": "p"}})
         with_screen = ai_copilot.tool_schemas(context={"screen": [{"type": "project", "id": "p"}]})
-        assert no_context == with_project
-        assert no_context == with_screen
+        core_len = len(ai_copilot._general_tool_schemas()) + len(ai_copilot.CORE_TOOL_ORDER) + 1
+        assert no_context[:core_len] == with_project[:core_len]
+        assert no_context[:core_len] == with_screen[:core_len]
+        # A project on screen appends the projects area after the core prefix.
+        assert len(with_screen) > len(no_context)
 
 
 @pytest.mark.unit

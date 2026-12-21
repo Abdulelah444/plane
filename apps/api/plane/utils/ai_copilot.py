@@ -325,6 +325,8 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
 
 def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
     """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5"."""
+    if tool == "load_tools":
+        return "Loading tools"
     entry = registry.get(tool)
     if entry is not None and entry.activity_line is not None:
         return entry.activity_line(args, index, total)
@@ -392,6 +394,9 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
         except Exception as e:
             log_exception(e)
             return {"error": f"search failed: {e.__class__.__name__}"}
+
+    if name == "load_tools":
+        return _run_load_tools(args)
 
     entry = registry.get(name)
     if entry is None or entry.run is None:
@@ -561,139 +566,159 @@ def disabled_tools_for(workspace) -> set[str]:
     return {tool for tool in disabled if tool in ALL_TOOLS} | off_by_default | entity_write_disabled
 
 
-# A coarse ordering for the area tools under the per-turn budget. Reads before
-# writes, destructive last, and within a tier tools sort by name — a *stable*
-# order that never depends on what is on screen, so the tool list is
-# byte-identical across turns and can be prompt-cached. The budget must hold the
-# whole catalogue (107 area tools, 111 with the four general tools, and
-# growing): a tool that is silently dropped is one the model can never call, so
-# the cap is a generous ceiling, not a selection. ``tool_schemas`` warns if the
-# catalogue ever outgrows it, and a unit test fails the build first.
-_MAX_TOOLS_PER_TURN = 128
-
-# The tools scoped to a single project (as opposed to workspace-wide). Kept as a
-# named set so the catalogue tests can assert a new project tool is registered
-# here; the turn loop no longer reorders by it, since a context-dependent order
-# would break prompt caching.
-_PROJECT_AREA_TOOLS = {
+# The always-available work-item essentials, in the order they are sent. The
+# four general tools (describe/list/get/search) come first, then these, then the
+# ``load_tools`` meta tool. The order is fixed so the core prefix is
+# byte-identical across turns and can be prompt-cached (card 17). Everything
+# else in the catalogue is an *area* tool, loaded on demand — from the screen
+# context or an explicit ``load_tools(area)`` call — so the catalogue can grow
+# without limit while the model still sees a small, relevant set.
+CORE_TOOL_ORDER = (
     "search_work_items",
-    "get_work_item",
     "read_work_item",
-    "list_work_item_comments",
-    "extract_document_structure",
     "get_project_context",
-    "search_pages",
-    "vault_list",
-    "vault_search",
-    "vault_file_info",
-    "vault_read_file",
-    "list_templates",
-    "get_template",
-    "list_template_flags",
     "create_work_item",
-    "create_work_items",
     "update_work_item",
     "add_work_item_comment",
-    "insert_html_block",
-    "archive_work_item",
-    "delete_work_item",
-    "archive_work_items",
-    "delete_work_items",
-    "create_page",
-    "add_work_items_to_module",
-    "create_work_items_from_table",
-    "create_document_from_template",
-    "regenerate_template_section",
-    "edit_template_card",
-    "edit_template_row",
-    "vault_create_folder",
-    "vault_save_file",
-    "vault_rename",
-    "vault_move",
-    "vault_delete",
-    "update_work_items",
-    "add_work_item_relation",
-    "remove_work_item_relation",
-    "add_work_item_link",
-    "add_work_item_attachment",
-    "add_work_item_reaction",
-    "remove_work_item_reaction",
-    "add_work_item_subscribers",
-    "remove_work_item_subscribers",
-    "restore_work_item",
-    "list_work_item_activity",
-    "list_work_item_versions",
-    "list_archived_work_items",
-    "list_deleted_work_items",
-    "list_page_versions",
-    "create_module",
-    "create_modules",
-    "update_module",
-    "add_module_link",
-    "remove_module_link",
-    "remove_work_items_from_module",
-    "move_work_items",
-    "restore_module",
-    "archive_module",
-    "delete_module",
-    "create_view",
-    "update_view",
-    "delete_view",
-    "update_page",
-    "append_page_section",
-    "duplicate_page",
-    "set_page_lock",
-    "set_page_access",
-    "restore_page_version",
-    "archive_page",
-    "delete_page",
+)
+CORE_TOOLS = frozenset(CORE_TOOL_ORDER)
+
+# The screen-context type → tool area it auto-loads. A page on screen loads the
+# pages area, a vault file loads the vault area, and so on. Types with no entry
+# (text selection, selected rows) load nothing: the core set already covers the
+# work-item essentials they imply.
+_SCREEN_AREA = {
+    "work_item": "work_items",
+    "list": "work_items",
+    "page": "pages",
+    "module": "modules",
+    "view": "views",
+    "vault_file": "vault",
+    "vault_folder": "vault",
+    "templates": "templates",
+    "notifications": "notifications",
+    "project": "projects",
+    "sticky_board": "personal",
 }
 
 
-def tool_schemas(disabled: set[str] | None = None, context: Optional[dict] = None) -> list[dict]:
-    """The tools offered to the model for one turn.
+def _area_names() -> frozenset[str]:
+    """The tool areas the model can load with ``load_tools``."""
+    return frozenset(tool.area for tool in registry)
 
-    The four general tools are always present. The area tools fill the rest of
-    the budget in a *stable* order — reads precede writes, destructive tools
-    come last, and within a tier tools sort by name. The order never depends on
-    what is on screen, so the tool list is byte-identical across turns with
-    different context and the provider can cache it as part of the fixed prefix.
-    Anything the workspace disabled is dropped from the area tools (but never
-    the general tools).
+
+def _screen_areas(context: Optional[dict]) -> set[str]:
+    """The areas auto-loaded from the on-screen context list."""
+    if not isinstance(context, dict):
+        return set()
+    screen = context.get("screen")
+    if not isinstance(screen, list):
+        return set()
+    areas: set[str] = set()
+    for entry in screen:
+        if not isinstance(entry, dict):
+            continue
+        area = _SCREEN_AREA.get(entry.get("type"))
+        if area:
+            areas.add(area)
+    return areas
+
+
+def _loaded_areas_from_turn(turn: Optional[dict]) -> set[str]:
+    """The areas a prior ``load_tools`` call loaded, replayed from a turn's reads.
+
+    A resume replays the turn's read results (including any ``load_tools`` call)
+    as tool messages, but the tool list is recomputed fresh; re-derive the loaded
+    areas so the continuation keeps those tools available.
+    """
+    areas: set[str] = set()
+    for entry in (turn or {}).get("tool_results") or []:
+        if not isinstance(entry, dict) or entry.get("tool") != "load_tools":
+            continue
+        args = entry.get("arguments")
+        if not isinstance(args, dict):
+            continue
+        area = (args.get("area") or "").strip()
+        if area in _area_names():
+            areas.add(area)
+    return areas
+
+
+def _load_tools_schema() -> dict:
+    """The ``load_tools`` meta tool: pull an area's tools into the turn."""
+    return {
+        "type": "function",
+        "function": {
+            "name": "load_tools",
+            "description": (
+                "Load the tools for one area of Plane (e.g. modules, pages, vault, "
+                "cycles) so you can act on it. Call this when the task needs tools "
+                "that are not already available; the area's tools are added for the "
+                "rest of the turn. Pass no area to list the available areas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "area": {
+                        "type": "string",
+                        "description": "The area to load, e.g. modules, pages, vault",
+                    },
+                },
+            },
+        },
+    }
+
+
+def _run_load_tools(args: dict) -> dict:
+    """Resolve a ``load_tools`` call: list areas, or name one area's tools."""
+    area = (args.get("area") or "").strip()
+    areas = sorted(_area_names())
+    if not area:
+        return {"error": "Name an area to load", "areas": areas}
+    if area not in _area_names():
+        return {"error": f"Unknown area “{area}”", "areas": areas}
+    tools = sorted(tool.name for tool in registry if tool.area == area and tool.name not in CORE_TOOLS)
+    return {"area": area, "tools": tools}
+
+
+def tool_schemas(
+    disabled: set[str] | None = None,
+    context: Optional[dict] = None,
+    loaded_areas: Optional[set[str]] = None,
+) -> list[dict]:
+    """The tools offered to the model for one round of a turn.
+
+    The four general tools, the core work-item essentials and ``load_tools`` are
+    always present, in a fixed order. Area tools are appended after them, grouped
+    by area in a fixed (alphabetical) order, so the core prefix is byte-identical
+    across turns and can be prompt-cached. An area is included when the screen
+    context auto-loads it or the model loaded it with ``load_tools``; the
+    catalogue can therefore grow without limit while the model still sees a
+    small, relevant set. Anything the workspace disabled is dropped (but never
+    the general tools or ``load_tools``).
     """
     disabled = disabled or set()
+    loaded_areas = loaded_areas or set()
+
     general = _general_tool_schemas()
 
-    areas = [schema for schema in _tool_schemas() if schema["function"]["name"] not in disabled]
+    by_name = {tool.name: tool for tool in registry}
+    core = [by_name[name].schema for name in CORE_TOOL_ORDER if name in by_name and name not in disabled]
 
-    def priority(schema: dict) -> tuple[int, str]:
-        name = schema["function"]["name"]
-        if name in READ_TOOLS:
-            tier = 1
-        elif name in DESTRUCTIVE_TOOLS:
-            tier = 3
-        else:
-            tier = 2
-        return (tier, name)
-
-    areas = sorted(areas, key=priority)
-
-    area_budget = _MAX_TOOLS_PER_TURN - len(general)
-    if len(areas) > area_budget:
-        # Adding a tool must never silently remove others: the catalogue has
-        # outgrown the per-turn budget, so the lowest-ranked (destructive) tools
-        # would be dropped without warning. Log it loudly so the regression is
-        # caught in production, not only by the unit test.
-        dropped = [schema["function"]["name"] for schema in areas[area_budget:]]
-        logger.warning(
-            "Copilot tool catalogue exceeds the per-turn budget: %d area tools, "
-            "budget %d; dropping %d tools (%s). Raise _MAX_TOOLS_PER_TURN.",
-            len(areas),
-            area_budget,
-            len(dropped),
-            ", ".join(dropped),
+    areas = _screen_areas(context) | loaded_areas
+    area_schemas: list[dict] = []
+    for area in sorted(areas):
+        tools = sorted(
+            (
+                tool
+                for tool in registry
+                if tool.area == area and tool.name not in CORE_TOOLS and tool.name not in disabled
+            ),
+            key=lambda tool: tool.name,
         )
-    return general + areas[:area_budget]
+        area_schemas.extend(tool.schema for tool in tools)
+
+    return general + core + [_load_tools_schema()] + area_schemas
 
 
 def _audit_summary(result) -> dict:
@@ -1275,12 +1300,13 @@ def run_loop(
     client,
     model: str,
     conversation: list[dict],
-    tools: list[dict],
     *,
     user,
     slug: str,
     disabled_tools: set[str],
     cap: int,
+    context: Optional[dict] = None,
+    loaded_areas: Optional[set[str]] = None,
     max_tokens: Optional[int] = None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
@@ -1292,8 +1318,13 @@ def run_loop(
     callers: ``text_delta``, ``step``, ``tool_result``, ``tool_call_proposed``,
     ``budget_exhausted``, ``error`` and ``done``. The ``done`` event carries the
     turn's summed token ``usage`` for the background worker to persist.
+
+    The tool list is recomputed each round: a ``load_tools(area)`` call adds its
+    area to ``loaded_areas``, so the next round re-sends the tools with that
+    area's group appended after the stable core prefix.
     """
     proposed: list[dict] = []
+    loaded_areas = set(loaded_areas or ())
     # Token usage summed across every model round in this turn, for the daily
     # budget and the usage screen. Providers that do not report usage leave this
     # at zero.
@@ -1301,6 +1332,7 @@ def run_loop(
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
     for round_index in range(MAX_TOOL_ROUNDS):
+        tools = tool_schemas(disabled_tools, context=context, loaded_areas=loaded_areas)
         # Warn the model it is running low on steps, so it wraps up instead of
         # being cut off mid-plan.
         if round_index == warn_at:
@@ -1415,7 +1447,13 @@ def run_loop(
             except json.JSONDecodeError:
                 args = {}
 
-            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
+            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS or call["name"] == "load_tools":
+                # A ``load_tools(area)`` call adds its area for the rest of the
+                # turn: the next round re-sends the tools with that group.
+                if call["name"] == "load_tools":
+                    area = (args.get("area") or "").strip()
+                    if area in _area_names():
+                        loaded_areas.add(area)
                 # A specific activity line, so the panel never shows a generic
                 # "Looking something up" while a real read is in flight.
                 yield {
@@ -1565,11 +1603,11 @@ def _propose_turn(
         client,
         provider.model,
         conversation,
-        tool_schemas(disabled_tools, context=context),
         user=user,
         slug=slug,
         disabled_tools=disabled_tools,
         cap=cap,
+        context=context,
         max_tokens=getattr(provider, "max_tokens", None),
     )
 
@@ -1739,15 +1777,21 @@ def _resume_turn(
     if data_message:
         conversation.append(data_message)
 
+    # A ``load_tools(area)`` call made before the approval card is replayed here
+    # as a read result, so re-derive the areas it loaded: the continuation keeps
+    # those tools available, exactly as the pre-approval rounds did.
+    loaded_areas = _loaded_areas_from_turn(turn)
+
     yield from run_loop(
         client,
         provider.model,
         conversation,
-        tool_schemas(disabled_tools, context=context),
         user=user,
         slug=slug,
         disabled_tools=disabled_tools,
         cap=cap,
+        context=context,
+        loaded_areas=loaded_areas,
         max_tokens=getattr(provider, "max_tokens", None),
     )
 

@@ -114,52 +114,56 @@ class TestGeneralToolBudget:
         for tool in ("describe", "list", "get", "search"):
             assert tool in names
 
-    def test_every_tool_is_shipped(self):
-        # A tool that is silently dropped from the catalogue is one the model can
-        # never call; every registered tool must be offered, with or without a
-        # project on screen.
-        assert ai_copilot.ALL_TOOLS <= {s["function"]["name"] for s in ai_copilot.tool_schemas()}
-        assert ai_copilot.ALL_TOOLS <= {
-            s["function"]["name"] for s in ai_copilot.tool_schemas(context={"project": {"id": "p"}})
-        }
+    def test_core_tools_are_always_sent(self):
+        # The work-item essentials and the load_tools meta tool are always
+        # offered, regardless of what is on screen.
+        names = {s["function"]["name"] for s in ai_copilot.tool_schemas()}
+        assert ai_copilot.CORE_TOOLS <= names
+        assert "load_tools" in names
+
+    def test_every_tool_is_reachable(self):
+        # A tool is either in the core set or in some area group the model can
+        # load with ``load_tools``; nothing is silently dropped from the
+        # catalogue. Loading every area ships the whole catalogue.
+        names = {s["function"]["name"] for s in ai_copilot.tool_schemas(loaded_areas=ai_copilot._area_names())}
+        assert ai_copilot.ALL_TOOLS <= names
 
     def test_disabling_never_removes_the_general_tools(self):
         disabled = ai_copilot.ALL_TOOLS
         schemas = ai_copilot.tool_schemas(disabled=disabled)
         names = [s["function"]["name"] for s in schemas]
-        for tool in ("describe", "list", "get", "search"):
+        for tool in ("describe", "list", "get", "search", "load_tools"):
             assert tool in names
 
     def test_general_schemas_are_four(self):
         general = ai_copilot._general_tool_schemas()
         assert len(general) == 4
 
-    def test_total_tools_never_exceed_the_cap(self):
-        # Adding a tool must never silently remove others: for every context
-        # combination (no context, a project on screen, a screen list, and with
-        # or without disabled tools) the full catalogue must fit under the
-        # per-turn budget, so nothing is truncated away.
-        contexts = [
-            None,
-            {},
-            {"project": {"id": "p"}},
-            {"screen": [{"type": "project", "id": "p"}]},
-            {"screen": [{"type": "work_item", "id": "i"}, {"type": "project", "id": "p"}]},
-        ]
-        disabled_sets = [None, set(), {"create_work_item"}, ai_copilot.ALL_TOOLS]
-        for context in contexts:
-            for disabled in disabled_sets:
-                schemas = ai_copilot.tool_schemas(disabled=disabled, context=context)
-                assert len(schemas) <= ai_copilot._MAX_TOOLS_PER_TURN, (context, disabled)
+    def test_core_prefix_is_stable(self):
+        # The core prefix (general tools + core essentials + load_tools) is
+        # byte-identical regardless of context, so it can be prompt-cached.
+        base = ai_copilot.tool_schemas()
+        with_page = ai_copilot.tool_schemas(context={"screen": [{"type": "page", "id": "p"}]})
+        core_len = len(ai_copilot._general_tool_schemas()) + len(ai_copilot.CORE_TOOL_ORDER) + 1
+        assert base[:core_len] == with_page[:core_len]
 
-    def test_no_tool_is_silently_dropped(self):
-        # The catalogue must fit the budget outright: if it ever outgrows it,
-        # the lowest-ranked tools would be truncated away without the model ever
-        # being able to call them. Assert the whole catalogue ships, not just
-        # that the result is capped.
-        general = len(ai_copilot._general_tool_schemas())
-        area = len(ai_copilot._tool_schemas())
-        assert general + area <= ai_copilot._MAX_TOOLS_PER_TURN
+    def test_screen_context_loads_the_area(self):
+        # A page on screen loads the pages area; a vault file loads the vault
+        # area. The area tools appear after the stable core prefix.
+        page_context = {"screen": [{"type": "page", "id": "p"}]}
+        names = {s["function"]["name"] for s in ai_copilot.tool_schemas(context=page_context)}
+        assert "update_page" in names
+        assert "create_page" in names
+
+    def test_load_tools_adds_an_area(self):
+        # load_tools("modules") makes the module tools available, and they are
+        # absent without it.
+        without = {s["function"]["name"] for s in ai_copilot.tool_schemas()}
+        with_modules = {
+            s["function"]["name"] for s in ai_copilot.tool_schemas(loaded_areas={"modules"})
+        }
+        assert "create_module" not in without
+        assert "create_module" in with_modules
 
 
 @pytest.mark.unit

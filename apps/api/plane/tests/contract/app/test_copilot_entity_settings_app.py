@@ -69,7 +69,10 @@ class TestEntityWriteSwitchFoldsIntoDisabledTools:
     def test_disabled_write_tools_are_not_offered(self):
         workspace = _FakeWorkspace({"disabled_write_entities": ["webhook"]})
 
-        names = {schema["function"]["name"] for schema in tool_schemas(disabled_tools_for(workspace))}
+        names = {
+            schema["function"]["name"]
+            for schema in tool_schemas(disabled_tools_for(workspace), loaded_areas={"webhooks"})
+        }
 
         assert "create_webhook" not in names
         assert "delete_webhook" not in names
