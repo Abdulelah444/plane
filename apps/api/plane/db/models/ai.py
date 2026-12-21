@@ -358,3 +358,78 @@ class CopilotProposal(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.tool}:{self.status}> by {self.user_id}"
+
+
+class CopilotTurn(BaseModel):
+    """One copilot assistant turn run as a background job.
+
+    A turn is the unit the panel wires its streaming to: ``POST stream/`` creates
+    a turn and enqueues ``run_copilot_turn`` on the dedicated ``copilot`` queue.
+    The worker writes every event to a Redis stream and persists the assistant
+    message itself, so a dropped connection, a reload or a closed tab reconnects
+    to the same stream by ``turn_id`` and resumes from its last event id instead
+    of losing the turn.
+    """
+
+    KIND_PROPOSE = "propose"
+    KIND_RESUME = "resume"
+    KIND_CHOICES = ((KIND_PROPOSE, "Propose"), (KIND_RESUME, "Resume"))
+
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_STOPPED = "stopped"
+    STATUS_ERROR = "error"
+    STATUS_CHOICES = (
+        (STATUS_RUNNING, "Running"),
+        (STATUS_DONE, "Done"),
+        (STATUS_STOPPED, "Stopped"),
+        (STATUS_ERROR, "Error"),
+    )
+
+    # The conversation the turn belongs to, set by the worker the moment it loads
+    # (or creates) the user's active session. Null until then.
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="turns",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_turns",
+    )
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_turns",
+    )
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_RUNNING)
+    # The request payload the worker reconstructs the turn from: the sanitised
+    # messages, screen context, read memory and session attachments. Stored as
+    # JSON so it survives the celery serializer unchanged.
+    payload = models.JSONField(default=dict, blank=True)
+    # The assistant message this turn produced, persisted by the worker.
+    message = models.ForeignKey(
+        CopilotMessage,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="turns",
+    )
+    error = models.TextField(blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Turn"
+        verbose_name_plural = "Copilot Turns"
+        db_table = "copilot_turns"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "user", "-created_at"], name="coturn_ws_user_idx"),
+            models.Index(fields=["status"], name="coturn_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.kind}:{self.status}> by {self.user_id}"

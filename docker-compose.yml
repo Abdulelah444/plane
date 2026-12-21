@@ -65,6 +65,22 @@ services:
       - plane-db
       - plane-redis
 
+  copilot-worker:
+    container_name: copilotworker
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.api
+      args:
+        DOCKER_BUILDKIT: 1
+    restart: always
+    command: ./bin/docker-entrypoint-copilot-worker.sh
+    env_file:
+      - ./apps/api/.env
+    depends_on:
+      - api
+      - plane-db
+      - plane-redis
+
   beat-worker:
     container_name: beatworker
     build:

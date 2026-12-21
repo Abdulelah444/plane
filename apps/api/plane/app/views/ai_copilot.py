@@ -3,6 +3,7 @@
 # See the LICENSE file for details.
 
 import json
+import time
 
 from django.db import transaction
 from django.http import StreamingHttpResponse
@@ -12,12 +13,18 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
-from plane.db.models import CopilotProposal, CopilotSession, FileAsset, Project, Workspace
+from plane.db.models import (
+    CopilotProposal,
+    CopilotSession,
+    CopilotTurn,
+    FileAsset,
+    Project,
+    Workspace,
+)
 from plane.utils.ai_copilot import (
     decide_proposal,
     describe_action,
     disabled_tools_for,
-    propose_turn,
     resume_turn,
     session_attachments,
 )
@@ -67,87 +74,154 @@ def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=
     return event
 
 
-class CopilotStreamEndpoint(BaseAPIView):
-    """Stream one copilot turn as server-sent events.
+def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
+    """Validate and trim the client's ``messages`` for a background turn.
 
-    Read-only turns answer directly. Any write is emitted as
-    ``tool_call_proposed`` and executed later through ``CopilotResumeEndpoint``
-    once the user approves it.
+    Only user/assistant turns are accepted; the system prompt and tool messages
+    are built server-side by the worker.
+    """
+    if not isinstance(raw, list) or not raw:
+        return None, "messages is required"
+    sanitized = []
+    for message in raw[-20:]:
+        if not isinstance(message, dict):
+            return None, "Invalid message"
+        role = message.get("role")
+        content = message.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str):
+            return None, "Invalid message"
+        sanitized.append({"role": role, "content": content[:8000]})
+    return sanitized, None
+
+
+def _enqueue_turn(request, slug, kind, payload) -> CopilotTurn:
+    """Create a turn row and hand it to the copilot worker queue."""
+    from plane.bgtasks.copilot_turn_task import run_copilot_turn
+
+    workspace = Workspace.objects.filter(slug=slug).first()
+    turn = CopilotTurn.objects.create(
+        user=request.user,
+        workspace=workspace,
+        kind=kind,
+        payload=payload,
+    )
+    run_copilot_turn.delay(str(turn.id))
+    return turn
+
+
+class CopilotStreamEndpoint(BaseAPIView):
+    """Start one copilot turn as a background job.
+
+    The model loop no longer runs inside this request: the turn is created and
+    enqueued on the copilot queue, and this endpoint returns its ``turn_id``.
+    The client then streams ``GET turns/<id>/events``, so a dropped connection,
+    a reload or a closed tab resumes from the turn's Redis stream instead of
+    losing the answer. Any write is still emitted as ``tool_call_proposed`` and
+    executed later through ``CopilotResumeEndpoint`` once approved.
     """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
-        messages = request.data.get("messages")
-        if not isinstance(messages, list) or not messages:
-            return Response({"error": "messages is required"}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Only user/assistant turns are accepted from the client; the system
-        # prompt and tool messages are built server-side.
-        sanitized = []
-        for message in messages[-20:]:
-            role = message.get("role")
-            content = message.get("content")
-            if role not in ("user", "assistant") or not isinstance(content, str):
-                return Response({"error": "Invalid message"}, status=status.HTTP_400_BAD_REQUEST)
-            sanitized.append({"role": role, "content": content[:8000]})
+        messages, error = _sanitize_messages(request.data.get("messages"))
+        if error:
+            return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
 
         # The copilot runs only on the user's own provider; it never falls back
         # to the instance key. A user without a personal provider gets a distinct
         # code the panel turns into a setup prompt instead of an error mid-chat.
         try:
-            provider = require_personal_provider(request.user, task="chat")
+            require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
 
         context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
         user = request.user
-        # Tools switched off for this workspace never reach the model.
-        workspace = Workspace.objects.filter(slug=slug).first()
-        disabled_tools = disabled_tools_for(workspace)
-
         # Prior turns' read results, replayed so the model remembers what it
-        # already read. The client owns the transcript; it sends a bounded list
-        # and the server trims it again defensively.
+        # already read. The client sends a bounded list; the worker trims again.
         memory = _sanitize_read_memory(request.data.get("read_memory"))
-
         # The conversation's attachments, listed on every turn so the model
-        # always knows which files exist, even when the client did not re-send
-        # them in this turn's context.
+        # always knows which files exist in this chat.
         attachments = session_attachments(user, slug)
 
+        turn = _enqueue_turn(
+            request,
+            slug,
+            CopilotTurn.KIND_PROPOSE,
+            {
+                "messages": messages,
+                "context": context,
+                "read_memory": memory,
+                "session_attachments": attachments,
+            },
+        )
+        return Response({"turn_id": str(turn.id)}, status=status.HTTP_201_CREATED)
+
+
+class CopilotTurnEventsEndpoint(BaseAPIView):
+    """Stream one turn's events from its Redis stream, resumable by id.
+
+    The client passes the last SSE ``id`` it saw (the Redis stream entry id) as
+    ``Last-Event-ID``, so a reconnect or reload replays every event after it and
+    never a duplicate. The stream closes after the turn's terminal event.
+    """
+
+    # How long the reader keeps polling a still-running turn before giving up.
+    POLL_INTERVAL_SECONDS = 0.25
+    MAX_OPEN_SECONDS = 60 * 60 * 6  # exceed the longest possible model turn
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug, turn_id):
+        turn = CopilotTurn.objects.filter(pk=turn_id, user=request.user, workspace__slug=slug).first()
+        if turn is None:
+            return Response({"error": "Turn not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        from plane.utils.copilot_turn_stream import read_events_since, redis_client
+
+        redis = redis_client()
+        last_id = request.query_params.get("last_id") or request.headers.get("Last-Event-ID") or None
+
         def event_stream():
-            try:
-                for event in propose_turn(
-                    provider,
-                    user,
-                    slug,
-                    sanitized,
-                    context,
-                    disabled_tools,
-                    memory=memory,
-                    session_attachments=attachments,
-                ):
-                    yield f"data: {json.dumps(event, default=str)}\n\n"
-            except Exception as e:
-                log_exception(e)
-                # Names the actual failure so the user can report it, instead of
-                # the generic wording that hid every bug behind one string.
-                detail = str(e)[:200] or e.__class__.__name__
-                yield (
-                    "data: "
-                    + json.dumps(
-                        {
-                            "type": "error",
-                            "message": f"The copilot stopped unexpectedly ({e.__class__.__name__}: {detail}).",
-                        }
-                    )
-                    + "\n\n"
-                )
+            nonlocal last_id
+            start = time.monotonic()
+            while time.monotonic() - start < self.MAX_OPEN_SECONDS:
+                for entry_id, event in read_events_since(redis, str(turn.id), last_id):
+                    last_id = str(entry_id)
+                    yield f"id: {last_id}\ndata: {json.dumps(event, default=str)}\n\n"
+                    if event.get("type") in ("done", "error", "stopped"):
+                        return
+                # The worker may have finished between polls; close once the row
+                # is terminal so the client is not left waiting for a done event
+                # that never arrives.
+                status_now = CopilotTurn.objects.filter(pk=turn.id).values_list("status", flat=True).first()
+                if status_now != CopilotTurn.STATUS_RUNNING:
+                    return
+                time.sleep(self.POLL_INTERVAL_SECONDS)
 
         response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
         return response
+
+
+class CopilotTurnCancelEndpoint(BaseAPIView):
+    """Ask a running turn to stop between chunks or tool calls.
+
+    "Stop" is a flag, not a kill: the worker finishes the chunk it is on, ends
+    the turn as ``stopped``, and the stream emits a ``stopped`` event the panel
+    renders as a marker. If the turn already finished the flag is a no-op.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, turn_id):
+        turn = CopilotTurn.objects.filter(pk=turn_id, user=request.user, workspace__slug=slug).first()
+        if turn is None:
+            return Response({"error": "Turn not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        from plane.utils.copilot_turn_stream import redis_client, set_cancelled
+
+        if turn.status == CopilotTurn.STATUS_RUNNING:
+            set_cancelled(redis_client(), str(turn.id))
+        return Response({"turn_id": str(turn.id), "status": turn.status}, status=status.HTTP_200_OK)
 
 
 class CopilotResumeEndpoint(BaseAPIView):

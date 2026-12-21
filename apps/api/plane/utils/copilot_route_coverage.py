@@ -51,6 +51,8 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-resume": "copilot",
     "copilot-proposal-repropose": "copilot",
     "copilot-attachments": "copilot",
+    "copilot-turn-events": "copilot",
+    "copilot-turn-cancel": "copilot",
     "user-copilot-settings": "copilot",
     # Work items.
     "project-issue": "entity:work_item",

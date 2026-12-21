@@ -9,7 +9,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The store talks to the copilot over a service; stub it so behaviour is
 // deterministic and the persistence queue can be flushed synchronously.
 const mocks = vi.hoisted(() => ({
-  streamCopilotTurn: vi.fn(),
+  startCopilotTurn: vi.fn(),
+  streamCopilotTurnEvents: vi.fn(),
+  cancelCopilotTurn: vi.fn(),
   resumeCopilotTurn: vi.fn(),
   reproposeProposal: vi.fn(),
   saveCopilotSession: vi.fn(),
@@ -23,7 +25,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@plane/services", () => ({
   AICopilotService: class {
-    streamCopilotTurn = mocks.streamCopilotTurn;
+    startCopilotTurn = mocks.startCopilotTurn;
+    streamCopilotTurnEvents = mocks.streamCopilotTurnEvents;
+    cancelCopilotTurn = mocks.cancelCopilotTurn;
     resumeCopilotTurn = mocks.resumeCopilotTurn;
     reproposeProposal = mocks.reproposeProposal;
     saveCopilotSession = mocks.saveCopilotSession;
@@ -51,7 +55,9 @@ const sessionPayload = (overrides: Partial<{ session_id: string | null; title: s
 
 beforeEach(() => {
   vi.resetAllMocks();
-  mocks.streamCopilotTurn.mockResolvedValue(undefined);
+  mocks.startCopilotTurn.mockResolvedValue({ turn_id: "t1" });
+  mocks.streamCopilotTurnEvents.mockResolvedValue(undefined);
+  mocks.cancelCopilotTurn.mockResolvedValue(undefined);
   mocks.resumeCopilotTurn.mockResolvedValue(undefined);
   mocks.saveCopilotSession.mockResolvedValue(sessionPayload());
   mocks.getCopilotSession.mockResolvedValue(sessionPayload({ session_id: null, version: 0 }));
@@ -67,7 +73,7 @@ beforeEach(() => {
 
 describe("failed turns", () => {
   it("marks the assistant turn errored but keeps the user message", async () => {
-    mocks.streamCopilotTurn.mockRejectedValueOnce({ error: "boom" });
+    mocks.startCopilotTurn.mockRejectedValueOnce({ error: "boom" });
     const store = new CopilotStore();
 
     await store.send("ws", "hello");
@@ -80,7 +86,7 @@ describe("failed turns", () => {
   });
 
   it("persists the failed turn so it is not silently dropped", async () => {
-    mocks.streamCopilotTurn.mockRejectedValueOnce({ error: "boom" });
+    mocks.startCopilotTurn.mockRejectedValueOnce({ error: "boom" });
     const store = new CopilotStore();
 
     await store.send("ws", "hello");
@@ -94,8 +100,8 @@ describe("failed turns", () => {
   });
 
   it("retry resends the user message without duplicating the transcript", async () => {
-    mocks.streamCopilotTurn.mockRejectedValueOnce({ error: "boom" });
-    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    mocks.startCopilotTurn.mockRejectedValueOnce({ error: "boom" });
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
     const store = new CopilotStore();
 
     await store.send("ws", "hello");
@@ -103,13 +109,50 @@ describe("failed turns", () => {
 
     await store.retry("ws", assistantId);
 
-    expect(mocks.streamCopilotTurn).toHaveBeenCalledTimes(2);
+    expect(mocks.startCopilotTurn).toHaveBeenCalledTimes(2);
     // Still one user message and one assistant bubble (same id, reused).
     expect(store.turns).toHaveLength(2);
     expect(store.turns[0].content).toBe("hello");
     expect(store.turns[1].id).toBe(assistantId);
     expect(store.turns[1].state).toBe("complete");
     expect(store.turns[1].error).toBeUndefined();
+  });
+});
+
+describe("stopping a turn", () => {
+  it("marks the assistant turn stopped when the stream emits a stopped event", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "partial answer" });
+      handlers.onEvent({ type: "stopped" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+
+    const assistant = store.turns[1];
+    expect(assistant.stopped).toBe(true);
+    expect(assistant.state).toBe("complete");
+    expect(assistant.content).toBe("partial answer");
+  });
+
+  it("requests a server-side stop when cancelled mid-turn", async () => {
+    let resolveStream: (() => void) | undefined;
+    mocks.streamCopilotTurnEvents.mockImplementation(
+      async () =>
+        new Promise<void>((resolve) => {
+          resolveStream = resolve;
+        })
+    );
+    const store = new CopilotStore();
+    const sendPromise = store.send("ws", "hello");
+    await flush();
+
+    store.cancel();
+
+    expect(mocks.cancelCopilotTurn).toHaveBeenCalledWith("ws", "t1");
+
+    resolveStream?.();
+    await sendPromise;
   });
 });
 
@@ -243,7 +286,7 @@ describe("reproposing an expired card", () => {
 
 describe("session versioning", () => {
   it("sends the version it last saw with each save", async () => {
-    mocks.streamCopilotTurn.mockResolvedValue(undefined);
+    mocks.startCopilotTurn.mockResolvedValue({ turn_id: "t1" });
     mocks.getCopilotSession.mockResolvedValue(sessionPayload({ session_id: "s7", version: 7 }));
     const store = new CopilotStore();
 
@@ -256,7 +299,7 @@ describe("session versioning", () => {
   });
 
   it("adopts the server's state when a save comes back as a version conflict", async () => {
-    mocks.streamCopilotTurn.mockResolvedValue(undefined);
+    mocks.startCopilotTurn.mockResolvedValue({ turn_id: "t1" });
     mocks.saveCopilotSession.mockRejectedValue({ code: "version_conflict" });
     const store = new CopilotStore();
 
@@ -349,7 +392,7 @@ describe("window mode", () => {
   });
 
   it("minimise closes the panel and keeps the conversation", async () => {
-    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
     const store = new CopilotStore();
     await store.send("ws", "hello");
     const turnsBefore = store.turns;
@@ -388,12 +431,12 @@ describe("window mode", () => {
   });
 
   it("a turn finishing while minimised raises attention, cleared on open", async () => {
-    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
     const store = new CopilotStore();
     await store.send("ws", "hello"); // finishes with the panel open
     expect(store.needsAttention).toBe(false);
 
-    mocks.streamCopilotTurn.mockResolvedValueOnce(undefined);
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
     store.minimise();
     await store.send("ws", "another"); // finishes while minimised
     expect(store.needsAttention).toBe(true);

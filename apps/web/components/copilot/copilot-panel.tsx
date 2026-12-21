@@ -894,6 +894,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         </div>
                       )}
 
+                      {turn.role === "assistant" && turn.stopped && turn.state === "complete" && (
+                        <div className="flex w-full items-center gap-2 rounded-md border border-subtle bg-layer-1/50 px-3 py-2">
+                          <p className="grow text-caption-sm-regular text-tertiary">Stopped.</p>
+                        </div>
+                      )}
+
                       {turn.toolResults.length > 0 && (
                         <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
                           <summary className="cursor-pointer text-caption-sm-regular text-tertiary">

@@ -9,6 +9,8 @@ from plane.app.views import (
     CopilotProposalReproposeEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
+    CopilotTurnCancelEndpoint,
+    CopilotTurnEventsEndpoint,
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
     ProjectSectionRegenerateEndpoint,
@@ -106,6 +108,17 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/stream/",
         CopilotStreamEndpoint.as_view(),
         name="copilot-stream",
+    ),
+    # One background turn: resume its event stream and stop it.
+    path(
+        "workspaces/<str:slug>/ai/copilot/turns/<uuid:turn_id>/events/",
+        CopilotTurnEventsEndpoint.as_view(),
+        name="copilot-turn-events",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/turns/<uuid:turn_id>/cancel/",
+        CopilotTurnCancelEndpoint.as_view(),
+        name="copilot-turn-cancel",
     ),
     path(
         "workspaces/<str:slug>/ai/copilot/resume/",

@@ -270,7 +270,8 @@ export type TAICopilotStreamEvent =
   | { type: "tool_call_proposed"; action: TAICopilotAction }
   | TAICopilotCardStatusEvent
   | { type: "error"; message: string }
-  | { type: "done"; proposed: TAICopilotAction[] };
+  | { type: "stopped" }
+  | { type: "done"; proposed: TAICopilotAction[]; stopped?: boolean };
 
 /** A read-tool lookup the copilot performed, surfaced for transparency. */
 export type TAICopilotToolResult = {

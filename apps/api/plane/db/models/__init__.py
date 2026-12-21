@@ -3,7 +3,15 @@
 # See the LICENSE file for details.
 
 from .analytic import AnalyticView
-from .ai import CopilotAuditLog, CopilotMessage, CopilotProposal, CopilotSession, UserAIProvider, UserCopilotSettings
+from .ai import (
+    CopilotAuditLog,
+    CopilotMessage,
+    CopilotProposal,
+    CopilotSession,
+    CopilotTurn,
+    UserAIProvider,
+    UserCopilotSettings,
+)
 from .api import APIActivityLog, APIToken
 from .asset import FileAsset
 from .base import BaseModel

@@ -367,66 +367,115 @@ export class AICopilotService extends APIService {
   }
 
   /**
-   * Stream one copilot turn.
-   *
-   * Uses `fetch` rather than the axios instance: the response is a server-sent
-   * event stream, and axios buffers it until the body closes, which would
-   * defeat the point of streaming.
+   * Start one copilot turn in the background. Returns the turn id the client
+   * then streams from ``streamCopilotTurnEvents``. The model no longer runs in
+   * this request, so a dropped connection never kills the turn.
    */
-  async streamCopilotTurn(
+  async startCopilotTurn(
     workspaceSlug: string,
     data: {
       messages: TAICopilotMessage[];
       context?: Record<string, unknown>;
       read_memory?: { tool: string; result: Record<string, unknown> }[];
-    },
+    }
+  ): Promise<{ turn_id: string }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The copilot could not start." };
+      });
+  }
+
+  /** Ask a running turn to stop between chunks or tool calls. */
+  async cancelCopilotTurn(workspaceSlug: string, turnId: string): Promise<void> {
+    await this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/turns/${turnId}/cancel/`, {}).catch((error) => {
+      throw error?.response?.data ?? { error: "The copilot could not be stopped." };
+    });
+  }
+
+  /**
+   * Stream one background turn's events from its Redis stream, resuming from the
+   * last SSE id after a dropped connection. Parses the ``id:`` and ``data:``
+   * lines of each event so a reconnect replays exactly what the client missed.
+   */
+  async streamCopilotTurnEvents(
+    workspaceSlug: string,
+    turnId: string,
     handlers: {
       onEvent: (event: TAICopilotStreamEvent) => void;
       signal?: AbortSignal;
     }
   ): Promise<void> {
-    const response = await fetch(`${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-      signal: handlers.signal,
-    });
+    const signal = handlers.signal;
+    let lastEventId: string | undefined;
+    const MAX_ATTEMPTS = 20;
 
-    if (!response.ok) {
-      // Errors before the stream starts are plain JSON.
-      const payload = await response.json().catch(() => ({}));
-      throw payload?.error ? payload : { error: "The copilot could not start." };
-    }
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      if (signal?.aborted) return;
+      const suffix = lastEventId ? `?last_id=${encodeURIComponent(lastEventId)}` : "";
+      const url = `${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/turns/${turnId}/events/${suffix}`;
 
-    if (!response.body) throw { error: "Streaming is not supported by this browser." };
-    const body = response.body;
-
-    const reader = body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      // Sequential by nature: each chunk must be decoded before the next read
-      // can be appended to the buffer, so this cannot be parallelised.
-      // oxlint-disable-next-line no-await-in-loop
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      // Events are separated by a blank line.
-      const chunks = buffer.split("\n\n");
-      buffer = chunks.pop() ?? "";
-
-      for (const chunk of chunks) {
-        const line = chunk.trim();
-        if (!line.startsWith("data:")) continue;
-        try {
-          handlers.onEvent(JSON.parse(line.slice(5).trim()) as TAICopilotStreamEvent);
-        } catch {
-          // A malformed event should not kill the stream.
-        }
+      let response: Response;
+      try {
+        // oxlint-disable-next-line no-await-in-loop
+        response = await fetch(url, {
+          credentials: "include",
+          headers: { Accept: "text/event-stream" },
+          signal,
+        });
+      } catch {
+        // A dropped connection: back off briefly and resume from the last id.
+        if (signal?.aborted) return;
+        // oxlint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => setTimeout(resolve, Math.min(200 * 2 ** attempt, 3000)));
+        continue;
       }
+
+      if (!response.ok) {
+        // oxlint-disable-next-line no-await-in-loop
+        const payload = await response.json().catch(() => ({}));
+        throw payload?.error ? payload : { error: "The copilot could not start." };
+      }
+      if (!response.body) throw { error: "Streaming is not supported by this browser." };
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let terminal = false;
+
+      while (true) {
+        // Sequential by nature: each chunk must decode before the next read.
+        // oxlint-disable-next-line no-await-in-loop
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          let id: string | undefined;
+          let data: string | undefined;
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("id:")) id = line.slice(3).trim();
+            else if (line.startsWith("data:")) data = line.slice(5).trim();
+          }
+          if (id) lastEventId = id;
+          if (!data) continue;
+          try {
+            const event = JSON.parse(data) as TAICopilotStreamEvent;
+            handlers.onEvent(event);
+            if (event.type === "done" || event.type === "error" || event.type === "stopped") terminal = true;
+          } catch {
+            // A malformed event should not kill the stream.
+          }
+        }
+        if (terminal) break;
+      }
+
+      if (terminal) return;
+      // The server closed without a terminal event; retry from the last id.
+      if (signal?.aborted) return;
     }
+
+    throw { error: "Lost the connection to the copilot." };
   }
 }

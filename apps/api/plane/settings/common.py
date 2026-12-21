@@ -405,7 +405,16 @@ CELERY_IMPORTS = (
     # issue version tasks
     "plane.bgtasks.issue_version_sync",
     "plane.bgtasks.issue_description_version_sync",
+    # copilot: background turns run on their own queue so a long model call
+    # never stalls email, webhook or other background work.
+    "plane.bgtasks.copilot_turn_task",
 )
+
+# Long-running copilot turns are routed to a dedicated queue, consumed by a
+# separate worker, so they cannot block the ordinary background queue.
+CELERY_TASK_ROUTES = {
+    "plane.copilot.turn": {"queue": "copilot"},
+}
 
 FILE_SIZE_LIMIT = int(os.environ.get("FILE_SIZE_LIMIT", 5242880))
 

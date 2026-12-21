@@ -92,6 +92,8 @@ export type TCopilotTurn = TAICopilotMessage & {
   /** True when the step budget ran out before the turn finished; the panel
    * offers a Continue button to let the model keep going. */
   budgetExhausted?: boolean;
+  /** True when the user stopped the turn before it finished. */
+  stopped?: boolean;
   /** When the turn started streaming, for the elapsed-time "Thinking…" line. */
   startedAt?: number;
 };
@@ -208,6 +210,10 @@ export class CopilotStore implements ICopilotStore {
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
+  /** The server id of the in-flight background turn, so Stop can cancel it. */
+  private activeTurnId: string | null = null;
+  /** The workspace the in-flight turn belongs to. */
+  private activeTurnSlug: string | null = null;
 
   constructor() {
     makeObservable(this, {
@@ -414,6 +420,11 @@ export class CopilotStore implements ICopilotStore {
 
   cancel = () => {
     this.abortController?.abort();
+    // A background turn also needs a server-side flag set, so it stops between
+    // chunks even if the client never reads another event.
+    const turnId = this.activeTurnId;
+    const slug = this.activeTurnSlug;
+    if (turnId && slug) void copilotService.cancelCopilotTurn(slug, turnId).catch(() => {});
   };
 
   private findAction = (actionId: string) => {
@@ -464,6 +475,7 @@ export class CopilotStore implements ICopilotStore {
       message?: string;
       status?: "applied" | "failed";
       error?: string;
+      stopped?: boolean;
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
@@ -510,6 +522,9 @@ export class CopilotStore implements ICopilotStore {
       turn.error = e.message;
     } else if (e.type === "done") {
       turn.state = "complete";
+      if (e.stopped) turn.stopped = true;
+    } else if (e.type === "stopped") {
+      turn.stopped = true;
     }
     // Persist the evolving transcript so a mid-turn reload keeps cards.
     if (turn.state !== "streaming" || e.type === "done" || e.type === "tool_call_proposed") {
@@ -602,11 +617,15 @@ export class CopilotStore implements ICopilotStore {
     this.isStreaming = true;
 
     try {
-      await copilotService.streamCopilotTurn(
-        workspaceSlug,
-        { messages, context, read_memory },
-        { signal: controller.signal, onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, turn.id) }
-      );
+      // Start the turn in the background, then stream its events from Redis so a
+      // dropped connection, reload or closed tab resumes instead of losing it.
+      const { turn_id } = await copilotService.startCopilotTurn(workspaceSlug, { messages, context, read_memory });
+      this.activeTurnId = turn_id;
+      this.activeTurnSlug = workspaceSlug;
+      await copilotService.streamCopilotTurnEvents(workspaceSlug, turn_id, {
+        signal: controller.signal,
+        onEvent: (event) => this.applyEventToNextTurn(workspaceSlug, event, turn.id),
+      });
       runInAction(() => {
         const current = this.findTurn(turn.id);
         if (current && current.state === "streaming") current.state = "complete";
@@ -627,6 +646,8 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.isStreaming = false;
         this.abortController = null;
+        this.activeTurnId = null;
+        this.activeTurnSlug = null;
         // A turn that settles while the panel is minimised raises the launcher badge.
         if (this.minimised) this._finishedWhileMinimised = true;
       });
