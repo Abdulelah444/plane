@@ -122,7 +122,7 @@ function actionStatusText(action: Action): string {
 
 const STATUS_LABEL: Record<TAICopilotCardStatus, string> = {
   waiting: "Waiting",
-  pending: "Waiting",
+  pending: "Applying…",
   approved: "Approved",
   rejected: "Rejected",
   failed: "Failed",
@@ -158,8 +158,12 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
   const { workspaceSlug, actions } = props;
   const { approve, reject, skip, repropose } = useCopilot();
 
-  const pending = actions.filter((action) => action.status === "waiting" || action.status === "pending");
-  const settled = actions.filter((action) => action.status !== "waiting" && action.status !== "pending");
+  // A card the user has decided on but the server has not yet applied is
+  // "pending": it renders as settled (with an "Applying…" label) rather than as
+  // an actionable card, so an approve click can never turn a card "approved"
+  // before the write has actually run.
+  const pending = actions.filter((action) => action.status === "waiting");
+  const settled = actions.filter((action) => action.status !== "waiting");
 
   return (
     <div className="flex flex-col gap-2">

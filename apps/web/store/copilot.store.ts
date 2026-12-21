@@ -260,12 +260,10 @@ export class CopilotStore implements ICopilotStore {
     this.startExpiryTimer();
   }
 
-  /** A pending approval card is waiting, or a turn finished while minimised. */
+  /** A proposal is waiting for a decision, or a turn finished while minimised. */
   get needsAttention(): boolean {
     if (this._finishedWhileMinimised) return true;
-    return this.turns.some((turn) =>
-      turn.actions.some((card) => card.status === "waiting" || card.status === "pending")
-    );
+    return this.turns.some((turn) => turn.actions.some((card) => card.status === "waiting"));
   }
 
   /**
@@ -473,7 +471,11 @@ export class CopilotStore implements ICopilotStore {
       // A specific activity line from the server ("Reading X, part 2 of 5").
       this.pushStep(turn, e.text);
     } else if (e.type === "tool_call_proposed" && e.action) {
-      turn.actions.push({ ...e.action, status: "waiting", proposed_at: new Date().toISOString() });
+      turn.actions.push({
+        ...e.action,
+        status: "waiting",
+        proposed_at: e.action.proposed_at ?? new Date().toISOString(),
+      });
       this.pushStep(turn, "Proposing a change");
     } else if (e.type === "tool_result") {
       turn.toolResults.push({
@@ -644,13 +646,13 @@ export class CopilotStore implements ICopilotStore {
     const turn = this.findTurn(turnId);
     if (!turn || turn.role !== "assistant" || turn.state !== "error") return;
 
-    const settled = turn.actions.filter((a) => a.status !== "waiting" && a.status !== "pending");
+    const settled = turn.actions.filter((a) => a.status !== "waiting");
     if (settled.length > 0) {
       runInAction(() => {
         turn.state = "streaming";
         turn.error = undefined;
       });
-      await this.resumeAfterDecision(workspaceSlug, turn, true);
+      await this.resumeAfterDecision(workspaceSlug, turn);
       return;
     }
 
@@ -704,7 +706,7 @@ export class CopilotStore implements ICopilotStore {
    * the user approved. Guarded so a batch approval (several cards settled in
    * quick succession) triggers exactly one continuation and one resume request.
    */
-  private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn, retrying = false) => {
+  private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn) => {
     if (this.isApplyingDecision) return; // One continuation at a time across the panel.
     this.isApplyingDecision = true;
     this.pushStep(turn, "Applying your decision…");
@@ -712,10 +714,11 @@ export class CopilotStore implements ICopilotStore {
     const history = this.history();
     const read_memory = this.readMemory();
 
+    // The server owns execution: re-sending an already-applied proposal replays
+    // its stored result instead of running it twice, so the client sends the
+    // user's ruling for every card and never has to remember what already ran.
     const outcomes: TAICopilotDecisionOutcome[] = turn.actions.map((a) => {
-      if (a.status === "approved") {
-        // On a retry, a write the server already applied must not execute twice.
-        if (retrying && a.applied) return { id: a.id, skipped: true };
+      if (a.status === "pending" || a.status === "approved" || a.status === "failed") {
         return { id: a.id, approved: true, arguments: a.arguments };
       }
       if (a.status === "rejected") return { id: a.id, rejected: true, note: a.note };
@@ -764,7 +767,16 @@ export class CopilotStore implements ICopilotStore {
       const aborted = caught instanceof DOMException && caught.name === "AbortError";
       runInAction(() => {
         const current = this.findTurn(turn.id);
-        if (current && !aborted) {
+        if (!current) return;
+        // A "pending" card whose decision never reached execution is un-decided
+        // again: the server replays an already-applied proposal, so re-approving
+        // is safe and the card must not sit forever in the applying state.
+        if (current) {
+          for (const card of current.actions) {
+            if (card.status === "pending") card.status = "waiting";
+          }
+        }
+        if (!aborted) {
           current.state = "error";
           current.error = this.errorMessage(caught, "The copilot could not continue.");
         }
@@ -784,21 +796,21 @@ export class CopilotStore implements ICopilotStore {
 
   /** One turn is settled once every card in it has a terminal status. */
   private trySettleTurn = (workspaceSlug: string, turn: TCopilotTurn) => {
-    const stillPending = turn.actions.some((a) => a.status === "waiting" || a.status === "pending");
-    // A multi-step request may keep a card waiting (the user's next decision);
-    // only continue once nothing is left to answer for this turn.
-    if (stillPending || this.isApplyingDecision) return;
+    // A card the user has decided but the server has not yet applied is
+    // "pending"; only an undecided "waiting" card blocks the continuation.
+    const stillWaiting = turn.actions.some((a) => a.status === "waiting");
+    if (stillWaiting || this.isApplyingDecision) return;
     void this.resumeAfterDecision(workspaceSlug, turn);
   };
 
   approve = async (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => {
     // A decision is already being applied: never start a second resume, which
-    // would re-send the same approved outcomes and double-create. The status
-    // check below also guards the same card, but this covers a click on a
-    // different card while a batch is still settling.
+    // would re-send the same approved outcomes. The status check below also
+    // guards the same card, but this covers a click on a different card while a
+    // batch is still settling.
     if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
-    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+    if (!pendingAction || pendingAction.status !== "waiting") return;
 
     const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
     if (!turn) return;
@@ -807,7 +819,10 @@ export class CopilotStore implements ICopilotStore {
     // or item titles); those edits ride along as the final arguments.
     if (argumentsOverride) pendingAction.arguments = argumentsOverride;
 
-    pendingAction.status = "approved";
+    // The card is "pending" (decided, not yet applied) rather than optimistically
+    // "approved": the server reports the real outcome via the card_status event,
+    // and a reload reads the proposal's true status, never a client guess.
+    pendingAction.status = "pending";
     this.persist(workspaceSlug);
 
     // The outcome rides along in the single resume request; nothing executes
@@ -818,7 +833,7 @@ export class CopilotStore implements ICopilotStore {
   reject = async (workspaceSlug: string, actionId: string, note?: string) => {
     if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
-    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+    if (!pendingAction || pendingAction.status !== "waiting") return;
 
     const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
     if (!turn) return;
@@ -835,7 +850,7 @@ export class CopilotStore implements ICopilotStore {
   skip = async (workspaceSlug: string, actionId: string) => {
     if (this.isApplyingDecision) return;
     const pendingAction = this.findAction(actionId);
-    if (!pendingAction || (pendingAction.status !== "waiting" && pendingAction.status !== "pending")) return;
+    if (!pendingAction || pendingAction.status !== "waiting") return;
 
     const turn = this.turns.find((t) => t.actions.some((a) => a.id === actionId));
     if (!turn) return;
@@ -850,19 +865,32 @@ export class CopilotStore implements ICopilotStore {
     const expiredAction = this.findAction(actionId);
     if (!expiredAction || expiredAction.status !== "expired") return;
 
-    // The intent did not expire, only the data did: put the card back in front
-    // of the user with a fresh proposal timestamp and a clean slate.
-    expiredAction.status = "waiting";
-    expiredAction.proposed_at = new Date().toISOString();
-    expiredAction.error = undefined;
-    expiredAction.result = undefined;
-    this.persist(workspaceSlug);
+    // Re-proposing mints a brand-new server proposal: the write intent is the
+    // same, but a fresh id and expiry window mean an already-applied proposal
+    // can never be re-sent under its old id and double-applied.
+    try {
+      const fresh = await copilotService.reproposeProposal(workspaceSlug, actionId);
+      runInAction(() => {
+        expiredAction.id = fresh.id;
+        expiredAction.proposed_at = fresh.proposed_at;
+        expiredAction.expires_at = fresh.expires_at;
+        expiredAction.editable_fields = fresh.editable_fields;
+        expiredAction.status = "waiting";
+        expiredAction.error = undefined;
+        expiredAction.result = undefined;
+        expiredAction.applied = false;
+      });
+      this.persist(workspaceSlug);
+    } catch {
+      // Leave the expired card as-is; the user can retry.
+    }
   };
 
   /**
-   * Flip any pending card whose proposal timestamp is past the expiry window to
-   * ``expired``. Runs on a timer and on session load, so a card that outlived
-   * its window while the panel was closed is expired the moment it is seen.
+   * Flip any undecided card past its server expiry window to ``expired``. Runs
+   * on a timer and on session load, so a card that outlived its window while
+   * the panel was closed shows expired the moment it is seen. The server enforces
+   * the same deadline on resume; this timer only updates the card's look.
    */
   private expireOverdueCards = (workspaceSlug: string) => {
     const now = Date.now();
@@ -870,10 +898,13 @@ export class CopilotStore implements ICopilotStore {
     runInAction(() => {
       for (const turn of this.turns) {
         for (const card of turn.actions) {
-          if (card.status !== "waiting" && card.status !== "pending") continue;
-          if (!card.proposed_at) continue;
-          const proposedAt = Date.parse(card.proposed_at);
-          if (Number.isNaN(proposedAt) || now - proposedAt < CARD_EXPIRY_MS) continue;
+          if (card.status !== "waiting") continue;
+          const deadline = card.expires_at
+            ? Date.parse(card.expires_at)
+            : card.proposed_at
+              ? Date.parse(card.proposed_at) + CARD_EXPIRY_MS
+              : Number.NaN;
+          if (Number.isNaN(deadline) || now < deadline) continue;
           card.status = "expired";
           changed = true;
         }
@@ -894,6 +925,7 @@ export class CopilotStore implements ICopilotStore {
         description: a.description,
         status: a.status,
         proposed_at: a.proposed_at,
+        expires_at: a.expires_at,
         error: a.error,
         result: a.result,
         applied: a.applied,
@@ -932,6 +964,7 @@ export class CopilotStore implements ICopilotStore {
           description: String(c.description ?? ""),
           status: (c.status as TAICopilotCardStatus) ?? "waiting",
           proposed_at: typeof c.proposed_at === "string" ? c.proposed_at : undefined,
+          expires_at: typeof c.expires_at === "string" ? c.expires_at : undefined,
           error: typeof c.error === "string" ? c.error : undefined,
           result: c.result as Record<string, unknown> | undefined,
           applied: c.applied === true,

@@ -4,6 +4,7 @@
 
 import json
 
+from django.db import transaction
 from django.http import StreamingHttpResponse
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -11,14 +12,12 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectAISettingsSerializer
-from plane.db.models import CopilotSession, FileAsset, Project, Workspace
+from plane.db.models import CopilotProposal, CopilotSession, FileAsset, Project, Workspace
 from plane.utils.ai_copilot import (
+    decide_proposal,
+    describe_action,
     disabled_tools_for,
-    execute_action,
-    is_destructive,
-    log_copilot_action,
     propose_turn,
-    resume_arguments,
     resume_turn,
     session_attachments,
 )
@@ -198,87 +197,57 @@ class CopilotResumeEndpoint(BaseAPIView):
         memory = _sanitize_read_memory(request.data.get("read_memory"))
         attachments = session_attachments(user, slug)
 
-        # Index the proposed writes by id so an outcome can recover the action's
-        # tool and original arguments without trusting the decision to carry them.
-        actions_by_id: dict = {}
-        for action in turn.get("actions") or []:
-            if isinstance(action, dict) and action.get("id"):
-                actions_by_id[str(action["id"])] = action
-
-        # Idempotency: a re-sent decision (a double-click that raced the first
-        # response, a network retry, or the panel's Retry after a dropped stream)
-        # must not run an already-executed write twice. The audit log records the
-        # tool-call id of every executed action, so an id that is already present
-        # is skipped and its stored result replayed instead of re-running the tool.
-        # The lookup is scoped to this request's action ids — never the user's
-        # whole history — so it stays a single bounded ``IN`` query no matter how
-        # large the audit log grows.
-        from plane.db.models import CopilotAuditLog
-
-        executed_ids = set(
-            CopilotAuditLog.objects.filter(user=user, action_id__in=[*actions_by_id])
-            .values_list("action_id", flat=True)
-        )
-
-        # Execute only the approved subset — re-checking the workspace permission
-        # per action and writing the audit entry — then enrich each outcome with
-        # its result for the model and queue a per-card ``card_status`` event to
-        # stream ahead of the continuation.
+        # The server is the authority on every write: the proposal row carries the
+        # tool and arguments exactly as proposed, so a decision cannot smuggle a
+        # different tool or a non-editable argument past the approval card. Each
+        # outcome is resolved under ``select_for_update`` — a double approve
+        # replays the stored result instead of running the write twice, and an
+        # expired proposal is refused here, not by a client-side timer.
         card_status_events: list[dict] = []
+        reconstructed_actions: list[dict] = []
         for outcome in outcomes:
-            if not isinstance(outcome, dict) or not outcome.get("approved"):
+            if not isinstance(outcome, dict):
                 continue
-            action_id = outcome.get("id")
-            action = actions_by_id.get(str(action_id)) if action_id else None
-            tool = action.get("tool") if action else None
-            # Only the keys the card actually edits may override the proposal;
-            # everything else is the server's own arguments, so a tampered
-            # decision cannot redirect a write (e.g. swap project_id).
-            args = resume_arguments(
-                tool,
-                action.get("arguments") if action else None,
-                outcome.get("arguments"),
-            )
-            if not tool:
-                outcome["result"] = {"error": "Unknown action"}
-                card_status_events.append(_card_status_event(action_id, "failed", error="Unknown action"))
+            proposal_id = outcome.get("id")
+            if not proposal_id:
                 continue
-            if tool in disabled_tools:
-                result = {"error": "This action is disabled in workspace settings."}
-                outcome["result"] = result
+
+            decided = decide_proposal(user, workspace, str(proposal_id), outcome, disabled_tools)
+
+            tool = decided.get("tool")
+            if tool is not None:
+                # Rebuild the assistant turn's write calls from the server's own
+                # record, so the model continuation sees the tool and arguments
+                # that actually ran (or the proposal, for an un-applied ruling) —
+                # never whatever the client re-sent.
+                reconstructed_actions.append(
+                    {"id": str(proposal_id), "tool": tool, "arguments": decided.get("arguments") or {}}
+                )
+                outcome["arguments"] = decided.get("arguments") or {}
+
+            status_value = decided.get("status")
+            if status_value == "applied":
+                card_status_events.append(_card_status_event(str(proposal_id), "applied", result=decided.get("result")))
+            elif status_value == "failed":
                 card_status_events.append(
-                    _card_status_event(action_id, "failed", error=result["error"], result=result)
+                    _card_status_event(
+                        str(proposal_id),
+                        "failed",
+                        error=decided.get("error"),
+                        result=decided.get("result"),
+                    )
                 )
-                continue
-            # Already executed: replay the stored result instead of running again.
-            if action_id and str(action_id) in executed_ids:
-                prior = (
-                    CopilotAuditLog.objects.filter(user=user, action_id=str(action_id))
-                    .order_by("-created_at")
-                    .values_list("result", flat=True)
-                    .first()
-                )
-                result = prior if isinstance(prior, dict) else {}
-                outcome["result"] = result
-                card_status_events.append(_card_status_event(action_id, "applied", result=result))
-                continue
-            result = execute_action(request.user, slug, tool, args)
-            log_copilot_action(
-                request.user,
-                slug,
-                tool,
-                kind="destructive" if is_destructive(tool) else "write",
-                args=args,
-                result=result,
-                action_id=str(action_id) if action_id else None,
-            )
-            outcome["result"] = result
-            if result.get("error"):
-                card_status_events.append(
-                    _card_status_event(action_id, "failed", error=result["error"], result=result)
-                )
-            else:
-                card_status_events.append(_card_status_event(action_id, "applied", result=result))
+            # rejected / skipped / expired: no per-card event, mirroring the
+            # pre-proposal flow — those cards were already decided in the panel.
+
+        # The continuation is fed the proposal-backed turn (writes) plus the
+        # client's captured read results, which are read-only data and safe.
+        resume_turn_payload = {
+            "id": turn.get("id") if isinstance(turn, dict) else None,
+            "content": turn.get("content") if isinstance(turn, dict) else "",
+            "actions": reconstructed_actions,
+            "tool_results": turn.get("tool_results") if isinstance(turn, dict) else [],
+        }
 
         def event_stream():
             try:
@@ -294,7 +263,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                     context=context,
                     disabled_tools=disabled_tools,
                     memory=memory,
-                    turn=turn,
+                    turn=resume_turn_payload,
                     decision=decision,
                     session_attachments=attachments,
                 ):
@@ -317,6 +286,64 @@ class CopilotResumeEndpoint(BaseAPIView):
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
         return response
+
+
+class CopilotProposalReproposeEndpoint(BaseAPIView):
+    """Re-present an expired proposal to the user as a fresh, pending one.
+
+    Expiry is a property of the proposal row, not of the card's intent: the
+    write itself is still what the model proposed earlier. This endpoint mints a
+    brand-new proposal with the same tool and arguments (and a fresh 24h window)
+    and returns its new id, so a previously-applied proposal can never be
+    re-sent under its old id and double-applied.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, proposal_id):
+        from plane.utils.ai_copilot import PROPOSAL_TTL
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            previous = (
+                CopilotProposal.objects.select_for_update()
+                .filter(pk=proposal_id, user=request.user, workspace=workspace)
+                .first()
+            )
+            if previous is None:
+                return Response({"error": "Proposal not found"}, status=status.HTTP_404_NOT_FOUND)
+            if previous.status in (CopilotProposal.STATUS_APPLIED, CopilotProposal.STATUS_FAILED):
+                return Response(
+                    {"error": "This proposal was already resolved and cannot be re-proposed."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            session = previous.session
+            from django.utils import timezone
+
+            fresh = CopilotProposal.objects.create(
+                session=session,
+                user=request.user,
+                workspace=workspace,
+                tool=previous.tool,
+                arguments=previous.arguments or {},
+                editable_fields=list(previous.editable_fields or []),
+                expires_at=timezone.now() + PROPOSAL_TTL,
+            )
+
+        payload = {
+            "id": str(fresh.id),
+            "proposal_id": str(fresh.id),
+            "tool": fresh.tool,
+            "arguments": fresh.arguments,
+            "editable_fields": list(fresh.editable_fields or []),
+            "proposed_at": fresh.created_at.isoformat(),
+            "expires_at": fresh.expires_at.isoformat(),
+            "description": describe_action(request.user, slug, fresh.tool, fresh.arguments or {}),
+        }
+        return Response(payload, status=status.HTTP_201_CREATED)
 
 
 class CopilotAttachmentEndpoint(BaseAPIView):

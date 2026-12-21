@@ -17,6 +17,7 @@ from plane.app.serializers import (
 )
 from plane.db.models import (
     CopilotMessage,
+    CopilotProposal,
     CopilotSession,
     Project,
     UserAIProvider,
@@ -24,6 +25,7 @@ from plane.db.models import (
     Workspace,
 )
 from plane.license.utils.encryption import decrypt_data
+from plane.utils.ai_copilot import proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
 
 from .base import BaseAPIView
@@ -611,6 +613,7 @@ class CopilotSessionView(BaseAPIView):
         return sanitized, None
 
     def _message_payloads(self, session) -> list[dict]:
+        proposals = self._proposal_map(session)
         messages = []
         for message in session.messages.order_by("sequence", "created_at"):
             entry = {
@@ -622,7 +625,7 @@ class CopilotSessionView(BaseAPIView):
             # client already treats a missing key as an empty list.
             cards = self._sanitize_cards(message.cards)
             if cards:
-                entry["cards"] = cards
+                entry["cards"] = self._overlay_proposals(cards, proposals)
             tool_results = self._sanitize_tool_results(message.tool_results)
             if tool_results:
                 entry["tool_results"] = tool_results
@@ -632,6 +635,50 @@ class CopilotSessionView(BaseAPIView):
                 entry["error"] = message.error
             messages.append(entry)
         return messages
+
+    def _proposal_map(self, session) -> dict:
+        """The session's proposals keyed by string id, for the status overlay.
+
+        A card's ``id`` is a proposal uuid, so this is one bounded query that
+        lets a reload report the true server status of every card instead of
+        whatever the client last painted on it.
+        """
+        return {
+            str(proposal.id): proposal
+            for proposal in CopilotProposal.objects.filter(session=session, deleted_at__isnull=True)
+        }
+
+    def _overlay_proposals(self, cards: list[dict], proposals: dict) -> list[dict]:
+        """Overlay each card's server-known proposal state onto the card.
+
+        The client's own status is replaced with the proposal's for any card
+        whose id matches a proposal row, so an optimistic "approved" the client
+        painted before the write actually ran is corrected to the real state —
+        including a proposal that expired or failed while the panel was closed.
+        """
+        overlaid = []
+        for card in cards:
+            proposal = proposals.get(str(card.get("id") or ""))
+            if proposal is None:
+                overlaid.append(card)
+                continue
+            card = dict(card)
+            card["status"] = proposal_card_status(proposal.status)
+            card["proposed_at"] = proposal.created_at.isoformat()
+            card["expires_at"] = proposal.expires_at.isoformat()
+            if proposal.status == CopilotProposal.STATUS_APPLIED:
+                card["applied"] = True
+                card["error"] = None
+            elif proposal.status == CopilotProposal.STATUS_FAILED:
+                card["applied"] = False
+                result = proposal.result if isinstance(proposal.result, dict) else {}
+                card["error"] = result.get("error")
+            elif proposal.status == CopilotProposal.STATUS_EXPIRED:
+                card["applied"] = False
+            if isinstance(proposal.result, dict) and proposal.result:
+                card["result"] = proposal.result
+            overlaid.append(card)
+        return overlaid
 
     def _session_payload(self, session) -> dict:
         return {

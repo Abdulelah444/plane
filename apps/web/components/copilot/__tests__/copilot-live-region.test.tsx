@@ -107,7 +107,7 @@ describe("CopilotLiveRegion", () => {
 });
 
 describe("snapshotTurns", () => {
-  it("collects only pending action ids", () => {
+  it("collects only waiting action ids", () => {
     const turns = [
       turn("a1", "assistant", "streaming", [
         { id: "card-1", status: "waiting" },
@@ -116,7 +116,7 @@ describe("snapshotTurns", () => {
       ]),
     ];
     expect(snapshotTurns(turns)).toEqual([
-      { id: "a1", role: "assistant", state: "streaming", pendingActionIds: ["card-1", "card-3"] },
+      { id: "a1", role: "assistant", state: "streaming", pendingActionIds: ["card-1"] },
     ]);
   });
 });

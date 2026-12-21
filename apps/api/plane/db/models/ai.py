@@ -272,3 +272,89 @@ class CopilotMessage(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.session_id} <{self.role}: {self.content[:40]}>"
+
+
+class CopilotProposal(BaseModel):
+    """One write the Copilot proposed and is awaiting a human decision on.
+
+    The proposal is the server's authoritative record of the write: the tool,
+    its arguments and the fields the approval card may edit. The resume endpoint
+    is the only place a ``pending`` proposal becomes ``applied`` / ``failed`` /
+    ``rejected`` / ``skipped`` / ``expired``, and that transition happens under
+    ``select_for_update``. The proposal's uuid is therefore a true idempotency
+    key: approving the same proposal twice replays its stored result instead of
+    running the write twice, and a reload always reads the real status back
+    rather than trusting whatever the client painted on the card.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_APPROVED = "approved"
+    STATUS_REJECTED = "rejected"
+    STATUS_SKIPPED = "skipped"
+    STATUS_APPLIED = "applied"
+    STATUS_FAILED = "failed"
+    STATUS_EXPIRED = "expired"
+
+    STATUS_CHOICES = (
+        (STATUS_PENDING, "Pending"),
+        (STATUS_APPROVED, "Approved"),
+        (STATUS_REJECTED, "Rejected"),
+        (STATUS_SKIPPED, "Skipped"),
+        (STATUS_APPLIED, "Applied"),
+        (STATUS_FAILED, "Failed"),
+        (STATUS_EXPIRED, "Expired"),
+    )
+
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.CASCADE,
+        related_name="proposals",
+    )
+    # The assistant message whose card the proposal was shown on. Null until the
+    # transcript snapshot that carries the card is saved (the proposal row is
+    # written a beat before the message exists).
+    message = models.ForeignKey(
+        CopilotMessage,
+        on_delete=models.CASCADE,
+        related_name="proposals",
+        null=True,
+        blank=True,
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_proposals",
+    )
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_proposals",
+    )
+    # The write tool (one of MUTATING_TOOLS / DESTRUCTIVE_TOOLS).
+    tool = models.CharField(max_length=64)
+    # The arguments exactly as the model proposed them — never edited.
+    arguments = models.JSONField(default=dict, blank=True)
+    # The final arguments that actually ran, when the user edited an editable
+    # field before approving. Empty when the proposal ran unchanged (or never
+    # ran) — so ``arguments`` vs ``edited_arguments`` records original-vs-edited.
+    edited_arguments = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    expires_at = models.DateTimeField()
+    decided_at = models.DateTimeField(null=True, blank=True)
+    # The executed result (or error) once the proposal is applied or failed.
+    result = models.JSONField(default=dict, blank=True, null=True)
+    # Snapshot of the tool's card-editable keys at proposal time.
+    editable_fields = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Proposal"
+        verbose_name_plural = "Copilot Proposals"
+        db_table = "copilot_proposals"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "user", "-created_at"], name="coprop_ws_user_idx"),
+            models.Index(fields=["session", "status"], name="coprop_session_status_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.tool}:{self.status}> by {self.user_id}"

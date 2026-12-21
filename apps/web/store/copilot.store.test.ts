@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   streamCopilotTurn: vi.fn(),
   resumeCopilotTurn: vi.fn(),
+  reproposeProposal: vi.fn(),
   saveCopilotSession: vi.fn(),
   getCopilotSession: vi.fn(),
   createCopilotSession: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("@plane/services", () => ({
   AICopilotService: class {
     streamCopilotTurn = mocks.streamCopilotTurn;
     resumeCopilotTurn = mocks.resumeCopilotTurn;
+    reproposeProposal = mocks.reproposeProposal;
     saveCopilotSession = mocks.saveCopilotSession;
     getCopilotSession = mocks.getCopilotSession;
     createCopilotSession = mocks.createCopilotSession;
@@ -112,7 +114,7 @@ describe("failed turns", () => {
 });
 
 describe("retrying a continuation", () => {
-  it("skips writes the server already applied so they never run twice", async () => {
+  it("re-sends approved writes; the server replays applied ones instead of re-running", async () => {
     const store = new CopilotStore();
     store.turns = [
       {
@@ -159,10 +161,83 @@ describe("retrying a continuation", () => {
     const data = (mocks.resumeCopilotTurn.mock.calls[0] as [string, unknown])[1] as {
       decision: { outcomes: Array<Record<string, unknown>> };
     };
+    // Both approved writes ride along; the server replays an already-applied
+    // proposal's stored result instead of executing it a second time.
     expect(data.decision.outcomes).toEqual([
-      { id: "c1", skipped: true },
+      { id: "c1", approved: true, arguments: { name: "Applied" } },
       { id: "c2", approved: true, arguments: { name: "Pending" } },
     ]);
+  });
+});
+
+describe("approving a card", () => {
+  it("marks the card pending, not optimistically approved", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      { id: "u", role: "user", content: "hi", state: "complete", actions: [], toolResults: [], steps: [] },
+      {
+        id: "a",
+        role: "assistant",
+        content: "",
+        state: "complete",
+        actions: [{ id: "c", tool: "create_work_item", arguments: {}, description: "x", status: "waiting" }],
+        toolResults: [],
+        steps: [],
+      },
+    ];
+
+    await store.approve("ws", "c");
+
+    // The card is decided-but-unapplied, never painted "approved" up front.
+    expect(store.turns[1].actions[0].status).toBe("pending");
+
+    await flush();
+    const data = (mocks.resumeCopilotTurn.mock.calls[0] as [string, unknown])[1] as {
+      decision: { outcomes: Array<Record<string, unknown>> };
+    };
+    expect(data.decision.outcomes).toEqual([{ id: "c", approved: true, arguments: {} }]);
+  });
+});
+
+describe("reproposing an expired card", () => {
+  it("mints a fresh server proposal id instead of resetting the old one", async () => {
+    mocks.reproposeProposal.mockResolvedValue({
+      id: "new-id",
+      proposal_id: "new-id",
+      tool: "create_work_item",
+      arguments: { name: "X" },
+      description: "Create X",
+      proposed_at: "2026-01-01T00:00:00Z",
+      expires_at: "2026-01-02T00:00:00Z",
+      editable_fields: [],
+    });
+    const store = new CopilotStore();
+    store.turns = [
+      {
+        id: "a",
+        role: "assistant",
+        content: "",
+        state: "complete",
+        actions: [
+          {
+            id: "old-id",
+            tool: "create_work_item",
+            arguments: { name: "X" },
+            description: "Create X",
+            status: "expired",
+          },
+        ],
+        toolResults: [],
+        steps: [],
+      },
+    ];
+
+    await store.repropose("ws", "old-id");
+
+    const card = store.turns[0].actions[0];
+    expect(mocks.reproposeProposal).toHaveBeenCalledWith("ws", "old-id");
+    expect(card.id).toBe("new-id");
+    expect(card.status).toBe("waiting");
   });
 });
 

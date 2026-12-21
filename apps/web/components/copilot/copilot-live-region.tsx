@@ -23,9 +23,7 @@ export const snapshotTurns = (turns: TCopilotTurn[]): TCopilotTurnSnapshot[] =>
     id: turn.id,
     role: turn.role,
     state: turn.state,
-    pendingActionIds: turn.actions
-      .filter((action) => action.status === "waiting" || action.status === "pending")
-      .map((action) => action.id),
+    pendingActionIds: turn.actions.filter((action) => action.status === "waiting").map((action) => action.id),
   }));
 
 /**

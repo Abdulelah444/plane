@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import timedelta
 from typing import Generator, Optional
 from uuid import uuid4
 
@@ -72,6 +73,9 @@ logger = logging.getLogger("plane.api")
 
 MAX_TOOL_ROUNDS = 60
 MAX_CONTEXT_ITEMS = 30
+# How long a proposal stays actionable in the database before the resume
+# endpoint refuses to execute it. Matches the card's UI expiry window.
+PROPOSAL_TTL = timedelta(hours=24)
 # The fraction of the step budget at which the model is warned it is running
 # low, so it can wrap up instead of being cut off mid-plan.
 STEP_BUDGET_WARN_FRACTION = 0.8
@@ -4621,6 +4625,82 @@ def resume_arguments(tool: str, proposed: dict | None, override: dict | None) ->
     return merged
 
 
+def active_copilot_session(user, slug: str):
+    """The user's live copilot session in a workspace, created if none exists.
+
+    Returns ``None`` when there is no real user/workspace to attach to (the loop
+    is driven under a stub in unit tests), mirroring ``log_copilot_action``.
+    """
+    if getattr(user, "pk", None) is None:
+        return None
+    from plane.db.models import CopilotSession, Workspace
+
+    workspace = Workspace.objects.filter(slug=slug).first()
+    if workspace is None:
+        return None
+    session = CopilotSession.objects.filter(
+        user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
+    ).first()
+    if session is not None:
+        return session
+    try:
+        return CopilotSession.objects.create(workspace=workspace, user=user)
+    except Exception:  # noqa: BLE001 - a concurrent turn created the session first
+        return CopilotSession.objects.filter(
+            user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
+        ).first()
+
+
+def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None):
+    """Persist a pending write proposal and return the row, or ``None`` in tests.
+
+    The proposal is the server's record of the write; its uuid is the id the
+    approval card is keyed on and the idempotency key for execution. A missing
+    user/workspace/session (a stub user, an unknown slug) is a silent no-op so
+    the streaming loop stays unit-testable without a database.
+    """
+    if getattr(user, "pk", None) is None:
+        return None
+    from plane.db.models import CopilotProposal, Workspace
+
+    workspace = Workspace.objects.filter(slug=slug).first()
+    if workspace is None:
+        return None
+    session = active_copilot_session(user, slug)
+    if session is None:
+        return None
+    return CopilotProposal.objects.create(
+        session=session,
+        user=user,
+        workspace=workspace,
+        tool=tool,
+        arguments=dict(arguments) if isinstance(arguments, dict) else {},
+        editable_fields=list(editable_fields or []),
+        expires_at=timezone.now() + PROPOSAL_TTL,
+    )
+
+
+# A proposal's server status as the card status the panel renders. The session
+# serialiser overlays this onto each persisted card so a reload shows the real
+# state, not whatever the client last painted.
+_CARD_STATUS_BY_PROPOSAL_STATUS = {
+    "pending": "waiting",
+    "approved": "pending",
+    "rejected": "rejected",
+    "skipped": "skipped",
+    "applied": "approved",
+    "failed": "failed",
+    "expired": "expired",
+}
+
+
+def proposal_card_status(status: Optional[str]) -> str:
+    """Map a ``CopilotProposal`` status to the card status the panel renders."""
+    if status is None:
+        return "waiting"
+    return _CARD_STATUS_BY_PROPOSAL_STATUS.get(status, "waiting")
+
+
 def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
     """Why a proposed write must not reach an approval card, or ``None``.
 
@@ -5906,12 +5986,22 @@ def run_loop(
                         }
                     )
                     continue
+                # The proposal is the server's record of this write: its uuid is
+                # the card id and the idempotency key the resume endpoint locks
+                # on. In unit tests (a stub user with no pk) this is a silent
+                # no-op and the loop falls back to the model's tool-call id.
+                editable_fields = list(CARD_EDITABLE_KEYS.get(call["name"], ()))
+                proposal = create_proposal(user, slug, call["name"], args, editable_fields)
                 action = {
-                    "id": call["id"],
+                    "id": str(proposal.id) if proposal is not None else call["id"],
                     "tool": call["name"],
                     "arguments": args,
                     "description": describe_action(user, slug, call["name"], args),
+                    "editable_fields": editable_fields,
                 }
+                if proposal is not None:
+                    action["proposed_at"] = proposal.created_at.isoformat()
+                    action["expires_at"] = proposal.expires_at.isoformat()
                 proposed.append(action)
                 yield {"type": "tool_call_proposed", "action": action}
                 conversation.append(
@@ -8794,3 +8884,160 @@ def execute_action(user, slug: str, tool: str, args: dict) -> dict:
         return copilot_template.edit_block(user, slug, project, args, "card" if tool == "edit_template_card" else "row")
 
     return {"error": f"Unsupported action: {tool}"}
+
+
+def decide_proposal(
+    user, workspace, proposal_id: str, outcome: dict, disabled_tools: Optional[set[str]] = None
+) -> dict:
+    """Resolve one resume decision against its proposal, exactly once, under a lock.
+
+    The proposal row is the source of truth for the write: its ``tool`` and
+    ``arguments`` are used unchanged (a tampered decision cannot redirect them),
+    and only the card-editable keys may be overridden — recorded as
+    ``edited_arguments``. The row is locked with ``select_for_update`` so a
+    double approve serializes: the second request sees the first's ``applied`` /
+    ``failed`` status and replays the stored result instead of running the write
+    twice. Expiry is enforced here too, so an expired proposal can never be
+    approved by a stale client.
+
+    Returns an outcome dict for the caller: ``tool`` and ``arguments`` (the
+    server's record, for the model continuation) plus the terminal ``status``
+    and, when a write ran or replayed, its ``result`` (and ``error`` on failure).
+    ``outcome`` is mutated in place with its ``result`` set when applied.
+    """
+    from plane.db.models import CopilotProposal
+
+    disabled_tools = disabled_tools or set()
+    with transaction.atomic():
+        proposal = (
+            CopilotProposal.objects.select_for_update()
+            .filter(pk=proposal_id, user=user, workspace=workspace)
+            .first()
+        )
+        if proposal is None:
+            outcome["result"] = {"error": "Unknown proposal"}
+            return {"status": "failed", "error": "Unknown proposal", "tool": None, "arguments": {}}
+
+        tool = proposal.tool
+        original = dict(proposal.arguments) if isinstance(proposal.arguments, dict) else {}
+
+        # Server-side expiry: a proposal past its window can never be approved,
+        # regardless of what the client's countdown says. An explicit approve is
+        # refused with a per-card error; a reject/skip/expired ruling is just
+        # recorded back to the model, never executed.
+        if proposal.status == CopilotProposal.STATUS_EXPIRED or proposal.expires_at <= timezone.now():
+            if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                proposal.status = CopilotProposal.STATUS_EXPIRED
+                proposal.decided_at = timezone.now()
+                proposal.save(update_fields=["status", "decided_at", "updated_at"])
+            if outcome.get("approved"):
+                return {
+                    "status": "failed",
+                    "error": "This proposal expired before it was approved.",
+                    "tool": tool,
+                    "arguments": original,
+                }
+            return {"status": "expired", "tool": tool, "arguments": original}
+
+        # Reject / skip / explicit expiry: record the decision, never execute.
+        if outcome.get("rejected"):
+            if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                proposal.status = CopilotProposal.STATUS_REJECTED
+                proposal.decided_at = timezone.now()
+                proposal.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "rejected", "tool": tool, "arguments": original}
+
+        if outcome.get("skipped"):
+            if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                proposal.status = CopilotProposal.STATUS_SKIPPED
+                proposal.decided_at = timezone.now()
+                proposal.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "skipped", "tool": tool, "arguments": original}
+
+        if outcome.get("expired"):
+            if proposal.status in (CopilotProposal.STATUS_PENDING, CopilotProposal.STATUS_APPROVED):
+                proposal.status = CopilotProposal.STATUS_EXPIRED
+                proposal.decided_at = timezone.now()
+                proposal.save(update_fields=["status", "decided_at", "updated_at"])
+            return {"status": "expired", "tool": tool, "arguments": original}
+
+        # Not approved — nothing to execute.
+        if not outcome.get("approved"):
+            return {"status": "skipped", "tool": tool, "arguments": original}
+
+        # A write already executed replays its stored result; it never runs twice.
+        if proposal.status == CopilotProposal.STATUS_APPLIED:
+            result = proposal.result if isinstance(proposal.result, dict) else {}
+            outcome["result"] = result
+            return {"status": "applied", "result": result, "tool": tool, "arguments": original}
+
+        if proposal.status == CopilotProposal.STATUS_FAILED:
+            result = proposal.result if isinstance(proposal.result, dict) else {}
+            outcome["result"] = result
+            return {
+                "status": "failed",
+                "error": result.get("error") or "This change could not be applied.",
+                "result": result,
+                "tool": tool,
+                "arguments": original,
+            }
+
+        if proposal.status in (CopilotProposal.STATUS_REJECTED, CopilotProposal.STATUS_SKIPPED):
+            return {
+                "status": "skipped",
+                "error": "This proposal was already decided.",
+                "tool": tool,
+                "arguments": original,
+            }
+
+        # A write tool the workspace has since disabled must not run.
+        if tool in disabled_tools:
+            outcome["result"] = {"error": "This action is disabled in workspace settings."}
+            proposal.result = outcome["result"]
+            proposal.decided_at = timezone.now()
+            proposal.status = CopilotProposal.STATUS_FAILED
+            proposal.save(update_fields=["status", "result", "decided_at", "updated_at"])
+            return {
+                "status": "failed",
+                "error": outcome["result"]["error"],
+                "result": outcome["result"],
+                "tool": tool,
+                "arguments": original,
+            }
+
+        # Merge edits for the card-editable keys only; every other key comes from
+        # the proposal. The merged arguments are what actually run and are
+        # recorded as ``edited_arguments`` for the original-vs-edited trail.
+        args = resume_arguments(tool, original, outcome.get("arguments"))
+        result = execute_action(user, workspace.slug, tool, args)
+        outcome["result"] = result
+
+        proposal.edited_arguments = args if args != original else {}
+        proposal.result = result
+        proposal.decided_at = timezone.now()
+        update_fields = ["result", "edited_arguments", "decided_at", "status", "updated_at"]
+        if result.get("error"):
+            proposal.status = CopilotProposal.STATUS_FAILED
+            proposal.save(update_fields=update_fields)
+            log_copilot_action(
+                user,
+                workspace.slug,
+                tool,
+                kind="destructive" if is_destructive(tool) else "write",
+                args=args,
+                result=result,
+                action_id=str(proposal.id),
+            )
+            return {"status": "failed", "error": result["error"], "result": result, "tool": tool, "arguments": args}
+        proposal.status = CopilotProposal.STATUS_APPLIED
+        proposal.save(update_fields=update_fields)
+        log_copilot_action(
+            user,
+            workspace.slug,
+            tool,
+            kind="destructive" if is_destructive(tool) else "write",
+            args=args,
+            result=result,
+            action_id=str(proposal.id),
+        )
+        return {"status": "applied", "result": result, "tool": tool, "arguments": args}

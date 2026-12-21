@@ -207,12 +207,17 @@ export type TAICopilotSessionSummary = {
 
 /** A write the copilot wants to perform, pending user approval. */
 export type TAICopilotAction = {
+  /** The server proposal id — the idempotency key the resume endpoint locks on. */
   id: string;
   tool: string;
   arguments: Record<string, unknown>;
   description: string;
   /** When the proposal was made (ISO timestamp); drives the card's expiry countdown. */
   proposed_at?: string;
+  /** When the proposal expires server-side (ISO timestamp); the server refuses approval past this. */
+  expires_at?: string;
+  /** The card-editable argument keys, from the server's proposal snapshot. */
+  editable_fields?: string[];
 };
 
 /** Lifecycle of an approval card. ``waiting`` is the canonical state on the panel; ``pending`` is the legacy alias. */
@@ -240,6 +245,18 @@ export type TAICopilotCardStatusEvent =
       error: string;
       result?: Record<string, unknown>;
     };
+
+/** A freshly re-proposed card, minted under a new server proposal id. */
+export type TAICopilotProposalRepropose = {
+  id: string;
+  proposal_id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  description: string;
+  proposed_at: string;
+  expires_at: string;
+  editable_fields: string[];
+};
 
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }

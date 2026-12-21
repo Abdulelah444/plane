@@ -11,6 +11,7 @@ import type {
   TAIProviderTestResult,
   TAICopilotDecision,
   TAICopilotMessage,
+  TAICopilotProposalRepropose,
   TAICopilotSessionMessage,
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
@@ -354,6 +355,15 @@ export class AICopilotService extends APIService {
         }
       }
     }
+  }
+
+  /** Re-present an expired proposal as a fresh pending one (new server id). */
+  async reproposeProposal(workspaceSlug: string, proposalId: string): Promise<TAICopilotProposalRepropose> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/repropose/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The proposal could not be re-proposed." };
+      });
   }
 
   /**

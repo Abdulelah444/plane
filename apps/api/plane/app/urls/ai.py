@@ -6,6 +6,7 @@ from django.urls import path
 
 from plane.app.views import (
     CopilotAttachmentEndpoint,
+    CopilotProposalReproposeEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
     ProjectAISettingsEndpoint,
@@ -110,6 +111,12 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/resume/",
         CopilotResumeEndpoint.as_view(),
         name="copilot-resume",
+    ),
+    # Re-present an expired proposal as a fresh pending one (new server id).
+    path(
+        "workspaces/<str:slug>/ai/copilot/proposals/<uuid:proposal_id>/repropose/",
+        CopilotProposalReproposeEndpoint.as_view(),
+        name="copilot-proposal-repropose",
     ),
     path(
         "workspaces/<str:slug>/ai/copilot/attachments/",
