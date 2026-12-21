@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Generator, Optional
 from uuid import uuid4
 
@@ -5623,41 +5624,28 @@ def propose_turn(
         )
 
 
+# A future-tense phrase immediately followed by an action verb. Narrower than a
+# bare substring list: it requires both a "I will / let me" lead-in *and* a verb
+# that names a tool-like action, so a plain "Okay, here is the answer" or a
+# question ("Would you like me to create that?") never reads as an announcement.
+_ACTION_ANNOUNCE_RE = re.compile(
+    r"\b(?:i'?ll|i will|let me|let's|i'?m going to|i am going to)\s+"
+    r"(?:create|read|look|search|fetch|check|find|add|update|move|archive|delete|"
+    r"list|get|make|write|open|run|propose|suggest|rename|resolve|restore)\b",
+    re.IGNORECASE,
+)
+
+
 def _announces_action(text: str) -> bool:
     """Whether the model's text announces an action it has not yet taken.
 
     A model that writes "I'll create…", "let me read…" or "okay, I'll…" without
     calling a tool has not finished: the loop must continue so the announced
     action actually happens, instead of ending the turn with a promise and no
-    result.
+    result. The check is deliberately narrow — a future-tense lead-in followed
+    by an action verb — so a completed answer or a question never loops.
     """
-    lowered = text.lower()
-    markers = (
-        "i'll ",
-        "i will ",
-        "let me ",
-        "let's ",
-        "i'm going to ",
-        "i am going to ",
-        "okay, ",
-        "ok, ",
-        "sure, ",
-        "got it, ",
-        "on it",
-        "i'll create",
-        "i'll read",
-        "i'll look",
-        "i'll search",
-        "i'll fetch",
-        "i'll check",
-        "i'll find",
-        "i'll add",
-        "i'll update",
-        "i'll move",
-        "i'll archive",
-        "i'll delete",
-    )
-    return any(marker in lowered for marker in markers)
+    return _ACTION_ANNOUNCE_RE.search(text) is not None
 
 
 def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
@@ -5718,27 +5706,26 @@ def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
     return f"Reading {tool.replace('_', ' ')}"
 
 
-def _propose_turn(
-    provider: ResolvedAIProvider,
+def run_loop(
+    client,
+    model: str,
+    conversation: list[dict],
+    tools: list[dict],
+    *,
     user,
     slug: str,
-    messages: list[dict],
-    context: Optional[dict] = None,
-    disabled_tools: Optional[set[str]] = None,
-    memory: Optional[list[dict]] = None,
-    session_attachments: Optional[list[dict]] = None,
-    *,
+    disabled_tools: set[str],
     cap: int,
 ) -> Generator[dict, None, None]:
-    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
+    """The shared streaming loop for one assistant turn.
 
-    disabled_tools = disabled_tools or set()
-    system = _build_system_prompt(disabled_tools)
-    conversation: list[dict] = [{"role": "system", "content": system}]
-    data_message = _build_context_message(context, memory, session_attachments)
-    if data_message:
-        conversation.append(data_message)
-    conversation.extend(messages)
+    ``propose_turn`` and ``resume_turn`` differ only in how they build
+    ``conversation`` (and the system prompt inside it); the loop that streams
+    the model, runs read tools, proposes writes and enforces the step budget is
+    identical, so it lives here once. Yields the same event shapes as both
+    callers: ``text_delta``, ``step``, ``tool_result``, ``tool_call_proposed``,
+    ``budget_exhausted``, ``error`` and ``done``.
+    """
     proposed: list[dict] = []
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
@@ -5757,9 +5744,9 @@ def _propose_turn(
             )
         try:
             stream = client.chat.completions.create(
-                model=provider.model,
+                model=model,
                 messages=conversation,
-                tools=tool_schemas(disabled_tools, context=context),
+                tools=tools,
                 stream=True,
             )
         except Exception as e:
@@ -5957,6 +5944,40 @@ def _propose_turn(
     yield {"type": "done", "proposed": proposed}
 
 
+def _propose_turn(
+    provider: ResolvedAIProvider,
+    user,
+    slug: str,
+    messages: list[dict],
+    context: Optional[dict] = None,
+    disabled_tools: Optional[set[str]] = None,
+    memory: Optional[list[dict]] = None,
+    session_attachments: Optional[list[dict]] = None,
+    *,
+    cap: int,
+) -> Generator[dict, None, None]:
+    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
+
+    disabled_tools = disabled_tools or set()
+    system = _build_system_prompt(disabled_tools)
+    conversation: list[dict] = [{"role": "system", "content": system}]
+    data_message = _build_context_message(context, memory, session_attachments)
+    if data_message:
+        conversation.append(data_message)
+    conversation.extend(messages)
+
+    yield from run_loop(
+        client,
+        provider.model,
+        conversation,
+        tool_schemas(disabled_tools, context=context),
+        user=user,
+        slug=slug,
+        disabled_tools=disabled_tools,
+        cap=cap,
+    )
+
+
 def resume_turn(
     provider: ResolvedAIProvider,
     user,
@@ -6116,147 +6137,16 @@ def _resume_turn(
         if notes:
             conversation.append({"role": "user", "content": "The user rejected your proposal. " + " ".join(notes)})
 
-    proposed: list[dict] = []
-
-    for _ in range(MAX_TOOL_ROUNDS):
-        try:
-            stream = client.chat.completions.create(
-                model=provider.model,
-                messages=conversation,
-                tools=tool_schemas(disabled_tools, context=context),
-                stream=True,
-            )
-        except Exception as e:
-            log_exception(e)
-            yield {"type": "error", "message": f"Provider error: {e.__class__.__name__}"}
-            return
-
-        assistant_text: list[str] = []
-        tool_calls_round: dict[int, dict] = {}
-
-        try:
-            for chunk in stream:
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                if delta.content:
-                    assistant_text.append(delta.content)
-                    yield {"type": "text_delta", "text": delta.content}
-                for call in delta.tool_calls or []:
-                    slot = tool_calls_round.setdefault(
-                        call.index,
-                        {"id": "", "name": "", "arguments": ""},
-                    )
-                    if call.id:
-                        slot["id"] = call.id
-                    if call.function and call.function.name:
-                        slot["name"] += call.function.name
-                    if call.function and call.function.arguments:
-                        slot["arguments"] += call.function.arguments
-        except Exception as e:
-            log_exception(e)
-            yield {"type": "error", "message": f"Stream interrupted: {e.__class__.__name__}"}
-            return
-
-        if not tool_calls_round:
-            break
-
-        for slot in tool_calls_round.values():
-            if not slot["id"]:
-                slot["id"] = f"call_{uuid4().hex}"
-
-        conversation.append(
-            {
-                "role": "assistant",
-                "content": "".join(assistant_text) or None,
-                "tool_calls": [
-                    {
-                        "id": call["id"],
-                        "type": "function",
-                        "function": {"name": call["name"], "arguments": call["arguments"]},
-                    }
-                    for call in tool_calls_round.values()
-                ],
-            }
-        )
-
-        for call in tool_calls_round.values():
-            try:
-                args = json.loads(call["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {}
-
-            if call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS:
-                # The resume loop re-checks the disabled set too: a read tool
-                # disabled between the proposal and the continuation must not run.
-                if call["name"] in disabled_tools:
-                    result = {"error": "This tool is disabled in workspace settings."}
-                else:
-                    try:
-                        result = run_read_tool(user, slug, call["name"], args)
-                        log_copilot_action(
-                            user,
-                            slug,
-                            call["name"],
-                            kind="read",
-                            args=args,
-                            result=result,
-                            entity=(args or {}).get("entity") if call["name"] in GENERAL_TOOLS else None,
-                        )
-                    except Exception as e:
-                        log_exception(e)
-                        result = {"error": f"Tool {call['name']} failed: {e.__class__.__name__}"}
-                yield {
-                    "type": "tool_result",
-                    "tool": call["name"],
-                    "result": result,
-                    "id": call["id"],
-                    "arguments": args,
-                }
-                conversation.append(
-                    {
-                        "role": "tool",
-                        "tool_call_id": call["id"],
-                        "content": "<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>",
-                    }
-                )
-            elif call["name"] in MUTATING_TOOLS or call["name"] in DESTRUCTIVE_TOOLS:
-                problem = _proposal_problem(user, slug, call["name"], args)
-                if problem is not None:
-                    result = {"error": problem}
-                    yield {
-                        "type": "tool_result",
-                        "tool": call["name"],
-                        "result": result,
-                        "id": call["id"],
-                        "arguments": args,
-                    }
-                    conversation.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": call["id"],
-                            "content": ("<tool_result>\n" + serialize_tool_result(result, cap) + "\n</tool_result>"),
-                        }
-                    )
-                    continue
-                action = {
-                    "id": call["id"],
-                    "tool": call["name"],
-                    "arguments": args,
-                    "description": describe_action(user, slug, call["name"], args),
-                }
-                proposed.append(action)
-                yield {"type": "tool_call_proposed", "action": action}
-                conversation.append(
-                    {"role": "tool", "tool_call_id": call["id"], "content": "Proposed to the user for approval."}
-                )
-            else:
-                conversation.append({"role": "tool", "tool_call_id": call["id"], "content": "Unknown tool."})
-
-        if proposed:
-            break
-
-    yield {"type": "done", "proposed": proposed}
+    yield from run_loop(
+        client,
+        provider.model,
+        conversation,
+        tool_schemas(disabled_tools, context=context),
+        user=user,
+        slug=slug,
+        disabled_tools=disabled_tools,
+        cap=cap,
+    )
 
 
 def _outcome_for(action_id, decision: dict) -> Optional[dict]:

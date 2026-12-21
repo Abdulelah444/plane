@@ -951,6 +951,107 @@ class TestResumeTurn:
         fake, events = self._run(monkeypatch, [chunks_final], {}, {"outcomes": []})
         assert events[-1]["type"] == "done"
 
+    def test_resume_emits_step_events_for_read_tools(self, monkeypatch):
+        """A read tool in the continued turn emits a step event, like propose_turn."""
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[_ToolCall(0, id="call_2", name="list_projects", arguments="{}")]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="One project: Demo."))])]
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(
+            ai_copilot,
+            "run_read_tool",
+            lambda user, slug, name, args: {"projects": [{"id": "x", "name": "Demo", "identifier": "DEMO"}]},
+        )
+
+        turn = {
+            "content": "Card to approve:",
+            "actions": [
+                {"id": "call_1", "tool": "create_module", "arguments": {"name": "X"}}
+            ],
+            "tool_results": [],
+        }
+        decision = {"outcomes": [{"id": "call_1", "approved": True, "result": {"id": "m"}}]}
+
+        events = list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "create a module"}],
+                turn=turn,
+                decision=decision,
+            )
+        )
+
+        steps = [e for e in events if e["type"] == "step"]
+        assert steps, "resume_turn must emit step events for read tools"
+        assert steps[0]["text"] == "Listing projects"
+        assert events[-1]["type"] == "done"
+
+    def test_resume_emits_budget_exhausted_when_steps_run_out(self, monkeypatch):
+        """A continued turn that never finishes emits budget_exhausted, like propose_turn."""
+        # A read tool every round keeps the loop going without proposing, so the
+        # step budget is the only thing that ends the turn.
+        read_round = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(tool_calls=[_ToolCall(0, id="call_r", name="list_projects", arguments="{}")])
+                    )
+                ]
+            ),
+        ]
+
+        class _EndlessCompletions:
+            def __init__(self):
+                self.calls = 0
+
+            def create(self, **kwargs):
+                self.calls += 1
+                return _FakeStream(read_round)
+
+        class _EndlessChat:
+            def __init__(self):
+                self.completions = _EndlessCompletions()
+
+        class _EndlessClient:
+            def __init__(self):
+                self.chat = _EndlessChat()
+
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: _EndlessClient())
+        monkeypatch.setattr(ai_copilot, "MAX_TOOL_ROUNDS", 3)
+        monkeypatch.setattr(
+            ai_copilot,
+            "run_read_tool",
+            lambda user, slug, name, args: {"projects": []},
+        )
+
+        events = list(
+            ai_copilot.resume_turn(
+                self._provider(),
+                _FakeUser(),
+                "ws",
+                [{"role": "user", "content": "create a module"}],
+                turn={},
+                decision={"outcomes": []},
+            )
+        )
+
+        types = [e["type"] for e in events]
+        assert "budget_exhausted" in types, "resume_turn must emit budget_exhausted when the budget runs out"
+        assert types[-1] == "done"
+
 
 @pytest.mark.unit
 class TestProposalPrecheck:
