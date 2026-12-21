@@ -1541,6 +1541,17 @@ def search_entities(
             "page": view.filter_pages,
         }
         for key in global_entities:
+            if key == "work_item":
+                # Work items go through the hybrid engine (full-text on title,
+                # description and comments, plus vector when search-by-meaning is
+                # on) instead of the title-only global search.
+                try:
+                    from plane.utils import copilot_search
+
+                    results[key] = copilot_search.search_work_items(user, slug, query).get("results", [])
+                except Exception:
+                    results[key] = []
+                continue
             fn = mapper[global_keys[key]]
             try:
                 results[key] = list(fn(query, slug, None, True))

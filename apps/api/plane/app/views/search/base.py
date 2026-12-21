@@ -93,6 +93,12 @@ class GlobalSearchEndpoint(BaseAPIView):
                         q |= Q(**{"sequence_id": sequence_id})
                 else:
                     q |= Q(**{f"{field}__icontains": query})
+            # Descriptions become searchable when the workspace opts into richer
+            # (semantic) search; otherwise behaviour is unchanged from title-only.
+            if self._search_by_meaning_enabled(slug):
+                from django.contrib.postgres.search import SearchQuery
+
+                q |= Q(search_vector=SearchQuery(query, config="english", search_type="websearch"))
 
         # Guests only see issues they created unless guest_view_all_features
         issues = Issue.issue_objects.filter(
@@ -292,6 +298,13 @@ class GlobalSearchEndpoint(BaseAPIView):
                 "workspace__slug",
             )[:100]
         )
+
+    def _search_by_meaning_enabled(self, slug):
+        """Whether issue descriptions should join title matches for this workspace."""
+        from plane.utils import copilot_embedding
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        return workspace is not None and copilot_embedding.search_by_meaning_enabled(workspace)
 
     def get(self, request, slug):
         query = request.query_params.get("search", False)

@@ -8,11 +8,15 @@ from uuid import uuid4
 # Django imports
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction, connection
+from django.db.models import Q, Value
+from django.db.models.fields import TextField
+from django.db.models.functions import Coalesce
 from django.utils import timezone
-from django.db.models import Q
 from django import apps
 
 # Module imports
@@ -137,6 +141,10 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
     description_json = models.JSONField(blank=True, default=dict)
     description_html = models.TextField(blank=True, default="<p></p>")
     description_stripped = models.TextField(blank=True, null=True)
+    # Full-text search index over the title and plain-text description. Kept in
+    # sync on save (see ``_refresh_search_vector``); a NULL means the row predates
+    # the index or was bulk-created, and simply does not match full-text queries.
+    search_vector = SearchVectorField(null=True, blank=True)
     description_binary = models.BinaryField(null=True)
     priority = models.CharField(
         max_length=30,
@@ -176,6 +184,9 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
         verbose_name_plural = "Issues"
         db_table = "issues"
         ordering = ("-created_at",)
+        indexes = [
+            GinIndex(fields=["search_vector"], name="issues_sv_gin"),
+        ]
 
     def save(self, *args, **kwargs):
         self._ensure_default_state()
@@ -210,6 +221,7 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
                     self.sort_order = largest_sort_order + 10000
 
                 super(Issue, self).save(*args, **kwargs)
+                self._refresh_search_vector()
 
                 IssueSequence.objects.create(issue=self, sequence=self.sequence_id, project=self.project)
         else:
@@ -220,6 +232,26 @@ class Issue(ChangeTrackerMixin, ProjectBaseModel):
                 else strip_tags(self.description_html)
             )
             super(Issue, self).save(*args, **kwargs)
+            self._refresh_search_vector()
+
+    def _refresh_search_vector(self):
+        """Recompute the stored tsvector from the title and plain-text description.
+
+        Runs as a post-save UPDATE so the expression is evaluated by Postgres and
+        the GIN index keeps the vector current on every title/description change.
+        Bulk inserts/updates that bypass ``save`` leave the column NULL; such rows
+        simply do not match a full-text query.
+        """
+        Issue.objects.filter(pk=self.pk).update(
+            search_vector=(
+                SearchVector("name", weight="A", config="english")
+                + SearchVector(
+                    Coalesce("description_stripped", Value("", output_field=TextField())),
+                    weight="B",
+                    config="english",
+                )
+            )
+        )
 
     def __str__(self):
         """Return name of the issue"""
@@ -505,6 +537,9 @@ class IssueCommentAnchor(ProjectBaseModel):
 
 class IssueComment(ChangeTrackerMixin, ProjectBaseModel):
     comment_stripped = models.TextField(verbose_name="Comment", blank=True)
+    # Full-text search index over the comment text, kept in sync on save so a
+    # query for a phrase in a comment surfaces its parent work item.
+    comment_search_vector = SearchVectorField(null=True, blank=True)
     comment_json = models.JSONField(blank=True, default=dict)
     comment_html = models.TextField(blank=True, default="<p></p>")
     description = models.OneToOneField(
@@ -584,11 +619,26 @@ class IssueComment(ChangeTrackerMixin, ProjectBaseModel):
                         **changed_fields, updated_by_id=self.updated_by_id, updated_at=self.updated_at
                     )
 
+        self._refresh_comment_search_vector()
+
     class Meta:
         verbose_name = "Issue Comment"
         verbose_name_plural = "Issue Comments"
         db_table = "issue_comments"
         ordering = ("-created_at",)
+        indexes = [
+            GinIndex(fields=["comment_search_vector"], name="issue_comments_sv_gin"),
+        ]
+
+    def _refresh_comment_search_vector(self):
+        """Recompute the comment's tsvector after the text is written."""
+        IssueComment.objects.filter(pk=self.pk).update(
+            comment_search_vector=SearchVector(
+                Coalesce("comment_stripped", Value("", output_field=TextField())),
+                weight="C",
+                config="english",
+            )
+        )
 
     def __str__(self):
         """Return issue of the comment"""

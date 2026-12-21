@@ -268,6 +268,7 @@ async def _in_thread(func, *args):
 # never has to hardcode tool names, and so a new tool must be described here.
 COPILOT_TOOL_CATALOGUE = {
     "search_work_items": {"label": "Search work items", "kind": "read"},
+    "find_similar": {"label": "Find similar work items (duplicate detection)", "kind": "read"},
     "get_work_item": {"label": "Read a work item", "kind": "read"},
     "list_projects": {"label": "List projects", "kind": "read"},
     "get_project_context": {"label": "Read project context", "kind": "read"},

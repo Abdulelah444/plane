@@ -924,12 +924,27 @@ def _run_search_work_items(user, slug, args):
     project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
         return {"error": "Project not found or access denied"}
+
+    query = (args.get("query") or "").strip()
+    if query:
+        # The query path uses the hybrid engine (full-text on title, description
+        # and comments, plus vector when search-by-meaning is on) rather than the
+        # old title-only icontains scan.
+        from plane.utils import copilot_search
+
+        result = copilot_search.search_work_items(
+            user, slug, query, workspace=project.workspace, project_id=str(project.id)
+        )
+        return {
+            "work_items": result["results"],
+            "count": result["count"],
+            "query": query,
+        }
+
     queryset = Issue.issue_objects.select_related("project", "state").filter(
         project_id=project.id, workspace__slug=slug
     )
     filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
-    if args.get("query"):
-        filters = {**filters, "query": args.get("query")}
     queryset = apply_issue_filters(queryset, filters)
 
     def row(issue):
@@ -1425,6 +1440,28 @@ def _validate_update_work_items(user, slug, args):
     if problems:
         return "; ".join(problems)
     return None
+
+
+def _run_find_similar(user, slug, args):
+    from plane.utils import copilot_search
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    project_id = str(project.id) if project is not None else None
+    return copilot_search.find_similar(
+        user,
+        slug,
+        args.get("entity") or "work_item",
+        args.get("id") or "",
+        project_id=project_id,
+    )
+
+
+def _describe_find_similar(user, slug, args):
+    return f"Find work items similar to {args.get('id', 'this work item')}"
+
+
+def _activity_find_similar(args, index, total):
+    return "Finding similar work items"
 
 
 TOOLS = [
@@ -2421,6 +2458,41 @@ TOOLS = [
             },
         execute=_execute_create_work_items_from_table,
         describe=_describe_create_work_items_from_table,
+    ),
+    Tool(
+        name='find_similar',
+        tier="read",
+        area='work_items',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "find_similar",
+                "description": (
+                    "Find the work items most similar to a given one (duplicate "
+                    "detection). Uses the search-by-meaning index, so it needs that "
+                    "feature switched on. Scaffolded for entities beyond work items; "
+                    "work_item is the first supported type."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "description": "The work item's UUID or identifier"},
+                        "entity": {
+                            "type": "string",
+                            "description": "The entity type to compare; only work_item for now",
+                        },
+                        "project_id": {
+                            "type": "string",
+                            "description": "Optional: restrict candidates to one project",
+                        },
+                    },
+                    "required": ["id"],
+                },
+            },
+            },
+        run=_run_find_similar,
+        describe=_describe_find_similar,
+        activity_line=_activity_find_similar,
     ),
 ]
 
