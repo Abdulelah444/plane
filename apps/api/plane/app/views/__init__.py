@@ -273,6 +273,10 @@ from .ai import (
     UserAIStatusEndpoint,
     UserCopilotSettingsEndpoint,
     WorkspaceAISettingsEndpoint,
+    WorkspaceSearchByMeaningDownloadEndpoint,
+    WorkspaceSearchByMeaningRemoteEndpoint,
+    WorkspaceSearchByMeaningRemoveEndpoint,
+    WorkspaceSearchByMeaningTestEndpoint,
 )
 from .ai_copilot import (
     CopilotAttachmentEndpoint,

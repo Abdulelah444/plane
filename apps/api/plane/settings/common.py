@@ -332,6 +332,11 @@ STATICFILES_DIRS = (os.path.join(BASE_DIR, "static"),)
 MEDIA_ROOT = "mediafiles"
 MEDIA_URL = "/media/"
 
+# Where local embedding models (fastembed) are downloaded. Mounted as a
+# persistent volume in the docker-compose files so a model survives restarts and
+# is shared by every worker. Overridable for tests and non-Docker installs.
+EMBEDDING_MODELS_DIR = os.environ.get("EMBEDDING_MODELS_DIR", "/plane-models")
+
 # Internationalization
 LANGUAGE_CODE = "en-us"
 USE_I18N = True
@@ -409,12 +414,17 @@ CELERY_IMPORTS = (
     # copilot: background turns run on their own queue so a long model call
     # never stalls email, webhook or other background work.
     "plane.bgtasks.copilot_turn_task",
+    # embedding model download/remove (search by meaning).
+    "plane.bgtasks.embedding_model_task",
 )
 
 # Long-running copilot turns are routed to a dedicated queue, consumed by a
 # separate worker, so they cannot block the ordinary background queue.
 CELERY_TASK_ROUTES = {
     "plane.copilot.turn": {"queue": "copilot"},
+    # Model downloads are long and CPU/IO heavy; keep them off the default queue
+    # so they cannot stall email, webhooks or exports.
+    "plane.embedding.download": {"queue": "copilot"},
 }
 
 FILE_SIZE_LIMIT = int(os.environ.get("FILE_SIZE_LIMIT", 5242880))

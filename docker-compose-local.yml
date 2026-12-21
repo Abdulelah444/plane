@@ -95,6 +95,7 @@ services:
       - dev_env
     volumes:
       - ./apps/api:/code
+      - plane_models:/plane-models
     command: ./bin/docker-entrypoint-worker.sh
     env_file:
       - ./apps/api/.env
@@ -114,6 +115,7 @@ services:
       - dev_env
     volumes:
       - ./apps/api:/code
+      - plane_models:/plane-models
     command: ./bin/docker-entrypoint-copilot-worker.sh
     env_file:
       - ./apps/api/.env
@@ -164,6 +166,7 @@ volumes:
   uploads:
   pgdata:
   rabbitmq_data:
+  plane_models:
 
 networks:
   dev_env:

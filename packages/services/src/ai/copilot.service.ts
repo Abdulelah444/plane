@@ -25,6 +25,7 @@ import type {
   TAISectionGenerationResult,
   TCopilotAttachment,
   TProjectAISettings,
+  TSearchByMeaningSettings,
   TWorkspaceAISettings,
   TWorkspaceAISettingsUpdate,
   TUserCopilotSettings,
@@ -168,6 +169,51 @@ export class AICopilotService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
+      });
+  }
+
+  // Search by meaning ------------------------------------------------------
+
+  /** Download the recommended local embedding model in the background. */
+  async downloadSearchByMeaningModel(workspaceSlug: string): Promise<{ search_by_meaning: TSearchByMeaningSettings }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/search-by-meaning/download/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Turn search-by-meaning off and drop the workspace's stored vectors. */
+  async removeSearchByMeaningModel(workspaceSlug: string): Promise<{ search_by_meaning: TSearchByMeaningSettings }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/search-by-meaning/remove/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Configure a remote OpenAI-compatible embedding endpoint. */
+  async configureSearchByMeaningRemote(
+    workspaceSlug: string,
+    data: { base_url: string; model: string; api_key?: string }
+  ): Promise<{ search_by_meaning: TSearchByMeaningSettings }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/search-by-meaning/remote/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Prove a remote embedding endpoint works and report its dims. */
+  async testSearchByMeaningRemote(
+    workspaceSlug: string,
+    data: { base_url: string; model: string; api_key?: string }
+  ): Promise<{ ok: boolean; dims: number | null; error: string | null }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/search-by-meaning/test/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        const payload = error?.response?.data;
+        return { ok: false, dims: null, error: payload?.error ?? "Could not run the test." };
       });
   }
 

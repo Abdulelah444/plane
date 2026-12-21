@@ -29,6 +29,10 @@ from plane.app.views import (
     CopilotSessionEndpoint,
     CopilotSessionListEndpoint,
     WorkspaceAISettingsEndpoint,
+    WorkspaceSearchByMeaningDownloadEndpoint,
+    WorkspaceSearchByMeaningRemoteEndpoint,
+    WorkspaceSearchByMeaningRemoveEndpoint,
+    WorkspaceSearchByMeaningTestEndpoint,
 )
 
 urlpatterns = [
@@ -72,6 +76,27 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/settings/",
         WorkspaceAISettingsEndpoint.as_view(),
         name="workspace-ai-settings",
+    ),
+    # Search by meaning: shared embedding model registry + per-workspace switch.
+    path(
+        "workspaces/<str:slug>/ai/search-by-meaning/download/",
+        WorkspaceSearchByMeaningDownloadEndpoint.as_view(),
+        name="workspace-search-by-meaning-download",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/search-by-meaning/remove/",
+        WorkspaceSearchByMeaningRemoveEndpoint.as_view(),
+        name="workspace-search-by-meaning-remove",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/search-by-meaning/remote/",
+        WorkspaceSearchByMeaningRemoteEndpoint.as_view(),
+        name="workspace-search-by-meaning-remote",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/search-by-meaning/test/",
+        WorkspaceSearchByMeaningTestEndpoint.as_view(),
+        name="workspace-search-by-meaning-test",
     ),
     # Project copilot settings (section templates)
     path(

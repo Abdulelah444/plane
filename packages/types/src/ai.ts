@@ -429,14 +429,32 @@ export type TWorkspaceAIEntity = {
 export type TWorkspaceAISettings = {
   tools: TWorkspaceAITool[];
   entities: TWorkspaceAIEntity[];
+  search_by_meaning: TSearchByMeaningSettings;
+};
+
+/** The search-by-meaning section of the workspace AI settings payload. */
+export type TSearchByMeaningSettings = {
+  enabled: boolean;
+  model: {
+    name: string | null;
+    source: "local" | "remote" | null;
+    status: "not_installed" | "downloading" | "ready" | "error";
+    dims: number | null;
+    size_on_disk: number;
+  };
+  indexed_items: number;
+  indexing: boolean;
 };
 
 /** What the settings screen sends back: the enabled tool set, plus optional
- * entity-level switches (the server stores the *disabled* set either way). */
+ * entity-level switches (the server stores the *disabled* set either way).
+ * ``enabled_tools`` is optional so a client can toggle a single setting (for
+ * example the search-by-meaning switch) without resending the whole tool list. */
 export type TWorkspaceAISettingsUpdate = {
-  enabled_tools: string[];
+  enabled_tools?: string[];
   read_entities?: string[];
   write_entities?: string[];
+  search_by_meaning?: boolean;
 };
 
 /** How the Copilot presents itself: a draggable/resizable floating window, or a

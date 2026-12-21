@@ -76,6 +76,8 @@ services:
     command: ./bin/docker-entrypoint-copilot-worker.sh
     env_file:
       - ./apps/api/.env
+    volumes:
+      - plane_models:/plane-models
     depends_on:
       - api
       - plane-db
@@ -191,3 +193,4 @@ volumes:
   redisdata:
   uploads:
   rabbitmq_data:
+  plane_models:

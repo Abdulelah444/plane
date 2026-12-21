@@ -12,7 +12,7 @@ import { Button } from "@makeplane/propel/components/button";
 import { ThumbsDownOutline, ThumbsUpOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
-import type { TAICopilotFeedback, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
+import type { TAICopilotFeedback, TSearchByMeaningSettings, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
 import { cn } from "@plane/utils";
 // local imports
 import { CopilotChangeHistory } from "./copilot-change-history";
@@ -23,6 +23,206 @@ type Props = {
   workspaceSlug: string;
   isAdmin: boolean;
 };
+
+const MODEL_STATUS_LABEL: Record<TSearchByMeaningSettings["model"]["status"], string> = {
+  not_installed: "Not installed",
+  downloading: "Downloading…",
+  ready: "Ready",
+  error: "Error",
+};
+
+/** The "Search by meaning" section: the per-workspace switch plus the shared
+ * embedding model registry (download / remove / remote endpoint). */
+const SearchByMeaningSection = observer(function SearchByMeaningSection({
+  workspaceSlug,
+  isAdmin,
+  settings,
+  onChanged,
+}: {
+  workspaceSlug: string;
+  isAdmin: boolean;
+  settings: TSearchByMeaningSettings;
+  onChanged: (next: TSearchByMeaningSettings) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [showRemote, setShowRemote] = useState(false);
+  const [remote, setRemote] = useState({ base_url: "", model: "", api_key: "" });
+  const [testResult, setTestResult] = useState<{ ok: boolean; dims: number | null; error: string | null } | null>(null);
+
+  const model = settings.model;
+  const isReady = model.status === "ready";
+
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const next = await copilotService.updateWorkspaceAISettings(workspaceSlug, {
+        search_by_meaning: !settings.enabled,
+      });
+      onChanged(next.search_by_meaning);
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not change search by meaning." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const download = async () => {
+    setBusy(true);
+    try {
+      const result = await copilotService.downloadSearchByMeaningModel(workspaceSlug);
+      onChanged(result.search_by_meaning);
+      setToast({ type: "success", title: "Downloading", message: "The model is downloading in the background." });
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not start the download." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const result = await copilotService.removeSearchByMeaningModel(workspaceSlug);
+      onChanged(result.search_by_meaning);
+      setToast({ type: "success", title: "Removed", message: "Search by meaning is off and the index was cleared." });
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not remove the model." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testRemote = async () => {
+    setBusy(true);
+    setTestResult(null);
+    try {
+      const result = await copilotService.testSearchByMeaningRemote(workspaceSlug, remote);
+      setTestResult(result);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveRemote = async () => {
+    setBusy(true);
+    try {
+      const result = await copilotService.configureSearchByMeaningRemote(workspaceSlug, remote);
+      onChanged(result.search_by_meaning);
+      setShowRemote(false);
+      setToast({ type: "success", title: "Saved", message: "The remote embedding endpoint is configured." });
+    } catch (error) {
+      setToast({
+        type: "error",
+        title: "Error",
+        message: (error as { error?: string })?.error ?? "Could not save the endpoint.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-h6-medium text-primary">Search by meaning</h3>
+        <p className="text-body-sm-regular text-tertiary">
+          Let the copilot find work items, pages and modules by what they mean, not just the words they contain. Needs
+          an embedding model — a small local one you can download with one click, or a remote endpoint.
+        </p>
+      </div>
+
+      <div className="flex flex-col divide-y divide-subtle rounded-md border border-subtle">
+        <label
+          className={cn(
+            "flex items-center justify-between gap-4 px-4 py-3",
+            isAdmin ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+          )}
+        >
+          <span className="text-body-sm-regular text-primary">Search by meaning</span>
+          <input
+            type="checkbox"
+            className="size-4"
+            checked={settings.enabled}
+            disabled={!isAdmin || busy}
+            onChange={toggle}
+          />
+        </label>
+
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-caption-sm-regular text-tertiary">Model</span>
+            <span className="text-caption-sm-regular text-secondary">
+              {model.name ?? "None"} · {MODEL_STATUS_LABEL[model.status]}
+              {model.dims ? ` · ${model.dims} dims` : ""}
+            </span>
+          </div>
+          {model.status === "error" && (
+            <p className="text-caption-sm-regular text-danger-primary">The last attempt failed. Try again.</p>
+          )}
+          {isAdmin && (
+            <div className="flex items-center gap-2">
+              {!isReady && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Download"
+                  onClick={download}
+                  loading={busy}
+                />
+              )}
+              {isReady && (
+                <Button variant="secondary" size="sm" stretch="auto" label="Remove" onClick={remove} loading={busy} />
+              )}
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label="Use a remote endpoint"
+                onClick={() => setShowRemote((v) => !v)}
+              />
+            </div>
+          )}
+        </div>
+
+        {showRemote && isAdmin && (
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <input
+              className="rounded-md border border-subtle px-3 py-2 text-body-sm-regular"
+              placeholder="Base URL (e.g. https://api.openai.com/v1)"
+              value={remote.base_url}
+              onChange={(e) => setRemote((r) => ({ ...r, base_url: e.target.value }))}
+            />
+            <input
+              className="rounded-md border border-subtle px-3 py-2 text-body-sm-regular"
+              placeholder="Model (e.g. text-embedding-3-small)"
+              value={remote.model}
+              onChange={(e) => setRemote((r) => ({ ...r, model: e.target.value }))}
+            />
+            <input
+              className="rounded-md border border-subtle px-3 py-2 text-body-sm-regular"
+              placeholder="API key (optional for local endpoints)"
+              type="password"
+              value={remote.api_key}
+              onChange={(e) => setRemote((r) => ({ ...r, api_key: e.target.value }))}
+            />
+            {testResult && (
+              <p
+                className={cn("text-caption-sm-regular", testResult.ok ? "text-accent-primary" : "text-danger-primary")}
+              >
+                {testResult.ok ? `Works — ${testResult.dims} dimensions.` : testResult.error}
+              </p>
+            )}
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="sm" stretch="auto" label="Test" onClick={testRemote} loading={busy} />
+              <Button variant="primary" size="sm" stretch="auto" label="Save" onClick={saveRemote} loading={busy} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
 
 // Draft keys: a bare tool key for the tool switches, and `entity:read:<key>` /
 // `entity:write:<key>` for the per-entity switches.
@@ -82,6 +282,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
 
   const [draft, setDraft] = useState<Record<string, boolean> | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [searchByMeaning, setSearchByMeaning] = useState<TSearchByMeaningSettings | null>(null);
 
   // Admins also see every copilot rating. Fetch only when admin, so members
   // never pay (or see) the feedback surface.
@@ -92,6 +293,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
 
   const tools = useMemo(() => data?.tools ?? [], [data]);
   const entities = useMemo(() => data?.entities ?? [], [data]);
+  const searchByMeaningValue = useMemo(() => searchByMeaning ?? data?.search_by_meaning, [searchByMeaning, data]);
 
   const baseMap = useMemo(() => {
     const map: Record<string, boolean> = {};
@@ -142,6 +344,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
       });
       await mutate(result, { revalidate: false });
       setDraft(null);
+      setSearchByMeaning(null);
       setToast({ type: "success", title: "Saved", message: "Copilot settings updated." });
     } catch {
       setToast({ type: "error", title: "Error", message: "Could not save the copilot settings." });
@@ -275,6 +478,15 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           {entities.map(renderEntity)}
         </div>
       </div>
+
+      {searchByMeaningValue && (
+        <SearchByMeaningSection
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          settings={searchByMeaningValue}
+          onChanged={setSearchByMeaning}
+        />
+      )}
 
       {isAdmin && (
         <div className="flex flex-col gap-2">

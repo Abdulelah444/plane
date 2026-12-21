@@ -20,6 +20,7 @@ from plane.db.models import (
     CopilotMessage,
     CopilotProposal,
     CopilotSession,
+    EmbeddingModel,
     Project,
     UserAIProvider,
     UserCopilotSettings,
@@ -29,6 +30,7 @@ from plane.db.models import (
 from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_copilot import describe_action, proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
+from plane.utils import copilot_embedding
 from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
 
 from .base import BaseAPIView
@@ -452,6 +454,9 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             "plan_threshold_cards": settings.get("plan_threshold_cards"),
             "plan_threshold_items": settings.get("plan_threshold_items"),
             "max_items_per_change": settings.get("max_items_per_change"),
+            # Search by meaning: the per-workspace switch plus the shared model
+            # registry status (see plane.utils.copilot_embedding).
+            "search_by_meaning": copilot_embedding.workspace_embedding_info(workspace),
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -470,33 +475,30 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
             return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
 
         enabled = request.data.get("enabled_tools")
-        if not isinstance(enabled, list):
+        if enabled is not None and not isinstance(enabled, list):
             return Response({"error": "enabled_tools must be a list"}, status=status.HTTP_400_BAD_REQUEST)
-
-        unknown = [tool for tool in enabled if tool not in COPILOT_TOOL_CATALOGUE]
-        if unknown:
-            return Response(
-                {"error": f"Unknown tool(s): {', '.join(unknown)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Daily token budgets: blank / null means unlimited. Both optional, so a
-        # client that only edits tools keeps working unchanged.
-        token_budget, user_token_budget, budget_error = _parse_budgets(request.data)
-        if budget_error is not None:
-            return Response({"error": budget_error}, status=status.HTTP_400_BAD_REQUEST)
 
         next_settings = {
             **(workspace.ai_settings or {}),
-            # Store the disabled set, not the enabled one: a tool added later
-            # stays on for this workspace instead of silently defaulting off.
-            # Destructive tools are the exception, so their opt-in is recorded
-            # explicitly.
-            "disabled_tools": sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled)),
-            "enabled_destructive_tools": sorted(
-                tool for tool in enabled if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
-            ),
         }
+
+        # Tool switches are optional so a client that only edits one setting
+        # (for example the search-by-meaning switch) keeps working. When the
+        # enabled set is present, store the disabled set, not the enabled one: a
+        # tool added later stays on for this workspace instead of silently
+        # defaulting off. Destructive tools are the exception, so their opt-in
+        # is recorded explicitly.
+        if enabled is not None:
+            unknown = [tool for tool in enabled if tool not in COPILOT_TOOL_CATALOGUE]
+            if unknown:
+                return Response(
+                    {"error": f"Unknown tool(s): {', '.join(unknown)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            next_settings["disabled_tools"] = sorted(set(COPILOT_TOOL_CATALOGUE) - set(enabled))
+            next_settings["enabled_destructive_tools"] = sorted(
+                tool for tool in enabled if COPILOT_TOOL_CATALOGUE.get(tool, {}).get("kind") == "destructive"
+            )
 
         # Entity-level switches are optional so the original tool-only payload
         # keeps working. Both store the disabled set, mirroring enabled_tools.
@@ -526,6 +528,9 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
 
         # Record the two daily token budgets (None = unlimited) alongside the
         # tool switches. The keys match ``plane.utils.copilot_usage``.
+        token_budget, user_token_budget, budget_error = _parse_budgets(request.data)
+        if budget_error is not None:
+            return Response({"error": budget_error}, status=status.HTTP_400_BAD_REQUEST)
         if WORKSPACE_TOKEN_BUDGET_KEY in request.data or token_budget is not None:
             next_settings[WORKSPACE_TOKEN_BUDGET_KEY] = token_budget
         if USER_TOKEN_BUDGET_KEY in request.data or user_token_budget is not None:
@@ -550,9 +555,160 @@ class WorkspaceAISettingsEndpoint(BaseAPIView):
                 return Response({"error": f"{key} must be at least 1"}, status=status.HTTP_400_BAD_REQUEST)
             next_settings[key] = number
 
+        # Search by meaning: the per-workspace on/off switch. Optional so the
+        # existing tool/entity payload keeps working; the model itself is shared
+        # across the instance and managed by the dedicated endpoints below.
+        if "search_by_meaning" in request.data:
+            value = request.data.get("search_by_meaning")
+            if not isinstance(value, bool):
+                return Response({"error": "search_by_meaning must be a boolean"}, status=status.HTTP_400_BAD_REQUEST)
+            next_settings[copilot_embedding.SEARCH_BY_MEANING_KEY] = value
+
         workspace.ai_settings = next_settings
         workspace.save(update_fields=["ai_settings", "updated_at"])
         return Response(self._payload(workspace), status=status.HTTP_200_OK)
+
+
+class SearchByMeaningBase(BaseAPIView):
+    """Shared helpers for the search-by-meaning endpoints.
+
+    All of these are workspace-admin only: they change the shared embedding
+    model registry (or turn the feature off for everyone in the workspace), so
+    a member must not be able to reach them.
+    """
+
+    def _workspace(self, slug):
+        return Workspace.objects.filter(slug=slug).first()
+
+
+class WorkspaceSearchByMeaningDownloadEndpoint(SearchByMeaningBase):
+    """Download the recommended local embedding model in the background."""
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = self._workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        from plane.bgtasks.embedding_model_task import download_embedding_model
+
+        # Mark the model "downloading" synchronously so the settings screen
+        # reflects it immediately; the task then does the actual download and
+        # flips it to "ready" (or "error") as it runs.
+        model, _ = EmbeddingModel.objects.get_or_create(
+            name=copilot_embedding.BUNDLED_LOCAL_MODEL,
+            defaults={"source": EmbeddingModel.SOURCE_LOCAL},
+        )
+        model.source = EmbeddingModel.SOURCE_LOCAL
+        model.status = EmbeddingModel.STATUS_DOWNLOADING
+        model.error = ""
+        model.save(update_fields=["source", "status", "error", "updated_at"])
+
+        download_embedding_model.delay(copilot_embedding.BUNDLED_LOCAL_MODEL)
+        return Response(
+            {"search_by_meaning": copilot_embedding.workspace_embedding_info(workspace)},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class WorkspaceSearchByMeaningRemoveEndpoint(SearchByMeaningBase):
+    """Turn search-by-meaning off and drop the workspace's stored vectors.
+
+    Schedules the (shared) local model's files for deletion and clears the
+    workspace index, so the copilot falls back to keyword search immediately.
+    """
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = self._workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        copilot_embedding.clear_workspace_index(workspace)
+
+        model = EmbeddingModel.objects.filter(source=EmbeddingModel.SOURCE_LOCAL).first()
+        if model is not None:
+            from plane.bgtasks.embedding_model_task import remove_embedding_model
+
+            remove_embedding_model.delay(model.name)
+
+        return Response(
+            {"search_by_meaning": copilot_embedding.workspace_embedding_info(workspace)},
+            status=status.HTTP_200_OK,
+        )
+
+
+class WorkspaceSearchByMeaningRemoteEndpoint(SearchByMeaningBase):
+    """Configure a remote OpenAI-compatible embedding endpoint.
+
+    Saves ``base_url`` + ``model`` + ``api_key`` on the shared registry row and
+    proves it works (recording the vector dimensionality) before marking it
+    ready; the key is encrypted like a provider key.
+    """
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = self._workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        base_url = (request.data.get("base_url") or "").strip()
+        model_name = (request.data.get("model") or "").strip()
+        api_key = request.data.get("api_key") or ""
+        if not base_url:
+            return Response({"error": "A base URL is required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not model_name:
+            return Response({"error": "A model is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = async_to_sync(_in_thread)(copilot_embedding.test_remote, base_url, api_key, model_name)
+        if not result.get("ok"):
+            return Response(
+                {"error": result.get("error") or "Could not reach the endpoint"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from plane.license.utils.encryption import encrypt_data
+
+        row, _ = EmbeddingModel.objects.get_or_create(
+            name=model_name,
+            defaults={"source": EmbeddingModel.SOURCE_REMOTE},
+        )
+        row.source = EmbeddingModel.SOURCE_REMOTE
+        row.base_url = base_url
+        row.api_key_encrypted = encrypt_data(api_key) if api_key else ""
+        row.dims = result.get("dims")
+        row.status = EmbeddingModel.STATUS_READY
+        row.size_on_disk = 0
+        row.error = ""
+        row.save()
+
+        return Response(
+            {"search_by_meaning": copilot_embedding.workspace_embedding_info(workspace)},
+            status=status.HTTP_200_OK,
+        )
+
+
+class WorkspaceSearchByMeaningTestEndpoint(SearchByMeaningBase):
+    """Prove a remote embedding endpoint works and report its dims."""
+
+    @allow_permission([ROLE.ADMIN], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = self._workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        model = EmbeddingModel.objects.filter(source=EmbeddingModel.SOURCE_REMOTE).first()
+        base_url = (request.data.get("base_url") or (model.base_url if model else "")).strip()
+        model_name = (request.data.get("model") or (model.name if model else "")).strip()
+        api_key = request.data.get("api_key") or ""
+        if model is not None and not request.data.get("api_key") and not request.data.get("base_url"):
+            api_key = decrypt_data(model.api_key_encrypted) if model.api_key_encrypted else ""
+
+        if not base_url:
+            return Response({"error": "A base URL is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = async_to_sync(_in_thread)(copilot_embedding.test_remote, base_url, api_key, model_name)
+        return Response(result, status=status.HTTP_200_OK)
 
 
 class CopilotSessionView(BaseAPIView):
@@ -1256,9 +1412,7 @@ class CopilotChangeHistoryEndpoint(BaseAPIView):
         # A change history row is an *applied* write (or a write that was applied
         # and later undone); pending/rejected/skipped/expired proposals are not
         # changes and never surface here.
-        queryset = queryset.filter(
-            status__in=[CopilotProposal.STATUS_APPLIED, CopilotProposal.STATUS_FAILED]
-        )
+        queryset = queryset.filter(status__in=[CopilotProposal.STATUS_APPLIED, CopilotProposal.STATUS_FAILED])
 
         # Filters.
         user_id = request.query_params.get("user")
@@ -1270,9 +1424,9 @@ class CopilotChangeHistoryEndpoint(BaseAPIView):
         if project_id:
             # ``_proposal_project_id`` needs the arguments in memory; filter on
             # the JSON field instead so the query stays a database filter.
-            queryset = queryset.filter(
-                arguments__project_id=project_id
-            ) | queryset.filter(edited_arguments__project_id=project_id)
+            queryset = queryset.filter(arguments__project_id=project_id) | queryset.filter(
+                edited_arguments__project_id=project_id
+            )
             queryset = queryset.distinct()
         tool = request.query_params.get("tool")
         if tool:
