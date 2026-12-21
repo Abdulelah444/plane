@@ -17,6 +17,7 @@ from plane.utils.copilot_registry import (
     page_queryset,
 )
 from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 from crum import set_current_user
 
 def _run_list_notifications(user, slug, args):
@@ -105,6 +106,78 @@ def _execute_mark_all_notifications_read(user, slug, args, project, project_id):
 # ------------------------------------------------------------------
 # Projects (workspace admins only)
 # ------------------------------------------------------------------
+
+
+def _execute_archive_notification(user, slug, args, project, project_id):
+    notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+    if notification is None:
+        return {"error": "Notification not found or access denied"}
+    set_current_user(user)
+    try:
+        notification.archived_at = timezone.now()
+        notification.save(update_fields=["archived_at", "updated_at"])
+    finally:
+        set_current_user(None)
+    return {"id": str(notification.id), "archived": True}
+
+
+def _execute_unarchive_notification(user, slug, args, project, project_id):
+    notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+    if notification is None:
+        return {"error": "Notification not found or access denied"}
+    set_current_user(user)
+    try:
+        notification.archived_at = None
+        notification.save(update_fields=["archived_at", "updated_at"])
+    finally:
+        set_current_user(None)
+    return {"id": str(notification.id), "archived": False}
+
+
+def _execute_snooze_notification(user, slug, args, project, project_id):
+    notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+    if notification is None:
+        return {"error": "Notification not found or access denied"}
+    raw = args.get("snoozed_till")
+    if raw in (None, "", "none", "clear", "unsnooze"):
+        snoozed_till = None
+    else:
+        snoozed_till = parse_datetime(str(raw)) if isinstance(raw, str) else None
+        if snoozed_till is None:
+            parsed_date = parse_date(str(raw)) if isinstance(raw, str) else None
+            if parsed_date is None:
+                return {"error": "snoozed_till must be an ISO datetime (or a YYYY-MM-DD date)"}
+            from datetime import datetime as _datetime
+            from datetime import time as _time
+
+            snoozed_till = timezone.make_aware(
+                _datetime.combine(parsed_date, _time.max), timezone.get_current_timezone()
+            )
+    # Interpret naive datetimes as UTC, mirroring the notification serializer.
+    if snoozed_till is not None and timezone.is_naive(snoozed_till):
+        snoozed_till = timezone.make_aware(snoozed_till, timezone.utc)
+    set_current_user(user)
+    try:
+        notification.snoozed_till = snoozed_till
+        notification.save(update_fields=["snoozed_till", "updated_at"])
+    finally:
+        set_current_user(None)
+    return {
+        "id": str(notification.id),
+        "snoozed_till": snoozed_till.isoformat() if snoozed_till else None,
+    }
+
+
+def _describe_archive_notification(user, slug, args):
+    return "Archive a notification"
+
+
+def _describe_unarchive_notification(user, slug, args):
+    return "Unarchive a notification"
+
+
+def _describe_snooze_notification(user, slug, args):
+    return "Snooze a notification"
 
 
 def _describe_list_notifications(user, slug, args):
@@ -247,6 +320,79 @@ TOOLS = [
             },
         execute=_execute_mark_all_notifications_read,
         describe=_describe_mark_all_notifications_read,
+        workspace=True,
+    ),
+    Tool(
+        name='archive_notification',
+        tier="mutating",
+        area='notifications',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "archive_notification",
+                "description": (
+                    "Archive one of the user's notifications (reversible with "
+                    "unarchive_notification). Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {"notification_id": {"type": "string"}},
+                    "required": ["notification_id"],
+                },
+            },
+            },
+        execute=_execute_archive_notification,
+        describe=_describe_archive_notification,
+        workspace=True,
+    ),
+    Tool(
+        name='unarchive_notification',
+        tier="mutating",
+        area='notifications',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "unarchive_notification",
+                "description": "Unarchive one of the user's archived notifications. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"notification_id": {"type": "string"}},
+                    "required": ["notification_id"],
+                },
+            },
+            },
+        execute=_execute_unarchive_notification,
+        describe=_describe_unarchive_notification,
+        workspace=True,
+    ),
+    Tool(
+        name='snooze_notification',
+        tier="mutating",
+        area='notifications',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "snooze_notification",
+                "description": (
+                    "Snooze one of the user's notifications until a time. Pass snoozed_till as an "
+                    "ISO datetime or a YYYY-MM-DD date (snoozed to the end of that day), or "
+                    "\"clear\" to unsnooze. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "notification_id": {"type": "string"},
+                        "snoozed_till": {
+                            "type": "string",
+                            "description": "ISO datetime, YYYY-MM-DD, or \"clear\" to unsnooze",
+                        },
+                    },
+                    "required": ["notification_id", "snoozed_till"],
+                },
+            },
+            },
+        execute=_execute_snooze_notification,
+        describe=_describe_snooze_notification,
         workspace=True,
     ),
 ]

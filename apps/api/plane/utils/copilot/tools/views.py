@@ -186,8 +186,54 @@ TOOLS = [
                                 "cycle_ids": {"type": "array", "items": {"type": "string"}},
                                 "created_by_ids": {"type": "array", "items": {"type": "string"}},
                                 "subscriber_ids": {"type": "array", "items": {"type": "string"}},
-                                "start_date": {},
-                                "target_date": {},
+                                "start_date": {
+                                    "oneOf": [
+                                        {"type": "string", "enum": ["today", "past", "upcoming", "no_start_date"]},
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "before": {"type": "string", "description": "YYYY-MM-DD upper bound"},
+                                                "after": {"type": "string", "description": "YYYY-MM-DD lower bound"},
+                                                "on": {"type": "string", "description": "YYYY-MM-DD exact day"},
+                                                "range": {
+                                                    "type": "array",
+                                                    "items": {"type": "string"},
+                                                    "minItems": 2,
+                                                    "maxItems": 2,
+                                                },
+                                            },
+                                        },
+                                    ],
+                                },
+                                "target_date": {
+                                    "oneOf": [
+                                        {
+                                            "type": "string",
+                                            "enum": [
+                                                "overdue",
+                                                "today",
+                                                "upcoming",
+                                                "due_this_week",
+                                                "due_this_month",
+                                                "no_due_date",
+                                            ],
+                                        },
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "before": {"type": "string", "description": "YYYY-MM-DD upper bound"},
+                                                "after": {"type": "string", "description": "YYYY-MM-DD lower bound"},
+                                                "on": {"type": "string", "description": "YYYY-MM-DD exact day"},
+                                                "range": {
+                                                    "type": "array",
+                                                    "items": {"type": "string"},
+                                                    "minItems": 2,
+                                                    "maxItems": 2,
+                                                },
+                                            },
+                                        },
+                                    ],
+                                },
                                 "overdue": {"type": "boolean"},
                             },
                         },

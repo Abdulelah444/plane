@@ -23,6 +23,7 @@ from plane.utils.copilot._helpers import (
     _resolve_project,
     _resolve_scope,
     _scope_card_label,
+    scope_schema,
 )
 from django.utils import timezone
 from django.db import transaction
@@ -799,34 +800,7 @@ TOOLS = [
                         "project_id": {"type": "string"},
                         "module_id": {"type": "string"},
                         "identifiers": {"type": "array", "items": {"type": "string"}},
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                     },
                     "required": ["project_id", "module_id"],
                 },
@@ -857,34 +831,7 @@ TOOLS = [
                         "source_module_id": {"type": "string", "description": "The module to move work items from"},
                         "target_module_id": {"type": "string", "description": "The module to move work items to"},
                         "identifiers": {"type": "array", "items": {"type": "string"}},
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                     },
                     "required": ["project_id", "source_module_id", "target_module_id"],
                 },
@@ -985,34 +932,7 @@ TOOLS = [
                         "project_id": {"type": "string"},
                         "module_id": {"type": "string"},
                         "identifiers": {"type": "array", "items": {"type": "string"}},
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                     },
                     "required": ["project_id", "module_id"],
                 },

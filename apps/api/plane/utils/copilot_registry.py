@@ -29,8 +29,10 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Callable, Optional
 
+from django.db.models import Q
 from django.utils import timezone
 
 # How many rows a single `list` page returns. The caller walks pages with the
@@ -343,7 +345,17 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "delete_work_items",
         }
     ),
-    "comment": frozenset({"add_work_item_comment", "add_anchored_comment", "resolve_thread"}),
+    "comment": frozenset(
+        {
+            "add_work_item_comment",
+            "add_anchored_comment",
+            "resolve_thread",
+            "edit_work_item_comment",
+            "delete_work_item_comment",
+            "add_work_item_comment_reaction",
+            "remove_work_item_comment_reaction",
+        }
+    ),
     "module": frozenset(
         {
             "create_module",
@@ -382,12 +394,21 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "restore_page_version",
             "archive_page",
             "delete_page",
+            "add_page_comment",
         }
     ),
     "sticky": frozenset({"create_sticky", "update_sticky", "sticky_to_work_item", "delete_sticky"}),
     "quick_link": frozenset({"create_quick_link", "update_quick_link", "delete_quick_link"}),
     "draft": frozenset({"create_draft", "update_draft", "draft_to_work_item", "delete_draft"}),
-    "notification": frozenset({"mark_notification_read", "mark_all_notifications_read"}),
+    "notification": frozenset(
+        {
+            "mark_notification_read",
+            "mark_all_notifications_read",
+            "archive_notification",
+            "unarchive_notification",
+            "snooze_notification",
+        }
+    ),
     "project": frozenset(
         {
             "create_project",
@@ -397,6 +418,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "add_project_members",
             "remove_project_members",
             "change_project_member_role",
+            "invite_project_members",
         }
     ),
     "intake_item": frozenset(
@@ -691,6 +713,48 @@ _ORDER_BY_MAP = {
 }
 
 
+def _date_q(prop: str, value) -> list:
+    """Translate one date filter into a list of ``Q`` conditions on ``prop``.
+
+    Accepts a semantic token (``"overdue"``, ``"today"``, ``"upcoming"``, …) or a
+    ``{"before"|"after"|"on"|"range"}`` object. Returns ``[]`` for anything that
+    cannot be expressed (so an unrecognised token never silently matches
+    everything).
+    """
+    today = timezone.now().date()
+    epoch = "1970-01-01"
+    end = "9999-12-31"
+
+    def q_range(start, end_):
+        return [Q(**{f"{prop}__range": (start, end_)})]
+
+    if value is None:
+        return []
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("overdue", "past_due", "past due", "before today"):
+            return q_range(epoch, today.isoformat())
+        if token == "today":
+            return [Q(**{f"{prop}": today})]
+        if token in ("upcoming", "future", "due soon"):
+            return q_range((today + timedelta(days=1)).isoformat(), end)
+        if token in ("no_due_date", "no_start_date", "none", "unset", "null", "any", "all"):
+            return []
+        # A bare YYYY-MM-DD string.
+        return [Q(**{f"{prop}": value})]
+    if isinstance(value, dict):
+        if value.get("range") and isinstance(value["range"], (list, tuple)) and len(value["range"]) == 2:
+            return q_range(str(value["range"][0]), str(value["range"][1]))
+        if value.get("before"):
+            return q_range(epoch, str(value["before"]))
+        if value.get("after"):
+            return q_range(str(value["after"]), end)
+        if value.get("on"):
+            return [Q(**{f"{prop}": str(value["on"])})]
+        return []
+    return []
+
+
 def apply_issue_filters(qs, filters: Optional[dict]):
     """Apply the work-item filters the Copilot's list layer captures (the same
     flat form the frontend sends) to an ``Issue`` queryset."""
@@ -734,6 +798,37 @@ def apply_issue_filters(qs, filters: Optional[dict]):
             qs = qs.filter(issue_module__module_id__in=module, issue_module__deleted_at__isnull=True)
         else:
             qs = qs.filter(issue_module__module__name__in=module, issue_module__deleted_at__isnull=True)
+
+    # Date filters: semantic tokens or {before, after, on, range} objects.
+    for key, prop in (("start_date", "start_date"), ("target_date", "target_date")):
+        conditions = _date_q(prop, filters.get(key))
+        if not conditions:
+            continue
+        for condition in conditions:
+            qs = qs.filter(condition)
+
+    # Created/updated ranges are always object-shaped ({before, after, on, range}).
+    for key, prop in (("created_at", "created_at__date"), ("updated_at", "updated_at__date")):
+        conditions = _date_q(prop, filters.get(key))
+        for condition in conditions:
+            qs = qs.filter(condition)
+
+    # ``overdue`` — due before/on today and still in an active state group.
+    if filters.get("overdue"):
+        today = timezone.now().date()
+        qs = qs.filter(
+            target_date__isnull=False,
+            target_date__lte=today,
+            state__group__in=("backlog", "unstarted", "started"),
+        )
+    # ``due_this_week`` — due today through Sunday and not completed.
+    if filters.get("due_this_week"):
+        today = timezone.now().date()
+        sunday = today + timedelta(days=6 - today.weekday())
+        qs = qs.filter(
+            target_date__isnull=False,
+            target_date__range=(today, sunday),
+        ).exclude(state__group="completed")
 
     order_by = filters.get("order_by")
     key = order_by if isinstance(order_by, str) and order_by in _ORDER_BY_MAP else "-updated_at"

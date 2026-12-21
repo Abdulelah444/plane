@@ -558,6 +558,55 @@ def _snap_all_notifications(user, slug, args, project, project_id):
     return {"read": read}
 
 
+def _snap_notification_state(user, slug, args, project, project_id):
+    notification = _resolve_notification(user, slug, args.get("notification_id") or "")
+    if notification is None:
+        return {}
+    return {
+        "notification_id": str(notification.id),
+        "archived": notification.archived_at is not None,
+        "snoozed_till": notification.snoozed_till.isoformat() if notification.snoozed_till else None,
+    }
+
+
+def _snap_comment(user, slug, args, project, project_id):
+    from plane.db.models import IssueComment
+
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    comment = IssueComment.objects.filter(
+        pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True
+    ).first()
+    if comment is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(comment.id), "fields": _fields_of(comment, ("comment_html",))}],
+    }
+
+
+def _snap_comment_reaction(user, slug, args, project, project_id):
+    from plane.db.models import IssueComment
+
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    comment = IssueComment.objects.filter(
+        pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True
+    ).first()
+    if comment is None:
+        return {}
+    return {"comment_id": str(comment.id), "reaction": args.get("reaction")}
+
+
+def _snap_page_comment(user, slug, args, project, project_id):
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {}
+    return {"project_id": project_id, "page_id": str(page.id)}
+
+
 def _snap_label(user, slug, args, project, project_id):
     label = _resolve_label(user, slug, project_id, args.get("label_id") or "")
     if label is None:
@@ -1082,6 +1131,53 @@ def _inv_notification_unread(args, before, result):
     if not ids:
         return _not_undoable("The notification was already read.")
     return _plan([{"op": "mark_unread", "ids": ids}], "Mark the notification(s) unread")
+
+
+def _inv_notification_state(args, before, result):
+    if not before.get("notification_id"):
+        return _not_undoable("The change could not be undone.")
+    return _plan(
+        [
+            {
+                "op": "set_notification_state",
+                "notification_id": before["notification_id"],
+                "archived": before.get("archived"),
+                "snoozed_till": before.get("snoozed_till"),
+            }
+        ],
+        "Restore the notification's archive/snooze state",
+    )
+
+
+def _inv_restore_comment(args, before, result):
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The comment could not be undone.")
+    return _plan([{"op": "set_comment", "items": items}], "Restore the comment")
+
+
+def _inv_remove_comment_reaction(args, before, result):
+    if not before.get("comment_id"):
+        return _not_undoable("The reaction could not be undone.")
+    return _plan(
+        [{"op": "remove_comment_reaction", "comment_id": before["comment_id"], "reaction": before.get("reaction")}],
+        "Remove the comment reaction",
+    )
+
+
+def _inv_add_comment_reaction(args, before, result):
+    if not before.get("comment_id"):
+        return _not_undoable("The reaction could not be undone.")
+    return _plan(
+        [{"op": "add_comment_reaction", "comment_id": before["comment_id"], "reaction": before.get("reaction")}],
+        "Restore the comment reaction",
+    )
+
+
+def _inv_delete_page_comment(args, before, result):
+    if result.get("error") or not result.get("id"):
+        return _not_undoable("The page comment was not added.")
+    return _plan([{"op": "delete_page_comment", "id": str(result["id"])}], "Delete the page comment")
 
 
 def _inv_restore_labels(args, before, result):
@@ -1621,6 +1717,61 @@ def _apply_mark_unread(user, step):
         Notification.objects.filter(pk__in=step["ids"]).update(read_at=None, updated_at=timezone.now())
 
 
+def _apply_set_notification_state(user, step):
+    from django.utils.dateparse import parse_datetime
+
+    from plane.db.models import Notification
+
+    with _acting(user):
+        notification = Notification.objects.filter(pk=step.get("notification_id")).first()
+        if notification is None:
+            return
+        archived = step.get("archived")
+        notification.archived_at = timezone.now() if archived else None
+        snoozed_till = step.get("snoozed_till")
+        notification.snoozed_till = parse_datetime(snoozed_till) if snoozed_till else None
+        notification.save(update_fields=["archived_at", "snoozed_till", "updated_at"])
+
+
+def _apply_set_comment(user, step):
+    from plane.db.models import IssueComment
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            comment = IssueComment.objects.filter(pk=item.get("id")).first()
+            if comment is None:
+                continue
+            fields = item.get("fields") or {}
+            if "comment_html" in fields:
+                comment.comment_html = fields["comment_html"]
+            comment.save()
+
+
+def _apply_remove_comment_reaction(user, step):
+    from plane.db.models import CommentReaction
+
+    with _acting(user):
+        CommentReaction.objects.filter(
+            comment_id=step["comment_id"], actor=user, reaction=step.get("reaction")
+        ).delete()
+
+
+def _apply_add_comment_reaction(user, step):
+    from plane.db.models import CommentReaction
+
+    with _acting(user):
+        CommentReaction.objects.get_or_create(
+            comment_id=step["comment_id"], actor=user, reaction=step.get("reaction")
+        )
+
+
+def _apply_delete_page_comment(user, step):
+    from plane.db.models import PageComment
+
+    with _acting(user):
+        PageComment.objects.filter(pk=step["id"]).delete()
+
+
 def _apply_set_intake_items(user, step):
     from plane.db.models import IntakeIssue
 
@@ -1765,6 +1916,11 @@ _OPS = {
     "set_webhooks": _apply_set_webhooks,
     "set_webhook_active": _apply_set_webhook_active,
     "mark_unread": _apply_mark_unread,
+    "set_notification_state": _apply_set_notification_state,
+    "set_comment": _apply_set_comment,
+    "remove_comment_reaction": _apply_remove_comment_reaction,
+    "add_comment_reaction": _apply_add_comment_reaction,
+    "delete_page_comment": _apply_delete_page_comment,
     "set_intake_items": _apply_set_intake_items,
     "set_labels": _apply_set_labels,
     "delete_labels": _apply_delete_labels,
@@ -1782,6 +1938,8 @@ _OPS = {
 NOT_UNDOABLE: dict[str, str] = {
     "delete_work_item": "Work items are deleted permanently and cannot be restored.",
     "delete_work_items": "Work items are deleted permanently and cannot be restored.",
+    "delete_work_item_comment": "Comments are deleted permanently and cannot be restored.",
+    "invite_project_members": "Invitations are sent by email and cannot be recalled.",
     "insert_html_block": "This splices HTML into a description in place and cannot be reversed automatically.",
     "create_work_items_from_table": "The rows created from a table cannot be reversed as one unit.",
     "delete_module": "Modules are deleted permanently and cannot be restored.",
@@ -1878,6 +2036,13 @@ SNAPSHOT: dict[str, Callable] = {
     "disable_webhook": _snap_webhook_active,
     "mark_notification_read": _snap_notification,
     "mark_all_notifications_read": _snap_all_notifications,
+    "archive_notification": _snap_notification_state,
+    "unarchive_notification": _snap_notification_state,
+    "snooze_notification": _snap_notification_state,
+    "edit_work_item_comment": _snap_comment,
+    "add_work_item_comment_reaction": _snap_comment_reaction,
+    "remove_work_item_comment_reaction": _snap_comment_reaction,
+    "add_page_comment": _snap_page_comment,
     "accept_intake_item": _snap_accept_intake_item,
     "decline_intake_item": _snap_intake_status,
     "snooze_intake_item": _snap_intake_status,
@@ -1956,6 +2121,13 @@ INVERSE: dict[str, Callable] = {
     "disable_webhook": _inv_webhook_active,
     "mark_notification_read": _inv_notification_unread,
     "mark_all_notifications_read": _inv_notification_unread,
+    "archive_notification": _inv_notification_state,
+    "unarchive_notification": _inv_notification_state,
+    "snooze_notification": _inv_notification_state,
+    "edit_work_item_comment": _inv_restore_comment,
+    "add_work_item_comment_reaction": _inv_remove_comment_reaction,
+    "remove_work_item_comment_reaction": _inv_add_comment_reaction,
+    "add_page_comment": _inv_delete_page_comment,
     "accept_intake_item": _inv_accept_intake_item,
     "decline_intake_item": _inv_restore_intake,
     "snooze_intake_item": _inv_restore_intake,

@@ -22,6 +22,7 @@ from plane.utils.copilot._helpers import (
     _active_workspace_member_ids,
     _change_fields,
     _display_name,
+    _is_project_admin,
     _is_workspace_admin,
     _resolve_project,
     _resolve_workspace,
@@ -297,6 +298,85 @@ def _execute_remove_project_members(user, slug, args, project, project_id):
     return {"project_id": str(project.id), "removed": removed}
 
 
+def _execute_invite_project_members(user, slug, args, project, project_id):
+    if not _is_project_admin(user, slug, project_id):
+        return {"error": "Project admins only"}
+    project = _resolve_project(user, slug, project_id)
+    if project is None:
+        return {"error": "Project not found or access denied"}
+
+    # Accept a list of plain email strings, or a list of {email, role} entries.
+    entries = args.get("members") or args.get("emails") or []
+    if not isinstance(entries, list) or not entries:
+        return {"error": "At least one email is required"}
+
+    from datetime import datetime
+
+    from django.conf import settings
+    from django.core.validators import ValidationError, validate_email
+    from plane.db.models import ProjectMemberInvite
+
+    import jwt
+
+    default_role = args.get("role")
+    if default_role not in (5, 15):
+        default_role = 15
+
+    workspace = project.workspace
+    # Active project-member emails are skipped rather than re-invited.
+    active_emails = set(
+        ProjectMember.objects.filter(project_id=project.id, is_active=True).values_list(
+            "member__email", flat=True
+        )
+    )
+    invitations = []
+    invited = []
+    skipped = []
+    for entry in entries:
+        email = entry.get("email") if isinstance(entry, dict) else entry
+        role = entry.get("role", default_role) if isinstance(entry, dict) else default_role
+        if role not in (5, 15):
+            role = default_role
+        email = str(email or "").strip().lower()
+        if not email:
+            continue
+        if email in active_emails:
+            skipped.append(email)
+            continue
+        try:
+            validate_email(email)
+        except ValidationError:
+            return {"error": f"Invalid email - {email}: a valid email address is required"}
+        token = jwt.encode(
+            {"email": email, "timestamp": datetime.now().timestamp()},
+            settings.SECRET_KEY,
+            algorithm="HS256",
+        )
+        # ``token`` may be bytes on some jwt versions; coerce to str.
+        if isinstance(token, bytes):
+            token = token.decode("utf-8")
+        invitations.append(
+            ProjectMemberInvite(
+                email=email,
+                project_id=project.id,
+                workspace_id=workspace.id,
+                token=token,
+                role=role,
+                created_by=user,
+            )
+        )
+        invited.append(email)
+
+    if invitations:
+        set_current_user(user)
+        try:
+            ProjectMemberInvite.objects.bulk_create(invitations, batch_size=10, ignore_conflicts=True)
+        finally:
+            set_current_user(None)
+
+    return {"project_id": str(project.id), "invited": invited, "skipped": skipped}
+
+
 def _execute_change_project_member_role(user, slug, args, project, project_id):
     if not _is_workspace_admin(user, slug):
         return {"error": "Workspace admins only"}
@@ -355,6 +435,12 @@ def _describe_add_project_members(user, slug, args):
 def _describe_remove_project_members(user, slug, args):
     count = len(args.get("member_ids") or [])
     return f"Remove {count} member(s) from project {args.get('project_id', '')}"
+
+
+def _describe_invite_project_members(user, slug, args):
+    entries = args.get("members") or args.get("emails") or []
+    count = len(entries) if isinstance(entries, list) else 0
+    return f"Invite {count} member(s) to project {args.get('project_id', '')}"
 
 
 def _describe_change_project_member_role(user, slug, args):
@@ -584,6 +670,52 @@ TOOLS = [
         execute=_execute_remove_project_members,
         describe=_describe_remove_project_members,
         workspace=True,
+    ),
+    Tool(
+        name='invite_project_members',
+        tier="mutating",
+        area='projects',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "invite_project_members",
+                "description": (
+                    "Invite people to a project by email, creating a project invitation each will "
+                    "receive. Project admins only. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "emails": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Email addresses to invite",
+                        },
+                        "members": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "email": {"type": "string"},
+                                    "role": {"type": "integer", "enum": [15, 5]},
+                                },
+                                "required": ["email"],
+                            },
+                            "description": "Invite entries with a per-member role (15 member, 5 guest)",
+                        },
+                        "role": {
+                            "type": "integer",
+                            "enum": [15, 5],
+                            "description": "Role for every invited email (default 15 member)",
+                        },
+                    },
+                    "required": ["project_id"],
+                },
+            },
+            },
+        execute=_execute_invite_project_members,
+        describe=_describe_invite_project_members,
     ),
     Tool(
         name='change_project_member_role',

@@ -6,10 +6,12 @@
 
 from plane.utils.copilot.base import Tool, registry
 from plane.db.models import (
+    CommentReaction,
     IssueComment,
     IssueCommentAnchor,
 )
 from plane.utils.copilot._helpers import (
+    _is_project_admin,
     _issue_identifier,
     _resolve_issue,
 )
@@ -201,6 +203,118 @@ def _run_list_threads(user, slug, args):
     return {"identifier": _issue_identifier(issue), "threads": threads}
 
 
+def _resolve_comment(user, slug, project_id, identifier, comment_id):
+    """A non-deleted comment on the work item, or None."""
+    issue = _resolve_issue(user, slug, project_id, identifier)
+    if issue is None:
+        return None, None
+    comment = IssueComment.objects.filter(
+        pk=comment_id, issue_id=issue.id, deleted_at__isnull=True
+    ).first()
+    if comment is None:
+        return issue, None
+    return issue, comment
+
+
+def _can_modify_comment(user, slug, project_id, comment):
+    """The comment's author or a project admin may edit/delete it."""
+    return comment.actor_id == user.id or _is_project_admin(user, slug, project_id)
+
+
+def _execute_edit_work_item_comment(user, slug, args, project, project_id):
+    from plane.utils.content_validator import validate_html_content
+
+    issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    if not _can_modify_comment(user, slug, project_id, comment):
+        return {"error": "Only the comment author or a project admin can edit this comment"}
+
+    is_valid, message, clean_html = validate_html_content(args.get("comment_html") or "")
+    if not is_valid:
+        return {"error": f"Comment rejected: {message}"}
+    if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
+        return {"error": "The comment is empty"}
+
+    set_current_user(user)
+    try:
+        comment.comment_html = clean_html
+        comment.edited_at = timezone.now()
+        comment.save()
+    finally:
+        set_current_user(None)
+    return {"id": str(comment.id), "identifier": _issue_identifier(issue), "edited": True}
+
+
+def _execute_delete_work_item_comment(user, slug, args, project, project_id):
+    issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    if not _can_modify_comment(user, slug, project_id, comment):
+        return {"error": "Only the comment author or a project admin can delete this comment"}
+
+    comment_id = str(comment.id)
+    set_current_user(user)
+    try:
+        comment.delete()
+    finally:
+        set_current_user(None)
+    return {"id": comment_id, "identifier": _issue_identifier(issue), "deleted": True}
+
+
+def _execute_add_work_item_comment_reaction(user, slug, args, project, project_id):
+    issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    reaction = (args.get("reaction") or "").strip()
+    if not reaction:
+        return {"error": "A reaction is required"}
+
+    set_current_user(user)
+    try:
+        _, created = CommentReaction.objects.get_or_create(
+            comment=comment,
+            actor=user,
+            reaction=reaction,
+            defaults={
+                "project_id": project_id,
+                "workspace": project.workspace,
+                "created_by": user,
+                "updated_by": user,
+            },
+        )
+    finally:
+        set_current_user(None)
+    return {"comment_id": str(comment.id), "reaction": reaction, "created": created}
+
+
+def _execute_remove_work_item_comment_reaction(user, slug, args, project, project_id):
+    issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    reaction = (args.get("reaction") or "").strip()
+    removed = CommentReaction.objects.filter(comment_id=comment.id, actor=user, reaction=reaction).delete()
+    return {"comment_id": str(comment.id), "reaction": reaction, "removed": removed}
+
+
+def _describe_edit_work_item_comment(user, slug, args):
+    return f"Edit a comment on {args.get('identifier', 'the work item')}"
+
+
+def _describe_delete_work_item_comment(user, slug, args):
+    return f"Delete a comment on {args.get('identifier', 'the work item')} permanently"
+
+
+def _describe_add_work_item_comment_reaction(user, slug, args):
+    return f"React “{args.get('reaction', '')}” to a comment on {args.get('identifier', 'the work item')}"
+
+
+def _describe_remove_work_item_comment_reaction(user, slug, args):
+    reaction = args.get("reaction", "")
+    identifier = args.get("identifier", "the work item")
+    return f"Remove the “{reaction}” reaction from a comment on {identifier}"
+
+
 def _describe_add_work_item_comment(user, slug, args):
     return "Run add_work_item_comment"
 
@@ -346,6 +460,108 @@ TOOLS = [
         run=_run_list_threads,
         describe=_describe_list_threads,
         activity_line=_activity_list_threads,
+    ),
+    Tool(
+        name='edit_work_item_comment',
+        tier="mutating",
+        area='comments',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "edit_work_item_comment",
+                "description": (
+                    "Edit the body of a work item comment (its comment_html). Only the comment's "
+                    "author or a project admin can edit it. Pass the comment's id from "
+                    "list_work_item_comments or read_work_item. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string", "description": "The work item UUID or PROJ-12 identifier"},
+                        "comment_id": {"type": "string", "description": "The comment UUID"},
+                        "comment_html": {"type": "string", "description": "The new comment body as HTML"},
+                    },
+                    "required": ["project_id", "identifier", "comment_id", "comment_html"],
+                },
+            },
+            },
+        execute=_execute_edit_work_item_comment,
+        describe=_describe_edit_work_item_comment,
+    ),
+    Tool(
+        name='delete_work_item_comment',
+        tier="destructive",
+        area='comments',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "delete_work_item_comment",
+                "description": (
+                    "Delete a work item comment permanently (a soft delete). Only the comment's "
+                    "author or a project admin can delete it. Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "comment_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier", "comment_id"],
+                },
+            },
+            },
+        execute=_execute_delete_work_item_comment,
+        describe=_describe_delete_work_item_comment,
+    ),
+    Tool(
+        name='add_work_item_comment_reaction',
+        tier="mutating",
+        area='comments',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "add_work_item_comment_reaction",
+                "description": "Add a reaction to a work item comment, as the signed-in user. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "comment_id": {"type": "string"},
+                        "reaction": {"type": "string", "description": "The emoji or reaction string"},
+                    },
+                    "required": ["project_id", "identifier", "comment_id", "reaction"],
+                },
+            },
+            },
+        execute=_execute_add_work_item_comment_reaction,
+        describe=_describe_add_work_item_comment_reaction,
+    ),
+    Tool(
+        name='remove_work_item_comment_reaction',
+        tier="mutating",
+        area='comments',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "remove_work_item_comment_reaction",
+                "description": "Remove the signed-in user's reaction from a work item comment. Requires approval.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "comment_id": {"type": "string"},
+                        "reaction": {"type": "string"},
+                    },
+                    "required": ["project_id", "identifier", "comment_id", "reaction"],
+                },
+            },
+            },
+        execute=_execute_remove_work_item_comment_reaction,
+        describe=_describe_remove_work_item_comment_reaction,
     ),
 ]
 

@@ -816,6 +816,134 @@ def _scope_card_label(entries: list[dict]) -> tuple[int, str]:
     return len(entries), listed
 
 
+def scope_schema() -> dict:
+    """The one shared bulk-tool ``scope`` object.
+
+    Advertises only the unambiguous ``*_ids`` filter names (plus ``state_group``,
+    ``priority``, ``query`` and ``view_id``). The legacy flat aliases (``module``,
+    ``state``, ``label``, ``assignee``, ``cycle``, ``created_by``) are deliberately
+    absent from the schema: a bare ``module`` could mean a name or an id, while
+    ``module_ids`` is unambiguously ids. ``_scope_filters`` still accepts the flat
+    names at runtime as a compatibility shim, so an older, already-in-flight
+    proposal keeps working, but the model is steered toward the exact form.
+    """
+    return {
+        "type": "object",
+        "description": (
+            "Instead of listing identifiers, target every matching work item. "
+            "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+            "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
+            "cycle_ids, created_by_ids (arrays) or a query string."
+        ),
+        "properties": {
+            "view_id": {"type": "string"},
+            "query": {"type": "string"},
+            "module_ids": {"type": "array", "items": {"type": "string"}},
+            "state_ids": {"type": "array", "items": {"type": "string"}},
+            "state_group": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(_VIEW_STATE_GROUPS)},
+            },
+            "priority": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(_VIEW_PRIORITIES)},
+            },
+            "label_ids": {"type": "array", "items": {"type": "string"}},
+            "assignee_ids": {"type": "array", "items": {"type": "string"}},
+            "cycle_ids": {"type": "array", "items": {"type": "string"}},
+            "created_by_ids": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+
+
+def _date_filter_schema(description: str, tokens: tuple[str, ...]) -> dict:
+    """A typed date for a list filter: a semantic token or a range object."""
+    return {
+        "oneOf": [
+            {"type": "string", "enum": list(tokens)},
+            {
+                "type": "object",
+                "properties": {
+                    "before": {"type": "string", "description": "YYYY-MM-DD upper bound (inclusive)"},
+                    "after": {"type": "string", "description": "YYYY-MM-DD lower bound (inclusive)"},
+                    "on": {"type": "string", "description": "YYYY-MM-DD exact day"},
+                    "range": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "[start, end] both YYYY-MM-DD",
+                    },
+                },
+            },
+        ],
+        "description": description,
+    }
+
+
+def work_item_filters_schema() -> dict:
+    """The typed ``filters`` object for ``search_work_items``.
+
+    Shared by the search and list paths: state, priority, assignee, label, cycle
+    and module filters, plus dates (``target_date``/``start_date`` with the
+    ``overdue`` / ``due this week`` tokens) and created/updated ranges.
+    """
+    return {
+        "type": "object",
+        "description": (
+            "Optional filters in the same flat form the on-screen list reports. "
+            "Pass ids (or, for state/assignee/label, names/emails) as arrays. "
+            "Dates accept a semantic token or a {before, after, on, range} object."
+        ),
+        "properties": {
+            "query": {"type": "string", "description": "Free text matched against work-item titles"},
+            "state": {"type": "array", "items": {"type": "string"}, "description": "State UUIDs or names"},
+            "state_group": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(_VIEW_STATE_GROUPS)},
+            },
+            "priority": {
+                "type": "array",
+                "items": {"type": "string", "enum": list(_VIEW_PRIORITIES)},
+            },
+            "assignee": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Member ids, emails or display names",
+            },
+            "label": {"type": "array", "items": {"type": "string"}, "description": "Label UUIDs or names"},
+            "cycle": {"type": "array", "items": {"type": "string"}, "description": "Cycle UUIDs or names"},
+            "module": {"type": "array", "items": {"type": "string"}, "description": "Module UUIDs or names"},
+            "created_by": {"type": "array", "items": {"type": "string"}, "description": "Creator user UUIDs"},
+            "start_date": _date_filter_schema(
+                "Work-item start date — a token or a {before, after, on, range} object.",
+                ("today", "past", "upcoming", "no_start_date"),
+            ),
+            "target_date": _date_filter_schema(
+                "Work-item due date — a token or a {before, after, on, range} object.",
+                ("overdue", "today", "upcoming", "due_this_week", "due_this_month", "no_due_date"),
+            ),
+            "created_at": _date_filter_schema(
+                "When the work item was created — a {before, after, on, range} object.",
+                ("today",),
+            ),
+            "updated_at": _date_filter_schema(
+                "When the work item was last updated — a {before, after, on, range} object.",
+                ("today",),
+            ),
+            "overdue": {
+                "type": "boolean",
+                "description": "Due before/on today and still in an active state group",
+            },
+            "due_this_week": {
+                "type": "boolean",
+                "description": "Due this week (today through Sunday) and not completed",
+            },
+            "order_by": {"type": "string", "description": "e.g. -created_at, -updated_at, target_date, priority"},
+        },
+    }
+
+
 def _is_uuid(value) -> bool:
     """True when ``value`` parses as a UUID (mirrors ``copilot_registry._is_uuid``)."""
     from uuid import UUID

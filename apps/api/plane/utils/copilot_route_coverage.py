@@ -142,6 +142,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project": "entity:project",
     "project-archive-unarchive": "entity:project",
     "project-identifiers": "entity:project",
+    "project-member-invite": "entity:project",
     # Members.
     "workspace-member": "entity:member",
     "workspace-member-details": "entity:member",
@@ -274,7 +275,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "workspace": "Workspace management (create, rename, delete a workspace), never the Copilot's data surface.",
     "workspace-invitations": "Workspace invitations, never the Copilot's data surface.",
     "workspace-join": "Workspace invitations, never the Copilot's data surface.",
-    "project-member-invite": "Project invitations, never the Copilot's data surface.",
     "project-join": "Project invitations, never the Copilot's data surface.",
     "user-project-invitations": "Project invitations, never the Copilot's data surface.",
     "user-workspace-invitations": "Workspace invitations, never the Copilot's data surface.",

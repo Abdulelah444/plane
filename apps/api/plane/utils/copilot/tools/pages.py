@@ -7,6 +7,7 @@
 from plane.utils.copilot.base import Tool, registry
 from plane.db.models import (
     Page,
+    PageComment,
     PageVersion,
     ProjectPage,
 )
@@ -318,6 +319,91 @@ def _run_list_page_versions(user, slug, args):
     if page["truncated"]:
         result["hint"] = "Pass `next_cursor` to page through the versions."
     return result
+
+
+def _run_list_page_comments(user, slug, args):
+    page = _resolve_page(user, slug, args.get("project_id"), args.get("page_id") or "")
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    queryset = PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True).select_related("actor").order_by(
+        "created_at"
+    )
+
+    def row(comment):
+        return {
+            "id": str(comment.id),
+            "author": comment.actor.email if comment.actor else None,
+            "text": comment.comment_stripped or "",
+            "thread_id": comment.thread_id or None,
+            "quoted_text": comment.quoted_text or "",
+            "created_at": comment.created_at.isoformat(),
+        }
+
+    page_result = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+    result = {
+        "comments": page_result["page"],
+        "count": page_result["count"],
+        "truncated": page_result["truncated"],
+        "next_cursor": page_result["next_cursor"],
+    }
+    if page_result["truncated"]:
+        result["hint"] = "Pass `next_cursor` to page through the comments."
+    return result
+
+
+def _execute_add_page_comment(user, slug, args, project, project_id):
+    from plane.utils.content_validator import validate_html_content
+
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can comment on a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+
+    is_valid, message, clean_html = validate_html_content(args.get("comment_html") or "")
+    if not is_valid:
+        return {"error": f"Comment rejected: {message}"}
+    if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
+        return {"error": "The comment is empty"}
+
+    thread_id = str(args.get("thread_id") or "").strip() or None
+    quoted_text = args.get("quoted_text") or ""
+    prefix = args.get("prefix") or ""
+    suffix = args.get("suffix") or ""
+
+    set_current_user(user)
+    try:
+        comment = PageComment.objects.create(
+            page=page,
+            actor=user,
+            comment_html=clean_html,
+            thread_id=thread_id,
+            quoted_text=quoted_text,
+            anchor_prefix=prefix,
+            anchor_suffix=suffix,
+        )
+    finally:
+        set_current_user(None)
+    return {
+        "id": str(comment.id),
+        "page_id": str(page.id),
+        "thread_id": thread_id,
+        "comment": "added",
+    }
+
+
+def _describe_list_page_comments(user, slug, args):
+    return "Run list_page_comments"
+
+
+def _describe_add_page_comment(user, slug, args):
+    return f"Comment on page {args.get('page_id', '')}"
+
+
+def _activity_list_page_comments(args, index, total):
+    return "Listing page comments"
 
 
 def _describe_create_page(user, slug, args):
@@ -652,6 +738,63 @@ TOOLS = [
         run=_run_list_page_versions,
         describe=_describe_list_page_versions,
         activity_line=_activity_list_page_versions,
+    ),
+    Tool(
+        name='list_page_comments',
+        tier="read",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "list_page_comments",
+                "description": (
+                    "List a page's comments, oldest first, paged with next_cursor. Each comment "
+                    "carries its author, text, and (when anchored) the quoted range it refers to."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string", "description": "The page id (UUID)"},
+                        "cursor": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id"],
+                },
+            },
+            },
+        run=_run_list_page_comments,
+        describe=_describe_list_page_comments,
+        activity_line=_activity_list_page_comments,
+    ),
+    Tool(
+        name='add_page_comment',
+        tier="mutating",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "add_page_comment",
+                "description": (
+                    "Add a comment to a page. Optionally anchor it to a quoted range by passing "
+                    "thread_id and quoted_text. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "comment_html": {"type": "string", "description": "The comment body as HTML"},
+                        "thread_id": {"type": "string", "description": "Optional: reply into an existing thread"},
+                        "quoted_text": {"type": "string", "description": "Optional: the exact text to anchor to"},
+                        "prefix": {"type": "string", "description": "Optional text just before the quote"},
+                        "suffix": {"type": "string", "description": "Optional text just after the quote"},
+                    },
+                    "required": ["project_id", "page_id", "comment_html"],
+                },
+            },
+            },
+        execute=_execute_add_page_comment,
+        describe=_describe_add_page_comment,
     ),
 ]
 

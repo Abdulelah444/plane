@@ -39,6 +39,8 @@ from plane.utils.copilot._helpers import (
     _scope_card_label,
     _set_issue_assignees,
     _set_issue_labels,
+    scope_schema,
+    work_item_filters_schema,
 )
 from plane.utils.copilot.bulk import bulk_apply
 from plane.utils.copilot_text import (
@@ -55,12 +57,26 @@ from plane.app.serializers import IssueCreateSerializer
 from crum import set_current_user
 
 def _execute_create_work_item(user, slug, args, project, project_id):
+    # Resolve member and label references (UUID, email, display name for members;
+    # UUID or name for labels) before the serializer runs, so anything that does
+    # not map to this project is reported instead of silently dropped.
+    problems = []
+    assignee_ids = []
+    if args.get("assignee_ids"):
+        assignee_ids, member_problems = _resolve_member_ids(project_id, args["assignee_ids"])
+        problems.extend(member_problems)
+    label_ids = []
+    if args.get("label_ids"):
+        labels, label_problems = _resolve_label_objects(project_id, args["label_ids"])
+        label_ids = [str(label.id) for label in labels]
+        problems.extend(label_problems)
+
     payload = {
         "name": args.get("name"),
         "description_html": args.get("description_html") or "<p></p>",
         "priority": args.get("priority") or "none",
-        "assignee_ids": [],
-        "label_ids": [],
+        "assignee_ids": assignee_ids,
+        "label_ids": label_ids,
     }
     # The model often fills optional fields with a plausible-looking but
     # invented state id. Only accept it when it is a real state of this
@@ -75,6 +91,18 @@ def _execute_create_work_item(user, slug, args, project, project_id):
         if not Issue.issue_objects.filter(pk=parent_id, project_id=project_id).exists():
             return {"error": "Parent work item not found in this project"}
         payload["parent_id"] = str(parent_id)
+
+    # Dates are validated by the serializer (start may not exceed target).
+    for date_field in ("start_date", "target_date"):
+        if args.get(date_field):
+            payload[date_field] = args[date_field]
+
+    # The estimate value is the EstimatePoint UUID from get_project_context.
+    estimate_point = args.get("estimate_point")
+    if estimate_point:
+        if not EstimatePoint.objects.filter(pk=estimate_point, estimate__project_id=project_id).exists():
+            return {"error": "Estimate point not found in this project"}
+        payload["estimate_point"] = str(estimate_point)
 
     serializer = IssueCreateSerializer(
         data=payload,
@@ -93,6 +121,8 @@ def _execute_create_work_item(user, slug, args, project, project_id):
     finally:
         set_current_user(None)
 
+    # Module and cycle are not columns on Issue: they live in through models,
+    # so they are attached after the item exists.
     module_id = args.get("module_id")
     if module_id:
         module = Module.objects.filter(pk=module_id, project_id=project_id).first()
@@ -111,7 +141,24 @@ def _execute_create_work_item(user, slug, args, project, project_id):
             workspace_id=project.workspace_id,
         )
 
-    return {"id": str(issue.id), "identifier": _issue_identifier(issue)}
+    cycle_id = args.get("cycle_id")
+    if cycle_id:
+        if Cycle.objects.filter(pk=cycle_id, project_id=project_id).exists():
+            set_current_user(user)
+            try:
+                CycleIssue.objects.get_or_create(
+                    cycle_id=cycle_id,
+                    issue=issue,
+                    project_id=project_id,
+                    workspace_id=project.workspace_id,
+                )
+            finally:
+                set_current_user(None)
+
+    result = {"id": str(issue.id), "identifier": _issue_identifier(issue)}
+    if problems:
+        result["unresolved"] = problems
+    return result
 
 
 def _execute_create_work_items(user, slug, args, project, project_id):
@@ -702,7 +749,65 @@ def _execute_add_work_item_relation(user, slug, args, project, project_id):
     }
 
 
+_RELATION_TYPES = ("blocks", "blocked_by", "duplicate", "relates_to")
+
+
+def _remove_one_relation(base, issue, related, relation_type):
+    """Delete the stored relation(s) between ``issue`` and ``related``."""
+    if relation_type == "blocks":
+        # Stored as `related` is blocked_by `issue`; deletable from either project.
+        return base.filter(issue_id=related.id, related_issue_id=issue.id, relation_type="blocked_by")
+    if relation_type == "blocked_by":
+        return base.filter(issue_id=issue.id, related_issue_id=related.id, relation_type="blocked_by")
+    # duplicate and relates_to are symmetric: either direction.
+    return base.filter(relation_type=relation_type).filter(
+        Q(issue_id=issue.id, related_issue_id=related.id) | Q(issue_id=related.id, related_issue_id=issue.id)
+    )
+
+
 def _execute_remove_work_item_relation(user, slug, args, project, project_id):
+    # Accept either a single flat pair (identifier + related_identifier) for
+    # backward compatibility, or a `pairs` list of {identifier, related_identifier,
+    # relation_type} to remove several relations in one call.
+    pairs = args.get("pairs")
+    if isinstance(pairs, list) and pairs:
+        base = IssueRelation.objects.filter(workspace__slug=slug)
+        removed_total = 0
+        results = []
+        for entry in pairs:
+            if not isinstance(entry, dict):
+                continue
+            issue = _resolve_issue(user, slug, project_id, str(entry.get("identifier") or ""))
+            related = _resolve_issue(user, slug, project_id, str(entry.get("related_identifier") or ""))
+            relation_type = entry.get("relation_type") or "relates_to"
+            if issue is None or related is None:
+                results.append(
+                    {
+                        "identifier": entry.get("identifier"),
+                        "related": entry.get("related_identifier"),
+                        "removed": 0,
+                        "error": "Work item not found or access denied",
+                    }
+                )
+                continue
+            if relation_type not in _RELATION_TYPES:
+                results.append(
+                    {
+                        "identifier": _issue_identifier(issue),
+                        "related": _issue_identifier(related),
+                        "removed": 0,
+                        "error": "relation_type must be blocks, blocked_by, duplicate or relates_to",
+                    }
+                )
+                continue
+            queryset = _remove_one_relation(base, issue, related, relation_type)
+            removed = queryset.count()
+            queryset.delete()
+            removed_total += removed
+            results.append(
+                {"identifier": _issue_identifier(issue), "related": _issue_identifier(related), "removed": removed}
+            )
+        return {"removed": removed_total, "pairs": results}
 
     issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
     if issue is None:
@@ -712,20 +817,11 @@ def _execute_remove_work_item_relation(user, slug, args, project, project_id):
         return {"error": "Related work item not found or access denied"}
 
     relation_type = args.get("relation_type") or "relates_to"
-    if relation_type not in ("blocks", "blocked_by", "duplicate", "relates_to"):
+    if relation_type not in _RELATION_TYPES:
         return {"error": "relation_type must be blocks, blocked_by, duplicate or relates_to"}
 
     base = IssueRelation.objects.filter(workspace__slug=slug)
-    if relation_type == "blocks":
-        # Stored as `related` is blocked_by `issue`; deletable from either project.
-        queryset = base.filter(issue_id=related.id, related_issue_id=issue.id, relation_type="blocked_by")
-    elif relation_type == "blocked_by":
-        queryset = base.filter(issue_id=issue.id, related_issue_id=related.id, relation_type="blocked_by")
-    else:
-        # duplicate and relates_to are symmetric: either direction.
-        queryset = base.filter(relation_type=relation_type).filter(
-            Q(issue_id=issue.id, related_issue_id=related.id) | Q(issue_id=related.id, related_issue_id=issue.id)
-        )
+    queryset = _remove_one_relation(base, issue, related, relation_type)
     removed = queryset.count()
     queryset.delete()
     return {
@@ -1310,6 +1406,8 @@ def _describe_add_work_item_relation(user, slug, args):
 
 
 def _describe_remove_work_item_relation(user, slug, args):
+    if isinstance(args.get("pairs"), list) and args["pairs"]:
+        return f"Remove {len(args['pairs'])} work item relation(s)"
     relation = args.get("relation_type", "relates_to")
     return f"Remove the {relation} relation from {args.get('identifier', 'this work item')}"
 
@@ -1474,10 +1572,11 @@ TOOLS = [
             "function": {
                 "name": "create_work_item",
                 "description": (
-                    "Propose creating one work item with a name, an optional HTML description "
-                    "(description_html), and optional priority, state_id, module_id and parent_id "
-                    "(to make it a sub-item). Returns the created item's id and its PROJ-12 "
-                    "identifier. Requires user approval."
+                    "Propose creating one work item in a single call: a name, an optional HTML "
+                    "description (description_html), and optional priority, state_id, assignees, "
+                    "labels, start_date, target_date, estimate_point, module_id, cycle_id and "
+                    "parent_id (to make it a sub-item). Returns the created item's id and its "
+                    "PROJ-12 identifier. Requires user approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1493,7 +1592,24 @@ TOOLS = [
                                 "use the project's default state"
                             ),
                         },
+                        "assignee_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Project member id, email, or display name (from get_project_context)",
+                        },
+                        "label_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Label id or name (from get_project_context)",
+                        },
+                        "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "target_date": {"type": "string", "description": "YYYY-MM-DD"},
+                        "estimate_point": {
+                            "type": "string",
+                            "description": "Estimate point UUID from get_project_context, to set the estimate value",
+                        },
                         "module_id": {"type": "string", "description": "Optional module UUID to file it under"},
+                        "cycle_id": {"type": "string", "description": "Optional cycle UUID to add it to"},
                         "parent_id": {
                             "type": "string",
                             "description": "Optional parent work item UUID, to create it as a sub-item",
@@ -1676,35 +1792,7 @@ TOOLS = [
                             "items": {"type": "string"},
                             "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
                         },
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
-                                "it resolves to every match at once, so you never hand-paginate a list."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                         "priority": {"type": "string", "enum": ["urgent", "high", "medium", "low", "none"]},
                         "state_id": {"type": "string"},
                         "assignee_ids": {
@@ -1722,7 +1810,10 @@ TOOLS = [
                         "parent_id": {"type": "string"},
                         "module_id": {"type": "string"},
                         "cycle_id": {"type": "string"},
-                        "estimate_point": {"type": "string"},
+                        "estimate_point": {
+                            "type": "string",
+                            "description": "Estimate point UUID from get_project_context, to set the estimate value",
+                        },
                     },
                     "required": ["project_id"],
                 },
@@ -1809,35 +1900,7 @@ TOOLS = [
                             "items": {"type": "string"},
                             "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
                         },
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
-                                "it resolves to every match at once, so you never hand-paginate a list."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                     },
                     "required": ["project_id"],
                 },
@@ -1872,35 +1935,7 @@ TOOLS = [
                             "items": {"type": "string"},
                             "description": "Work item UUIDs or identifiers, e.g. [TENANCY-4, TENANCY-9]",
                         },
-                        "scope": {
-                            "type": "object",
-                            "description": (
-                                "Instead of listing identifiers, target every matching work item. "
-                                "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
-                                "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
-                                "cycle_ids, created_by_ids (arrays) or a query string; the flat names "
-                                "module, state, label, assignee, cycle, created_by also work. Prefer this: "
-                                "it resolves to every match at once, so you never hand-paginate a list."
-                            ),
-                            "properties": {
-                                "view_id": {"type": "string"},
-                                "query": {"type": "string"},
-                                "module_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_ids": {"type": "array", "items": {"type": "string"}},
-                                "state_group": {"type": "array", "items": {"type": "string"}},
-                                "priority": {"type": "array", "items": {"type": "string"}},
-                                "label_ids": {"type": "array", "items": {"type": "string"}},
-                                "assignee_ids": {"type": "array", "items": {"type": "string"}},
-                                "cycle_ids": {"type": "array", "items": {"type": "string"}},
-                                "created_by_ids": {"type": "array", "items": {"type": "string"}},
-                                "module": {"type": "array", "items": {"type": "string"}},
-                                "state": {"type": "array", "items": {"type": "string"}},
-                                "label": {"type": "array", "items": {"type": "string"}},
-                                "assignee": {"type": "array", "items": {"type": "string"}},
-                                "cycle": {"type": "array", "items": {"type": "string"}},
-                                "created_by": {"type": "array", "items": {"type": "string"}},
-                            },
-                        },
+                        "scope": scope_schema(),
                     },
                     "required": ["project_id"],
                 },
@@ -1974,19 +2009,43 @@ TOOLS = [
             "type": "function",
             "function": {
                 "name": "remove_work_item_relation",
-                "description": "Remove a relation between two work items. Requires approval.",
+                "description": (
+                    "Remove one relation between two work items, or several at once by passing "
+                    "`pairs`. Each pair names an identifier and related_identifier (and an "
+                    "optional relation_type, default relates_to). Use `pairs` to remove several "
+                    "relations in one call instead of one call per relation. Requires approval."
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "project_id": {"type": "string"},
-                        "identifier": {"type": "string"},
-                        "related_identifier": {"type": "string"},
+                        "identifier": {"type": "string", "description": "One side of a single flat relation"},
+                        "related_identifier": {
+                            "type": "string",
+                            "description": "The other side of a single flat relation",
+                        },
                         "relation_type": {
                             "type": "string",
                             "enum": ["blocks", "blocked_by", "duplicate", "relates_to"],
                         },
+                        "pairs": {
+                            "type": "array",
+                            "description": "Several relations to remove at once (use instead of the flat fields).",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "identifier": {"type": "string"},
+                                    "related_identifier": {"type": "string"},
+                                    "relation_type": {
+                                        "type": "string",
+                                        "enum": ["blocks", "blocked_by", "duplicate", "relates_to"],
+                                    },
+                                },
+                                "required": ["identifier", "related_identifier"],
+                            },
+                        },
                     },
-                    "required": ["project_id", "identifier", "related_identifier"],
+                    "required": ["project_id"],
                 },
             },
             },
@@ -2162,14 +2221,7 @@ TOOLS = [
                     "properties": {
                         "project_id": {"type": "string", "description": "Project id (UUID) or identifier, e.g. OWNIT"},
                         "query": {"type": "string", "description": "Optional text to match against titles"},
-                        "filters": {
-                            "type": "object",
-                            "description": (
-                                "Optional filters in the same flat form the on-screen list "
-                                "reports, e.g. {\"state_group\": [\"backlog\"], \"priority\": [\"high\"], "
-                                "\"assignees\": [\"<member-id>\"], \"labels\": [\"<label-id>\"]}."
-                            ),
-                        },
+                        "filters": work_item_filters_schema(),
                         "cursor": {"type": "string", "description": "A next_cursor from a previous answer"},
                     },
                     "required": ["project_id"],
