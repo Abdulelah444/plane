@@ -27,6 +27,7 @@ from plane.utils.copilot._helpers import (
 from django.utils import timezone
 from django.db import transaction
 from plane.app.serializers import IssueCreateSerializer
+from plane.utils.copilot.bulk import bulk_apply
 from crum import set_current_user
 
 def _execute_create_module(user, slug, args, project, project_id):
@@ -133,19 +134,16 @@ def _execute_create_modules(user, slug, args, project, project_id):
     active_members = _active_workspace_member_ids(slug)
     created = []
     skipped = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+
+    def write(item):
         name = str(item.get("name") or "").strip()
-        if not name:
-            continue
 
         # A name that already exists in this project is skipped (with a note)
         # rather than failing the whole batch, so one duplicate does not stop
         # the other modules from being created.
         if Module.objects.filter(name=name, project=project).exists():
             skipped.append(name)
-            continue
+            return
 
         payload = {"name": name}
         if item.get("description") is not None:
@@ -155,10 +153,7 @@ def _execute_create_modules(user, slug, args, project, project_id):
         lead_id = item.get("lead_id")
         if lead_id:
             if str(lead_id) not in active_members:
-                return {
-                    "error": f"Lead “{str(lead_id)}” is not an active workspace member for “{name}”",
-                    "created": created,
-                }
+                raise ValueError(f"Lead “{str(lead_id)}” is not an active workspace member for “{name}”")
             payload["lead_id"] = lead_id
         member_ids = item.get("member_ids")
         if isinstance(member_ids, list):
@@ -169,17 +164,22 @@ def _execute_create_modules(user, slug, args, project, project_id):
 
         serializer = ModuleWriteSerializer(data=payload, context={"project": project})
         if not serializer.is_valid():
-            return {"error": f"Invalid module “{name}”", "details": serializer.errors, "created": created}
+            raise ValueError(f"Invalid module “{name}”: {serializer.errors}")
 
         set_current_user(user)
         try:
             module = serializer.save()
         except serializers.ValidationError as error:
-            return {"error": f"Invalid module “{name}”", "details": error.detail, "created": created}
+            raise ValueError(f"Invalid module “{name}”: {error.detail}") from error
         finally:
             set_current_user(None)
 
         created.append({"id": str(module.id), "name": module.name})
+
+    named = [i for i in items if isinstance(i, dict) and str(i.get("name") or "").strip()]
+    rollback = bulk_apply(named, write, lambda item: str(item.get("name") or "").strip(), "create")
+    if rollback is not None:
+        return rollback
 
     result = {
         "created": created,
@@ -302,14 +302,36 @@ def _execute_remove_work_items_from_module(user, slug, args, project, project_id
     if not identifiers:
         return {"error": "No work items were given to remove from the module"}
 
-    removed, missing = 0, []
+    issues, missing = [], []
     for identifier in identifiers:
         issue = _resolve_issue(user, slug, project_id, str(identifier))
         if issue is None:
             missing.append(str(identifier))
-            continue
-        removed += ModuleIssue.objects.filter(module=module, issue=issue, deleted_at__isnull=True).delete()
-    return {"module_id": str(module.id), "removed": removed, "missing": missing}
+        else:
+            issues.append(issue)
+    if not issues:
+        return {"error": "None of the work items were found in this project"}
+
+    removed_count = 0
+
+    def write(issue):
+        nonlocal removed_count
+        # ``SoftDeletionQuerySet.delete`` returns the affected row count (an int),
+        # not Django's ``(total, per-model)`` tuple.
+        removed_count += ModuleIssue.objects.filter(
+            module=module, issue=issue, deleted_at__isnull=True
+        ).delete()
+
+    set_current_user(user)
+    try:
+        rollback = bulk_apply(issues, write, _issue_identifier, "remove from module")
+    finally:
+        set_current_user(None)
+
+    if rollback is not None:
+        return rollback
+
+    return {"module_id": str(module.id), "removed": removed_count, "missing": missing}
 
 
 def _execute_move_work_items(user, slug, args, project, project_id):
@@ -435,20 +457,34 @@ def _execute_add_work_items_to_module(user, slug, args, project, project_id):
     if not identifiers:
         return {"error": "No work items were given to add to the module"}
 
-    added, missing = 0, []
+    issues, missing = [], []
     for identifier in identifiers:
         issue = _resolve_issue(user, slug, project_id, identifier)
         if issue is None:
             missing.append(identifier)
-            continue
+        else:
+            issues.append(issue)
+    if not issues:
+        return {"error": "None of the work items were found in this project"}
+
+    def write(issue):
         ModuleIssue.objects.get_or_create(
             module=module,
             issue=issue,
             project_id=project_id,
             workspace_id=project.workspace_id,
         )
-        added += 1
-    return {"added": added, "missing": missing}
+
+    set_current_user(user)
+    try:
+        rollback = bulk_apply(issues, write, _issue_identifier, "add to module")
+    finally:
+        set_current_user(None)
+
+    if rollback is not None:
+        return rollback
+
+    return {"added": len(issues), "missing": missing}
 
 
 def _describe_create_module(user, slug, args):

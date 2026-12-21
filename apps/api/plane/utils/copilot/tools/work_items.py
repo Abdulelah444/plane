@@ -40,6 +40,7 @@ from plane.utils.copilot._helpers import (
     _set_issue_assignees,
     _set_issue_labels,
 )
+from plane.utils.copilot.bulk import bulk_apply
 from plane.utils.copilot_text import (
     current_result_cap,
     markdown_of_html,
@@ -175,12 +176,9 @@ def _execute_create_work_items(user, slug, args, project, project_id):
 
     valid_priorities = {"urgent", "high", "medium", "low", "none"}
     created = []
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+
+    def write(item):
         name = str(item.get("name") or "").strip()
-        if not name:
-            continue
 
         description_html = item.get("description_html") or ""
         if mode == "separate":
@@ -224,11 +222,7 @@ def _execute_create_work_items(user, slug, args, project, project_id):
             },
         )
         if not serializer.is_valid():
-            return {
-                "error": f"Invalid work item “{name}”",
-                "details": serializer.errors,
-                "created": created,
-            }
+            raise ValueError(f"Invalid work item “{name}”: {serializer.errors}")
 
         set_current_user(user)
         try:
@@ -302,6 +296,11 @@ def _execute_create_work_items(user, slug, args, project, project_id):
                     workspace_id=project.workspace_id,
                 )
         created.append(entry)
+
+    named = [i for i in items if isinstance(i, dict) and str(i.get("name") or "").strip()]
+    rollback = bulk_apply(named, write, lambda item: str(item.get("name") or "").strip(), "create")
+    if rollback is not None:
+        return rollback
 
     return {
         "created": created,
@@ -480,36 +479,39 @@ def _execute_update_work_items(user, slug, args, project, project_id):
         valid_labels, label_problems = _resolve_label_objects(project_id, labels)
         problems.extend(label_problems)
 
-    set_current_user(user)
-    updated = []
-    try:
-        for issue in issues:
-            for field, value in updates.items():
-                setattr(issue, field, value)
-            issue.save()
-            if assignees is not None:
-                _set_issue_assignees(issue, valid_assignees)
-            if labels is not None:
-                _set_issue_labels(issue, valid_labels)
-            if module_id:
-                ModuleIssue.objects.get_or_create(
-                    module_id=module_id,
-                    issue=issue,
-                    project_id=project_id,
-                    workspace_id=project.workspace_id,
-                )
-            if cycle_id:
+    def write(issue):
+        for field, value in updates.items():
+            setattr(issue, field, value)
+        issue.save()
+        if assignees is not None:
+            _set_issue_assignees(issue, valid_assignees)
+        if labels is not None:
+            _set_issue_labels(issue, valid_labels)
+        if module_id:
+            ModuleIssue.objects.get_or_create(
+                module_id=module_id,
+                issue=issue,
+                project_id=project_id,
+                workspace_id=project.workspace_id,
+            )
+        if cycle_id:
+            CycleIssue.objects.get_or_create(
+                cycle_id=cycle_id,
+                issue=issue,
+                project_id=project_id,
+                workspace_id=project.workspace_id,
+            )
 
-                CycleIssue.objects.get_or_create(
-                    cycle_id=cycle_id,
-                    issue=issue,
-                    project_id=project_id,
-                    workspace_id=project.workspace_id,
-                )
-            updated.append(_issue_identifier(issue))
+    set_current_user(user)
+    try:
+        rollback = bulk_apply(issues, write, _issue_identifier, "update")
     finally:
         set_current_user(None)
 
+    if rollback is not None:
+        return rollback
+
+    updated = [_issue_identifier(issue) for issue in issues]
     result = {"updated": updated, "updated_count": len(updated), "missing": missing}
     if updates:
         result["fields"] = list(updates)
@@ -567,18 +569,22 @@ def _execute_archive_work_items(user, slug, args, project, project_id):
     if not issues:
         return {"error": "None of the work items were found in this project"}
 
-    applied = []
+    def write(issue):
+        from django.utils import timezone as _timezone
+
+        issue.archived_at = _timezone.now()
+        issue.save(update_fields=["archived_at", "updated_at"])
+
     set_current_user(user)
     try:
-        for issue in issues:
-            from django.utils import timezone as _timezone
-
-            applied.append(_issue_identifier(issue))
-            issue.archived_at = _timezone.now()
-            issue.save(update_fields=["archived_at", "updated_at"])
+        rollback = bulk_apply(issues, write, _issue_identifier, "archive")
     finally:
         set_current_user(None)
 
+    if rollback is not None:
+        return rollback
+
+    applied = [_issue_identifier(issue) for issue in issues]
     result = {"archived": len(applied), "identifiers": applied}
     if missing:
         result["missing"] = missing
@@ -603,15 +609,19 @@ def _execute_delete_work_items(user, slug, args, project, project_id):
     if not issues:
         return {"error": "None of the work items were found in this project"}
 
-    applied = []
+    def write(issue):
+        issue.delete()
+
     set_current_user(user)
     try:
-        for issue in issues:
-            applied.append(_issue_identifier(issue))
-            issue.delete()
+        rollback = bulk_apply(issues, write, _issue_identifier, "delete")
     finally:
         set_current_user(None)
 
+    if rollback is not None:
+        return rollback
+
+    applied = [_issue_identifier(issue) for issue in issues]
     result = {"deleted": len(applied), "identifiers": applied}
     if missing:
         result["missing"] = missing
@@ -861,29 +871,39 @@ def _execute_add_work_item_subscribers(user, slug, args, project, project_id):
     user_ids = args.get("user_ids") or []
     if not isinstance(user_ids, list) or not user_ids:
         return {"error": "No members were given to subscribe"}
-    member_ids = ProjectMember.objects.filter(
-        project_id=project_id, member_id__in=user_ids, is_active=True
-    ).values_list("member_id", flat=True)
+    member_ids = list(
+        ProjectMember.objects.filter(project_id=project_id, member_id__in=user_ids, is_active=True).values_list(
+            "member_id", flat=True
+        )
+    )
+
+    created_count = 0
+
+    def write(member_id):
+        nonlocal created_count
+        _, created = IssueSubscriber.objects.get_or_create(
+            issue=issue,
+            subscriber_id=str(member_id),
+            defaults={
+                "project_id": project_id,
+                "workspace": project.workspace,
+                "created_by": user,
+                "updated_by": user,
+            },
+        )
+        if created:
+            created_count += 1
 
     set_current_user(user)
-    added = 0
     try:
-        for member_id in member_ids:
-            _, created = IssueSubscriber.objects.get_or_create(
-                issue=issue,
-                subscriber_id=str(member_id),
-                defaults={
-                    "project_id": project_id,
-                    "workspace": project.workspace,
-                    "created_by": user,
-                    "updated_by": user,
-                },
-            )
-            if created:
-                added += 1
+        rollback = bulk_apply(member_ids, write, str, "subscribe")
     finally:
         set_current_user(None)
-    return {"identifier": _issue_identifier(issue), "added": added}
+
+    if rollback is not None:
+        return rollback
+
+    return {"identifier": _issue_identifier(issue), "added": created_count}
 
 
 def _execute_remove_work_item_subscribers(user, slug, args, project, project_id):
