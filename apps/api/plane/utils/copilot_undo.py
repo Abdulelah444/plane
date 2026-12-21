@@ -33,13 +33,16 @@ from plane.utils.copilot._helpers import (
     _bulk_targets,
     _issue_identifier,
     _resolve_draft,
+    _resolve_estimate_point,
     _resolve_intake_item,
     _resolve_issue,
+    _resolve_label,
     _resolve_module,
     _resolve_notification,
     _resolve_page,
     _resolve_project,
     _resolve_quick_link,
+    _resolve_state,
     _resolve_sticky,
     _resolve_view,
     _resolve_webhook,
@@ -555,6 +558,64 @@ def _snap_all_notifications(user, slug, args, project, project_id):
     return {"read": read}
 
 
+def _snap_label(user, slug, args, project, project_id):
+    label = _resolve_label(user, slug, project_id, args.get("label_id") or "")
+    if label is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(label.id), "fields": _fields_of(label, ("name", "color", "parent_id"))}],
+    }
+
+
+def _snap_label_delete(user, slug, args, project, project_id):
+    label = _resolve_label(user, slug, project_id, args.get("label_id") or "", include_deleted=True)
+    if label is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "ids": [str(label.id)],
+        "deleted": {str(label.id): label.deleted_at is not None},
+    }
+
+
+def _snap_state(user, slug, args, project, project_id):
+    state = _resolve_state(user, slug, project_id, args.get("state_id") or "")
+    if state is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(state.id), "fields": _fields_of(state, ("name", "color", "group", "sequence"))}],
+    }
+
+
+def _snap_state_delete(user, slug, args, project, project_id):
+    state = _resolve_state(user, slug, project_id, args.get("state_id") or "", include_deleted=True)
+    if state is None:
+        return {}
+    from plane.db.models import Issue
+
+    issue_ids = [
+        str(i) for i in Issue.objects.filter(state_id=state.id, project_id=project_id).values_list("id", flat=True)
+    ]
+    return {
+        "project_id": project_id,
+        "state_id": str(state.id),
+        "issue_ids": issue_ids,
+        "deleted": {str(state.id): state.deleted_at is not None},
+    }
+
+
+def _snap_estimate_point(user, slug, args, project, project_id):
+    point = _resolve_estimate_point(user, slug, project_id, args.get("estimate_point_id") or "")
+    if point is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(point.id), "fields": _fields_of(point, ("key", "value", "description"))}],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Inverse functions — pure ``(args, before, result) -> plan``.
 # ---------------------------------------------------------------------------
@@ -1021,6 +1082,34 @@ def _inv_notification_unread(args, before, result):
     if not ids:
         return _not_undoable("The notification was already read.")
     return _plan([{"op": "mark_unread", "ids": ids}], "Mark the notification(s) unread")
+
+
+def _inv_restore_labels(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The label was not deleted.")
+    ids = [str(i) for i in before.get("ids") or []]
+    if not ids:
+        return _not_undoable("The change could not be undone.")
+    return _plan([{"op": "restore_labels", "project_id": before.get("project_id"), "ids": ids}], "Restore the label")
+
+
+def _inv_restore_state(args, before, result):
+    if result.get("error"):
+        return _not_undoable("The state was not deleted.")
+    state_id = before.get("state_id")
+    if not state_id:
+        return _not_undoable("The change could not be undone.")
+    steps = [{"op": "restore_state", "project_id": before.get("project_id"), "ids": [str(state_id)]}]
+    if before.get("issue_ids"):
+        steps.append(
+            {
+                "op": "restore_state_items",
+                "project_id": before.get("project_id"),
+                "state_id": str(state_id),
+                "issue_ids": before["issue_ids"],
+            }
+        )
+    return _plan(steps, "Restore the state and its work items")
 
 
 def _normalise_id(value) -> str:
@@ -1545,6 +1634,89 @@ def _apply_set_intake_items(user, step):
             intake_item.save()
 
 
+def _apply_set_labels(user, step):
+    from plane.db.models import Label
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            label = Label.objects.filter(pk=item.get("id")).first()
+            if label is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(label, field, value)
+            label.save()
+
+
+def _apply_delete_labels(user, step):
+    from plane.db.models import Label
+
+    with _acting(user):
+        Label.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_restore_labels(user, step):
+    from plane.db.models import Label
+
+    with _acting(user):
+        Label.all_objects.filter(pk__in=step["ids"]).update(deleted_at=None, updated_at=timezone.now())
+
+
+def _apply_set_states(user, step):
+    from plane.db.models import State
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            state = State.objects.filter(pk=item.get("id")).first()
+            if state is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(state, field, value)
+            state.save()
+
+
+def _apply_delete_states(user, step):
+    from plane.db.models import State
+
+    with _acting(user):
+        State.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
+def _apply_restore_state(user, step):
+    from plane.db.models import State
+
+    with _acting(user):
+        State.all_state_objects.filter(pk__in=step["ids"]).update(deleted_at=None, updated_at=timezone.now())
+
+
+def _apply_restore_state_items(user, step):
+    from plane.db.models import Issue
+
+    with _acting(user):
+        Issue.objects.filter(pk__in=step.get("issue_ids") or []).update(
+            state_id=step["state_id"], updated_at=timezone.now()
+        )
+
+
+def _apply_set_estimate_points(user, step):
+    from plane.db.models import EstimatePoint
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            point = EstimatePoint.objects.filter(pk=item.get("id")).first()
+            if point is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(point, field, value)
+            point.save()
+
+
+def _apply_delete_estimate_points(user, step):
+    from plane.db.models import EstimatePoint
+
+    with _acting(user):
+        EstimatePoint.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
+
+
 _OPS = {
     "archive_issues": _apply_archive_issues,
     "restore_issues": _apply_restore_issues,
@@ -1594,6 +1766,15 @@ _OPS = {
     "set_webhook_active": _apply_set_webhook_active,
     "mark_unread": _apply_mark_unread,
     "set_intake_items": _apply_set_intake_items,
+    "set_labels": _apply_set_labels,
+    "delete_labels": _apply_delete_labels,
+    "restore_labels": _apply_restore_labels,
+    "set_states": _apply_set_states,
+    "delete_states": _apply_delete_states,
+    "restore_state": _apply_restore_state,
+    "restore_state_items": _apply_restore_state_items,
+    "set_estimate_points": _apply_set_estimate_points,
+    "delete_estimate_points": _apply_delete_estimate_points,
 }
 
 
@@ -1701,6 +1882,14 @@ SNAPSHOT: dict[str, Callable] = {
     "decline_intake_item": _snap_intake_status,
     "snooze_intake_item": _snap_intake_status,
     "mark_intake_duplicate": _snap_intake_status,
+    "create_label": _snap_create,
+    "update_label": _snap_label,
+    "delete_label": _snap_label_delete,
+    "create_state": _snap_create,
+    "update_state": _snap_state,
+    "delete_state": _snap_state_delete,
+    "create_estimate_point": _snap_create,
+    "update_estimate_point": _snap_estimate_point,
 }
 
 
@@ -1771,6 +1960,16 @@ INVERSE: dict[str, Callable] = {
     "decline_intake_item": _inv_restore_intake,
     "snooze_intake_item": _inv_restore_intake,
     "mark_intake_duplicate": _inv_restore_intake,
+    "create_label": partial(_inv_delete_entity, op="delete_labels", entity_label="label"),
+    "update_label": partial(_inv_restore_entity_fields, op="set_labels", entity_label="label"),
+    "delete_label": _inv_restore_labels,
+    "create_state": partial(_inv_delete_entity, op="delete_states", entity_label="state"),
+    "update_state": partial(_inv_restore_entity_fields, op="set_states", entity_label="state"),
+    "delete_state": _inv_restore_state,
+    "create_estimate_point": partial(_inv_delete_entity, op="delete_estimate_points", entity_label="estimate point"),
+    "update_estimate_point": partial(
+        _inv_restore_entity_fields, op="set_estimate_points", entity_label="estimate point"
+    ),
 }
 
 

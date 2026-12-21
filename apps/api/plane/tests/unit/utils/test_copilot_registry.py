@@ -45,7 +45,7 @@ class TestRegistry:
 
     def test_only_reference_entities_are_read_only(self):
         read_only = {key for key, spec in REGISTRY.items() if spec.read_only}
-        assert read_only == {"label", "state", "estimate", "member"}
+        assert read_only == {"member"}
 
     def test_entity_aliases_resolve(self):
         assert entity("issue").key == "work_item"
@@ -66,8 +66,8 @@ class TestRegistry:
         assert "identifier" in described["fields"]
 
         described = describe_entity(REGISTRY["label"])
-        assert described["read_only"] is True
-        assert described["writable"] is False
+        assert described["read_only"] is False
+        assert described["writable"] is True
 
     def test_entity_keys_are_stable_and_ordered(self):
         # Insertion order, and the three work-item-facing reference entities last.

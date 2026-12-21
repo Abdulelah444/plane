@@ -282,6 +282,84 @@ def _resolve_view(user, slug: str, ref: str, project_id: str | None = None):
     return queryset.filter(name__iexact=ref).first()
 
 
+def _resolve_label(user, slug: str, project_id: str, ref: str, include_deleted: bool = False):
+    """A label in the project, by UUID or name, or None.
+
+    ``include_deleted`` also finds soft-deleted labels, which the undo of a
+    ``delete_label`` needs.
+    """
+    from plane.db.models import Label as LabelModel
+
+    manager = LabelModel.all_objects if include_deleted else LabelModel.objects
+    queryset = manager.filter(project_id=project_id)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        label = queryset.filter(pk=ref).first()
+        if label is not None:
+            return label
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_state(user, slug: str, project_id: str, ref: str, include_deleted: bool = False):
+    """A non-triage workflow state in the project, by UUID or name, or None.
+
+    Triage states are deliberately excluded: the Copilot never edits or deletes
+    them, matching the state endpoints (``is_triage=False``). ``include_deleted``
+    also finds soft-deleted states for undoing a ``delete_state``.
+    """
+    from plane.db.models import State as StateModel
+
+    if include_deleted:
+        queryset = StateModel.all_state_objects.filter(project_id=project_id, is_triage=False)
+    else:
+        queryset = StateModel.objects.filter(project_id=project_id)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        state = queryset.filter(pk=ref).first()
+        if state is not None:
+            return state
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_estimate(user, slug: str, project_id: str, ref: str):
+    """An estimate scale in the project, by UUID or name, or None."""
+    from plane.db.models import Estimate as EstimateModel
+
+    queryset = EstimateModel.objects.filter(project_id=project_id)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        estimate = queryset.filter(pk=ref).first()
+        if estimate is not None:
+            return estimate
+    except Exception:
+        pass
+    return queryset.filter(name__iexact=ref).first()
+
+
+def _resolve_estimate_point(user, slug: str, project_id: str, ref: str):
+    """An estimate point in the project, by UUID, or None."""
+    from plane.db.models import EstimatePoint as EstimatePointModel
+
+    queryset = EstimatePointModel.objects.filter(project_id=project_id)
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    try:
+        return queryset.filter(pk=ref).first()
+    except Exception:
+        return None
+
+
 def _active_workspace_member_ids(slug: str) -> set[str]:
     """The user ids of the active members of a workspace."""
     return set(

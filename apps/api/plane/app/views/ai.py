@@ -361,6 +361,15 @@ COPILOT_TOOL_CATALOGUE = {
     "create_view": {"label": "Create saved views", "kind": "write"},
     "update_view": {"label": "Edit saved views (filters, grouping)", "kind": "write"},
     "delete_view": {"label": "Delete saved views", "kind": "destructive"},
+    # Labels, states and estimates (project settings)
+    "create_label": {"label": "Create labels", "kind": "write"},
+    "update_label": {"label": "Edit labels", "kind": "write"},
+    "delete_label": {"label": "Delete labels", "kind": "destructive"},
+    "create_state": {"label": "Create workflow states", "kind": "write"},
+    "update_state": {"label": "Edit workflow states", "kind": "write"},
+    "delete_state": {"label": "Delete workflow states", "kind": "destructive"},
+    "create_estimate_point": {"label": "Add estimate points", "kind": "write"},
+    "update_estimate_point": {"label": "Edit estimate points", "kind": "write"},
     # Pages
     "update_page": {"label": "Edit pages", "kind": "write"},
     "append_page_section": {"label": "Append a section to a page", "kind": "write"},

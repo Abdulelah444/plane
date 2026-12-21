@@ -164,7 +164,7 @@ class TestWorkspaceAISettingsEntitiesPayload:
         assert "create_work_item" in work_item["write_tools"]
 
         label = entities["label"]
-        assert label["writable"] is False
+        assert label["writable"] is True
         assert label["read_enabled"] is True
 
     @pytest.mark.django_db

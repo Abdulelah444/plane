@@ -20,7 +20,7 @@ Two tables, keyed by URL ``name``:
   registry plus its own endpoints.
 * ``EXCLUDED_ROUTES`` — routes the Copilot deliberately does *not* touch, each
   with the reason. The mandated categories come first (per-user cycle/display
-  preferences, intake, editing labels/states/estimates, favourites, analytics,
+  preferences, intake, favourites, analytics,
   API tokens, sessions, account and sign-in settings, instance admin), then the
   infrastructure the Copilot
   bypasses by design (raw file assets, global search, timezones, unsplash, the
@@ -183,6 +183,19 @@ REGISTERED_ROUTES: dict[str, str] = {
     "template-generation-dependants-regenerate": "entity:template",
     "template-generation-stop": "entity:template",
     "template-generation-stream": "entity:template",
+    # Project settings — labels, states and estimates. These are writable
+    # reference entities: the read side is covered by the registry's general
+    # tools, and the write side by the label/state/estimate-point area tools.
+    "workspace-labels": "entity:label",
+    "project-issue-labels": "entity:label",
+    "project-bulk-labels": "entity:label",
+    "workspace-state": "entity:state",
+    "project-states": "entity:state",
+    "project-state": "entity:state",
+    "workspace-estimate": "entity:estimate",
+    "estimate-points": "entity:estimate",
+    "bulk-create-estimate-points": "entity:estimate",
+    "project-estimate-points": "entity:estimate",
 }
 
 # ---------------------------------------------------------------------------
@@ -199,17 +212,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
     "inbox-issue": "Legacy inbox aliases; the Copilot reaches intake items through the intake_item entity.",
     "intake-state": "Intake states are not managed by the Copilot.",
     "intake-work-item-versions": "Intake and inbox submissions are not managed by the Copilot.",
-    # Editing labels, states and estimates — read-only reference entities.
-    "workspace-labels": "Labels are read-only to the Copilot, which never edits their definitions.",
-    "project-bulk-labels": "Labels are read-only to the Copilot, which never edits their definitions.",
-    "project-issue-labels": "Labels are read-only to the Copilot, which never edits their definitions.",
-    "workspace-estimate": "Estimates are read-only to the Copilot, which never edits their definitions.",
-    "estimate-points": "Estimates are read-only to the Copilot, which never edits their definitions.",
-    "bulk-create-estimate-points": "Estimates are read-only to the Copilot, which never edits their definitions.",
-    "project-estimate-points": "Estimates are read-only to the Copilot, which never edits their definitions.",
-    "workspace-state": "States are read-only to the Copilot, which never edits their definitions.",
-    "project-states": "States are read-only to the Copilot, which never edits their definitions.",
-    "project-state": "States are read-only to the Copilot, which never edits their definitions.",
     # Favourites.
     "user-favorite-cycle": "Favourites are per-user UI shortcuts, not workspace data.",
     "user-favorite-module": "Favourites are per-user UI shortcuts, not workspace data.",
@@ -304,9 +306,6 @@ EXCLUDED_ROUTES: dict[str, str] = {
 MANDATED_EXCLUSION_KEYWORDS: tuple[str, ...] = (
     "cycle",
     "intake",
-    "label",
-    "estimate",
-    "state",
     "favourite",
     "analytic",
     "token",

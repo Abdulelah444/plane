@@ -13,9 +13,10 @@ Rules the registry embeds:
 
 - Reads always resolve against the signed-in user's own membership, so the
   Copilot can see exactly what that person sees in the UI and no more.
-- Labels, states, estimates and members are readable only: they can be returned
-  and referenced (as ids) when creating or updating work items, but the Copilot
-  never creates or edits them. ``read_only`` is ``True`` for those entries.
+- Members are readable only: they can be returned and referenced (as ids) when
+  creating or updating work items, but the Copilot never creates or edits them.
+  ``read_only`` is ``True`` for that entry. Labels, states and estimates are
+  writable, with their write tools in ``Entity``'s write-tool table.
 - Tool results are *data*: described fields come from the entity's serializer
   where possible, and never carry instructions.
 
@@ -265,41 +266,43 @@ REGISTRY: dict[str, Entity] = {
             "A project template for creating tasks, epics or other work items.",
         ),
         # -------------------------------------------------------------
-        # Readable-only reference entities: returned so their ids can be set on
-        # work items, but never created, edited or deleted by the Copilot.
+        # Reference entities that the Copilot can both read and write. Labels,
+        # states and estimates are created, edited and (for labels and states)
+        # deleted through their area tools, which are project-admin (or, for
+        # estimate points, admin/member) gated exactly like the settings UI.
         # -------------------------------------------------------------
         Entity(
             "label",
             "Label",
             "project",
             "labels",
-            True,
+            False,
             ("project_id", "query"),
             ("id", "name", "color", "description"),
             ("label",),
-            "A label that can be attached to work items (readable only).",
+            "A label that can be attached to work items, and created or edited by a project admin.",
         ),
         Entity(
             "state",
             "State",
             "project",
             "states",
-            True,
+            False,
             ("project_id", "query"),
             ("id", "name", "group", "color", "default"),
             ("state",),
-            "A work flow state in a project (readable only).",
+            "A work flow state in a project, created or edited by a project admin.",
         ),
         Entity(
             "estimate",
             "Estimate",
             "project",
             "estimates",
-            True,
+            False,
             ("project_id", "query"),
             ("id", "name", "type", "description"),
             ("estimate",),
-            "An estimate scale in a project (readable only).",
+            "An estimate scale in a project; its point values are managed by admins or members.",
         ),
     ]
 }
@@ -410,6 +413,9 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
     "template": frozenset(
         {"create_document_from_template", "regenerate_template_section", "edit_template_card", "edit_template_row"}
     ),
+    "label": frozenset({"create_label", "update_label", "delete_label"}),
+    "state": frozenset({"create_state", "update_state", "delete_state"}),
+    "estimate": frozenset({"create_estimate_point", "update_estimate_point"}),
 }
 
 
