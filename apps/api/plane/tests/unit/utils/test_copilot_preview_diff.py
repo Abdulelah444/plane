@@ -176,3 +176,81 @@ class TestPreviewDiff:
         assert (
             preview_diff(create_user, project.workspace.slug, "create_work_item", {"project_id": str(project.id)}) == {}
         )
+
+    @pytest.mark.parametrize("ref_kind", ["identifier", "lowercase_identifier"])
+    def test_identifier_provided_as_project_id_does_not_crash(self, project, create_user, ref_kind):
+        """The model passes "OWNIT", not the UUID; the preview must still resolve.
+
+        ``project_id`` is a UUIDField, so filtering on the identifier used to
+        raise ``ValidationError: ['"CAP" is not a valid UUID.']`` and kill the
+        turn. The preview now resolves the project defensively, exactly as the
+        write path does.
+        """
+        default = _state(project, "Backlog")
+        issue = Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Tenancy plan",
+            state=default,
+            priority="medium",
+            created_by=create_user,
+        )
+        ref = project.identifier if ref_kind == "identifier" else project.identifier.lower()
+
+        diff = preview_diff(
+            create_user,
+            project.workspace.slug,
+            "update_work_item",
+            {"project_id": ref, "identifier": str(issue.id), "priority": "high"},
+        )
+
+        assert diff["tool"] == "update_work_item"
+        assert diff["count"] == 1
+        fields = {row["field"]: row for row in diff["items"][0]["fields"]}
+        assert fields["priority"] == {"field": "priority", "before": "medium", "after": "high"}
+
+    def test_identifier_scoped_bulk_update_does_not_crash(self, project, create_user):
+        default = _state(project, "Backlog")
+        issues = [
+            Issue.objects.create(
+                project=project,
+                workspace=project.workspace,
+                name=f"Item {index}",
+                state=default,
+                priority="low",
+                created_by=create_user,
+            )
+            for index in range(2)
+        ]
+
+        diff = preview_diff(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {
+                "project_id": project.identifier,
+                "identifiers": [str(issue.id) for issue in issues],
+                "priority": "high",
+            },
+        )
+
+        assert diff["count"] == 2
+        assert len(diff["items"]) == 2
+
+    def test_unknown_project_returns_empty_not_an_error(self, project, create_user):
+        issue = Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Tenancy plan",
+            created_by=create_user,
+        )
+
+        assert (
+            preview_diff(
+                create_user,
+                project.workspace.slug,
+                "update_work_item",
+                {"project_id": "NOPE", "identifier": str(issue.id), "priority": "high"},
+            )
+            == {}
+        )

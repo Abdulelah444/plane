@@ -825,10 +825,16 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
         return {}
 
     from plane.db.models import Issue
+    from plane.utils.copilot._helpers import _resolve_project
 
-    project_id = str(args.get("project_id") or "")
-    if not project_id:
+    # The model hands us the project's identifier ("OWNIT") as often as its
+    # UUID. ``Issue.issue_objects.filter(project_id=…)`` hits a UUIDField, so a
+    # raw identifier raises ValidationError and kills the whole turn. Resolve it
+    # the way the write path does, and use the UUID from here on.
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
         return {}
+    project_id = str(project.id)
 
     changed = _changed_fields(tool, args)
     if not changed:
