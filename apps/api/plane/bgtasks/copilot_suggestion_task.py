@@ -33,6 +33,10 @@ from plane.utils.exception_logger import log_exception
 
 NOTIFICATION_SENDER = "in_app:copilot:suggestion"
 
+# How much of a digest's own report the notification and email carry. A digest
+# is a few bullets; anything longer is cut rather than mailed whole.
+MAX_REPORT_CHARS = 6000
+
 
 def _suggestion_rows(run) -> list[CopilotProposal]:
     """The run's still-open proposals, newest first, capped for the nudge."""
@@ -41,6 +45,22 @@ def _suggestion_rows(run) -> list[CopilotProposal]:
         .select_related("rule", "user", "workspace")
         .order_by("created_at")[:MAX_DELIVERY_ITEMS]
     )
+
+
+def _digest_report(run) -> str:
+    """The report a digest run wrote, when the run produced one.
+
+    A digest is often report-only (no proposal at all), so the "nothing to
+    deliver" early return below must not swallow it: what a person asked for is
+    the digest itself. Sent as text, so no markup the model wrote is trusted.
+    """
+    from plane.utils.copilot_agent_builtins import is_digest
+
+    if not is_digest(run.rule):
+        return ""
+    payload = run.trigger_payload if isinstance(run.trigger_payload, dict) else {}
+    text = payload.get("report") or ""
+    return text.strip()[:MAX_REPORT_CHARS] if isinstance(text, str) else ""
 
 
 def _describe(row) -> str:
@@ -64,7 +84,7 @@ def _notification_data(run, rows, total_open: int, inbox_url: str) -> dict:
     }
 
 
-def _send_digest(receiver: User, run, rows, total_open: int, inbox_url: str) -> bool:
+def _send_digest(receiver: User, run, rows, total_open: int, inbox_url: str, *, report: str = "") -> bool:
     """Email one reviewer the run's digest. Returns False when email is off."""
     try:
         (
@@ -82,16 +102,21 @@ def _send_digest(receiver: User, run, rows, total_open: int, inbox_url: str) -> 
         return False
 
     lines = [
-        f"{run.rule.name} found {total_open} suggestion(s) waiting for you.",
+        f"{run.rule.name} found {total_open} suggestion(s) waiting for you."
+        if total_open
+        else f"Your {run.rule.name.lower()} is ready.",
         "",
         f"Why it ran: {run.trigger_summary or 'its schedule'}",
         "",
     ]
+    if report:
+        lines += [report, ""]
     for row in rows:
         lines.append(f"- {row.tool.replace('_', ' ')}")
     if total_open > len(rows):
         lines.append(f"- …and {total_open - len(rows)} more")
-    lines += ["", f"Review and approve them in Plane: {inbox_url}"]
+    if total_open:
+        lines += ["", f"Review and approve them in Plane: {inbox_url}"]
 
     try:
         connection = get_connection(
@@ -103,7 +128,9 @@ def _send_digest(receiver: User, run, rows, total_open: int, inbox_url: str) -> 
             use_ssl=EMAIL_USE_SSL,
         )
         message = EmailMultiAlternatives(
-            subject=f"Plane: {run.rule.name} has suggestions for you",
+            subject=f"Plane: {run.rule.name} has suggestions for you"
+            if total_open
+            else f"Plane: your {run.rule.name.lower()}",
             body="\n".join(lines),
             from_email=EMAIL_FROM,
             to=[receiver.email],
@@ -124,21 +151,36 @@ def deliver_suggestions(run_id):
         if run is None:
             return
         rule = run.rule
-        delivery = rule.delivery or "inbox"
+        from plane.utils.copilot_agent_builtins import effective_delivery, is_digest
+
+        delivery = effective_delivery(rule)
         if delivery == "inbox":
             return
 
         rows = _suggestion_rows(run)
-        if not rows:
+        report = _digest_report(run)
+        if not rows and not report:
             return
         total_open = CopilotProposal.objects.filter(run=run, status=CopilotProposal.STATUS_PENDING).count()
-        recipients = suggestion_recipients(rule.workspace, rule.owner_id)
+        # A digest is written for one person — its owner — so it goes to them
+        # alone; everything else goes to whoever may approve the suggestions.
+        if is_digest(rule) and rule.owner_id:
+            recipients = {rule.owner_id}
+        else:
+            recipients = suggestion_recipients(rule.workspace, rule.owner_id)
         if not recipients:
             return
 
         workspace = rule.workspace
         inbox_url = inbox_path(workspace)
         data = _notification_data(run, rows, total_open, inbox_url)
+        if report:
+            data["report"] = report
+        title = (
+            f"{rule.name}: your digest"
+            if report and not total_open
+            else f"{rule.name} has {total_open} suggestion(s) for you"
+        )
 
         # Notification first: cheap, and it is what a person actually reads.
         Notification.objects.bulk_create(
@@ -149,8 +191,11 @@ def deliver_suggestions(run_id):
                     data=data,
                     entity_identifier=run.id,
                     entity_name="copilot_suggestion",
-                    title=f"{rule.name} has {total_open} suggestion(s) for you",
-                    message={"title": rule.name, "message": f"{total_open} suggestion(s) waiting"},
+                    title=title,
+                    message={
+                        "title": rule.name,
+                        "message": f"{total_open} suggestion(s) waiting" if total_open else "Digest ready",
+                    },
                     message_html="<p></p>",
                     sender=NOTIFICATION_SENDER,
                     triggered_by=rule.owner,
@@ -163,6 +208,6 @@ def deliver_suggestions(run_id):
 
         if delivery == "email":
             for receiver in User.objects.filter(pk__in=recipients, is_active=True):
-                _send_digest(receiver, run, rows, total_open, inbox_url)
+                _send_digest(receiver, run, rows, total_open, inbox_url, report=report)
     except Exception as exc:  # noqa: BLE001 - delivery must never break the run
         log_exception(exc)

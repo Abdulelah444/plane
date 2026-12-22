@@ -15,6 +15,7 @@ option adds is the nudge. These tests pin that down:
 """
 
 from datetime import timedelta
+from unittest import mock
 
 import pytest
 from django.utils import timezone
@@ -26,6 +27,7 @@ from plane.db.models import (
     CopilotProposal,
     Notification,
     User,
+    UserCopilotSettings,
     WorkspaceMember,
 )
 from plane.utils import ai_copilot
@@ -46,18 +48,23 @@ def _set_policy(workspace, policy):
     workspace.save(update_fields=["ai_settings", "updated_at"])
 
 
-def _run_with_suggestions(workspace, owner, *, delivery, count=2):
-    rule = CopilotAgentRule.objects.create(
-        name="Stale work digest",
+def _rule_for(workspace, owner, *, delivery, builtin_key=""):
+    return CopilotAgentRule.objects.create(
+        name="Weekly digest" if builtin_key else "Stale work digest",
         instruction="Find stale work.",
         trigger_type=CopilotAgentRule.TRIGGER_SCHEDULE,
         trigger_config={"cron": "0 9 * * 1", "timezone": "UTC"},
         allowed_tools=["update_work_item"],
-        kind=CopilotAgentRule.KIND_WORKSPACE,
+        kind=CopilotAgentRule.KIND_PERSONAL if builtin_key else CopilotAgentRule.KIND_WORKSPACE,
         owner=owner,
         workspace=workspace,
         delivery=delivery,
+        builtin_key=builtin_key,
     )
+
+
+def _run_with_suggestions(workspace, owner, *, delivery, count=2, builtin_key=""):
+    rule = _rule_for(workspace, owner, delivery=delivery, builtin_key=builtin_key)
     run = CopilotAgentRun.objects.create(
         rule=rule,
         trigger_summary="schedule 0 9 * * 1",
@@ -88,6 +95,54 @@ class TestSuggestionDelivery:
         deliver_suggestions(str(run.id))
 
         assert Notification.objects.filter(entity_name="copilot_suggestion").count() == 0
+
+    @pytest.mark.django_db
+    def test_a_personal_digest_follows_my_agents_delivery_choice(self, workspace, create_user):
+        # The rule says "inbox", but the person asked for email in "My agents".
+        UserCopilotSettings.objects.create(user=create_user, digest_delivery=UserCopilotSettings.DIGEST_EMAIL)
+        run = _run_with_suggestions(workspace, create_user, delivery="inbox", builtin_key="weekly_digest")
+        sent = []
+
+        class _FakeMessage:
+            def __init__(self, **kwargs):
+                sent.append(kwargs)
+
+            def send(self):
+                return 1
+
+        with mock.patch(
+            "plane.bgtasks.copilot_suggestion_task.get_email_configuration",
+            return_value=("smtp.example.com", "u", "p", 25, False, False, "plane@example.com"),
+        ), mock.patch("plane.bgtasks.copilot_suggestion_task.get_connection", lambda **kwargs: object()), mock.patch(
+            "plane.bgtasks.copilot_suggestion_task.EmailMultiAlternatives", _FakeMessage
+        ):
+            deliver_suggestions(str(run.id))
+
+        assert len(sent) == 1
+        assert sent[0]["to"] == [create_user.email]
+        assert Notification.objects.filter(entity_name="copilot_suggestion", receiver=create_user).exists()
+
+    @pytest.mark.django_db
+    def test_a_report_only_digest_is_still_delivered(self, workspace, create_user):
+        UserCopilotSettings.objects.create(
+            user=create_user, digest_delivery=UserCopilotSettings.DIGEST_NOTIFICATION
+        )
+        rule = _rule_for(workspace, create_user, delivery="inbox", builtin_key="weekly_digest")
+        run = CopilotAgentRun.objects.create(
+            rule=rule,
+            trigger_summary="schedule 0 9 * * 1",
+            trigger_payload={"trigger": "schedule", "report": "Two things need you."},
+            status=CopilotAgentRun.STATUS_DONE,
+        )
+
+        deliver_suggestions(str(run.id))
+
+        notification = Notification.objects.filter(entity_name="copilot_suggestion", receiver=create_user).first()
+        assert notification is not None
+        assert notification.data["report"] == "Two things need you."
+        # A digest goes to its owner alone, never to the other approvers.
+        member = _member(workspace, role=20)
+        assert not Notification.objects.filter(receiver=member).exists()
 
     @pytest.mark.django_db
     def test_notification_delivery_tells_the_approvers(self, workspace, create_user):

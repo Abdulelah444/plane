@@ -449,7 +449,15 @@
       "run_now_failed": "De testuitvoering kon niet worden gestart.",
       "preview_title": "Wat hij zou voorstellen",
       "preview_empty": "Op dit moment niets voor te stellen.",
-      "preview_nothing_saved": "Dit was alleen een test. Er is niets opgeslagen en niemand is op de hoogte gebracht."
+      "preview_nothing_saved": "Dit was alleen een test. Er is niets opgeslagen en niemand is op de hoogte gebracht.",
+      "ready_title": "Klaar voor gebruik",
+      "ready_explanation": "Meegeleverde agenten die je met één klik voor jezelf aanzet.",
+      "ready_add": "Toevoegen",
+      "ready_added": "Toegevoegd. Vanaf nu loopt hij vanzelf.",
+      "ready_frequency_label": "Hoe vaak",
+      "ready_weekly": "Wekelijks",
+      "ready_daily": "Dagelijks",
+      "ready_blocked_admin": "Een workspace-beheerder heeft dit uitgezet."
     }
   }
 }

@@ -449,7 +449,15 @@
       "run_now_failed": "Rularea de test nu a putut fi pornită.",
       "preview_title": "Ce ar sugera",
       "preview_empty": "Nimic de sugerat acum.",
-      "preview_nothing_saved": "A fost doar un test. Nu s-a salvat nimic și nimeni nu a fost notificat."
+      "preview_nothing_saved": "A fost doar un test. Nu s-a salvat nimic și nimeni nu a fost notificat.",
+      "ready_title": "Gata de utilizare",
+      "ready_explanation": "Agenți incluși pe care îi poți activa pentru tine dintr-un clic.",
+      "ready_add": "Adaugă",
+      "ready_added": "Adăugat. De acum rulează de la sine.",
+      "ready_frequency_label": "Cât de des",
+      "ready_weekly": "Săptămânal",
+      "ready_daily": "Zilnic",
+      "ready_blocked_admin": "Un administrator al spațiului de lucru a dezactivat asta."
     }
   }
 }

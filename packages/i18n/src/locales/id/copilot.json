@@ -449,7 +449,15 @@
       "run_now_failed": "Uji coba tidak dapat dimulai.",
       "preview_title": "Apa yang akan disarankan",
       "preview_empty": "Tidak ada yang perlu disarankan saat ini.",
-      "preview_nothing_saved": "Ini hanya uji coba. Tidak ada yang disimpan dan tidak ada yang diberi tahu."
+      "preview_nothing_saved": "Ini hanya uji coba. Tidak ada yang disimpan dan tidak ada yang diberi tahu.",
+      "ready_title": "Siap dipakai",
+      "ready_explanation": "Agen bawaan yang bisa Anda aktifkan sendiri dengan satu klik.",
+      "ready_add": "Tambahkan",
+      "ready_added": "Ditambahkan. Agen ini akan berjalan sendiri mulai sekarang.",
+      "ready_frequency_label": "Seberapa sering",
+      "ready_weekly": "Mingguan",
+      "ready_daily": "Harian",
+      "ready_blocked_admin": "Admin ruang kerja mematikan ini."
     }
   }
 }

@@ -449,7 +449,15 @@
       "run_now_failed": "无法启动测试运行。",
       "preview_title": "它会建议的内容",
       "preview_empty": "目前没有可建议的内容。",
-      "preview_nothing_saved": "这只是一次测试。没有保存任何内容，也没有通知任何人。"
+      "preview_nothing_saved": "这只是一次测试。没有保存任何内容，也没有通知任何人。",
+      "ready_title": "开箱即用",
+      "ready_explanation": "Plane 附带的智能体，你可以一键为自己开启。",
+      "ready_add": "添加",
+      "ready_added": "已添加。此后它会自行运行。",
+      "ready_frequency_label": "运行频率",
+      "ready_weekly": "每周",
+      "ready_daily": "每天",
+      "ready_blocked_admin": "工作空间管理员已关闭此项。"
     }
   }
 }

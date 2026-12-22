@@ -449,7 +449,15 @@
       "run_now_failed": "Impossibile avviare l'esecuzione di prova.",
       "preview_title": "Cosa proporrebbe",
       "preview_empty": "Niente da proporre al momento.",
-      "preview_nothing_saved": "Questa era solo una prova. Non è stato salvato nulla e nessuno è stato avvisato."
+      "preview_nothing_saved": "Questa era solo una prova. Non è stato salvato nulla e nessuno è stato avvisato.",
+      "ready_title": "Pronti all'uso",
+      "ready_explanation": "Agenti inclusi che puoi attivare per te con un clic.",
+      "ready_add": "Aggiungi",
+      "ready_added": "Aggiunto. Da ora verrà eseguito da solo.",
+      "ready_frequency_label": "Con quale frequenza",
+      "ready_weekly": "Ogni settimana",
+      "ready_daily": "Ogni giorno",
+      "ready_blocked_admin": "Un amministratore dello spazio di lavoro l'ha disattivato."
     }
   }
 }

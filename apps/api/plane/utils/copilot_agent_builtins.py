@@ -134,6 +134,9 @@ class SelectedItem:
     target_date: str
     days_quiet: Optional[int] = None
     reason: str = ""
+    # The first live assignee's id, so a pill can mention them. Blank when the
+    # item has no owner (and a pill is then not proposed at all).
+    assignee_id: str = ""
 
     def to_payload(self) -> dict:
         return {
@@ -145,6 +148,7 @@ class SelectedItem:
             "state": self.state,
             "state_group": self.state_group,
             "assignee": self.assignee,
+            "assignee_id": self.assignee_id,
             "target_date": self.target_date,
             "days_quiet": self.days_quiet,
             "reason": self.reason,
@@ -161,11 +165,23 @@ def _assignee_name(issue) -> str:
     Reads the ``issue_assignee`` through rows so a removed assignee never names
     someone who no longer owns the work.
     """
+    row = _first_assignee(issue)
+    return (row.assignee.display_name or row.assignee.email or "") if row is not None else ""
+
+
+def _assignee_id(issue) -> str:
+    """The first live assignee's id, or empty (the same row ``_assignee_name`` reads)."""
+    row = _first_assignee(issue)
+    return str(row.assignee_id) if row is not None else ""
+
+
+def _first_assignee(issue):
+    """The first live ``IssueAssignee`` row, or ``None`` when nobody owns it."""
     for row in issue.issue_assignee.all():
         if getattr(row, "deleted_at", None) is not None or row.assignee is None:
             continue
-        return row.assignee.display_name or row.assignee.email or ""
-    return ""
+        return row
+    return None
 
 
 def _days_quiet(moment, now: datetime) -> Optional[int]:
@@ -207,6 +223,7 @@ def select_stale_items(
         if moved_at is None or moved_at > cutoff:
             continue
         quiet = _days_quiet(moved_at, now)
+        owner = _first_assignee(issue)
         candidates.append(
             SelectedItem(
                 id=str(issue.id),
@@ -217,6 +234,7 @@ def select_stale_items(
                 state=issue.state.name if issue.state_id else "",
                 state_group=issue.state.group if issue.state_id else "",
                 assignee=_assignee_name(issue),
+                assignee_id=str(owner.assignee_id) if owner is not None else "",
                 target_date=issue.target_date.isoformat() if issue.target_date else "",
                 days_quiet=quiet,
                 reason=f"In started work with no update or comment for {quiet} days (threshold {days}).",
@@ -352,6 +370,7 @@ def select_blocked_items(
                 state=issue.state.name if issue.state_id else "",
                 state_group=issue.state.group if issue.state_id else "",
                 assignee=_assignee_name(issue),
+                assignee_id=_assignee_id(issue),
                 target_date=issue.target_date.isoformat() if issue.target_date else "",
                 days_quiet=_days_quiet(issue.updated_at, now),
                 reason="; ".join(reasons),
@@ -823,6 +842,35 @@ def digest_delivery(user) -> str:
     return delivery or "inbox"
 
 
+def is_digest(rule) -> bool:
+    """Whether ``rule`` is the shipped digest (its delivery is the owner's own choice)."""
+    return getattr(rule, "builtin_key", "") == "weekly_digest"
+
+
+def effective_delivery(rule) -> str:
+    """Where a finished run of ``rule`` should be delivered.
+
+    A rule carries its own ``delivery``, with one exception: a *personal* digest
+    follows the person's own choice in "My agents" (``digest_delivery``), so
+    "send my digest by email" works without editing the rule. Everything else
+    — and a workspace-shared digest, whose readers are decided by the approval
+    policy, not by one person's preference — keeps the rule's setting.
+    """
+    from plane.db.models import CopilotAgentRule
+
+    if is_digest(rule) and rule.kind == CopilotAgentRule.KIND_PERSONAL and rule.owner_id:
+        return digest_delivery(rule.owner)
+    return rule.delivery or "inbox"
+
+
+def digest_greeting(rule) -> str:
+    """The heading a digest is delivered under ("Weekly digest · Ada")."""
+    name = getattr(rule, "name", "") or "Digest"
+    owner = getattr(rule, "owner", None)
+    who = (getattr(owner, "display_name", "") or getattr(owner, "email", "") or "").strip()
+    return f"{name} · {who}" if who else name
+
+
 # ---------------------------------------------------------------------------
 # Per-built-in selection (what a run is shown)
 # ---------------------------------------------------------------------------
@@ -960,6 +1008,34 @@ class BuiltinSuggestion:
     label: str
 
 
+def _comment_arguments(item: dict, template: str) -> dict:
+    """The arguments ``add_work_item_comment`` takes, for one selected item.
+
+    The tool resolves its target from ``identifier`` (``LAU-12``) inside
+    ``project_id``: a work item's UUID is not accepted, so a pill that passed
+    ``work_item_id`` was refused with "Work item not found or access denied"
+    every time it was approved. ``comment_html`` is HTML, so a title or a state
+    name with an angle bracket in it is escaped, and the assignee is mentioned
+    by their user id (the same ``<mention-component>`` shape the app writes).
+    """
+    assignee_id = item.get("assignee_id") or ""
+    mention = (
+        f'<mention-component entity_identifier="{_html_escape(assignee_id)}" entity_name="user"></mention-component> '
+        if assignee_id
+        else ""
+    )
+    body = template.format(
+        state=_html_escape(item.get("state") or "started"),
+        days=_html_escape(item.get("days_quiet")),
+        reason=_html_escape(item.get("reason")),
+    )
+    return {
+        "project_id": item["project_id"],
+        "identifier": item["identifier"],
+        "comment_html": f"<p>{mention}{_html_escape(body)}</p>",
+    }
+
+
 def deterministic_suggestions(
     rule, selection: Optional[dict], *, now: Optional[datetime] = None
 ) -> list[BuiltinSuggestion]:
@@ -1005,32 +1081,27 @@ def deterministic_suggestions(
             out.append(
                 BuiltinSuggestion(
                     tool="add_work_item_comment",
-                    arguments={
-                        "project_id": item["project_id"],
-                        "work_item_id": item["id"],
-                        "comment_html": (
-                            f"<p>This has been in {item['state']} without an update for "
-                            f"{item['days_quiet']} days. Is it still planned, or should it move back "
-                            f"to the backlog or to someone else?</p>"
-                        ),
-                    },
+                    arguments=_comment_arguments(
+                        item,
+                        "This has been in {state} without an update for {days} days. Is it still planned, "
+                        "or should it move back to the backlog or to someone else?",
+                    ),
                     label=f"Ask about {item['identifier']} ({item['days_quiet']} days quiet)",
                 )
             )
     elif kind == "blocked_items" and "add_work_item_comment" in allowed:
         for item in selection.get("items") or []:
             if not item.get("assignee"):
+                # Without an owner the comment also loses its @mention, so a
+                # bare "heads up" on nobody's item is noise.
                 continue
             out.append(
                 BuiltinSuggestion(
                     tool="add_work_item_comment",
-                    arguments={
-                        "project_id": item["project_id"],
-                        "work_item_id": item["id"],
-                        "comment_html": (
-                            f"<p>Heads up: {item['reason']}. Should this wait, or is there a way round it?</p>"
-                        ),
-                    },
+                    arguments=_comment_arguments(
+                        item,
+                        "Heads up: {reason}. Should this wait, or is there a way round it?",
+                    ),
                     label=f"Flag blocker on {item['identifier']}",
                 )
             )
@@ -1063,7 +1134,115 @@ def deterministic_suggestions(
                         ),
                     )
                 )
+    elif kind == "weekly_digest":
+        # A digest is useful without a model: the same sections the report
+        # names, rendered deterministically. It is saved as a page when the
+        # rule may write one, otherwise it is posted as a comment on the most
+        # urgent item the digest names - the only place a report-only agent has
+        # to put a report somebody will actually see.
+        digest = digest_from_selection(selection, now=now)
+        if "create_page" in allowed and digest.has_data:
+            out.append(
+                BuiltinSuggestion(
+                    tool="create_page",
+                    arguments={
+                        "project_id": _digest_project_id(selection, rule),
+                        "name": _digest_page_name(now),
+                        "description_html": render_digest_html(digest),
+                    },
+                    label="Save your digest as a page",
+                )
+            )
+        elif "add_work_item_comment" in allowed:
+            target = (digest.overdue or digest.needs_you or [])[:1]
+            if target and target[0].get("project_id"):
+                out.append(
+                    BuiltinSuggestion(
+                        tool="add_work_item_comment",
+                        arguments={
+                            "project_id": target[0]["project_id"],
+                            "identifier": target[0]["identifier"],
+                            "comment_html": f"<p>{_html_escape(digest_text(digest))}</p>",
+                        },
+                        label=f"Post your digest on {target[0]['identifier']}",
+                    )
+                )
     return out
+
+
+def digest_from_selection(selection: dict, *, now: Optional[datetime] = None) -> DigestData:
+    """The ``DigestData`` a digest run's selection payload already holds.
+
+    A run's selection is the digest bundle serialised (see
+    :func:`digest_run_data`), so rebuilding it never re-queries: the pills and
+    the prompt are guaranteed to describe the same rows.
+    """
+    return DigestData(
+        since=str(selection.get("since") or ""),
+        until=str(selection.get("until") or (now or timezone.now()).isoformat()),
+        changed=list(selection.get("changed") or []),
+        needs_you=list(selection.get("needs_you") or []),
+        overdue=list(selection.get("overdue") or []),
+        stale=list(selection.get("stale") or []),
+        changed_total=int(selection.get("changed_total") or 0),
+        needs_you_total=int(selection.get("needs_you_total") or 0),
+    )
+
+
+def _digest_project_id(selection: dict, rule) -> str:
+    """Which project a digest page belongs to: the rule's own, or the first named item's."""
+    if getattr(rule, "project_id", None):
+        return str(rule.project_id)
+    for bucket in ("overdue", "needs_you", "stale"):
+        for row in selection.get(bucket) or []:
+            if row.get("project_id"):
+                return str(row["project_id"])
+    return ""
+
+
+def _digest_page_name(now: datetime) -> str:
+    return f"Digest for the week of {now.date().isoformat()}"
+
+
+def render_digest_html(data: DigestData) -> str:
+    """The digest as sanitised HTML a page can store (the cycle report's rules)."""
+    parts = ["<h3>Your digest</h3>"]
+    if not data.has_data:
+        parts.append("<p>Nothing needs you and nothing changed.</p>")
+        return "".join(parts)
+    if data.overdue:
+        parts.append("<p><strong>Overdue</strong></p><ul>")
+        parts.extend(
+            f"<li>{_html_escape(row.get('identifier'))} {_html_escape(row.get('title'))} "
+            f"(due {_html_escape(row.get('target_date'))})</li>"
+            for row in data.overdue
+        )
+        parts.append("</ul>")
+    if data.needs_you:
+        parts.append("<p><strong>Due soon</strong></p><ul>")
+        parts.extend(
+            f"<li>{_html_escape(row.get('identifier'))} {_html_escape(row.get('title'))} - "
+            f"{_html_escape(row.get('why'))}</li>"
+            for row in data.needs_you
+        )
+        parts.append("</ul>")
+    if data.stale:
+        parts.append("<p><strong>Not moving</strong></p><ul>")
+        parts.extend(
+            f"<li>{_html_escape(row.get('identifier'))} {_html_escape(row.get('title'))} "
+            f"({_html_escape(row.get('days_quiet'))} days)</li>"
+            for row in data.stale
+        )
+        parts.append("</ul>")
+    if data.changed:
+        parts.append(f"<p><strong>What changed</strong> ({data.changed_total} update(s))</p><ul>")
+        parts.extend(
+            f"<li>{_html_escape(row.get('actor'))}: {_html_escape(row.get('count'))} "
+            f"{_html_escape(row.get('field'))} update(s)</li>"
+            for row in data.changed
+        )
+        parts.append("</ul>")
+    return "".join(parts)
 
 
 def _html_escape(value) -> str:

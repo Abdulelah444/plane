@@ -449,7 +449,15 @@
       "run_now_failed": "無法啟動測試執行。",
       "preview_title": "它會建議的內容",
       "preview_empty": "目前沒有可建議的內容。",
-      "preview_nothing_saved": "這只是一次測試。沒有儲存任何內容，也沒有通知任何人。"
+      "preview_nothing_saved": "這只是一次測試。沒有儲存任何內容，也沒有通知任何人。",
+      "ready_title": "開箱即用",
+      "ready_explanation": "Plane 隨附的智能體，你可以一鍵為自己開啟。",
+      "ready_add": "新增",
+      "ready_added": "已新增。此後它會自行執行。",
+      "ready_frequency_label": "執行頻率",
+      "ready_weekly": "每週",
+      "ready_daily": "每天",
+      "ready_blocked_admin": "工作空間管理員已關閉此項。"
     }
   }
 }

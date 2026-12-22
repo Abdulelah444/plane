@@ -51,7 +51,6 @@ from plane.utils.ai_provider import has_personal_provider
 from plane.utils.copilot import DESTRUCTIVE_TOOLS, MUTATING_TOOLS, READ_TOOLS
 from plane.utils.copilot_builtin_agents import (
     BUILTIN_AGENTS,
-    builtin_available,
     disabled_builtins,
     project_agents_enabled,
     project_disabled_builtins,
@@ -330,6 +329,14 @@ class RunBlock:
     kind: str = "transient"
 
 
+def _owner_name(rule) -> str:
+    """A short, safe name for the rule's owner (the person who must fix a pause)."""
+    owner = getattr(rule, "owner", None)
+    if owner is None:
+        return "its owner"
+    return (owner.display_name or owner.email or "its owner")[:120]
+
+
 def _owner_has_provider(rule) -> bool:
     return has_personal_provider(rule.owner, task="chat")
 
@@ -412,9 +419,12 @@ def check_builtin_available(rule) -> Optional[RunBlock]:
 def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
     """The reason ``rule`` cannot start right now, or ``None`` when it can.
 
-    ``user`` is who the run would act as; the owner for a background run, and
-    the caller for the "Run now" test (which only previews, so it uses the
-    caller's provider and budget instead of the owner's).
+    ``user`` is who the run would act as. A **background** run (no ``user``)
+    always acts as the rule's owner, and its provider and budget are the
+    owner's: it draws on the owner's key and spend, never on a shared instance
+    key. "Run now" from the rule card passes the caller, so testing a rule
+    previews with the caller's provider and budget instead of spending the
+    owner's tokens for them.
     """
     actor = user if user is not None else (rule.owner if rule.owner_id else None)
     from plane.utils.copilot_agent_runner import agents_enabled
@@ -433,11 +443,16 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
         return blocked
 
     if actor is None or not has_personal_provider(actor, task="chat"):
-        return RunBlock(
-            CopilotAgentRule.PAUSE_NO_PROVIDER,
-            "Connect a personal AI provider to run this agent.",
-            kind="config",
-        )
+        # The sentence names the account to fix: a workspace agent runs as (and
+        # pays from) its owner, so "connect a provider" alone leaves an admin
+        # wondering whose.
+        if user is None and rule.owner_id and rule.kind == CopilotAgentRule.KIND_WORKSPACE:
+            message = (
+                f"Connect a personal AI provider for {_owner_name(rule)}, this agent's owner, to run this agent."
+            )
+        else:
+            message = "Connect a personal AI provider to run this agent."
+        return RunBlock(CopilotAgentRule.PAUSE_NO_PROVIDER, message, kind="config")
 
     max_runs = rule.max_runs_per_hour or 0
     if max_runs > 0 and rule_runs_last_hour(rule) >= max_runs:

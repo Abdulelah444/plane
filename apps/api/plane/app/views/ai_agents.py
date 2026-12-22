@@ -52,6 +52,7 @@ from plane.utils.copilot_builtin_agents import (
     BUILTIN_AGENTS,
     BUILTIN_AVAILABILITY_KEY,
     DIGEST_DELIVERY_KEY,
+    DIGEST_FREQUENCIES,
     DIGEST_TIME_KEY,
     PROJECT_AGENTS_KEY,
     builtin_seed,
@@ -885,7 +886,16 @@ class CopilotAgentAddBuiltinEndpoint(BaseAPIView):
                 CopilotAgentRuleSerializer(existing, context=context).data, status=status.HTTP_200_OK
             )
 
-        options = {name: request.data.get(name) for name in ("stale_days", "digest_page") if request.data.get(name)}
+        options = {
+            name: request.data.get(name)
+            for name in ("stale_days", "digest_frequency", "digest_page")
+            if request.data.get(name)
+        }
+        if options.get("digest_frequency") not in (None, *DIGEST_FREQUENCIES):
+            return Response(
+                {"digest_frequency": f"Choose one of: {', '.join(DIGEST_FREQUENCIES)}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         seed = builtin_seed(key, project=project, options=options)
         rule = CopilotAgentRule.objects.create(
             workspace=workspace,
@@ -934,7 +944,9 @@ class CopilotUserAgentsSettingsEndpoint(BaseAPIView):
         # written the first time they actually change a switch.
         row, _ = UserCopilotSettings.objects.get_or_create(user=request.user)
         payload = {
-            key: request.data[key] for key in ("agents_enabled", DIGEST_TIME_KEY, DIGEST_DELIVERY_KEY) if key in request.data
+            key: request.data[key]
+            for key in ("agents_enabled", DIGEST_TIME_KEY, DIGEST_DELIVERY_KEY)
+            if key in request.data
         }
         if not payload:
             return Response(

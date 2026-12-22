@@ -449,7 +449,15 @@
       "run_now_failed": "Não foi possível iniciar a execução de teste.",
       "preview_title": "O que ele sugeriria",
       "preview_empty": "Nada a sugerir agora.",
-      "preview_nothing_saved": "Isto foi apenas um teste. Nada foi salvo e ninguém foi avisado."
+      "preview_nothing_saved": "Isto foi apenas um teste. Nada foi salvo e ninguém foi avisado.",
+      "ready_title": "Prontos para usar",
+      "ready_explanation": "Agentes incluídos que você pode ativar para si com um clique.",
+      "ready_add": "Adicionar",
+      "ready_added": "Adicionado. A partir de agora ele roda sozinho.",
+      "ready_frequency_label": "Com que frequência",
+      "ready_weekly": "Semanalmente",
+      "ready_daily": "Diariamente",
+      "ready_blocked_admin": "Um administrador do espaço de trabalho desativou isto."
     }
   }
 }

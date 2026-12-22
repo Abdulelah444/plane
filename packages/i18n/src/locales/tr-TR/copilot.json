@@ -449,7 +449,15 @@
       "run_now_failed": "Test çalışması başlatılamadı.",
       "preview_title": "Ne önerirdi",
       "preview_empty": "Şu anda önerilecek bir şey yok.",
-      "preview_nothing_saved": "Bu yalnızca bir testti. Hiçbir şey kaydedilmedi ve kimse bilgilendirilmedi."
+      "preview_nothing_saved": "Bu yalnızca bir testti. Hiçbir şey kaydedilmedi ve kimse bilgilendirilmedi.",
+      "ready_title": "Kullanıma hazır",
+      "ready_explanation": "Tek tıkla kendiniz için açabileceğiniz hazır ajanlar.",
+      "ready_add": "Ekle",
+      "ready_added": "Eklendi. Artık kendi kendine çalışacak.",
+      "ready_frequency_label": "Ne sıklıkla",
+      "ready_weekly": "Haftalık",
+      "ready_daily": "Günlük",
+      "ready_blocked_admin": "Bir çalışma alanı yöneticisi bunu kapattı."
     }
   }
 }

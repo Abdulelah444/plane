@@ -449,7 +449,15 @@
       "run_now_failed": "Không thể bắt đầu lần chạy thử.",
       "preview_title": "Những gì nó sẽ đề xuất",
       "preview_empty": "Hiện không có gì để đề xuất.",
-      "preview_nothing_saved": "Đây chỉ là một lần chạy thử. Không có gì được lưu và không ai được thông báo."
+      "preview_nothing_saved": "Đây chỉ là một lần chạy thử. Không có gì được lưu và không ai được thông báo.",
+      "ready_title": "Sẵn sàng dùng",
+      "ready_explanation": "Các tác tử có sẵn mà bạn có thể bật cho riêng mình chỉ với một cú nhấp.",
+      "ready_add": "Thêm",
+      "ready_added": "Đã thêm. Từ giờ tác tử sẽ tự chạy.",
+      "ready_frequency_label": "Tần suất",
+      "ready_weekly": "Hằng tuần",
+      "ready_daily": "Hằng ngày",
+      "ready_blocked_admin": "Quản trị viên không gian làm việc đã tắt mục này."
     }
   }
 }

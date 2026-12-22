@@ -16,6 +16,7 @@ import type { TCopilotMyAgentsSettings } from "@plane/types";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // local imports
 import { AgentsOffBanner, SettingRow } from "@/components/copilot/agents/agent-setting-row";
+import { CopilotReadyAgents } from "./copilot-ready-agents";
 
 const copilotService = new AICopilotService();
 
@@ -126,6 +127,10 @@ export const CopilotMyAgentsSettings = observer(function CopilotMyAgentsSettings
       {settings.workspace_agents_enabled === false && (
         <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.mine_workspace_off")}</p>
       )}
+
+      {/* Behind a section of its own, so the person touches it before an agent
+          exists here; it renders nothing when they may not add one. */}
+      <CopilotReadyAgents workspaceSlug={slug} />
     </div>
   );
 });

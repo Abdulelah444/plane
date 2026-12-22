@@ -327,7 +327,12 @@ class TestStaleWork:
         assert proposals.count() == 1
         proposal = proposals.get()
         assert proposal.tool == "add_work_item_comment"
-        assert proposal.arguments["work_item_id"] == str(quiet.id)
+        # The comment tool resolves its target by identifier inside the
+        # project: a UUID here was refused with "Work item not found" when the
+        # suggestion was approved.
+        assert proposal.arguments["identifier"] == f"LAU-{quiet.sequence_id}"
+        assert proposal.arguments["project_id"] == str(builtin_setup["project"].id)
+        assert "<mention-component" in proposal.arguments["comment_html"]
         assert proposal.source == "rule"
         assert outcome.run.trigger_summary.startswith("1 started item")
 
@@ -477,7 +482,7 @@ class TestBlockedItems:
         assert outcome.status == CopilotAgentRun.STATUS_DONE
         proposals = CopilotProposal.objects.filter(rule=rule)
         assert proposals.count() == 1
-        assert proposals.get().arguments["work_item_id"] == str(blocked.id)
+        assert proposals.get().arguments["identifier"] == f"LAU-{blocked.sequence_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -559,8 +564,10 @@ class TestDigest:
         assert "Two things need you" in outcome.text
         prompt = seen["messages"][-1]["content"]
         assert "Late one" in prompt and "Overdue" in prompt
-        # A digest proposes nothing by itself (allowed_tools is empty).
+        # A report-only digest proposes nothing, and its report still lands on
+        # the run so delivery can send it.
         assert CopilotProposal.objects.filter(rule=rule).count() == 0
+        assert outcome.run.trigger_payload["report"] == "Two things need you this week."
 
     def test_the_digest_time_is_the_persons_own(self, builtin_setup):
         from plane.utils.copilot_agent_builtins import next_digest_time

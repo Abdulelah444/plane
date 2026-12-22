@@ -446,7 +446,15 @@
       "run_now_failed": "The test run could not be started.",
       "preview_title": "What it would suggest",
       "preview_empty": "Nothing to suggest right now.",
-      "preview_nothing_saved": "This was only a test. Nothing was saved and nobody was notified."
+      "preview_nothing_saved": "This was only a test. Nothing was saved and nobody was notified.",
+      "ready_title": "Ready to use",
+      "ready_explanation": "Shipped agents you can switch on for yourself, in one click.",
+      "ready_add": "Add",
+      "ready_added": "Added. It will run on its own now.",
+      "ready_frequency_label": "How often",
+      "ready_weekly": "Weekly",
+      "ready_daily": "Daily",
+      "ready_blocked_admin": "A workspace admin has switched this off."
     }
   }
 }

@@ -57,8 +57,8 @@ class BuiltinAgent:
     # Write-tier tool names only (never a read or destructive tool): what the
     # agent may *propose*. An empty list means "report only".
     allowed_tools: list[str]
-    # Which of the rule's options the card offers: ``stale_days`` and
-    # ``digest_page`` today.
+    # Which of the rule's options the card offers: ``stale_days``, and for the
+    # digest ``digest_frequency`` and ``digest_page``.
     preferences: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -69,20 +69,24 @@ BUILTIN_AGENTS: dict[str, BuiltinAgent] = {
             key="weekly_digest",
             label="Weekly digest",
             description=(
-                "Every Monday it writes a short summary of what moved: what shipped, what started "
-                "moving backwards, and what is waiting on someone."
+                "Writes a short summary of what moved — what shipped, what started slipping, what is overdue "
+                "and what is waiting on someone — as a suggestion you can save as a page or send to yourself."
             ),
             name="Weekly digest",
             instruction=(
-                "Write a short digest of this workspace's last week: what was completed, what is "
+                "Write a short digest of this workspace's {digest_period}: what was completed, what is "
                 "blocked and why, which work items are overdue, and what is waiting for review. Keep "
                 "it under 300 words, name work items by identifier, and propose comments only where a "
-                "person clearly needs nudging."
+                "person clearly needs nudging. If you may save a page, offer the digest as a page too."
             ),
             trigger_type="schedule",
-            trigger_config={"cron": "0 9 * * 1", "timezone": "UTC"},
-            allowed_tools=["add_work_item_comment"],
-            preferences=("digest_page",),
+            # "Weekly" until a person asks for a daily one: the seed switches the
+            # cron when ``digest_frequency`` is ``daily`` (see :func:`builtin_seed`).
+            trigger_config={"cron": "0 9 * * 1", "timezone": "UTC", "digest": "weekly"},
+            # The report itself, plus one nudge where it clearly helps. A page
+            # is a write like any other: it waits in the inbox for approval.
+            allowed_tools=["add_work_item_comment", "create_page"],
+            preferences=("digest_frequency", "digest_page"),
         ),
         BuiltinAgent(
             key="stale_work",
@@ -185,18 +189,37 @@ def builtin_label(key: str) -> str:
     return entry.label if entry is not None else key
 
 
+# A digest runs weekly (the shipped default) or daily, at the same time of day.
+DIGEST_WEEKLY = "weekly"
+DIGEST_DAILY = "daily"
+DIGEST_FREQUENCIES = (DIGEST_WEEKLY, DIGEST_DAILY)
+
+# The cron each frequency runs on: Monday 09:00, or every day 09:00. The
+# person's own ``digest_time`` then picks the hour (see ``next_digest_time``).
+DIGEST_CRONS = {DIGEST_WEEKLY: "0 9 * * 1", DIGEST_DAILY: "0 9 * * *"}
+
+
+def digest_frequency(options: dict) -> str:
+    """``"daily"`` or ``"weekly"`` from a rule's options (anything else is weekly)."""
+    if not isinstance(options, dict):
+        return DIGEST_WEEKLY
+    value = options.get("digest_frequency")
+    return value if value in DIGEST_FREQUENCIES else DIGEST_WEEKLY
+
+
 def render_instruction(agent: BuiltinAgent, options: dict) -> str:
     """The instruction with its options filled in.
 
-    Today the only template slot is ``{stale_days}``; an option that is missing
-    or not a whole number falls back to seven days, so a malformed preference
-    can never make a rule that says "not updated in  days".
+    The template slots are ``{stale_days}`` and ``{digest_period}``; an option
+    that is missing or not a whole number falls back to seven days, so a
+    malformed preference can never make a rule that says "not updated in  days".
     """
     options = options if isinstance(options, dict) else {}
     days = options.get("stale_days")
     if not isinstance(days, int) or days < 1:
         days = 7
-    return agent.instruction.replace("{stale_days}", str(days))
+    period = "last week" if digest_frequency(options) == DIGEST_WEEKLY else "last day"
+    return agent.instruction.replace("{stale_days}", str(days)).replace("{digest_period}", period)
 
 
 def store_builtin_availability(workspace, offered_keys) -> None:
@@ -284,13 +307,21 @@ def builtin_seed(key: str, *, project=None, options: dict | None = None) -> dict
     agent = BUILTIN_AGENTS.get(key)
     if agent is None:
         return {}
+    options = options if isinstance(options, dict) else {}
     trigger_config = dict(agent.trigger_config)
+    if key == "weekly_digest":
+        # A person may want their digest every day instead of once a week; the
+        # cron switches with the frequency, and the timezone/time of day are
+        # still theirs to choose.
+        frequency = digest_frequency(options)
+        trigger_config["cron"] = DIGEST_CRONS[frequency]
+        trigger_config["digest"] = frequency
     if project is not None:
         trigger_config = {**trigger_config, "filters": {"project_id": str(project.id)}}
     return {
         "builtin_key": key,
         "name": agent.name,
-        "instruction": render_instruction(agent, options or {}),
+        "instruction": render_instruction(agent, options),
         "trigger_type": agent.trigger_type,
         "trigger_config": trigger_config,
         "allowed_tools": list(agent.allowed_tools),

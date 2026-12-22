@@ -449,7 +449,15 @@
       "run_now_failed": "テスト実行を開始できませんでした。",
       "preview_title": "提案される内容",
       "preview_empty": "現在提案する内容はありません。",
-      "preview_nothing_saved": "これはテストのみでした。何も保存されず、誰にも通知されていません。"
+      "preview_nothing_saved": "これはテストのみでした。何も保存されず、誰にも通知されていません。",
+      "ready_title": "すぐに使えるエージェント",
+      "ready_explanation": "Plane が提供するエージェントを、ワンクリックで自分のために有効にできます。",
+      "ready_add": "追加",
+      "ready_added": "追加しました。今後は自動で実行されます。",
+      "ready_frequency_label": "頻度",
+      "ready_weekly": "毎週",
+      "ready_daily": "毎日",
+      "ready_blocked_admin": "ワークスペースの管理者がこれをオフにしています。"
     }
   }
 }

@@ -311,7 +311,15 @@ export class AICopilotService extends APIService {
   /** Switch a built-in on: for the caller (personal) or the whole workspace. */
   async addCopilotBuiltinAgent(
     workspaceSlug: string,
-    data: { builtin_key: string; kind?: "personal" | "workspace"; project_id?: string | null }
+    data: {
+      builtin_key: string;
+      kind?: "personal" | "workspace";
+      project_id?: string | null;
+      /** The digest's own choices: "weekly" (the default) or "daily". */
+      digest_frequency?: "weekly" | "daily";
+      /** How many quiet days make work count as stale. */
+      stale_days?: number;
+    }
   ): Promise<TCopilotAgentRule> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/builtins/add/`, data)
       .then((response) => response?.data)

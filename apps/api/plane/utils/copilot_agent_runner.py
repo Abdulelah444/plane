@@ -103,6 +103,9 @@ MAX_EVENT_VALUE_CHARS = 400
 # How many characters of a built-in's deterministic selection reach the prompt.
 MAX_SELECTION_CHARS = 12000
 
+# How much of a digest's report travels on the run's payload for delivery.
+MAX_REPORT_CHARS = 6000
+
 # How many candidate rules a single event is matched against.
 MAX_MATCHES_PER_EVENT = 200
 
@@ -884,13 +887,17 @@ def run_agent(
         # The deterministic pills do not need a model: a stale sweep whose
         # provider timed out still lands something useful in the inbox.
         fallback = _record_builtin_suggestions(rule, run, selection, actor)
+        report = _digest_report(rule, selection, "")
+        if report:
+            payload["report"] = report
         CopilotAgentRun.objects.filter(pk=run.pk).update(
             status=CopilotAgentRun.STATUS_FAILED,
+            trigger_payload=payload,
             proposals_created=len(fallback),
             error=(str(exc)[:300] or exc.__class__.__name__),
             finished_at=timezone.now(),
         )
-        if fallback:
+        if fallback or report:
             _deliver_suggestions(run)
         return RunOutcome(run=_reload(run), status=CopilotAgentRun.STATUS_FAILED, proposals=fallback)
 
@@ -909,9 +916,16 @@ def run_agent(
         error=(outcome["error"] or "")[:2000],
         finished_at=timezone.now(),
     )
+    # A digest is often report-only: the report it wrote goes on the run's
+    # payload so delivery can put it in the notification or the email even when
+    # the run proposed nothing at all.
+    report = _digest_report(rule, selection, outcome.get("text") or "")
+    if report:
+        payload["report"] = report
+        CopilotAgentRun.objects.filter(pk=run.pk).update(trigger_payload=payload)
     # A run that left suggestions tells the people who can act on them, after
     # this transaction commits (notification / email per the rule's delivery).
-    if proposals:
+    if proposals or report:
         _deliver_suggestions(run)
     return RunOutcome(
         run=_reload(run),
@@ -919,6 +933,24 @@ def run_agent(
         proposals=proposals,
         text=outcome["text"],
     )
+
+
+def _digest_report(rule, selection, text: str) -> str:
+    """What a digest run should say in its delivery, or empty for any other rule.
+
+    The model's report when it wrote one; otherwise the deterministic digest
+    the same selection renders, so a digest is still delivered when no model
+    answered (the owner's provider timed out, say). Never more than
+    ``MAX_REPORT_CHARS``.
+    """
+    from plane.utils.copilot_agent_builtins import digest_from_selection, digest_text, is_digest
+
+    if not is_digest(rule) or not isinstance(selection, dict) or selection.get("kind") != "weekly_digest":
+        return ""
+    text = (text or "").strip()
+    if not text:
+        text = digest_text(digest_from_selection(selection), heading=f"Your {rule.name.lower()}")
+    return text[:MAX_REPORT_CHARS]
 
 
 def _deliver_suggestions(run) -> None:
@@ -948,6 +980,13 @@ def _record_builtin_suggestions(rule, run, selection, actor) -> list[str]:
     approver. A tool the rule did not allow (or a destructive one, which an agent
     never gets) is skipped here as well as in ``_scrub``: this is the second
     lock on the same door.
+
+    A sweep (stale work, blocked items) fires daily, so the same item would be
+    nudged again every day and again on every manual run. An item whose pill is
+    still **pending** from an earlier run of this rule is skipped: the person has
+    not answered yet, and a second identical card is noise. Once that card is
+    decided (approved, rejected or expired) the item can be nudged again — the
+    answer was about that comment, not about ever hearing of the item.
     """
     if not isinstance(selection, dict) or selection.get("kind") not in _SELECTION_KINDS:
         return []
@@ -956,9 +995,13 @@ def _record_builtin_suggestions(rule, run, selection, actor) -> list[str]:
 
     allowed = {tool for tool in (rule.allowed_tools or []) if isinstance(tool, str)}
     forbidden = ai_copilot.DESTRUCTIVE_TOOLS | (ai_copilot.MUTATING_TOOLS - allowed)
+    already_pending = _pending_suggestion_keys(rule)
     created: list[str] = []
     for suggestion in deterministic_suggestions(rule, selection):
         if suggestion.tool in forbidden:
+            continue
+        key = _suggestion_key(suggestion.tool, suggestion.arguments)
+        if key is not None and key in already_pending:
             continue
         proposal = ai_copilot.create_proposal(
             actor,
@@ -972,10 +1015,48 @@ def _record_builtin_suggestions(rule, run, selection, actor) -> list[str]:
     return created
 
 
+def _suggestion_key(tool: str, arguments) -> Optional[tuple]:
+    """What a pill is *about*: the item (or page) it would write to.
+
+    Two pills are the same suggestion when they write the same tool to the same
+    work item (or create the same page in the same project). ``None`` means the
+    pill has no stable subject, and is never treated as a repeat.
+    """
+    if not isinstance(arguments, dict):
+        return None
+    project_id = str(arguments.get("project_id") or "")
+    identifier = arguments.get("identifier")
+    if identifier:
+        return (tool, project_id, str(identifier))
+    name = arguments.get("name")
+    if name:
+        return (tool, project_id, str(name))
+    return None
+
+
+def _pending_suggestion_keys(rule) -> set[tuple]:
+    """The keys of this rule's suggestions still waiting for a decision."""
+    from plane.db.models import CopilotProposal
+
+    keys: set[tuple] = set()
+    rows = CopilotProposal.objects.filter(
+        rule=rule,
+        status=CopilotProposal.STATUS_PENDING,
+        expires_at__gt=timezone.now(),
+    ).values_list("tool", "arguments")
+    for tool, arguments in rows:
+        key = _suggestion_key(tool, arguments)
+        if key is not None:
+            keys.add(key)
+    return keys
+
+
 # The selections that carry deterministic pills. A selection of any other kind
 # (or a plain rule's ``None``) adds none. Intake triage and the duplicate guard
 # (card 50) answer through the same path, but score similarity in their own module.
-_SELECTION_KINDS = frozenset({"stale_work", "blocked_items", "cycle_report", "intake_triage", "duplicate_guard"})
+_SELECTION_KINDS = frozenset(
+    {"weekly_digest", "stale_work", "blocked_items", "cycle_report", "intake_triage", "duplicate_guard"}
+)
 
 
 def _drive_turn(rule, events: list[RuleEvent], payload: dict, provider, *, origin: RunOrigin) -> dict:

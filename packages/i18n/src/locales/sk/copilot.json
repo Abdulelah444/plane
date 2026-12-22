@@ -449,7 +449,15 @@
       "run_now_failed": "Testovací beh sa nepodarilo spustiť.",
       "preview_title": "Čo by navrhol",
       "preview_empty": "Teraz nie je čo navrhnúť.",
-      "preview_nothing_saved": "Bol to len test. Nič sa neuložilo a nikto nebol upozornený."
+      "preview_nothing_saved": "Bol to len test. Nič sa neuložilo a nikto nebol upozornený.",
+      "ready_title": "Pripravené na použitie",
+      "ready_explanation": "Dodávaní agenti, ktorých si môžete zapnúť jedným kliknutím.",
+      "ready_add": "Pridať",
+      "ready_added": "Pridané. Odteraz pobeží sám.",
+      "ready_frequency_label": "Ako často",
+      "ready_weekly": "Týždenne",
+      "ready_daily": "Denne",
+      "ready_blocked_admin": "Správca pracovného priestoru to vypol."
     }
   }
 }

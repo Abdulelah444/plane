@@ -321,6 +321,41 @@ class TestMemberSettings:
         assert CopilotAgentRule.objects.filter(builtin_key="stale_work", owner=create_user).count() == 1
 
     @pytest.mark.django_db
+    def test_a_member_turns_on_a_daily_digest(self, session_client, workspace):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+
+        response = session_client.post(
+            reverse("copilot-agent-builtin-add", kwargs={"slug": workspace.slug}),
+            {"builtin_key": "weekly_digest", "digest_frequency": "daily"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        rule = CopilotAgentRule.objects.get(pk=response.data["id"])
+        # Every day, not Monday only, and the agent is told which period it covers.
+        assert rule.trigger_config["cron"] == "0 9 * * *"
+        assert rule.trigger_config["digest"] == "daily"
+        assert "last day" in rule.instruction
+        # It may save the report as a page, so a digest is not a dead end.
+        assert "create_page" in rule.allowed_tools
+
+    @pytest.mark.django_db
+    def test_an_unknown_digest_frequency_is_refused(self, session_client, workspace):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+
+        response = session_client.post(
+            reverse("copilot-agent-builtin-add", kwargs={"slug": workspace.slug}),
+            {"builtin_key": "weekly_digest", "digest_frequency": "hourly"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "digest_frequency" in response.data
+        assert not CopilotAgentRule.objects.filter(owner=member, builtin_key="weekly_digest").exists()
+
+    @pytest.mark.django_db
     def test_a_member_cannot_add_a_workspace_agent(self, session_client, workspace):
         member = _member(workspace)
         session_client.force_authenticate(user=member)

@@ -449,7 +449,15 @@
       "run_now_failed": "Nie udało się uruchomić testu.",
       "preview_title": "Co by zaproponował",
       "preview_empty": "Na razie nie ma nic do zaproponowania.",
-      "preview_nothing_saved": "To był tylko test. Nic nie zapisano i nikogo nie powiadomiono."
+      "preview_nothing_saved": "To był tylko test. Nic nie zapisano i nikogo nie powiadomiono.",
+      "ready_title": "Gotowe do użycia",
+      "ready_explanation": "Dostarczani agenci, których możesz włączyć dla siebie jednym kliknięciem.",
+      "ready_add": "Dodaj",
+      "ready_added": "Dodano. Od teraz będzie działać sam.",
+      "ready_frequency_label": "Jak często",
+      "ready_weekly": "Co tydzień",
+      "ready_daily": "Codziennie",
+      "ready_blocked_admin": "Administrator obszaru roboczego to wyłączył."
     }
   }
 }

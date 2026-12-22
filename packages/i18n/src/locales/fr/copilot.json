@@ -449,7 +449,15 @@
       "run_now_failed": "L'exécution de test n'a pas pu démarrer.",
       "preview_title": "Ce qu'il proposerait",
       "preview_empty": "Rien à proposer pour le moment.",
-      "preview_nothing_saved": "Ce n'était qu'un test. Rien n'a été enregistré et personne n'a été prévenu."
+      "preview_nothing_saved": "Ce n'était qu'un test. Rien n'a été enregistré et personne n'a été prévenu.",
+      "ready_title": "Prêts à l'emploi",
+      "ready_explanation": "Des agents fournis que vous pouvez activer pour vous en un clic.",
+      "ready_add": "Ajouter",
+      "ready_added": "Ajouté. Il s'exécutera désormais tout seul.",
+      "ready_frequency_label": "Fréquence",
+      "ready_weekly": "Chaque semaine",
+      "ready_daily": "Chaque jour",
+      "ready_blocked_admin": "Un administrateur de l'espace de travail a désactivé ceci."
     }
   }
 }

@@ -449,7 +449,15 @@
       "run_now_failed": "Der Testlauf konnte nicht gestartet werden.",
       "preview_title": "Was er vorschlagen würde",
       "preview_empty": "Derzeit gibt es nichts vorzuschlagen.",
-      "preview_nothing_saved": "Dies war nur ein Test. Nichts wurde gespeichert und niemand benachrichtigt."
+      "preview_nothing_saved": "Dies war nur ein Test. Nichts wurde gespeichert und niemand benachrichtigt.",
+      "ready_title": "Sofort einsatzbereit",
+      "ready_explanation": "Mitgelieferte Agenten, die Sie mit einem Klick für sich einschalten können.",
+      "ready_add": "Hinzufügen",
+      "ready_added": "Hinzugefügt. Er läuft ab jetzt von selbst.",
+      "ready_frequency_label": "Wie oft",
+      "ready_weekly": "Wöchentlich",
+      "ready_daily": "Täglich",
+      "ready_blocked_admin": "Ein Workspace-Administrator hat dies ausgeschaltet."
     }
   }
 }
