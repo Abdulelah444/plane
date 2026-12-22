@@ -143,6 +143,31 @@ class TestNewToolsInTheCatalogue:
 
         assert NEW_TOOLS <= set(COPILOT_TOOL_CATALOGUE)
 
+    def test_every_registered_tool_has_a_settings_switch(self):
+        """A tool without a catalogue row makes the whole tool-switches save 400."""
+        from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
+
+        from plane.utils.ai_copilot import ALL_TOOLS
+
+        missing = sorted(ALL_TOOLS - set(COPILOT_TOOL_CATALOGUE))
+        assert missing == [], f"Tools with no row in COPILOT_TOOL_CATALOGUE: {', '.join(missing)}"
+
+    def test_template_authoring_switches_are_in_the_catalogue(self):
+        from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
+
+        for tool in (
+            "create_template",
+            "update_template",
+            "duplicate_template",
+            "delete_template",
+            "add_template_section",
+            "update_template_section",
+            "delete_template_section",
+            "reorder_template_sections",
+        ):
+            assert tool in COPILOT_TOOL_CATALOGUE, tool
+        assert COPILOT_TOOL_CATALOGUE["delete_template"]["kind"] == "destructive"
+
     def test_destructive_pair_is_labelled_destructive(self):
         from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
 

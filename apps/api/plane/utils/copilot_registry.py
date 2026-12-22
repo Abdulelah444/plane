@@ -472,6 +472,8 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
     # Templates are read through the template tools and written through the
     # apply / fill / section tools, so an admin can switch template writes off
     # on their own (a work item created with a template is still a work-item write).
+    # Authoring a template (create/update/delete/duplicate it and its sections)
+    # is a template write too: switching template writes off switches both off.
     "template": frozenset(
         {
             "apply_template",
@@ -480,6 +482,14 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "regenerate_template_section",
             "edit_template_card",
             "edit_template_row",
+            "create_template",
+            "update_template",
+            "delete_template",
+            "duplicate_template",
+            "add_template_section",
+            "update_template_section",
+            "delete_template_section",
+            "reorder_template_sections",
         }
     ),
     "label": frozenset({"create_label", "update_label", "delete_label"}),

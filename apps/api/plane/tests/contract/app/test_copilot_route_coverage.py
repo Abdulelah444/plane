@@ -130,8 +130,26 @@ class TestTemplateRoutesFollowTheTools:
 
         # route name → the tool whose work is the same as the route's
         expected = {
-            "project-templates": {"list_templates", "get_template"},
-            "project-template": {"list_templates", "get_template"},
+            "project-templates": {
+                "list_templates",
+                "get_template",
+                "create_template",
+                "update_template",
+                "delete_template",
+                "duplicate_template",
+                "add_template_section",
+                "update_template_section",
+                "delete_template_section",
+                "reorder_template_sections",
+            },
+            "project-template": {
+                "list_templates",
+                "get_template",
+                "create_template",
+                "update_template",
+                "delete_template",
+            },
+            "project-template-duplicate": {"duplicate_template"},
             "project-template-generate": {"create_document_from_template", "fill_empty_sections"},
             "template-generation": {"fill_empty_sections", "create_document_from_template"},
             "template-generations": {"fill_empty_sections", "create_document_from_template"},

@@ -540,6 +540,15 @@ COPILOT_TOOL_CATALOGUE = {
     "regenerate_template_section": {"label": "Regenerate a templated section", "kind": "write"},
     "edit_template_card": {"label": "Edit a templated card", "kind": "write"},
     "edit_template_row": {"label": "Edit a templated table row", "kind": "write"},
+    # Authoring document templates (project settings; admins)
+    "create_template": {"label": "Create document templates", "kind": "write"},
+    "update_template": {"label": "Edit document templates (name, rules, default)", "kind": "write"},
+    "duplicate_template": {"label": "Duplicate document templates", "kind": "write"},
+    "delete_template": {"label": "Delete document templates", "kind": "destructive"},
+    "add_template_section": {"label": "Add template sections", "kind": "write"},
+    "update_template_section": {"label": "Edit template sections (prompts, blocks)", "kind": "write"},
+    "delete_template_section": {"label": "Delete template sections", "kind": "write"},
+    "reorder_template_sections": {"label": "Reorder template sections", "kind": "write"},
     # Personal memory
     "remember": {"label": "Remember something about you", "kind": "write"},
     "forget": {"label": "Forget something it remembered about you", "kind": "write"},

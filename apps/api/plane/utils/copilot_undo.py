@@ -1378,6 +1378,109 @@ def _inv_discard_run(args, before, result):
     )
 
 
+def _snap_template(user, slug, args, project, project_id):
+    """A template's own fields as they stand, for undoing an edit or a delete."""
+    from plane.utils import copilot_template_admin
+
+    if project is None:
+        return {}
+    ref = args.get("template_id") or args.get("template")
+    template = copilot_template_admin.resolve_template_ref(project, ref) if ref else None
+    if template is None:
+        # A delete's post-write snapshot lands here: the template is gone, so
+        # "absent" is the after state the undo diff compares against.
+        return {"project_id": str(project.id), "template_id": str(ref or ""), "present": False}
+    return {
+        "project_id": str(project.id),
+        "template_id": str(template.id),
+        "present": True,
+        "fields": _fields_of(template, ("name", "kind", "description", "rules", "is_default", "icon", "sort_order")),
+        "deleted": template.deleted_at is not None,
+    }
+
+
+def _snap_template_sections(user, slug, args, project, project_id):
+    """Every live section of a template, in order, and their ids (for undo)."""
+    from plane.utils import copilot_template_admin
+
+    if project is None:
+        return {}
+    ref = args.get("template_id") or args.get("template")
+    template = copilot_template_admin.resolve_template_ref(project, ref) if ref else None
+    if template is None:
+        return {}
+    sections = []
+    for section in copilot_template_admin.live_sections(template):
+        sections.append(
+            {
+                "id": str(section.id),
+                "key": section.key,
+                "fields": _fields_of(
+                    section,
+                    ("key", "heading", "placeholder", "prompt", "blocks", "source", "collector", "rules", "order"),
+                ),
+                "deleted_at": section.deleted_at.isoformat() if section.deleted_at else None,
+            }
+        )
+    existing_id = args.get("section_id") or args.get("section") or args.get("section_key")
+    # The section this write is about (empty when nothing lives at that ref, or
+    # when the write targets a section that is already gone).
+    target = copilot_template_admin._resolve_section(template, existing_id) if existing_id else None
+    return {
+        "project_id": str(project.id),
+        "template_id": str(template.id),
+        "sections": sections,
+        "section_id": str(target.id) if target is not None else "",
+    }
+
+
+def _inv_restore_template(args, before, result):
+    """Undo a template edit: put every changed field back."""
+    if result.get("error"):
+        return _not_undoable("The template was not changed.")
+    fields = before.get("fields") or {}
+    if not fields or not before.get("template_id"):
+        return _not_undoable("The template was not found, so its previous values cannot be restored.")
+    return _plan(
+        [{"op": "set_templates", "items": [{"id": before["template_id"], "fields": fields}]}],
+        f"Restore the previous values of the template “{fields.get('name') or ''}”".strip(),
+    )
+
+
+def _inv_restore_template_delete(args, before, result):
+    """Undo a soft delete: un-delete the template, sections and runs untouched."""
+    if result.get("error"):
+        return _not_undoable("The template was not deleted.")
+    template_id = result.get("id") or before.get("template_id")
+    if not template_id:
+        return _not_undoable("Nothing was deleted, so there is nothing to undo.")
+    return _plan(
+        [{"op": "restore_templates", "ids": [str(template_id)]}],
+        f"Restore the template “{result.get('name') or ''}”".strip(),
+    )
+
+
+def _inv_restore_template_sections(args, before, result):
+    """Undo a section write: put back every section's previous values."""
+    if result.get("error"):
+        return _not_undoable("The template was not changed.")
+    sections = before.get("sections") or []
+    if not sections:
+        return _not_undoable("The template's sections were not found, so their previous values cannot be restored.")
+    items = [
+        {
+            "id": section["id"],
+            "fields": section.get("fields") or {},
+            "deleted_at": section.get("deleted_at"),
+        }
+        for section in sections
+    ]
+    return _plan(
+        [{"op": "set_template_sections", "template_id": before.get("template_id"), "items": items}],
+        "Restore the template's previous sections",
+    )
+
+
 def _inv_restore_entity_fields(args, before, result, *, op, entity_label):
     items = before.get("items") or []
     if not items:
@@ -2090,6 +2193,72 @@ def _apply_set_drafts(user, step):
             draft.save()
 
 
+def _apply_set_templates(user, step):
+    """Put a template's own fields back as they were before an edit."""
+    from plane.db.models import ProjectTemplate
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            template = ProjectTemplate.all_objects.filter(pk=item.get("id")).first()
+            if template is None:
+                continue
+            for field, value in (item.get("fields") or {}).items():
+                setattr(template, field, value)
+            template.save()
+
+
+def _apply_restore_templates(user, step):
+    """Un-delete soft-deleted templates (their sections were never deleted)."""
+    from plane.db.models import ProjectTemplate
+
+    with _acting(user):
+        for template_id in step.get("ids") or []:
+            template = ProjectTemplate.all_objects.filter(pk=template_id).first()
+            if template is None:
+                continue
+            template.deleted_at = None
+            template.updated_by = user
+            template.save(update_fields=["deleted_at", "updated_by", "updated_at"])
+
+
+def _apply_set_template_sections(user, step):
+    """Put every section of a template back: fields, order and live/deleted state.
+
+    Rows are updated in place (never re-created), so a restored section keeps its
+    id — the key a generated document's ``data-section-key`` node and a comment
+    anchor already point at.
+    """
+    from plane.db.models import ProjectTemplateSection
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            section = ProjectTemplateSection.all_objects.filter(pk=item.get("id")).first()
+            if section is None:
+                continue
+            _put_section_back(section, item)
+
+
+def _put_section_back(section, item):
+    """One section's fields, order and deleted state, in a single write.
+
+    A section is first moved out of the way (a high temporary order, key
+    cleared) so putting it back cannot collide with the row now holding either:
+    the constraints are unique per template, and a plain update would meet them
+    mid-write.
+    """
+    from django.utils.dateparse import parse_datetime
+
+    from plane.db.models import ProjectTemplateSection
+
+    ProjectTemplateSection.objects.filter(pk=section.pk).update(key="", order=100000 + int(section.order or 0))
+    fields = dict(item.get("fields") or {})
+    for field, value in fields.items():
+        setattr(section, field, value)
+    deleted_at = item.get("deleted_at")
+    section.deleted_at = parse_datetime(deleted_at) if deleted_at else None
+    section.save()
+
+
 def _apply_delete_views(user, step):
     from plane.db.models import IssueView
 
@@ -2448,6 +2617,9 @@ _OPS = {
     "restore_state_items": _apply_restore_state_items,
     "set_estimate_points": _apply_set_estimate_points,
     "delete_estimate_points": _apply_delete_estimate_points,
+    "set_templates": _apply_set_templates,
+    "restore_templates": _apply_restore_templates,
+    "set_template_sections": _apply_set_template_sections,
     "set_descriptions": _apply_set_descriptions,
     "discard_template_runs": _apply_discard_template_runs,
 }
@@ -2590,6 +2762,14 @@ SNAPSHOT: dict[str, Callable] = {
     "delete_state": _snap_state_delete,
     "create_estimate_point": _snap_create,
     "update_estimate_point": _snap_estimate_point,
+    "create_template": _snap_template,
+    "update_template": _snap_template,
+    "delete_template": _snap_template,
+    "duplicate_template": _snap_template,
+    "add_template_section": _snap_template_sections,
+    "update_template_section": _snap_template_sections,
+    "delete_template_section": _snap_template_sections,
+    "reorder_template_sections": _snap_template_sections,
 }
 
 
@@ -2685,6 +2865,16 @@ INVERSE: dict[str, Callable] = {
     "update_state": partial(_inv_restore_entity_fields, op="set_states", entity_label="state"),
     "delete_state": _inv_restore_state,
     "create_estimate_point": partial(_inv_delete_entity, op="delete_estimate_points", entity_label="estimate point"),
+    "create_template": _inv_restore_template_delete,
+    "update_template": _inv_restore_template,
+    "delete_template": _inv_restore_template_delete,
+    "duplicate_template": _inv_restore_template_delete,
+    "update_template_section": _inv_restore_template_sections,
+    "delete_template_section": _inv_restore_template_sections,
+    # Listed after delete/update so a restore that shares an ``order`` with a
+    # just-restored section still puts both back.
+    "add_template_section": _inv_restore_template_sections,
+    "reorder_template_sections": _inv_restore_template_sections,
     "update_estimate_point": partial(
         _inv_restore_entity_fields, op="set_estimate_points", entity_label="estimate point"
     ),

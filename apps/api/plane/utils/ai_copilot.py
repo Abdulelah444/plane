@@ -218,6 +218,15 @@ Rules:
      `list_template_flags`, using the `generation_id` the previous step
      returned. After a document is created from a template, mention in one short
      sentence that its sections can now be filled from a document.
+  4. "create a template", "add a Tests section to it", "make this the default",
+     "duplicate it", "delete this template" → `create_template` (with its
+     sections in the same call), `add_template_section` /
+     `update_template_section` / `delete_template_section` /
+     `reorder_template_sections`, `update_template`, `duplicate_template` and
+     `delete_template`. These author the template itself, not a document. A
+     section's `key` is stable once set (refs point at it); changing it means
+     delete and re-add. Only project admins can author templates, and a second
+     default of a kind is refused — say which template is already the default.
 - When a change you proposed is approved and applied, end with ONE or TWO short
   sentences naming what was created or changed, and link every item. Link a work
   item as `[IDENTIFIER](/projects/{project_id}/issues/{id})`, a module as

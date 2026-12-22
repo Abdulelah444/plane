@@ -17,12 +17,35 @@ The flow these tools teach, in the same order the Templates UI offers it:
 4. ``regenerate_template_section`` / ``edit_template_card`` / ``edit_template_row``
    / ``list_template_flags`` — the section-level affordances of the generation
    panel, acting on the run step 3 stored.
+
+Authoring a template is the other half, and mirrors the Templates settings
+screen step by step (``copilot_template_admin`` holds the rules): ``create_template``
+/ ``update_template`` / ``duplicate_template`` for the template itself,
+``add_template_section`` / ``update_template_section`` /
+``delete_template_section`` / ``reorder_template_sections`` for its sections,
+and ``delete_template`` (destructive) to retire it. Template and section writes
+are project settings, so they need a project admin, exactly like the app routes.
 """
 
 from plane.utils.copilot.base import Tool, registry
 from plane.utils.copilot._helpers import (
+    _is_project_admin,
     _resolve_project,
 )
+
+#: The write tools below are project settings: the app's template routes allow
+#: ADMIN and MEMBER, and authoring a *template* (not a document from one) is a
+#: settings change. One sentence, said the same way everywhere.
+ADMIN_ONLY = "Only project admins can create, change or delete templates."
+
+
+def _admin_problem(user, slug, project_id) -> str:
+    return ADMIN_ONLY if not _is_project_admin(user, slug, project_id) else ""
+
+
+def _template_ref(args):
+    return args.get("template_id") or args.get("template") or args.get("template_ref")
+
 
 __all__ = ["TOOLS"]
 
@@ -203,8 +226,386 @@ def _validate_fill_empty_sections(user, slug, args):
 
 
 # ---------------------------------------------------------------------------
-# Description, activity
+# Authoring: create / update / delete / duplicate, and the sections
 # ---------------------------------------------------------------------------
+
+
+def _template_for(project, args):
+    """``(template, error)`` for the template an authoring tool names."""
+    from plane.utils import copilot_template_admin
+
+    ref = _template_ref(args)
+    if not ref:
+        return None, "Name the template (template_id)."
+    template = copilot_template_admin.resolve_template_ref(project, ref)
+    if template is None:
+        return None, f"There is no template “{ref}” in this project."
+    return template, None
+
+
+def _section_for(template, args):
+    """``(section, error)`` for the section an authoring tool names."""
+    from plane.utils import copilot_template_admin
+
+    ref = args.get("section_id") or args.get("section") or args.get("section_key")
+    if not ref:
+        return None, "Name the section (section_id: its id, key or heading)."
+    section = copilot_template_admin._resolve_section(template, ref)
+    if section is None:
+        return None, f"There is no section “{ref}” in “{template.name}”. Use get_template to list them."
+    return section, None
+
+
+def _execute_create_template(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    return copilot_template_admin.create_template(project, user, args)
+
+
+def _execute_update_template(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.update_template(template, user, args)
+
+
+def _execute_delete_template(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.delete_template(template, user)
+
+
+def _execute_duplicate_template(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.duplicate_template(template, user, name=args.get("name") or "")
+
+
+def _execute_add_template_section(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.add_template_section(template, user, args)
+
+
+def _execute_update_template_section(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    section, error = _section_for(template, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.update_template_section(template, section, user, args)
+
+
+def _execute_delete_template_section(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    section, error = _section_for(template, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.delete_template_section(template, section, user)
+
+
+def _execute_reorder_template_sections(user, slug, args, project, project_id):
+    from plane.utils import copilot_template_admin
+
+    if problem := _admin_problem(user, slug, project_id):
+        return {"error": problem}
+    template, error = _template_for(project, args)
+    if error:
+        return {"error": error}
+    return copilot_template_admin.reorder_template_sections(template, user, args.get("order") or [])
+
+
+def _describe_create_template(user, slug, args):
+    from plane.utils.copilot_template_admin import normalize_kind
+
+    kind = normalize_kind(args.get("kind")) or "task"
+    sections = args.get("sections") or []
+    count = f" with {len(sections)} section(s)" if isinstance(sections, list) and sections else ""
+    return f"Create the {kind} template “{args.get('name', '')}”{count}"
+
+
+def _describe_update_template(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = _template_for(project, args)[0] if project is not None else None
+    name = template.name if template is not None else (args.get("name") or "a template")
+    changed = [
+        field
+        for field in ("name", "kind", "description", "rules", "is_default", "icon", "sort_order")
+        if args.get(field) is not None
+    ]
+    return f"Change template “{name}”" + (f" ({', '.join(changed)})" if changed else "")
+
+
+def _describe_delete_template(user, slug, args):
+    from plane.utils.copilot_template_admin import _generation_count, template_view
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = _template_for(project, args)[0] if project is not None else None
+    if template is None:
+        return f"Delete template “{args.get('template_id', '')}”"
+    view = template_view(template)
+    noun = "section" if view["section_count"] == 1 else "sections"
+    line = f"Delete the template “{template.name}” ({view['section_count']} {noun})"
+    generations = _generation_count(template)
+    if generations:
+        noun = "document" if generations == 1 else "documents"
+        line += f" — {generations} generated {noun} will no longer link back to it"
+    return line
+
+
+def _describe_duplicate_template(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = _template_for(project, args)[0] if project is not None else None
+    name = template.name if template is not None else (args.get("template_id") or "a template")
+    return f"Duplicate template “{name}”" + (f" as “{args['name']}”" if args.get("name") else "")
+
+
+def _describe_add_template_section(user, slug, args):
+    return f"Add section “{args.get('heading', '')}”"
+
+
+def _describe_update_template_section(user, slug, args):
+    changed = [
+        field
+        for field in ("heading", "key", "prompt", "placeholder", "blocks", "source", "collector", "rules")
+        if args.get(field) is not None
+    ]
+    ref = args.get("section_id") or args.get("section") or args.get("section_key") or ""
+    heading = args.get("heading")
+    line = f"Change section “{heading}”" if heading else f"Change section “{ref}”"
+    return line + (f" ({', '.join(changed)})" if changed else "")
+
+
+def _describe_delete_template_section(user, slug, args):
+    return f"Delete template section “{args.get('section_id') or args.get('section_key') or ''}”"
+
+
+def _describe_reorder_template_sections(user, slug, args):
+    order = args.get("order") or []
+    return f"Reorder the template sections ({len(order)} named)"
+
+
+def _activity_create_template(args, index, total):
+    return "Creating a template"
+
+
+def _activity_update_template(args, index, total):
+    return "Changing a template"
+
+
+def _activity_duplicate_template(args, index, total):
+    return "Duplicating a template"
+
+
+# ---------------------------------------------------------------------------
+# Proposal validation: the errors the card would otherwise discover on approval
+# ---------------------------------------------------------------------------
+
+
+def _validate_create_template(user, slug, args):
+    from plane.utils import copilot_template_admin
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    fields, error, _changes = copilot_template_admin.validate_template_write(project, args)
+    if error:
+        return error
+    sections = args.get("sections") or []
+    if not isinstance(sections, list):
+        return "sections must be a list of section objects."
+    keys: set[str] = set()
+    for index, raw in enumerate(sections):
+        if not isinstance(raw, dict):
+            return f"sections[{index}] must be an object."
+        section_fields, problems = copilot_template_admin.validate_section(raw, section_keys=keys, creating=True)
+        if problems:
+            return f"sections[{index}]: " + copilot_template_admin._problems_message(problems)
+        key = section_fields.get("key") or copilot_template_admin.slugify_heading(section_fields["heading"])
+        if key in keys:
+            return f'A section with the key "{key}" already exists in this template.'
+        keys.add(key)
+    return None
+
+
+def _validate_update_template(user, slug, args):
+    from plane.utils import copilot_template_admin
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    template, error = _template_for(project, args)
+    if error:
+        return error
+    fields, error, _changes = copilot_template_admin.validate_template_write(project, args, template=template)
+    if error:
+        return error
+    if not fields:
+        return "Say what to change: name, kind, description, rules, is_default, icon or sort_order."
+    return None
+
+
+def _validate_delete_template(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    _template, error = _template_for(project, args)
+    return error
+
+
+def _validate_duplicate_template(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    _template, error = _template_for(project, args)
+    return error
+
+
+def _validate_add_template_section(user, slug, args):
+    from plane.utils import copilot_template_admin
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    template, error = _template_for(project, args)
+    if error:
+        return error
+    keys = {section.key for section in copilot_template_admin.live_sections(template)}
+    fields, problems = copilot_template_admin.validate_section(
+        args, section_keys=keys | {str(args.get("key") or "").strip().lower()}, creating=True
+    )
+    if problems:
+        return copilot_template_admin._problems_message(problems)
+    key = fields.get("key") or copilot_template_admin.slugify_heading(fields["heading"])
+    if copilot_template_admin._key_clash(template, key):
+        return f'A section with the key "{key}" already exists in this template. Give the new section a key.'
+    return None
+
+
+def _validate_update_template_section(user, slug, args):
+    from plane.utils import copilot_template_admin
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    template, error = _template_for(project, args)
+    if error:
+        return error
+    section, error = _section_for(template, args)
+    if error:
+        return error
+    if args.get("key") is not None:
+        requested = str(args.get("key") or "").strip().lower()
+        if section.key and requested != section.key:
+            return (
+                f'The key "{section.key}" is stable: cross-section refs point at it. Delete the section '
+                "and add a new one to change it."
+            )
+        if (
+            not section.key
+            and requested
+            and copilot_template_admin._key_clash(template, requested, exclude_id=section.pk)
+        ):
+            return f'A section with the key "{requested}" already exists in this template.'
+    keys = {item.key for item in copilot_template_admin.live_sections(template) if item.key}
+    fields, problems = copilot_template_admin.validate_section(args, section_keys=keys, creating=False)
+    if problems:
+        return copilot_template_admin._problems_message(problems)
+    if not fields:
+        return "Say what to change: heading, key, prompt, placeholder, blocks, source, collector or rules."
+    source = fields.get("source", section.source)
+    collector = fields.get("collector", section.collector)
+    if source == "collected" and not collector:
+        return f"A collected section needs a collector: {', '.join(copilot_template_admin.COLLECTORS)}."
+    return None
+
+
+def _validate_delete_template_section(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    template, error = _template_for(project, args)
+    if error:
+        return error
+    _section, error = _section_for(template, args)
+    return error
+
+
+def _validate_reorder_template_sections(user, slug, args):
+    from plane.utils import copilot_template_admin
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := _admin_problem(user, slug, str(project.id)):
+        return problem
+    template, error = _template_for(project, args)
+    if error:
+        return error
+    order = args.get("order")
+    if not isinstance(order, list) or not order:
+        return "List every section of the template (by id, key or heading), in its new order."
+    sections = list(copilot_template_admin.live_sections(template))
+    by_id = {str(section.id) for section in sections}
+    by_key = {section.key for section in sections if section.key}
+    by_heading = {section.heading.lower() for section in sections}
+    seen: list[str] = []
+    for ref in order:
+        text = str(ref or "").strip()
+        if text not in by_id and text not in by_key and text.lower() not in by_heading:
+            return f"“{text}” is not a section of “{template.name}”. Use get_template to list them."
+        if text in seen:
+            return f"“{text}” is named twice."
+        seen.append(text)
+    if len(seen) != len(sections):
+        return "Name every section of the template, in its new order (a partial order would reorder the rest silently)."
+    return None
 
 
 def _describe_list_templates(user, slug, args):
@@ -308,6 +709,56 @@ WORK_ITEM_FIELDS = {
     "cycle_id": {"type": "string", "description": "Cycle UUID to add it to"},
     "parent_id": {"type": "string", "description": "Parent work item UUID, to create it as a sub-item"},
     "template_id": {"type": "string", "description": "Template id or name to apply as sections"},
+}
+
+#: The section fields both section tools accept. ``blocks`` is described here
+#: so the model builds descriptors the renderer (``template_blocks``) knows.
+SECTION_FIELDS = {
+    "heading": {"type": "string", "description": "The section's title, e.g. “Tests”"},
+    "key": {
+        "type": "string",
+        "description": (
+            "Optional stable slug (lowercase, letters/digits/-/_), unique in the template; "
+            "derived from the heading when omitted"
+        ),
+    },
+    "prompt": {"type": "string", "description": "The instruction the model gets when filling this section"},
+    "placeholder": {
+        "type": "string",
+        "description": "Hint shown in the empty section (human-facing, 140 characters max)",
+    },
+    "blocks": {
+        "type": "array",
+        "description": (
+            "The typed output shape, in order. Known types: prose; list; checklist "
+            "(fixed_items); table (columns: [{key,label,ref?}], min_rows?, row_id_prefix?); "
+            "cards (id_prefix?, title_label?, fields: [{key,label,kind: text|list|table,ref?}]); "
+            "coverage (from_column, to_column, source_block?); relations (needs_column, "
+            "gives_column, what_column); open_items and checks (built by code); html (enabled). "
+            'A `ref` points at another section as \\"<key>.<field>\\". An empty list means free '
+            "text (Markdown)."
+        ),
+        "items": {"type": "object"},
+    },
+    "source": {
+        "type": "string",
+        "enum": ["generated", "collected"],
+        "description": "'generated' (the model fills it; default) or 'collected' (built by code)",
+    },
+    "collector": {
+        "type": "string",
+        "enum": ["open_items", "checks"],
+        "description": "Only for a collected section: which collector builds it",
+    },
+    "rules": {
+        "type": "array",
+        "description": (
+            "Structured checks that produce flags for a person to judge: "
+            "[{kind: covered_by|has_at_least_one|appears_exactly_once, from, field, to, "
+            "target_field?, link_field?, kind_field?, kind_value?, label}]"
+        ),
+        "items": {"type": "object"},
+    },
 }
 
 TOOLS = [
@@ -623,6 +1074,281 @@ TOOLS = [
         },
         execute=_execute_edit_template_row,
         describe=_describe_edit_template_row,
+    ),
+    Tool(
+        name="create_template",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "create_template",
+                "description": (
+                    "Create a document template — what the Templates settings screen builds. Name, "
+                    "kind (task → work items, page → pages), the one-line description shown in the "
+                    "picker, rules (instructions sent with every section), icon and sort_order; "
+                    "the sections can be created in the same call (see add_template_section for "
+                    "their fields) or added afterwards. Only project admins can do this, and the "
+                    "name must be free for that kind. Templates only generate; nothing is written "
+                    "to a document until apply_template or create_document_from_template. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["task", "page"]},
+                        "description": {"type": "string", "description": "One line, at most 255 characters"},
+                        "rules": {"type": "string", "description": "Instructions sent with every section"},
+                        "icon": {"type": "string", "description": "An emoji or icon name"},
+                        "sort_order": {"type": "number", "description": "Where it sits in the picker (lower first)"},
+                        "is_default": {
+                            "type": "boolean",
+                            "description": "Make it the template the create form auto-applies for this kind",
+                        },
+                        "sections": {
+                            "type": "array",
+                            "description": "The sections, in order (same fields as add_template_section)",
+                            "items": {
+                                "type": "object",
+                                "properties": SECTION_FIELDS,
+                                "required": ["heading"],
+                            },
+                        },
+                    },
+                    "required": ["project_id", "name"],
+                },
+            },
+        },
+        execute=_execute_create_template,
+        describe=_describe_create_template,
+        validate=_validate_create_template,
+    ),
+    Tool(
+        name="update_template",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "update_template",
+                "description": (
+                    "Change a template's own fields: name, kind (task|page), description (the "
+                    "one-line summary in the picker), rules (instructions sent with every "
+                    "section), is_default (what the create form auto-applies for that kind), "
+                    "icon, sort_order. Only the fields you pass change; its sections are "
+                    "changed with the section tools. A name another live template of that kind "
+                    "uses is refused, and so is a second default of a kind — tell the user which "
+                    "template is the default instead of clearing it (another one must become the "
+                    "default first). Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                        "name": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["task", "page"]},
+                        "description": {"type": "string", "description": "One line, at most 255 characters"},
+                        "rules": {"type": "string", "description": "Instructions sent with every section"},
+                        "is_default": {"type": "boolean"},
+                        "icon": {"type": "string", "description": "An emoji or icon name"},
+                        "sort_order": {"type": "number", "description": "Where it sits in the picker (lower first)"},
+                    },
+                    "required": ["project_id", "template_id"],
+                },
+            },
+        },
+        execute=_execute_update_template,
+        describe=_describe_update_template,
+        validate=_validate_update_template,
+    ),
+    Tool(
+        name="duplicate_template",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "duplicate_template",
+                "description": (
+                    "Copy a template and all of its sections (keys, blocks, prompts, rules), "
+                    'named "<name> (copy)" — or `name` when given. The copy is never the '
+                    "default. Use it to branch a template before changing one. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name to copy"},
+                        "name": {"type": "string", "description": "Name for the copy; omit for “(copy)”"},
+                    },
+                    "required": ["project_id", "template_id"],
+                },
+            },
+        },
+        execute=_execute_duplicate_template,
+        describe=_describe_duplicate_template,
+        validate=_validate_duplicate_template,
+    ),
+    Tool(
+        name="delete_template",
+        tier="destructive",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "delete_template",
+                "description": (
+                    "Delete a template (soft: it disappears from list_templates, and undo restores "
+                    "it). Documents already generated from it keep their sections; they just no "
+                    "longer link back to the template. This is the destructive tier and needs its "
+                    "own approval. Name exactly the template the user asked to remove."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                    },
+                    "required": ["project_id", "template_id"],
+                },
+            },
+        },
+        execute=_execute_delete_template,
+        describe=_describe_delete_template,
+        validate=_validate_delete_template,
+    ),
+    Tool(
+        name="add_template_section",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "add_template_section",
+                "description": (
+                    "Add a section to a template. heading is required; the key is a stable slug "
+                    "derived from it when omitted (refs point at it, so it never changes later). "
+                    "prompt is the instruction the model gets when the section is filled; "
+                    "placeholder is the hint a person sees in the empty section (140 characters). "
+                    "blocks is the typed output shape — see the block types below — and an empty "
+                    "list means free text. source 'collected' builds the section by code from the "
+                    "rest of the document and needs a collector (open_items or checks). rules are "
+                    "structured checks that produce flags ({kind: covered_by|has_at_least_one|"
+                    "appears_exactly_once, from, field, to, ...}). order inserts it there and "
+                    "shifts the rest. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                        **SECTION_FIELDS,
+                        "order": {"type": "integer", "description": "Position to insert at; omit to append"},
+                    },
+                    "required": ["project_id", "template_id", "heading"],
+                },
+            },
+        },
+        execute=_execute_add_template_section,
+        describe=_describe_add_template_section,
+        validate=_validate_add_template_section,
+    ),
+    Tool(
+        name="update_template_section",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "update_template_section",
+                "description": (
+                    "Change one section of a template (heading, prompt, placeholder, blocks, "
+                    "source, collector, rules). Only the fields you pass change. The key is "
+                    "immutable once set — refs point at it; delete and re-add the section to "
+                    "change one. Replacing `blocks` replaces the whole list, so pass it in "
+                    "full. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                        "section_id": {
+                            "type": "string",
+                            "description": "The section's id, its key, or its heading",
+                        },
+                        **SECTION_FIELDS,
+                    },
+                    "required": ["project_id", "template_id", "section_id"],
+                },
+            },
+        },
+        execute=_execute_update_template_section,
+        describe=_describe_update_template_section,
+        validate=_validate_update_template_section,
+    ),
+    Tool(
+        name="delete_template_section",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "delete_template_section",
+                "description": (
+                    "Remove one section from a template. Sections already in a generated document "
+                    "are untouched; the template just stops offering it. Undo restores it. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                        "section_id": {"type": "string", "description": "The section's id, key or heading"},
+                    },
+                    "required": ["project_id", "template_id", "section_id"],
+                },
+            },
+        },
+        execute=_execute_delete_template_section,
+        describe=_describe_delete_template_section,
+        validate=_validate_delete_template_section,
+    ),
+    Tool(
+        name="reorder_template_sections",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "reorder_template_sections",
+                "description": (
+                    "Set the order of a template's sections: list every section, in its new "
+                    "order, by id, key or heading. Generation runs in this order, and each "
+                    "section sees the ones before it, so order is meaning. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "template_id": {"type": "string", "description": "Template id or name"},
+                        "order": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Every section, by id, key or heading, first to last",
+                        },
+                    },
+                    "required": ["project_id", "template_id", "order"],
+                },
+            },
+        },
+        execute=_execute_reorder_template_sections,
+        describe=_describe_reorder_template_sections,
+        validate=_validate_reorder_template_sections,
     ),
 ]
 

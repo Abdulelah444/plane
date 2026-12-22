@@ -1,0 +1,665 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The Copilot authors document templates: create, edit, delete, duplicate, sections.
+
+Covers the card's acceptance list, one case per rule:
+
+* a MEMBER is refused on every authoring tool (templates are project settings);
+* ``blocks`` is validated against the known block descriptors, with a message
+  the model can fix;
+* ``duplicate_template`` yields a full copy, sections and their fields included;
+* ``delete_template`` is soft and the template disappears from ``list_templates``;
+* an ``is_default`` collision returns the constraint's error, never a 500;
+* approval diffs, and undo (delete → restore, update → previous values).
+"""
+
+import uuid
+
+import pytest
+
+from plane.db.models import (
+    Project,
+    ProjectMember,
+    ProjectTemplate,
+    ProjectTemplateSection,
+    User,
+)
+from plane.utils.ai_copilot import (
+    DESTRUCTIVE_TOOLS,
+    MUTATING_TOOLS,
+    describe_action,
+    execute_action,
+    is_destructive,
+    run_read_tool,
+)
+from plane.utils.copilot_diff import preview_diff
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+def _user(prefix):
+    token = uuid.uuid4().hex[:8]
+    return User.objects.create(email=f"{prefix}-{token}@example.com", username=f"{prefix}-{token}")
+
+
+@pytest.fixture
+def project(workspace, create_user):
+    project = Project.objects.create(name="Templates", identifier="TPL", workspace=workspace)
+    ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+    return project
+
+
+@pytest.fixture
+def member_user(workspace, project):
+    """A real MEMBER of the project (not an admin)."""
+    user = _user("tpl-member")
+    ProjectMember.objects.create(workspace=workspace, project=project, member=user, role=15, is_active=True)
+    return user
+
+
+@pytest.fixture
+def template(project):
+    template = ProjectTemplate.objects.create(
+        project=project,
+        workspace=project.workspace,
+        name="Design doc",
+        kind="task",
+        rules="Use the source.",
+        description="A design document.",
+    )
+    ProjectTemplateSection.objects.create(
+        template=template,
+        key="needs",
+        heading="Needs",
+        prompt="One row per module.",
+        order=0,
+        blocks=[{"type": "table", "columns": [{"key": "from", "label": "From", "ref": "tests.name"}]}],
+    )
+    ProjectTemplateSection.objects.create(
+        template=template,
+        key="tests",
+        heading="Tests",
+        prompt="Acceptance tests.",
+        order=1,
+        blocks=[{"type": "checklist", "fixed_items": ["Every listed test is green."]}],
+    )
+    ProjectTemplateSection.objects.create(template=template, key="notes", heading="Notes", prompt="Free text.", order=2)
+    return template
+
+
+def _run(user, project, tool, args):
+    return execute_action(user, project.workspace.slug, tool, {"project_id": str(project.id), **args})
+
+
+def _template(user, project, tool, args):
+    return _run(user, project, tool, args)
+
+
+# ---------------------------------------------------------------------------
+# Registry
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestRegistry:
+    def test_authoring_tools_are_registered_in_the_right_tiers(self):
+        for tool in (
+            "create_template",
+            "update_template",
+            "duplicate_template",
+            "add_template_section",
+            "update_template_section",
+            "delete_template_section",
+            "reorder_template_sections",
+        ):
+            assert tool in MUTATING_TOOLS, tool
+        assert "delete_template" in DESTRUCTIVE_TOOLS
+        assert is_destructive("delete_template")
+
+    def test_every_authoring_tool_is_undoable(self):
+        from plane.utils.copilot import registry
+
+        for tool in registry:
+            if tool.area != "templates" or tool.is_read:
+                continue
+            assert tool.inverse is not None, f"{tool.name} has no undo plan"
+            assert tool.snapshot is not None, f"{tool.name} has no snapshot"
+
+
+# ---------------------------------------------------------------------------
+# Permissions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestPermissions:
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "tool,args",
+        [
+            ("create_template", {"name": "New"}),
+            ("update_template", {"template_id": "x", "description": "changed"}),
+            ("delete_template", {"template_id": "x"}),
+            ("duplicate_template", {"template_id": "x"}),
+            ("add_template_section", {"template_id": "x", "heading": "New"}),
+            ("update_template_section", {"template_id": "x", "section_id": "needs", "heading": "X"}),
+            ("delete_template_section", {"template_id": "x", "section_id": "needs"}),
+            ("reorder_template_sections", {"template_id": "x", "order": ["needs"]}),
+        ],
+    )
+    def test_a_member_is_denied(self, project, member_user, template, tool, args):
+        args = {**args, "template_id": str(template.id)}
+        result = _template(member_user, project, tool, args)
+        assert "admin" in result["error"].lower()
+
+    @pytest.mark.django_db
+    def test_a_member_cannot_be_proposed_one_either(self, project, member_user, template):
+        from plane.utils.copilot import registry
+
+        tool = registry.get("update_template")
+        problem = tool.validate(
+            member_user, project.workspace.slug, {"project_id": str(project.id), "template_id": str(template.id)}
+        )
+        assert problem and "admin" in problem.lower()
+
+    @pytest.mark.django_db
+    def test_an_outsider_cannot_author(self, project, template):
+        outsider = _user("tpl-outsider")
+        result = _template(outsider, project, "update_template", {"template_id": str(template.id), "description": "x"})
+        assert "error" in result
+
+
+# ---------------------------------------------------------------------------
+# create_template
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestCreateTemplate:
+    @pytest.mark.django_db
+    def test_a_template_and_its_sections_are_created_in_one_call(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bug report",
+                "kind": "task",
+                "description": "How we file bugs",
+                "rules": "Be specific.",
+                "sections": [
+                    {
+                        "heading": "What happened",
+                        "prompt": "Describe the reproduction.",
+                        "source": "generated",
+                        "collector": "",
+                    },
+                    {"heading": "Open questions", "source": "collected", "collector": "open_items"},
+                ],
+            },
+        )
+        assert "error" not in result, result
+        assert result["name"] == "Bug report"
+        assert [section["heading"] for section in result["sections"]] == ["What happened", "Open questions"]
+        assert [section["key"] for section in result["sections"]] == ["what-happened", "open-questions"]
+        assert result["sections"][1]["collector"] == "open_items"
+
+        created = ProjectTemplate.objects.get(pk=result["id"])
+        assert created.sections.count() == 2
+
+    @pytest.mark.django_db
+    def test_a_live_name_per_kind_is_enforced(self, project, create_user, template):
+        result = _template(create_user, project, "create_template", {"name": "design doc", "kind": "task"})
+        assert "already exists" in result["error"]
+        assert ProjectTemplate.objects.filter(project=project, deleted_at__isnull=True).count() == 1
+
+        # The same name is fine for the other kind: names are unique per kind.
+        other = _template(create_user, project, "create_template", {"name": "Design doc", "kind": "page"})
+        assert "error" not in other, other
+
+    @pytest.mark.django_db
+    def test_an_unknown_block_type_is_rejected_with_a_fixable_message(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bad blocks",
+                "sections": [{"heading": "Table", "blocks": [{"type": "spreadsheet"}]}],
+            },
+        )
+        assert "Unknown block type" in result["error"]
+        assert "table" in result["error"]  # it lists the known types
+        assert not ProjectTemplate.objects.filter(name="Bad blocks").exists()
+
+    @pytest.mark.django_db
+    def test_a_block_with_an_unknown_field_is_rejected(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bad field",
+                "sections": [{"heading": "Notes", "blocks": [{"type": "prose", "columns": []}]}],
+            },
+        )
+        assert "prose block has no field" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Bad field").exists()
+
+    @pytest.mark.django_db
+    def test_a_table_without_columns_is_rejected(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "add_template_section",
+            {"template_id": str(template.id), "heading": "Matrix", "blocks": [{"type": "table", "columns": []}]},
+        )
+        assert "needs columns" in result["error"]
+
+    @pytest.mark.django_db
+    def test_a_bad_ref_names_the_sections_that_do_exist(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "add_template_section",
+            {
+                "template_id": str(template.id),
+                "heading": "Links",
+                "blocks": [{"type": "table", "columns": [{"key": "a", "label": "A", "ref": "missing.name"}]}],
+            },
+        )
+        assert "names no section" in result["error"]
+        assert "needs" in result["error"]
+
+    @pytest.mark.django_db
+    def test_a_collected_section_without_a_collector_is_rejected(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "add_template_section",
+            {"template_id": str(template.id), "heading": "Built by nobody", "source": "collected"},
+        )
+        assert "collector" in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# update_template
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestUpdateTemplate:
+    @pytest.mark.django_db
+    def test_fields_are_changed(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template",
+            {"template_id": str(template.id), "description": "A short summary", "rules": "New rules", "icon": "📐"},
+        )
+        assert "error" not in result, result
+        template.refresh_from_db()
+        assert template.description == "A short summary"
+        assert template.rules == "New rules"
+        assert template.icon == "📐"
+
+    @pytest.mark.django_db
+    def test_a_default_collision_returns_the_constraint_error(self, project, create_user, template):
+        ProjectTemplate.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Executor",
+            kind="task",
+            is_default=True,
+        )
+        result = _template(
+            create_user, project, "update_template", {"template_id": str(template.id), "is_default": True}
+        )
+        assert "Executor" in result["error"]
+        assert "already the default" in result["error"]
+        template.refresh_from_db()
+        assert template.is_default is False
+
+    @pytest.mark.django_db
+    def test_clearing_the_only_default_is_refused(self, project, create_user, template):
+        ProjectTemplate.objects.filter(pk=template.pk).update(is_default=True)
+        result = _template(
+            create_user, project, "update_template", {"template_id": str(template.id), "is_default": False}
+        )
+        assert "cannot be left without a default" in result["error"]
+
+    @pytest.mark.django_db
+    def test_becoming_the_default_works_when_none_exists(self, project, create_user, template):
+        result = _template(
+            create_user, project, "update_template", {"template_id": str(template.id), "is_default": True}
+        )
+        assert "error" not in result, result
+        template.refresh_from_db()
+        assert template.is_default is True
+
+    @pytest.mark.django_db
+    def test_renaming_onto_a_live_name_is_refused(self, project, create_user, template):
+        ProjectTemplate.objects.create(project=project, workspace=project.workspace, name="Executor", kind="task")
+        result = _template(
+            create_user, project, "update_template", {"template_id": str(template.id), "name": "Executor"}
+        )
+        assert "already exists" in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# duplicate_template
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestDuplicateTemplate:
+    @pytest.mark.django_db
+    def test_the_copy_carries_every_section_field(self, project, create_user, template):
+        result = _template(create_user, project, "duplicate_template", {"template_id": str(template.id)})
+        assert "error" not in result, result
+        assert result["name"] == "Design doc (copy)"
+        assert result["is_default"] is False
+        assert result["rules"] == "Use the source."
+        assert [section["key"] for section in result["sections"]] == ["needs", "tests", "notes"]
+        assert result["sections"][0]["blocks"][0]["columns"][0]["ref"] == "tests.name"
+        assert result["sections"][1]["blocks"][0]["fixed_items"] == ["Every listed test is green."]
+
+        copy = ProjectTemplate.all_objects.get(pk=result["id"])
+        assert copy.project_id == project.id
+        assert copy.sections.count() == template.sections.filter(deleted_at__isnull=True).count()
+
+    @pytest.mark.django_db
+    def test_a_second_copy_gets_a_free_name(self, project, create_user, template):
+        first = _template(create_user, project, "duplicate_template", {"template_id": str(template.id)})
+        # Copying the same source twice would name both "Design doc (copy)", so
+        # the name walks on rather than colliding with the live one.
+        second = _template(create_user, project, "duplicate_template", {"template_id": str(template.id)})
+        assert first["name"] == "Design doc (copy)"
+        assert second["name"] == "Design doc (copy 2)"
+        # Copying the copy says the original's name once, not "copy (copy)".
+        third = _template(create_user, project, "duplicate_template", {"template_id": first["id"]})
+        assert third["name"] == "Design doc (copy 2)" or third["name"].count("copy") == 1
+
+
+# ---------------------------------------------------------------------------
+# delete_template
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestDeleteTemplate:
+    @pytest.mark.django_db
+    def test_delete_is_soft_and_hides_it_from_list_templates(self, project, create_user, template):
+        from plane.db.models import TemplateGeneration
+
+        TemplateGeneration.objects.create(
+            project=project, workspace=project.workspace, template=template, source_text="x"
+        )
+        described = describe_action(
+            create_user,
+            project.workspace.slug,
+            "delete_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        assert "Design doc" in described
+        assert "3 sections" in described
+        assert "1 generated document" in described
+
+        result = _template(create_user, project, "delete_template", {"template_id": str(template.id)})
+        assert "error" not in result, result
+        assert result["deleted"] is True
+
+        template.refresh_from_db()
+        assert template.deleted_at is not None
+        assert template.is_default is False
+
+        listing = run_read_tool(create_user, project.workspace.slug, "list_templates", {"project_id": str(project.id)})
+        assert [row["name"] for row in listing["templates"]] == []
+        # A generated document is not touched by the delete.
+        assert TemplateGeneration.objects.filter(template=template).count() == 1
+
+
+# ---------------------------------------------------------------------------
+# Sections
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestTemplateSections:
+    @pytest.mark.django_db
+    def test_a_section_is_added_and_get_template_sees_it(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "add_template_section",
+            {
+                "template_id": str(template.id),
+                "heading": "Rollout plan",
+                "prompt": "How it ships.",
+                "placeholder": "Steps, owners, dates",
+                "blocks": [{"type": "list"}],
+                "rules": [{"kind": "has_at_least_one", "from": "runtime", "field": "name", "to": "needs"}],
+            },
+        )
+        assert "error" not in result, result
+        detail = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "get_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        assert [section["heading"] for section in detail["sections"]] == [
+            "Needs",
+            "Tests",
+            "Notes",
+            "Rollout plan",
+        ]
+        assert detail["sections"][-1]["placeholder"] == "Steps, owners, dates"
+
+    @pytest.mark.django_db
+    def test_inserting_at_a_position_shifts_the_rest(self, project, create_user, template):
+        _template(
+            create_user,
+            project,
+            "add_template_section",
+            {"template_id": str(template.id), "heading": "Intro", "order": 0},
+        )
+        keys = list(
+            ProjectTemplateSection.objects.filter(template=template, deleted_at__isnull=True)
+            .order_by("order", "created_at")
+            .values_list("key", flat=True)
+        )
+        assert keys == ["intro", "needs", "tests", "notes"]
+
+    @pytest.mark.django_db
+    def test_the_generation_pipeline_sees_the_new_order(self, project, create_user, template):
+        from plane.utils.template_generation import hydrate_sections
+
+        _template(
+            create_user,
+            project,
+            "reorder_template_sections",
+            {"template_id": str(template.id), "order": ["notes", "needs", "tests"]},
+        )
+        template.refresh_from_db()
+        assert [section["key"] for section in hydrate_sections(template)] == ["notes", "needs", "tests"]
+
+    @pytest.mark.django_db
+    def test_a_partial_reorder_is_refused(self, project, create_user, template):
+        result = _template(
+            create_user, project, "reorder_template_sections", {"template_id": str(template.id), "order": ["notes"]}
+        )
+        assert "Name every section" in result["error"]
+
+    @pytest.mark.django_db
+    def test_a_section_field_changes(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {"template_id": str(template.id), "section_id": "tests", "prompt": "Every acceptance test."},
+        )
+        assert "error" not in result, result
+        section = ProjectTemplateSection.objects.get(template=template, key="tests")
+        assert section.prompt == "Every acceptance test."
+
+    @pytest.mark.django_db
+    def test_a_changed_key_is_refused(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {"template_id": str(template.id), "section_id": "tests", "key": "acceptance"},
+        )
+        assert "stable" in result["error"]
+        assert ProjectTemplateSection.objects.filter(template=template, key="tests").exists()
+
+    @pytest.mark.django_db
+    def test_deleting_a_section_is_soft_and_hides_it(self, project, create_user, template):
+        result = _template(
+            create_user, project, "delete_template_section", {"template_id": str(template.id), "section_id": "notes"}
+        )
+        assert "error" not in result, result
+        notes = ProjectTemplateSection.all_objects.get(template=template, key="notes")
+        assert notes.deleted_at is not None
+        detail = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "get_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        assert [section["key"] for section in detail["sections"]] == ["needs", "tests"]
+
+    @pytest.mark.django_db
+    def test_a_deleted_section_key_can_be_reused(self, project, create_user, template):
+        _template(
+            create_user, project, "delete_template_section", {"template_id": str(template.id), "section_id": "notes"}
+        )
+        result = _template(
+            create_user, project, "add_template_section", {"template_id": str(template.id), "heading": "Notes"}
+        )
+        assert "error" not in result, result
+
+
+# ---------------------------------------------------------------------------
+# Diffs and undo
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestDiffsAndUndo:
+    @pytest.mark.django_db
+    def test_update_diff_shows_before_and_after(self, project, create_user, template):
+        preview = preview_diff(
+            create_user,
+            project.workspace.slug,
+            "update_template",
+            {"project_id": str(project.id), "template_id": str(template.id), "description": "New summary"},
+        )
+        rows = preview["items"][0]["fields"]
+        assert {"field": "description", "before": "A design document.", "after": "New summary"} in rows
+
+    @pytest.mark.django_db
+    @pytest.mark.django_db
+    def test_section_diff_shows_the_prompt_change(self, project, create_user, template):
+        preview = preview_diff(
+            create_user,
+            project.workspace.slug,
+            "update_template_section",
+            {"project_id": str(project.id), "template_id": str(template.id), "section_id": "tests", "prompt": "New"},
+        )
+        rows = preview["items"][0]["fields"]
+        assert rows == [{"field": "prompt", "before": "Acceptance tests.", "after": "New"}]
+
+    def test_delete_undo_restores_the_template(self):
+        from plane.utils.copilot import registry
+
+        plan = registry.get("delete_template").inverse({}, {"template_id": "t-1"}, {"id": "t-1", "name": "Design doc"})
+        assert plan["undoable"] is True
+        assert plan["steps"] == [{"op": "restore_templates", "ids": ["t-1"]}]
+
+    def test_update_undo_restores_the_previous_values(self):
+        from plane.utils.copilot import registry
+
+        before = {
+            "project_id": "p-1",
+            "template_id": "t-1",
+            "fields": {"name": "Design doc", "description": "Old", "is_default": False},
+        }
+        plan = registry.get("update_template").inverse({}, before, {"id": "t-1"})
+        assert plan["undoable"] is True
+        assert plan["steps"][0]["op"] == "set_templates"
+        assert plan["steps"][0]["items"][0]["fields"]["description"] == "Old"
+
+    def test_section_undo_restores_every_section(self):
+        from plane.utils.copilot import registry
+
+        before = {
+            "template_id": "t-1",
+            "sections": [
+                {"id": "s-2", "key": "tests", "fields": {"order": 1}, "deleted_at": None},
+                {"id": "s-1", "key": "needs", "fields": {"order": 0}, "deleted_at": None},
+            ],
+        }
+        plan = registry.get("reorder_template_sections").inverse({}, before, {"id": "t-1"})
+        assert plan["steps"][0]["op"] == "set_template_sections"
+        assert [item["id"] for item in plan["steps"][0]["items"]] == ["s-2", "s-1"]
+
+    @pytest.mark.django_db
+    def test_undo_applies_against_the_database(self, project, create_user, template):
+        """The stored plan, applied, really puts the previous values back."""
+        from plane.utils import copilot_undo
+        from plane.utils.copilot import registry
+
+        entry = registry.get("update_template")
+        args = {"project_id": str(project.id), "template_id": str(template.id), "description": "Changed"}
+        before = copilot_undo.capture(create_user, project.workspace.slug, "update_template", args)
+        result = _template(
+            create_user, project, "update_template", {"template_id": str(template.id), "description": "Changed"}
+        )
+        assert "error" not in result, result
+        template.refresh_from_db()
+        assert template.description == "Changed"
+
+        plan = entry.inverse(args, before, result)
+        applied = copilot_undo.apply_plan(create_user, project.workspace.slug, plan)
+        assert applied.get("error") is None, applied
+        template.refresh_from_db()
+        assert template.description == "A design document."
+
+    @pytest.mark.django_db
+    def test_delete_undo_applies_against_the_database(self, project, create_user, template):
+        from plane.utils import copilot_undo
+        from plane.utils.copilot import registry
+
+        args = {"project_id": str(project.id), "template_id": str(template.id)}
+        result = _template(create_user, project, "delete_template", {"template_id": str(template.id)})
+        plan = registry.get("delete_template").inverse(args, {}, result)
+        applied = copilot_undo.apply_plan(create_user, project.workspace.slug, plan)
+        assert applied.get("error") is None, applied
+        template.refresh_from_db()
+        assert template.deleted_at is None
+        assert template.sections.filter(deleted_at__isnull=True).count() == 3
+
+    @pytest.mark.django_db
+    def test_section_delete_undo_restores_the_row_in_place(self, project, create_user, template):
+        from plane.utils import copilot_undo
+        from plane.utils.copilot import registry
+
+        args = {"project_id": str(project.id), "template_id": str(template.id), "section_id": "notes"}
+        before = copilot_undo.capture(create_user, project.workspace.slug, "delete_template_section", args)
+        result = _template(
+            create_user, project, "delete_template_section", {"template_id": str(template.id), "section_id": "notes"}
+        )
+        notes_id = result["section_id"]
+        plan = registry.get("delete_template_section").inverse(args, before, result)
+        applied = copilot_undo.apply_plan(create_user, project.workspace.slug, plan)
+        assert applied.get("error") is None, applied
+        notes = ProjectTemplateSection.all_objects.get(pk=notes_id)
+        assert notes.deleted_at is None
+        assert notes.order == 2

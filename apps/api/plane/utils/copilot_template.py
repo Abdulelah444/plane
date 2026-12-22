@@ -225,33 +225,18 @@ def list_templates(project: Project, kind: Optional[str] = None) -> dict:
 
 
 def template_detail(project: Project, ref: str) -> dict:
-    """One template in full: rules, and every section with its prompt and blocks."""
+    """One template in full: rules, and every section with its prompt and blocks.
+
+    Built from the authoring view (``copilot_template_admin.template_view``) so
+    a delete, add or reorder made through the authoring tools is what the next
+    read — and the generation pipeline, which orders by ``order`` too — sees.
+    """
+    from plane.utils.copilot_template_admin import template_view
+
     resolved = resolve_template(project, ref)
     if isinstance(resolved, str):
         return {"error": resolved}
-    template = resolved
-    return {
-        "id": str(template.id),
-        "name": template.name,
-        "kind": template.kind,
-        "kind_label": KIND_LABEL.get(template.kind, template.kind),
-        "applies_to": TARGET_LABEL[target_for_kind(template.kind)],
-        "description": template.description or "",
-        "is_default": template.is_default,
-        "rules": template.rules or "",
-        "sections": [
-            {
-                "key": section.key,
-                "heading": section.heading,
-                "prompt": section.prompt or "",
-                "source": section.source,
-                "blocks": section.blocks or [],
-                "rules": section.rules or [],
-                "order": section.order,
-            }
-            for section in template.sections.all()
-        ],
-    }
+    return template_view(resolved)
 
 
 def list_flags(project: Project, generation: TemplateGeneration) -> dict:

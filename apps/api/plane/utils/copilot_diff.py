@@ -572,6 +572,222 @@ def _template_preview(user, slug: str, tool: str, args: dict) -> dict:
     return payload
 
 
+def _template_admin_preview(user, slug: str, tool: str, args: dict) -> dict:
+    """Before/after rows for a template or section write.
+
+    The card shows the template's fields that really change (or, for a create,
+    the new name), and for a section write the field-by-field difference. A
+    reorder shows each section's position before and after, because position is
+    the meaning a reorder changes. A delete shows what goes: its section
+    headings and how many generated documents link to it.
+    """
+    from plane.utils import copilot_template_admin as admin
+
+    ref = args.get("project_id") or ""
+    if not ref:
+        return {}
+    project = _project_for(ref, slug)
+    if project is None:
+        return {}
+
+    payload = {"tool": tool, "count": 0}
+    template_ref = args.get("template_id") or args.get("template")
+
+    if tool == "create_template":
+        fields = []
+        for field, label in _TEMPLATE_LABELS:
+            if args.get(field) is None:
+                continue
+            fields.append({"field": label, "before": "", "after": admin._template_value(field, args.get(field))})
+        sections = args.get("sections") or []
+        headings = [str(section.get("heading") or "") for section in sections if isinstance(section, dict)]
+        payload.update(
+            {
+                "items": [{"identifier": str(args.get("name") or ""), "fields": fields}],
+                "count": 1,
+                "kind": admin.normalize_kind(args.get("kind")) or "task",
+                "sections": headings,
+            }
+        )
+        return payload
+
+    template = admin.resolve_template_ref(project, template_ref) if template_ref else None
+    if template is None:
+        return payload
+    name = template.name
+
+    if tool in ("update_template", "duplicate_template"):
+        if tool == "duplicate_template":
+            payload.update(
+                {
+                    "items": [
+                        {
+                            "identifier": f"{name} → {args.get('name') or f'{name} (copy)'}",
+                            "fields": [
+                                {
+                                    "field": "sections copied",
+                                    "before": "",
+                                    "after": str(len(list(admin.live_sections(template)))),
+                                }
+                            ],
+                        }
+                    ],
+                    "count": 1,
+                }
+            )
+            return payload
+        _fields, _error, changes = admin.validate_template_write(project, args, template=template)
+        rows = [
+            {
+                "field": _TEMPLATE_FIELD_LABELS.get(change["field"], change["field"]),
+                "before": change["before"],
+                "after": change["after"],
+            }
+            for change in changes
+        ]
+        if not rows:
+            return {}
+        payload.update({"items": [{"identifier": name, "fields": rows}], "count": 1})
+        return payload
+
+    if tool == "delete_template":
+        payload.update(
+            {
+                "items": [{"identifier": name, "fields": [{"field": "deleted", "before": "live", "after": "removed"}]}],
+                "count": 1,
+                "sections": [section.heading for section in admin.live_sections(template)],
+                "generations": admin._generation_count(template),
+            }
+        )
+        return payload
+
+    if tool == "reorder_template_sections":
+        positions = {str(section.id): index + 1 for index, section in enumerate(admin.live_sections(template))}
+        rows = []
+        for index, ref in enumerate(args.get("order") or []):
+            section = admin._resolve_section(template, ref)
+            if section is None:
+                continue
+            rows.append(
+                {
+                    "field": section.heading,
+                    "before": str(positions.get(str(section.id), "")),
+                    "after": str(index + 1),
+                }
+            )
+        if not rows:
+            return {}
+        payload.update({"items": [{"identifier": name, "fields": rows}], "count": 1})
+        return payload
+
+    section_ref = args.get("section_id") or args.get("section") or args.get("section_key")
+    keys = {item.key for item in admin.live_sections(template) if item.key}
+    if tool == "add_template_section":
+        _fields, _problems = admin.validate_section(args, section_keys=keys, creating=True)
+        rows = [
+            {
+                "field": _SECTION_FIELD_LABELS.get(field, field),
+                "before": "",
+                "after": change["after"],
+            }
+            for field in _fields
+            for change in admin._section_changes(_blank_section(), {field: _fields[field]})
+        ]
+        payload.update(
+            {
+                "items": [{"identifier": str(args.get("heading") or ""), "fields": rows}],
+                "count": 1,
+                "template": name,
+            }
+        )
+        return payload
+
+    section = admin._resolve_section(template, section_ref) if section_ref else None
+    if section is None:
+        return payload
+    if tool == "delete_template_section":
+        payload.update(
+            {
+                "items": [
+                    {
+                        "identifier": f"{name} · {section.heading}",
+                        "fields": [{"field": "deleted", "before": "live", "after": "removed"}],
+                    }
+                ],
+                "count": 1,
+                "sections": [section.heading],
+            }
+        )
+        return payload
+
+    _fields, _problems = admin.validate_section(args, section_keys=keys, creating=False)
+    changes = admin._section_changes(section, _fields)
+    if not changes:
+        return {}
+    rows = [
+        {
+            "field": _SECTION_FIELD_LABELS.get(change["field"], change["field"]),
+            "before": change["before"],
+            "after": change["after"],
+        }
+        for change in changes
+    ]
+    payload.update(
+        {"items": [{"identifier": f"{name} · {section.heading}", "fields": rows}], "count": 1, "template": name}
+    )
+    return payload
+
+
+def _blank_section():
+    """A stand-in section with no values, so a create's diff renders every field as new."""
+
+    class _Blank:
+        def __getattr__(self, name):
+            return None
+
+    return _Blank()
+
+
+#: Template fields as the card names them.
+_TEMPLATE_LABELS = (
+    ("name", "name"),
+    ("kind", "kind"),
+    ("description", "description"),
+    ("rules", "rules"),
+    ("is_default", "default"),
+    ("icon", "icon"),
+    ("sort_order", "sort order"),
+)
+_TEMPLATE_FIELD_LABELS = dict(_TEMPLATE_LABELS)
+
+#: Section fields as the card names them.
+_SECTION_LABELS = (
+    ("heading", "heading"),
+    ("key", "key"),
+    ("prompt", "prompt"),
+    ("placeholder", "placeholder"),
+    ("blocks", "blocks"),
+    ("source", "source"),
+    ("collector", "collector"),
+    ("rules", "rules"),
+)
+_SECTION_FIELD_LABELS = dict(_SECTION_LABELS)
+
+#: The template-authoring tools and the preview each one needs.
+_TEMPLATE_ADMIN_TOOLS = frozenset(
+    {
+        "create_template",
+        "update_template",
+        "delete_template",
+        "duplicate_template",
+        "add_template_section",
+        "update_template_section",
+        "delete_template_section",
+        "reorder_template_sections",
+    }
+)
+
+
 def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     """Compute a readable before/after preview for an update proposal.
 
@@ -592,6 +808,9 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     """
     if tool in _RULE_TOOLS:
         return _rule_preview(user, slug, tool, args)
+
+    if tool in _TEMPLATE_ADMIN_TOOLS:
+        return _template_admin_preview(user, slug, tool, args)
 
     if tool in _TEMPLATE_TOOLS:
         return _template_preview(user, slug, tool, args)
