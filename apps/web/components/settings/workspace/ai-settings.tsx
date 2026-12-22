@@ -12,11 +12,24 @@ import { Button } from "@makeplane/propel/components/button";
 import { ThumbsDownOutline, ThumbsUpOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
-import type { TAICopilotFeedback, TSearchByMeaningSettings, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
+import type {
+  TAICopilotFeedback,
+  TCopilotBudgets,
+  TCopilotSafetySettings,
+  TSearchByMeaningSettings,
+  TWorkspaceAIEntity,
+  TWorkspaceAITool,
+} from "@plane/types";
 import { cn } from "@plane/utils";
 // local imports
 import { WorkspaceAgentsSettings } from "./agents-settings";
 import { CopilotChangeHistory } from "./copilot-change-history";
+import {
+  WorkspaceBudgetsSection,
+  WorkspaceInlineAISection,
+  WorkspaceSafetySection,
+  useWorkspaceCopilotSettings,
+} from "./copilot-sections";
 
 const copilotService = new AICopilotService();
 
@@ -284,6 +297,15 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
   const [draft, setDraft] = useState<Record<string, boolean> | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [searchByMeaning, setSearchByMeaning] = useState<TSearchByMeaningSettings | null>(null);
+  // The three sections card 52 adds beside the tools: each saves on its own, so
+  // the live values are kept here and seeded from the one settings fetch.
+  const { data: copilotSettings, mutate: mutateCopilotSettings } = useWorkspaceCopilotSettings(workspaceSlug);
+  const [liveSurfaces, setLiveSurfaces] = useState<Record<string, boolean> | null>(null);
+  const [liveSafety, setLiveSafety] = useState<TCopilotSafetySettings | null>(null);
+  const [liveBudgets, setLiveBudgets] = useState<TCopilotBudgets | null>(null);
+  const surfaces = liveSurfaces ?? copilotSettings?.surfaces;
+  const safety = liveSafety ?? copilotSettings?.safety;
+  const budgets = liveBudgets ?? copilotSettings?.budgets;
 
   // Admins also see every copilot rating. Fetch only when admin, so members
   // never pay (or see) the feedback surface.
@@ -486,6 +508,43 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           isAdmin={isAdmin}
           settings={searchByMeaningValue}
           onChanged={setSearchByMeaning}
+        />
+      )}
+
+      {surfaces && (
+        <WorkspaceInlineAISection
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          surfaces={surfaces}
+          explanations={copilotSettings?.surface_explanations ?? {}}
+          onSaved={(next) => {
+            setLiveSurfaces(next);
+            void mutateCopilotSettings();
+          }}
+        />
+      )}
+
+      {safety && (
+        <WorkspaceSafetySection
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          safety={safety}
+          onSaved={(next) => {
+            setLiveSafety(next);
+            void mutateCopilotSettings();
+          }}
+        />
+      )}
+
+      {budgets && (
+        <WorkspaceBudgetsSection
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          budgets={budgets}
+          onSaved={(next) => {
+            setLiveBudgets(next);
+            void mutateCopilotSettings();
+          }}
         />
       )}
 

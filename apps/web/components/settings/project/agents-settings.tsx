@@ -167,6 +167,8 @@ export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ w
     disabled?: string[];
     similarity_cutoff?: number;
     triage_fields?: string[];
+    copilot_enabled?: boolean;
+    indexed?: boolean;
   }) => {
     setBusy(true);
     try {
@@ -198,6 +200,22 @@ export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ w
       </div>
 
       <div className="flex flex-col divide-y divide-subtle rounded-md border border-subtle">
+        <SettingRow
+          label={t("copilot.agents.project_copilot_label")}
+          explanation={t("copilot.agents.project_copilot_explanation")}
+          checked={settings.copilot_enabled !== false}
+          disabled={!canManage || busy}
+          onChange={(next) => save({ copilot_enabled: next })}
+          testId="project-copilot-enabled"
+        />
+        <SettingRow
+          label={t("copilot.agents.project_index_label")}
+          explanation={t("copilot.agents.project_index_explanation")}
+          checked={settings.indexed !== false}
+          disabled={!canManage || busy}
+          onChange={(next) => save({ indexed: next })}
+          testId="project-copilot-indexed"
+        />
         <SettingRow
           label={t("copilot.agents.project_enabled_label")}
           explanation={t("copilot.agents.project_enabled_explanation")}

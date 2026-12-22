@@ -1,0 +1,177 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceBudgetsSection, WorkspaceInlineAISection, WorkspaceSafetySection } from "../copilot-sections";
+
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("@plane/blocks/toast", () => ({ setToast: toast }));
+
+const service = vi.hoisted(() => ({
+  getWorkspaceAgentSettings: vi.fn(),
+  updateWorkspaceAgentSettings: vi.fn(),
+}));
+vi.mock("@plane/services", () => ({
+  AICopilotService: class {
+    getWorkspaceAgentSettings = service.getWorkspaceAgentSettings;
+    updateWorkspaceAgentSettings = service.updateWorkspaceAgentSettings;
+  },
+}));
+
+const surface = (overrides: Record<string, unknown> = {}) => ({
+  rich_results: true,
+  sources: true,
+  insert_into_page: true,
+  inline_entries: true,
+  comments: true,
+  create_form: true,
+  intake: true,
+  chat_slash: true,
+  ...overrides,
+});
+
+const safety = (overrides: Record<string, unknown> = {}) => ({
+  plan_threshold_cards: 3,
+  plan_threshold_items: 20,
+  max_items_per_change: 500,
+  defaults: { plan_threshold_cards: 3, plan_threshold_items: 20, max_items_per_change: 500 },
+  ...overrides,
+});
+
+const budgets = (overrides: Record<string, unknown> = {}) => ({
+  workspace_token_budget: null as number | null,
+  user_token_budget: null as number | null,
+  ...overrides,
+});
+
+beforeEach(() => {
+  toast.mockReset();
+  service.updateWorkspaceAgentSettings.mockReset();
+  service.updateWorkspaceAgentSettings.mockImplementation(async (_slug, data) => data);
+});
+
+afterEach(cleanup);
+
+describe("WorkspaceInlineAISection", () => {
+  it("shows every surface with its plain explanation", () => {
+    render(
+      <WorkspaceInlineAISection
+        workspaceSlug="ws"
+        isAdmin
+        surfaces={surface()}
+        explanations={{ comments: "Offer help writing comments." }}
+        onSaved={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("Helping write comments")).toBeTruthy();
+    expect(screen.getByText("Offer help writing comments.")).toBeTruthy();
+    // Every surface row is present.
+    expect(screen.getByTestId("surface-row-chat_slash")).toBeTruthy();
+  });
+
+  it("saves the switch an admin flips", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(
+      <WorkspaceInlineAISection workspaceSlug="ws" isAdmin surfaces={surface()} explanations={{}} onSaved={onSaved} />
+    );
+
+    await user.click(screen.getByLabelText("Helping write comments"));
+    await user.click(screen.getByText("Save inline AI"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
+      surfaces: expect.objectContaining({ comments: false }),
+    });
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("keeps a member's switches read-only", () => {
+    render(
+      <WorkspaceInlineAISection
+        workspaceSlug="ws"
+        isAdmin={false}
+        surfaces={surface()}
+        explanations={{}}
+        onSaved={vi.fn()}
+      />
+    );
+
+    expect((screen.getByLabelText("Helping write comments") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByText("Save inline AI")).toBeNull();
+  });
+
+  it("reports a failed save instead of pretending it worked", async () => {
+    const user = userEvent.setup();
+    service.updateWorkspaceAgentSettings.mockRejectedValueOnce({ error: "nope" });
+    const onSaved = vi.fn();
+    render(
+      <WorkspaceInlineAISection workspaceSlug="ws" isAdmin surfaces={surface()} explanations={{}} onSaved={onSaved} />
+    );
+
+    await user.click(screen.getByLabelText("Help with intake requests"));
+    await user.click(screen.getByText("Save inline AI"));
+
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+  });
+});
+
+describe("WorkspaceSafetySection", () => {
+  it("shows the defaults as hints", () => {
+    render(<WorkspaceSafetySection workspaceSlug="ws" isAdmin safety={safety()} onSaved={vi.fn()} />);
+
+    expect(screen.getByText("3 by default.")).toBeTruthy();
+    expect(screen.getByText(/500 by default/)).toBeTruthy();
+  });
+
+  it("saves a raised cap", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(<WorkspaceSafetySection workspaceSlug="ws" isAdmin safety={safety()} onSaved={onSaved} />);
+
+    const field = screen.getByTestId("safety-max-items") as HTMLInputElement;
+    await user.tripleClick(field);
+    await user.keyboard("250");
+    await user.click(screen.getByText("Save safety"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
+      safety: expect.objectContaining({ max_items_per_change: 250 }),
+    });
+    expect(onSaved).toHaveBeenCalled();
+  });
+});
+
+describe("WorkspaceBudgetsSection", () => {
+  it("shows 0 for an unset (unlimited) cap", () => {
+    render(<WorkspaceBudgetsSection workspaceSlug="ws" isAdmin budgets={budgets()} onSaved={vi.fn()} />);
+
+    expect((screen.getByTestId("budget-workspace") as HTMLInputElement).value).toBe("0");
+  });
+
+  it("clears a cap back to unlimited by setting it to 0", async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkspaceBudgetsSection
+        workspaceSlug="ws"
+        isAdmin
+        budgets={budgets({ user_token_budget: 5000 })}
+        onSaved={vi.fn()}
+      />
+    );
+
+    const field = screen.getByTestId("budget-user") as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, "0");
+    await user.click(screen.getByText("Save usage limits"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
+      budgets: expect.objectContaining({ user_token_budget: null }),
+    });
+  });
+});

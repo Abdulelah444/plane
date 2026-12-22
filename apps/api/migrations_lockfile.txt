@@ -4,6 +4,6 @@
 # A merge conflict here means another PR added a migration to the same app first:
 # merge preview, delete your migration, and run makemigrations again.
 
-db: 0182_usercopilotsettings_agents_enabled_and_more
+db: 0184_copilot_surfaces_inline_ai
 
 license: 0006_instance_is_current_version_deprecated

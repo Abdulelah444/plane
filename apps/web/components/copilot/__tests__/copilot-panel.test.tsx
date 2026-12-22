@@ -154,8 +154,26 @@ beforeEach(async () => {
   store.historyLoadError = null;
   store.isLoadingSession = false;
   store.isLoadingHistory = false;
-  store.surfaces = { richResults: true, sources: true, insertIntoPage: true, inlineEntries: true };
-  store.surfaceOverrides = { richResults: true, sources: true, insertIntoPage: true, inlineEntries: true };
+  store.surfaces = {
+    richResults: true,
+    sources: true,
+    insertIntoPage: true,
+    inlineEntries: true,
+    comments: true,
+    createForm: true,
+    intake: true,
+    chatSlash: true,
+  };
+  store.surfaceOverrides = {
+    richResults: true,
+    sources: true,
+    insertIntoPage: true,
+    inlineEntries: true,
+    comments: true,
+    createForm: true,
+    intake: true,
+    chatSlash: true,
+  };
 });
 
 describe("CopilotPanel send and stream", () => {

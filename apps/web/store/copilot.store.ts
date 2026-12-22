@@ -88,7 +88,15 @@ export type TCopilotMessageState = "complete" | "streaming" | "error" | "stopped
  * "one click away" entry points (Ask-copilot headers, row menus, the Power-K
  * command, comment actions, create-form suggestions and the launcher).
  */
-export type TCopilotInlineSurface = "richResults" | "sources" | "insertIntoPage" | "inlineEntries";
+export type TCopilotInlineSurface =
+  | "richResults"
+  | "sources"
+  | "insertIntoPage"
+  | "inlineEntries"
+  | "comments"
+  | "createForm"
+  | "intake"
+  | "chatSlash";
 
 /** The effective on/off state of every inline surface, keyed by surface. */
 export type TCopilotSurfaceState = Record<TCopilotInlineSurface, boolean>;
@@ -109,6 +117,14 @@ export type TCopilotSurfaceSettings = {
   insert_into_page_enabled?: boolean;
   inline_entries_workspace_enabled?: boolean;
   inline_entries_enabled?: boolean;
+  comments_workspace_enabled?: boolean;
+  comments_enabled?: boolean;
+  create_form_workspace_enabled?: boolean;
+  create_form_enabled?: boolean;
+  intake_workspace_enabled?: boolean;
+  intake_enabled?: boolean;
+  chat_slash_workspace_enabled?: boolean;
+  chat_slash_enabled?: boolean;
 };
 
 /**
@@ -132,6 +148,10 @@ export function readSurfaceState(settings?: TSurfaceReadable | null): TCopilotSu
     insertIntoPage:
       settings?.insert_into_page_workspace_enabled !== false && settings?.insert_into_page_enabled !== false,
     inlineEntries: settings?.inline_entries_workspace_enabled !== false && settings?.inline_entries_enabled !== false,
+    comments: settings?.comments_workspace_enabled !== false && settings?.comments_enabled !== false,
+    createForm: settings?.create_form_workspace_enabled !== false && settings?.create_form_enabled !== false,
+    intake: settings?.intake_workspace_enabled !== false && settings?.intake_enabled !== false,
+    chatSlash: settings?.chat_slash_workspace_enabled !== false && settings?.chat_slash_enabled !== false,
   };
 }
 
@@ -142,6 +162,10 @@ export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Re
     sources: settings?.sources_enabled !== false,
     insertIntoPage: settings?.insert_into_page_enabled !== false,
     inlineEntries: settings?.inline_entries_enabled !== false,
+    comments: settings?.comments_enabled !== false,
+    createForm: settings?.create_form_enabled !== false,
+    intake: settings?.intake_enabled !== false,
+    chatSlash: settings?.chat_slash_enabled !== false,
   };
 }
 
@@ -163,6 +187,10 @@ const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   sources: "sources_enabled",
   insertIntoPage: "insert_into_page_enabled",
   inlineEntries: "inline_entries_enabled",
+  comments: "comments_enabled",
+  createForm: "create_form_enabled",
+  intake: "intake_enabled",
+  chatSlash: "chat_slash_enabled",
 };
 
 /** The settings-API keys the workspace-admin switch writes, per surface. */
@@ -171,6 +199,10 @@ const SURFACE_WORKSPACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   sources: "sources_workspace_enabled",
   insertIntoPage: "insert_into_page_workspace_enabled",
   inlineEntries: "inline_entries_workspace_enabled",
+  comments: "comments_workspace_enabled",
+  createForm: "create_form_workspace_enabled",
+  intake: "intake_workspace_enabled",
+  chatSlash: "chat_slash_workspace_enabled",
 };
 
 /** The most-specific item a screen-context payload names, as a short label. */

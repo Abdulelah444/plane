@@ -811,6 +811,35 @@ export type TWorkspaceAgentSettings = {
   effective?: TCopilotEffectiveAgentSettings;
   /** Set by the kill switch: how many queued or running runs it stopped. */
   runs_stopped?: number;
+  /** The admin allow switch per inline surface, for the surfaces an admin saved. */
+  surfaces?: Record<string, boolean>;
+  /** One plain sentence per surface, shown next to its switch. */
+  surface_explanations?: Record<string, string>;
+  safety?: TCopilotSafetySettings;
+  /** Whether search by meaning is on for this workspace. */
+  search_by_meaning?: boolean;
+  budgets?: TCopilotBudgets;
+};
+
+/** A workspace's safety rails for big changes. */
+export type TCopilotSafetySettings = {
+  /** Proposed cards at or above this count become one plan to approve once. */
+  plan_threshold_cards: number;
+  /** Items at or above this count become a plan even with few cards. */
+  plan_threshold_items: number;
+  /** A single change touching more items than this is refused. */
+  max_items_per_change: number;
+  defaults: {
+    plan_threshold_cards: number;
+    plan_threshold_items: number;
+    max_items_per_change: number;
+  };
+};
+
+/** The workspace's daily token caps (null = no limit). */
+export type TCopilotBudgets = {
+  workspace_token_budget: number | null;
+  user_token_budget: number | null;
 };
 
 /** What the workspace agents screen may change. */
@@ -824,6 +853,15 @@ export type TWorkspaceAgentSettingsUpdate = {
   agent_daily_tokens?: number | null;
   /** How many failed runs in a row pause a rule (0 = never). */
   agent_max_consecutive_failures?: number;
+  /** The admin allow switch per inline surface; merged with what is saved. */
+  surfaces?: Record<string, boolean>;
+  /** The safety rails; any subset may be sent. */
+  safety?: Partial<
+    Pick<TCopilotSafetySettings, "plan_threshold_cards" | "plan_threshold_items" | "max_items_per_change">
+  >;
+  search_by_meaning?: boolean;
+  /** Daily token caps; null clears a cap (unlimited). */
+  budgets?: Partial<Record<"workspace_token_budget" | "user_token_budget", number | null>>;
 };
 
 /** One rule's line in the monitoring panel (card 51). */
@@ -901,6 +939,10 @@ export type TProjectAgentSettings = {
   effective: TCopilotEffectiveAgentSettings;
   /** Intake triage / duplicate guard thresholds this project sets (card 50). */
   thresholds?: TProjectAgentThresholds;
+  /** The copilot is on for this project (false narrows the whole workspace). */
+  copilot_enabled?: boolean;
+  /** This project takes part in search by meaning (false leaves it out). */
+  indexed?: boolean;
 };
 
 /** The thresholds intake triage and the duplicate guard read. */

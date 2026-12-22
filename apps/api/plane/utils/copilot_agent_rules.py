@@ -56,6 +56,10 @@ from plane.utils.copilot_builtin_agents import (
     project_disabled_builtins,
 )
 from plane.utils.copilot_registry import accessible_projects
+from plane.utils.copilot_embedding import search_by_meaning_enabled
+from plane.utils.copilot_plan import max_items_per_change, plan_threshold_cards, plan_threshold_items
+from plane.utils.copilot_project_settings import project_copilot_enabled, project_indexed
+from plane.utils.copilot_surfaces import effective_surfaces
 from plane.utils.copilot_usage import usage_today, user_token_budget, workspace_token_budget
 
 # Where the approval policy lives on ``Workspace.ai_settings``.
@@ -438,6 +442,15 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
     if not rule.enabled:
         return RunBlock(CopilotAgentRule.PAUSE_DISABLED, "This agent is switched off.", kind="manual")
 
+    # The project admin's switch: it applies to every rule aimed at a project,
+    # not only to a built-in, so it is checked before the narrower agent checks.
+    if rule.project is not None and not project_copilot_enabled(rule.project):
+        return RunBlock(
+            CopilotAgentRule.PAUSE_SETTING,
+            "A project admin switched the copilot off for this project.",
+            kind="config",
+        )
+
     blocked = check_builtin_available(rule)
     if blocked is not None:
         return blocked
@@ -447,9 +460,7 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
         # pays from) its owner, so "connect a provider" alone leaves an admin
         # wondering whose.
         if user is None and rule.owner_id and rule.kind == CopilotAgentRule.KIND_WORKSPACE:
-            message = (
-                f"Connect a personal AI provider for {owner_name(rule)}, this agent's owner, to run this agent."
-            )
+            message = f"Connect a personal AI provider for {owner_name(rule)}, this agent's owner, to run this agent."
         else:
             message = "Connect a personal AI provider to run this agent."
         return RunBlock(CopilotAgentRule.PAUSE_NO_PROVIDER, message, kind="config")
@@ -504,9 +515,7 @@ def apply_pause(rule, block: Optional[RunBlock], *, save: bool = True):
     an empty or transient check never overwrites it (that would drop the "paused
     by hand" note), and only a config block or an explicit Resume replaces it.
     """
-    if block is not None and (
-        block.kind == "config" or block.code == CopilotAgentRule.PAUSE_NO_PROVIDER
-    ):
+    if block is not None and (block.kind == "config" or block.code == CopilotAgentRule.PAUSE_NO_PROVIDER):
         # A missing provider is a setting to fix wherever it is reported from,
         # so it always persists (card 44's contract for ``check_rule_can_run``).
         code = block.code
@@ -569,6 +578,7 @@ def resume_rule(rule, user=None):
     apply_pause(rule, block)
     return block
 
+
 # ---------------------------------------------------------------------------
 # Effective settings (workspace -> project -> person)
 # ---------------------------------------------------------------------------
@@ -629,9 +639,27 @@ def effective_copilot_settings(user, workspace, project=None, *, can_manage_proj
         # Only reachable from a route with an unknown slug; answer conservatively
         # rather than crashing, so the screen shows "nothing is on here".
         return {
-            "workspace": {"agents_enabled": False},
-            "project": {"project_id": None, "agents_enabled": False},
-            "personal": {"suggest_only_agents": False, "user_token_budget": None},
+            "workspace": {
+                "agents_enabled": False,
+                "surfaces": {},
+                "safety": {},
+                "search_by_meaning": {"enabled": False},
+                "budgets": {"workspace_token_budget": None, "user_token_budget": None},
+            },
+            "project": {
+                "project_id": None,
+                "agents_enabled": False,
+                "copilot_enabled": False,
+                "indexed": False,
+            },
+            "personal": {
+                "suggest_only_agents": False,
+                "user_token_budget": None,
+                "surfaces": {},
+                "always_show_diffs": True,
+                "memory_enabled": False,
+                "usage_today": {},
+            },
             "agents": [],
             "permissions": {
                 "can_approve": False,
@@ -659,6 +687,27 @@ def effective_copilot_settings(user, workspace, project=None, *, can_manage_proj
 
     disabled_workspace = disabled_builtins(workspace)
     disabled_project = project_disabled_builtins(project) if project is not None else []
+
+    # The inline surfaces: one row per surface, the workspace allow and the
+    # person's own switch, with the reason whenever one of them is off.
+    personal_row = user_copilot_settings(user)
+    surfaces = effective_surfaces(personal_row, workspace)
+    personal_surfaces = {surface: bool(payload["personal_enabled"]) for surface, payload in surfaces.items()}
+
+    # The workspace's safety rails for big changes; an admin sets them once and
+    # every turn honours them.
+    safety = {
+        "plan_threshold_cards": plan_threshold_cards(workspace),
+        "plan_threshold_items": plan_threshold_items(workspace),
+        "max_items_per_change": max_items_per_change(workspace),
+    }
+
+    budgets = {
+        "workspace_token_budget": workspace_token_budget(workspace),
+        "user_token_budget": user_token_budget(workspace),
+    }
+    today = usage_today(workspace, user) if user is not None and getattr(user, "pk", None) else None
+    personal = personal_copilot_settings(user)
 
     agents = []
     for key, entry in BUILTIN_AGENTS.items():
@@ -688,14 +737,28 @@ def effective_copilot_settings(user, workspace, project=None, *, can_manage_proj
             "members_can_create_rules": members_may_create_personal_rules(workspace),
             "is_admin": is_admin,
             "is_member": is_member,
+            # Every inline surface the workspace allows, with a plain sentence
+            # for the settings screen.
+            "surfaces": surfaces,
+            "safety": safety,
+            "search_by_meaning": {"enabled": search_by_meaning_enabled(workspace)},
+            "budgets": budgets,
         },
         "project": {
             "project_id": str(project.id) if project is not None else None,
             "agents_enabled": project_agents,
+            # A project admin's own two switches. Both only ever narrow.
+            "copilot_enabled": project_copilot_enabled(project),
+            "indexed": project_indexed(project),
         },
         "personal": {
             "suggest_only_agents": personal_agents,
             "user_token_budget": settings_.get(USER_TOKEN_BUDGET_KEY),
+            # The person's own switches, each defaulting ON for a new user.
+            "surfaces": personal_surfaces,
+            "always_show_diffs": personal.get("always_show_diffs", True),
+            "memory_enabled": personal.get("memory_enabled", True),
+            "usage_today": personal_usage(today, budgets),
         },
         # The built-ins and whether each would run for this caller here.
         "agents": agents,
@@ -744,6 +807,44 @@ def user_agents_enabled(user) -> bool:
     """Whether suggest-only agents are on for ``user`` (default on)."""
     row = user_copilot_settings(user)
     return bool(getattr(row, "agents_enabled", True))
+
+
+def personal_copilot_settings(user) -> dict:
+    """The person's own switches that apply across the copilot (not agent-only).
+
+    ``always_show_diffs`` and ``memory_enabled`` live on ``UserCopilotSettings``
+    and default ON for someone who has never saved anything, matching the
+    model's defaults: a new user gets the fuller experience and can turn it
+    down.
+    """
+    row = user_copilot_settings(user)
+    return {
+        "always_show_diffs": bool(getattr(row, "always_show_diffs", True)),
+        "memory_enabled": bool(getattr(row, "memory_enabled", True)),
+    }
+
+
+def personal_usage(today: Optional[dict], budgets: dict) -> dict:
+    """The caller's own spend today, as the "my usage today" row shows it.
+
+    ``today`` is :func:`plane.utils.copilot_usage.usage_today`; ``None`` means
+    there is no caller, so nothing has been spent. ``budget`` is the workspace's
+    per-member daily cap (``None`` when the admin set none), so the screen can
+    show "spent of allowed" without a second request.
+    """
+    if not today:
+        return {"spent": 0, "prompt_tokens": 0, "completion_tokens": 0, "calls": 0, "budget": None}
+    scope = today.get("user") or {}
+    spent = int(scope.get("prompt_tokens") or 0) + int(scope.get("completion_tokens") or 0)
+    caps = [cap for cap in (budgets.get("user_token_budget"),) if isinstance(cap, int) and cap > 0]
+    return {
+        "spent": spent,
+        "prompt_tokens": int(scope.get("prompt_tokens") or 0),
+        "completion_tokens": int(scope.get("completion_tokens") or 0),
+        "cached_tokens": int(scope.get("cached_tokens") or 0),
+        "calls": int(scope.get("calls") or 0),
+        "budget": min(caps) if caps else None,
+    }
 
 
 def user_agents_settings(user) -> dict:

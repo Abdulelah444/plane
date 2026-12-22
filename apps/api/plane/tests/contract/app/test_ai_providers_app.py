@@ -361,6 +361,15 @@ SURFACE_DEFAULTS = {
     # comment actions, create-form suggestions, the launcher).
     "inline_entries_workspace_enabled": True,
     "inline_entries_enabled": True,
+    # The four places inline AI writes for you (card 52).
+    "comments_workspace_enabled": True,
+    "comments_enabled": True,
+    "create_form_workspace_enabled": True,
+    "create_form_enabled": True,
+    "intake_workspace_enabled": True,
+    "intake_enabled": True,
+    "chat_slash_workspace_enabled": True,
+    "chat_slash_enabled": True,
 }
 
 

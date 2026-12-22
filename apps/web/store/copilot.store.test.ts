@@ -832,7 +832,16 @@ describe("per-proposal edit-form state", () => {
 });
 
 describe("inline surface switches", () => {
-  const allOn = { richResults: true, sources: true, insertIntoPage: true, inlineEntries: true };
+  const allOn = {
+    richResults: true,
+    sources: true,
+    insertIntoPage: true,
+    inlineEntries: true,
+    comments: true,
+    createForm: true,
+    intake: true,
+    chatSlash: true,
+  };
 
   it("defaults every surface on before the settings load", () => {
     const store = new CopilotStore();

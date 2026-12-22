@@ -141,6 +141,17 @@ class UserCopilotSettings(BaseModel):
     sources_enabled = models.BooleanField(default=True)
     insert_into_page_workspace_enabled = models.BooleanField(default=True)
     insert_into_page_enabled = models.BooleanField(default=True)
+    # The places inline AI writes for you, one pair of switches per place: the
+    # comment composer, the new-work-item form, intake requests, and the chat
+    # @-mentions / slash commands. All default ON, like every other surface.
+    comments_workspace_enabled = models.BooleanField(default=True)
+    comments_enabled = models.BooleanField(default=True)
+    create_form_workspace_enabled = models.BooleanField(default=True)
+    create_form_enabled = models.BooleanField(default=True)
+    intake_workspace_enabled = models.BooleanField(default=True)
+    intake_enabled = models.BooleanField(default=True)
+    chat_slash_workspace_enabled = models.BooleanField(default=True)
+    chat_slash_enabled = models.BooleanField(default=True)
     # Whether suggest-only proactive agents (the built-ins and the person's own
     # rules) are on for this user. On by default; a person can switch them off
     # for themselves, and an admin switches them off for the whole workspace.

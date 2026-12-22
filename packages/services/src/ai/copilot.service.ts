@@ -346,6 +346,8 @@ export class AICopilotService extends APIService {
       disabled?: string[];
       similarity_cutoff?: number;
       triage_fields?: string[];
+      copilot_enabled?: boolean;
+      indexed?: boolean;
     }
   ): Promise<TProjectAgentSettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/agents/`, data)

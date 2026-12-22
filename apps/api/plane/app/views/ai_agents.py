@@ -68,6 +68,33 @@ from plane.utils.copilot_agent_safety import (
     agent_tokens_today,
     max_consecutive_failures,
 )
+from plane.utils.copilot_embedding import SEARCH_BY_MEANING_KEY, search_by_meaning_enabled
+from plane.utils.copilot_plan import (
+    DEFAULT_MAX_ITEMS_PER_CHANGE,
+    DEFAULT_PLAN_THRESHOLD_CARDS,
+    DEFAULT_PLAN_THRESHOLD_ITEMS,
+    max_items_per_change,
+    plan_threshold_cards,
+    plan_threshold_items,
+)
+from plane.utils.copilot_project_settings import (
+    PROJECT_COPILOT_KEY,
+    PROJECT_INDEX_KEY,
+    project_copilot_enabled,
+    project_indexed,
+)
+from plane.utils.copilot_surfaces import (
+    COPILOT_SURFACES,
+    SURFACE_EXPLANATIONS,
+    SURFACES_KEY,
+    workspace_surface_overrides,
+)
+from plane.utils.copilot_usage import (
+    USER_TOKEN_BUDGET_KEY,
+    WORKSPACE_TOKEN_BUDGET_KEY,
+    user_token_budget,
+    workspace_token_budget,
+)
 from plane.utils.exception_logger import log_exception
 
 from .base import BaseAPIView
@@ -735,6 +762,26 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                 }
                 for entry in BUILTIN_AGENTS.values()
             ],
+            # The workspace's allow switches for the inline surfaces. Only the
+            # surfaces an admin has actually saved appear here, so a screen can
+            # show "not set" as "the person's own setting applies".
+            "surfaces": workspace_surface_overrides(workspace),
+            "surface_explanations": dict(SURFACE_EXPLANATIONS),
+            "safety": {
+                "plan_threshold_cards": plan_threshold_cards(workspace),
+                "plan_threshold_items": plan_threshold_items(workspace),
+                "max_items_per_change": max_items_per_change(workspace),
+                "defaults": {
+                    "plan_threshold_cards": DEFAULT_PLAN_THRESHOLD_CARDS,
+                    "plan_threshold_items": DEFAULT_PLAN_THRESHOLD_ITEMS,
+                    "max_items_per_change": DEFAULT_MAX_ITEMS_PER_CHANGE,
+                },
+            },
+            "search_by_meaning": search_by_meaning_enabled(workspace),
+            "budgets": {
+                "workspace_token_budget": workspace_token_budget(workspace),
+                "user_token_budget": user_token_budget(workspace),
+            },
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -828,18 +875,90 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                     {"error": f"Unknown built-in(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates[BUILTIN_AVAILABILITY_KEY] = sorted(set(BUILTIN_AGENTS) - set(offered))
+        if "surfaces" in request.data:
+            # The admin allow switch per inline surface, merged (never replaced)
+            # so a PATCH of one surface never drops another's saved value.
+            sent = request.data.get("surfaces")
+            if not isinstance(sent, dict):
+                return Response(
+                    {"error": "surfaces must be an object of surface: true/false"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            known = {surface for surface, _w, _p in COPILOT_SURFACES}
+            unknown = sorted(set(sent) - known)
+            if unknown:
+                return Response(
+                    {"error": f"Unknown surface(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            bad = [key for key, value in sent.items() if not isinstance(value, bool)]
+            if bad:
+                return Response(
+                    {"error": f"Each surface must be true or false: {', '.join(bad)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            updates[SURFACES_KEY] = {**workspace_surface_overrides(workspace), **sent}
+        if "safety" in request.data:
+            sent = request.data.get("safety")
+            if not isinstance(sent, dict):
+                return Response({"error": "safety must be an object"}, status=status.HTTP_400_BAD_REQUEST)
+            limits = {
+                "plan_threshold_cards": (1, 100),
+                "plan_threshold_items": (1, 100_000),
+                "max_items_per_change": (1, 100_000),
+            }
+            for key, (low, high) in limits.items():
+                if key not in sent:
+                    continue
+                value = sent.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or not (low <= value <= high):
+                    return Response(
+                        {"error": f"{key} must be a whole number between {low} and {high}"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                updates[key] = value
+        if "search_by_meaning" in request.data:
+            value = request.data.get("search_by_meaning")
+            if not isinstance(value, bool):
+                return Response(
+                    {"error": "search_by_meaning must be true or false"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates[SEARCH_BY_MEANING_KEY] = value
+        if "budgets" in request.data:
+            sent = request.data.get("budgets")
+            if not isinstance(sent, dict):
+                return Response({"error": "budgets must be an object"}, status=status.HTTP_400_BAD_REQUEST)
+            for key in (WORKSPACE_TOKEN_BUDGET_KEY, USER_TOKEN_BUDGET_KEY):
+                if key not in sent:
+                    continue
+                value = sent.get(key)
+                # ``None`` clears the cap (unlimited), so the key is removed
+                # rather than stored as null.
+                if value is None:
+                    updates[key] = None
+                    continue
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    return Response(
+                        {"error": f"{key} must be a whole number of tokens, or null for no limit"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                updates[key] = value
         if not updates and agent_budget is _UNSET:
             return Response(
                 {
                     "error": "Send agent_approval_policy, agents_enabled, members_can_create_rules, builtins, "
-                    "agent_daily_tokens or agent_max_consecutive_failures."
+                    "agent_daily_tokens, agent_max_consecutive_failures, surfaces, safety, search_by_meaning "
+                    "or budgets."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
             settings = {**(workspace.ai_settings or {})}
-            settings.update(updates)
+            # A cleared budget is stored as "no key", not as null, so every
+            # reader treats it the same as never having been set.
+            cleared = [key for key, value in updates.items() if value is None]
+            settings.update({key: value for key, value in updates.items() if value is not None})
+            for key in cleared:
+                settings.pop(key, None)
             if agent_budget is _UNSET:
                 pass
             elif agent_budget is None:
@@ -1137,6 +1256,10 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
                 "enabled": project_agents_enabled(project),
                 "disabled": project_disabled_builtins(project),
                 "thresholds": self._thresholds(project),
+                # The project admin's two copilot switches. Both only narrow:
+                # neither can open what the workspace closed.
+                "copilot_enabled": project_copilot_enabled(project),
+                "indexed": project_indexed(project),
             },
             status=status.HTTP_200_OK,
         )
@@ -1158,6 +1281,18 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
             )
 
         updates: dict = {}
+        copilot_enabled = _UNSET
+        indexed = _UNSET
+        if "copilot_enabled" in request.data:
+            value = request.data.get("copilot_enabled")
+            if not isinstance(value, bool):
+                return Response({"error": "copilot_enabled must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
+            copilot_enabled = value
+        if "indexed" in request.data:
+            value = request.data.get("indexed")
+            if not isinstance(value, bool):
+                return Response({"error": "indexed must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
+            indexed = value
         if "enabled" in request.data:
             enabled = request.data.get("enabled")
             if not isinstance(enabled, bool):
@@ -1201,14 +1336,19 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
                     {"error": f"Unknown field(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates["triage_fields"] = sorted(set(fields))
-        if not updates:
+        if not updates and copilot_enabled is _UNSET and indexed is _UNSET:
             return Response(
-                {"error": "Send enabled, disabled, similarity_cutoff or triage_fields."},
+                {"error": "Send enabled, disabled, similarity_cutoff, triage_fields, copilot_enabled or indexed."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         settings = {**(project.ai_settings or {})}
         settings[PROJECT_AGENTS_KEY] = {**project_agent_settings(project), **updates}
+        # The two copilot switches live beside the agent block, not inside it.
+        if copilot_enabled is not _UNSET:
+            settings[PROJECT_COPILOT_KEY] = {"enabled": copilot_enabled}
+        if indexed is not _UNSET:
+            settings[PROJECT_INDEX_KEY] = {"enabled": indexed}
         project.ai_settings = settings
         project.save(update_fields=["ai_settings", "updated_at"])
         return Response(
@@ -1217,6 +1357,8 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
                 "enabled": project_agents_enabled(project),
                 "disabled": project_disabled_builtins(project),
                 "thresholds": self._thresholds(project),
+                "copilot_enabled": project_copilot_enabled(project),
+                "indexed": project_indexed(project),
             },
             status=status.HTTP_200_OK,
         )
