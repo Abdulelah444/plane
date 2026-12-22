@@ -352,8 +352,11 @@ export class AICopilotService extends APIService {
 
   async updateMyAgentsSettings(
     workspaceSlug: string,
-    data: Partial<Pick<TCopilotMyAgentsSettings, "suggest_only_agents" | "digest_time" | "digest_delivery">> & {
+    data: {
+      /** The stored field name for the "my agents" switch (read back as ``suggest_only_agents``). */
       agents_enabled?: boolean;
+      digest_time?: string;
+      digest_delivery?: string;
     }
   ): Promise<TCopilotMyAgentsSettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/mine/`, data)

@@ -24,6 +24,7 @@ import { useCopilot } from "@/hooks/store/use-copilot";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import { CopilotMemorySettings } from "./copilot-memory";
+import { CopilotMyAgentsSettings } from "./copilot-my-agents";
 import { CopilotMessageControlsSettings } from "./copilot-message-controls";
 import { CopilotWindowModeSettings } from "./copilot-window-mode";
 
@@ -604,6 +605,7 @@ export const AIProvidersProfileSettings = observer(function AIProvidersProfileSe
       <CopilotWindowModeSettings />
       <CopilotMessageControlsSection />
       <CopilotMemorySettings />
+      <CopilotMyAgentsSettings />
     </div>
   );
 });

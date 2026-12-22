@@ -15,6 +15,7 @@ import { AICopilotService } from "@plane/services";
 import type { TAICopilotFeedback, TSearchByMeaningSettings, TWorkspaceAIEntity, TWorkspaceAITool } from "@plane/types";
 import { cn } from "@plane/utils";
 // local imports
+import { WorkspaceAgentsSettings } from "./agents-settings";
 import { CopilotChangeHistory } from "./copilot-change-history";
 
 const copilotService = new AICopilotService();
@@ -487,6 +488,8 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           onChanged={setSearchByMeaning}
         />
       )}
+
+      <WorkspaceAgentsSettings workspaceSlug={workspaceSlug} isAdmin={isAdmin} />
 
       {isAdmin && (
         <div className="flex flex-col gap-2">
