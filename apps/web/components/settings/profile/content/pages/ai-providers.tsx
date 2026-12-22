@@ -53,10 +53,15 @@ const KIND_OPTIONS: { value: TAIProviderKind; label: string; hint: string; baseU
   },
 ];
 
-const TASK_OPTIONS: { value: TAIProviderTask; label: string }[] = [
-  { value: "chat", label: "Copilot chat" },
-  { value: "description", label: "Work item descriptions" },
-  { value: "sections", label: "Document sections" },
+const TASK_OPTIONS: { value: TAIProviderTask; label: string; hint: string }[] = [
+  { value: "chat", label: "Copilot chat", hint: "Talking to the copilot in the panel." },
+  { value: "description", label: "Work item descriptions", hint: "Generating a work item's description." },
+  { value: "sections", label: "Document sections", hint: "Generating and regenerating template sections." },
+  {
+    value: "agents",
+    label: "Background agents",
+    hint: "Digests, stale work, cycle reports, intake triage and any agent you write — so a cheap model can do the background work while your chat keeps the strong one.",
+  },
 ];
 
 type TFormState = TAIProviderInput & { api_key: string };
@@ -365,6 +370,9 @@ function ProviderForm(props: {
 
       <div className="flex flex-col gap-2">
         <span className="text-caption-md-medium text-secondary">Use this provider for</span>
+        <span className="text-caption-sm-regular text-tertiary">
+          Pin a provider to the kinds of work it should run. Anything you do not pin uses your default provider.
+        </span>
         <div className="flex flex-wrap gap-2">
           {TASK_OPTIONS.map((task) => {
             const isActive = (form.task_overrides ?? []).includes(task.value);
@@ -373,6 +381,7 @@ function ProviderForm(props: {
                 key={task.value}
                 type="button"
                 onClick={() => toggleTask(task.value)}
+                title={task.hint}
                 className={cn(
                   "rounded-full border px-3 py-1 text-caption-sm-regular transition-colors",
                   isActive
@@ -386,6 +395,9 @@ function ProviderForm(props: {
             );
           })}
         </div>
+        <span className="text-caption-sm-regular text-tertiary">
+          {TASK_OPTIONS.find((option) => option.value === "agents")?.hint}
+        </span>
         <label className="mt-1 flex items-center gap-2 text-body-sm-regular text-secondary">
           <input
             type="checkbox"

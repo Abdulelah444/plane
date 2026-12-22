@@ -49,7 +49,7 @@ from django.utils import timezone
 
 from plane.db.models import CopilotAgentRule, CopilotAgentRun
 from plane.utils import ai_copilot
-from plane.utils.ai_provider import AIProviderError, require_personal_provider
+from plane.utils.ai_provider import AGENTS_TASK_KEY, AIProviderError, require_personal_provider
 from plane.utils.copilot_agent_rules import EVENT_TYPES, RunBlock, apply_pause, check_rule_can_run
 from plane.utils.copilot_agent_safety import (
     destructive_disabled,
@@ -876,7 +876,11 @@ def run_agent(
 
         if provider is None:
             try:
-                provider = require_personal_provider(actor, task="chat")
+                # Background work resolves on ``agents``, not ``chat``: the
+                # owner can run their copilot on a strong model and their
+                # agents on a cheap one. Nothing pinned to ``agents`` falls
+                # back to their default provider.
+                provider = require_personal_provider(actor, task=AGENTS_TASK_KEY)
             except AIProviderError:
                 block = RunBlock(
                     CopilotAgentRule.PAUSE_NO_PROVIDER,

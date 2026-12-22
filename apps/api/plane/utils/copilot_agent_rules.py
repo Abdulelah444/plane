@@ -47,7 +47,7 @@ from plane.db.models import (
     CopilotAgentRun,
     WorkspaceMember,
 )
-from plane.utils.ai_provider import has_personal_provider
+from plane.utils.ai_provider import AGENTS_TASK_KEY, has_personal_provider
 from plane.utils.copilot import DESTRUCTIVE_TOOLS, MUTATING_TOOLS, READ_TOOLS
 from plane.utils.copilot_builtin_agents import (
     BUILTIN_AGENTS,
@@ -342,7 +342,7 @@ def owner_name(rule) -> str:
 
 
 def _owner_has_provider(rule) -> bool:
-    return has_personal_provider(rule.owner, task="chat")
+    return has_personal_provider(rule.owner, task=AGENTS_TASK_KEY)
 
 
 def owner_provider(rule):
@@ -350,26 +350,39 @@ def owner_provider(rule):
 
     Background runs always use the *rule owner's* personal provider: the run acts
     as its owner on shared data, so it must draw on the owner's key and their
-    budget, never on a shared instance key. ``provider_label`` is a plain name
-    for the rule card ("OpenAI · gpt-4o-mini"), so the owner knows whose account
-    will be spent.
+    budget, never on a shared instance key.
+
+    The provider is resolved for the ``agents`` task, so an owner who pinned a
+    cheaper model to background work gets it here while their copilot chat keeps
+    the one pinned to ``chat``. With nothing pinned to ``agents`` the resolver
+    falls back to their default provider — the same row a run used before the
+    ``agents`` key existed, so no existing rule changes model.
     """
     if rule.owner is None:
         return None
     from plane.utils.ai_provider import require_personal_provider
 
     try:
-        return require_personal_provider(rule.owner, task="chat")
+        return require_personal_provider(rule.owner, task=AGENTS_TASK_KEY)
     except Exception:  # noqa: BLE001 - a missing provider is not an error here, it is a pause
         return None
 
 
 def provider_label(rule) -> str:
-    """A plain name for the provider a run would use, or an empty string."""
+    """``"OpenAI · gpt-4o-mini"`` for the provider a run would use, or ``""``.
+
+    The rule card's "Uses" row shows this so its owner can see which account and
+    model a background run will actually spend — not just which provider they
+    selected on some settings screen.
+    """
     provider = owner_provider(rule)
     if provider is None:
         return ""
-    return str(getattr(provider, "label", "") or "AI provider")[:120]
+    label = str(getattr(provider, "label", "") or "AI provider")[:120]
+    model = str(getattr(provider, "model", "") or "").strip()[:120]
+    if not model or model == label:
+        return label
+    return f"{label} · {model}"[:255]
 
 
 def rule_tokens_today(rule) -> int:
@@ -455,7 +468,7 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
     if blocked is not None:
         return blocked
 
-    if actor is None or not has_personal_provider(actor, task="chat"):
+    if actor is None or not has_personal_provider(actor, task=AGENTS_TASK_KEY):
         # The sentence names the account to fix: a workspace agent runs as (and
         # pays from) its owner, so "connect a provider" alone leaves an admin
         # wondering whose.

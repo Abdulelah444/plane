@@ -39,7 +39,7 @@ from typing import Optional
 from django.utils import timezone
 
 from plane.db.models import CopilotAgentRule, CopilotAgentRun, CopilotProposal, Notification, WorkspaceMember
-from plane.utils.ai_provider import has_personal_provider
+from plane.utils.ai_provider import AGENTS_TASK_KEY, has_personal_provider
 from plane.utils.copilot_agent_rules import (
     RunBlock,
     check_rule_can_run,
@@ -233,7 +233,7 @@ def owner_still_eligible(rule, *, has_provider=None) -> Optional[RunBlock]:
     # The provider sentence names the account to fix for a shared agent; a
     # personal one is the owner's own, so a shorter sentence is enough.
     provider_check = has_provider or has_personal_provider
-    if not provider_check(owner, task="chat"):
+    if not provider_check(owner, task=AGENTS_TASK_KEY):
         if rule.kind == CopilotAgentRule.KIND_WORKSPACE:
             message = f"Connect a personal AI provider for {owner_name(rule)}, this agent's owner, to run this agent."
         else:

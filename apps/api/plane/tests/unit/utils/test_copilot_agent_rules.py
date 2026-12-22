@@ -23,6 +23,9 @@ from plane.utils.copilot_agent_rules import (
     RunBlock,
     apply_pause,
     approval_policy,
+    check_rule_can_run,
+    owner_provider,
+    provider_label,
     sanitize_allowed_tools,
     validate_allowed_tools,
     validate_trigger,
@@ -176,6 +179,70 @@ class TestPauseBookkeeping:
         rule.refresh_from_db()
         assert rule.paused_code == ""
         assert rule.paused_reason == ""
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+class TestOwnerProvider:
+    """A background run resolves on ``agents``, so its owner can pin a cheap
+    model to it and keep a strong one for copilot chat."""
+
+    def _provider(self, user, label, model, *, is_default=False, tasks=None):
+        from plane.db.models import UserAIProvider
+        from plane.license.utils.encryption import encrypt_data
+
+        return UserAIProvider.objects.create(
+            user=user,
+            label=label,
+            kind=UserAIProvider.KIND_OPENAI_COMPATIBLE,
+            base_url="https://api.openai.com/v1",
+            model=model,
+            api_key_encrypted=encrypt_data("sk-test-0123456789"),
+            is_default=is_default,
+            task_overrides=list(tasks or []),
+        )
+
+    def _rule(self, workspace, owner):
+        return CopilotAgentRule.objects.create(
+            workspace=workspace,
+            owner=owner,
+            kind=CopilotAgentRule.KIND_PERSONAL,
+            name="rule",
+            instruction="x",
+        )
+
+    def test_owner_provider_resolves_with_agents(self, workspace, create_user):
+        self._provider(create_user, "Strong", "gpt-4o", is_default=True, tasks=["chat"])
+        self._provider(create_user, "Cheap", "gpt-4o-mini", tasks=["agents"])
+        rule = self._rule(workspace, create_user)
+
+        provider = owner_provider(rule)
+
+        assert provider is not None
+        assert provider.model == "gpt-4o-mini"
+
+    def test_nothing_pinned_to_agents_uses_the_default_and_says_so(self, workspace, create_user):
+        self._provider(create_user, "OpenAI", "gpt-4o", is_default=True, tasks=["chat"])
+        rule = self._rule(workspace, create_user)
+
+        assert owner_provider(rule).model == "gpt-4o"
+        # The card's "Uses" row names the account and the model that will run.
+        assert provider_label(rule) == "OpenAI · gpt-4o"
+
+    def test_no_provider_means_no_label(self, workspace, create_user):
+        rule = self._rule(workspace, create_user)
+
+        assert owner_provider(rule) is None
+        assert provider_label(rule) == ""
+
+    def test_owner_without_a_provider_for_agents_is_paused(self, workspace, create_user):
+        # Nothing at all: the run refuses on ``agents`` exactly as on ``chat``.
+        rule = self._rule(workspace, create_user)
+
+        block = check_rule_can_run(rule)
+
+        assert block is not None
+        assert block.code == CopilotAgentRule.PAUSE_NO_PROVIDER
 
 
 @pytest.mark.unit

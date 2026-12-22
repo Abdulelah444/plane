@@ -23,9 +23,17 @@ from typing import Optional
 
 from plane.license.utils.encryption import decrypt_data
 
-# Task keys a provider can be pinned to. ``chat`` covers the copilot, the
-# others back a specific generation flow.
-AI_TASK_KEYS = ("chat", "description", "sections")
+# Task keys a provider can be pinned to. ``chat`` covers the copilot, ``agents``
+# covers every proactive background run (rules, digests, triage), and the others
+# back a specific generation flow. A task with no provider pinned to it falls
+# back to the user's default provider, then the instance key.
+AI_TASK_KEYS = ("chat", "description", "sections", "agents")
+
+# The task key every background agent run resolves with: the shipped built-ins
+# (weekly digest, stale work, blocked work, cycle report, intake triage,
+# duplicate guard) and any rule a person wrote. Kept as a named constant so the
+# runner, the safety rails and the rule card cannot drift apart on the string.
+AGENTS_TASK_KEY = "agents"
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 

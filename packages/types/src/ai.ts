@@ -21,8 +21,12 @@ export interface IGptResponse {
 
 export type TAIProviderKind = "openai-compatible" | "openrouter" | "local";
 
-/** Tasks a provider can be pinned to. Mirrors AI_TASK_KEYS on the API. */
-export type TAIProviderTask = "chat" | "description" | "sections";
+/**
+ * Tasks a provider can be pinned to. Mirrors AI_TASK_KEYS on the API.
+ * `agents` covers every proactive background run (digests, stale work, rules);
+ * a task with nothing pinned to it uses the default provider.
+ */
+export type TAIProviderTask = "chat" | "description" | "sections" | "agents";
 
 export type TAIProvider = {
   id: string;

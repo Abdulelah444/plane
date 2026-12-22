@@ -338,6 +338,17 @@ class TestUserAIProviderEndpoint:
         assert response.data["provider_count"] == 0
 
     @pytest.mark.django_db
+    def test_background_agents_is_an_allowed_task_override(self, session_client, create_user):
+        """``agents`` is accepted, so a provider can be pinned to background work."""
+        session_client.force_authenticate(user=create_user)
+        payload = {**PROVIDER_PAYLOAD, "task_overrides": ["chat", "agents"]}
+
+        response = session_client.post(reverse("user-ai-providers"), payload, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert set(response.data["task_overrides"]) == {"chat", "agents"}
+
+    @pytest.mark.django_db
     def test_unknown_task_override_is_rejected(self, session_client, create_user):
         session_client.force_authenticate(user=create_user)
         payload = {**PROVIDER_PAYLOAD, "task_overrides": ["not-a-task"]}

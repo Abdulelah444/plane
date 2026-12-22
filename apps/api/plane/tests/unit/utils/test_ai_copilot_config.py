@@ -133,7 +133,59 @@ class TestProviderResolutionOrder:
         assert ai_provider.has_personal_provider(object()) is True
 
     def test_task_keys_match_the_documented_set(self):
-        assert set(AI_TASK_KEYS) == {"chat", "description", "sections"}
+        assert set(AI_TASK_KEYS) == {"chat", "description", "sections", "agents"}
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
+class TestBackgroundAgentTaskKey:
+    """``agents`` lets a cheap model do the background work while chat keeps the
+    strong one. Nothing pinned to ``agents`` keeps the old behaviour: the
+    owner's default provider."""
+
+    def _provider(self, user, label, model, *, is_default=False, tasks=None):
+        from plane.license.utils.encryption import encrypt_data
+        from plane.db.models import UserAIProvider
+
+        return UserAIProvider.objects.create(
+            user=user,
+            label=label,
+            kind=UserAIProvider.KIND_OPENAI_COMPATIBLE,
+            base_url="https://api.openai.com/v1",
+            model=model,
+            api_key_encrypted=encrypt_data("sk-test-0123456789"),
+            is_default=is_default,
+            task_overrides=list(tasks or []),
+        )
+
+    def test_agents_picks_the_pinned_provider_and_chat_ignores_it(self, create_user):
+        from plane.utils import ai_provider
+
+        chat = self._provider(create_user, "Strong", "gpt-4o", is_default=True, tasks=["chat"])
+        self._provider(create_user, "Cheap", "gpt-4o-mini", tasks=["agents"])
+
+        assert ai_provider.require_personal_provider(create_user, "agents").model == "gpt-4o-mini"
+        assert ai_provider.require_personal_provider(create_user, "chat").model == chat.model
+
+    def test_no_pinned_agent_provider_falls_back_to_the_default(self, create_user):
+        from plane.utils import ai_provider
+
+        self._provider(create_user, "Strong", "gpt-4o", is_default=True, tasks=["chat"])
+
+        assert ai_provider.require_personal_provider(create_user, "agents").model == "gpt-4o"
+
+    def test_agents_never_falls_back_to_the_instance_key(self, create_user, monkeypatch):
+        from plane.utils import ai_provider
+
+        monkeypatch.setattr(
+            ai_provider,
+            "_instance_provider",
+            lambda: _FakeProvider("https://x", "m", "k", "i", "instance"),
+        )
+
+        with pytest.raises(ai_provider.AIProviderError) as excinfo:
+            ai_provider.require_personal_provider(create_user, "agents")
+        assert excinfo.value.code == "personal_provider_required"
 
 
 @pytest.mark.unit
