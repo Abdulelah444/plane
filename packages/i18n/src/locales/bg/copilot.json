@@ -51,7 +51,8 @@
       "pin": "Закачи {name}",
       "unpin": "Откачи {name}",
       "what_copilot_sees": "Какво вижда Copilot",
-      "snapshot_from": "снимка от {time}"
+      "snapshot_from": "снимка от {time}",
+      "earlier_messages_summarised": "По-ранните съобщения са обобщени"
     },
     "actions": {
       "approved_and_applied": "Одобрено и приложено.",

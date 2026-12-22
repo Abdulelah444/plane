@@ -51,7 +51,8 @@
       "pin": "{name} をピン留め",
       "unpin": "{name} のピン留めを解除",
       "what_copilot_sees": "Copilot が見ている情報",
-      "snapshot_from": "{time} 時点のスナップショット"
+      "snapshot_from": "{time} 時点のスナップショット",
+      "earlier_messages_summarised": "以前のメッセージは要約済み"
     },
     "actions": {
       "approved_and_applied": "承認して適用しました。",

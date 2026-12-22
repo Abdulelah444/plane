@@ -51,7 +51,8 @@
       "pin": "Fixează {name}",
       "unpin": "Anulează fixarea {name}",
       "what_copilot_sees": "Ce vede copilotul",
-      "snapshot_from": "instantaneu din {time}"
+      "snapshot_from": "instantaneu din {time}",
+      "earlier_messages_summarised": "Mesajele anterioare rezumate"
     },
     "actions": {
       "approved_and_applied": "Aprobat și aplicat.",

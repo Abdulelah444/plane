@@ -28,6 +28,12 @@ from plane.utils.copilot_turn_stream import (
     redis_client,
 )
 from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
+from plane.utils.copilot_context import (
+    conversation_budget,
+    fold_new_messages,
+    plan_context,
+    summarise_conversation,
+)
 from plane.utils.exception_logger import log_exception
 
 # Event types that finish a turn's stream. ``done`` is the loop's normal ending;
@@ -92,6 +98,37 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     attachments = payload.get("session_attachments") or []
     disabled_tools = ai_copilot.disabled_tools_for(workspace)
 
+    # Budget the conversation against the provider's context window, folding the
+    # older turns into the running summary (generated here, in the background,
+    # with the same provider) so the model always sees a coherent, in-budget view.
+    # The session holds the running summary; the transcript comes from the client's
+    # request, which carries the whole conversation (not just the recent window).
+    summary = ""
+    try:
+        session = _session_for(turn)
+    except Exception:  # noqa: BLE001 - a missing session must not block the turn
+        session = None
+    if session is not None and messages:
+        budget = conversation_budget(provider)
+        plan = plan_context(
+            messages,
+            summary=session.summary or "",
+            summary_count=session.summary_message_count,
+            budget=budget,
+        )
+        if plan.needs_summary:
+            new_turns = fold_new_messages(messages, session.summary_message_count, plan.summary_count)
+            session.summary = summarise_conversation(
+                ai_copilot.OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180),
+                provider.model,
+                new_turns,
+                existing_summary=session.summary or "",
+            )
+            session.summary_message_count = plan.summary_count
+            session.save(update_fields=["summary", "summary_message_count", "updated_at"])
+        messages = plan.messages
+        summary = session.summary or ""
+
     # Only the propose path runs in the background today; the resume continuation
     # is short and stays synchronous on the request thread.
     generator = ai_copilot.propose_turn(
@@ -103,6 +140,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
         disabled_tools=disabled_tools,
         memory=memory,
         session_attachments=attachments,
+        summary=summary,
     )
 
     text_parts: list[str] = []

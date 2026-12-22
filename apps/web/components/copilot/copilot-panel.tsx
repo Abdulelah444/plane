@@ -242,6 +242,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     suggestedPrompt,
     workspaceSlug: loadedFor,
     sessionAttachments,
+    summaryMessageCount,
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const projectStore = useProject();
@@ -854,6 +855,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         </button>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {summaryMessageCount > 0 && (
+                  <div className="flex w-full items-center gap-2 px-1 text-caption-sm-regular text-tertiary">
+                    <span className="bg-border h-px grow" />
+                    <span>{t("copilot.panel.earlier_messages_summarised")}</span>
+                    <span className="bg-border h-px grow" />
                   </div>
                 )}
 

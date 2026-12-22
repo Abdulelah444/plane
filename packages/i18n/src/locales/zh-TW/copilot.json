@@ -51,7 +51,8 @@
       "pin": "釘選 {name}",
       "unpin": "取消釘選 {name}",
       "what_copilot_sees": "Copilot 所見內容",
-      "snapshot_from": "快照產生於 {time}"
+      "snapshot_from": "快照產生於 {time}",
+      "earlier_messages_summarised": "較早的訊息已摘要"
     },
     "actions": {
       "approved_and_applied": "已核准並套用。",

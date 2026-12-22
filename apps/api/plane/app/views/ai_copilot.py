@@ -23,6 +23,7 @@ from plane.db.models import (
 )
 from plane.throttles.copilot import CopilotTurnRateThrottle
 from plane.utils.ai_copilot import (
+    active_copilot_session,
     decide_plan,
     decide_proposal,
     describe_action,
@@ -41,6 +42,13 @@ from .template_generation import AlwaysEventStream, ServerSentEventRenderer
 
 # How many prior read results the client may hand back for the model to recall.
 MAX_READ_MEMORY_ENTRIES = 20
+
+# How many transcript messages the stream endpoint keeps for a background turn.
+# The client sends the full conversation; keeping the whole transcript here (up
+# to the same ceiling as the session snapshot) lets the worker budget it against
+# the provider's context window and summarise the older turns, instead of blindly
+# dropping everything past the first 20.
+MAX_TURN_MESSAGES = 200
 
 
 def _sanitize_read_memory(raw) -> list[dict]:
@@ -84,12 +92,14 @@ def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
     """Validate and trim the client's ``messages`` for a background turn.
 
     Only user/assistant turns are accepted; the system prompt and tool messages
-    are built server-side by the worker.
+    are built server-side by the worker. The whole transcript is kept (bounded at
+    ``MAX_TURN_MESSAGES``) so the worker can budget and summarise it rather than
+    silently losing the older turns.
     """
     if not isinstance(raw, list) or not raw:
         return None, "messages is required"
     sanitized = []
-    for message in raw[-20:]:
+    for message in raw[-MAX_TURN_MESSAGES:]:
         if not isinstance(message, dict):
             return None, "Invalid message"
         role = message.get("role")
@@ -308,6 +318,12 @@ class CopilotResumeEndpoint(BaseAPIView):
         memory = _sanitize_read_memory(request.data.get("read_memory"))
         attachments = session_attachments(user, slug)
 
+        # The continuation reuses the session's running summary (built by a prior
+        # propose turn in the background), so the model still recalls the earlier
+        # turns even though the resume only re-sends the recent transcript.
+        session = active_copilot_session(user, slug)
+        summary = session.summary if session is not None else ""
+
         card_status_events: list[dict] = []
         reconstructed_actions: list[dict] = []
 
@@ -433,6 +449,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                     turn=resume_turn_payload,
                     decision=decision,
                     session_attachments=attachments,
+                    summary=summary,
                 ):
                     # The turn loop aggregates usage and emits it on the ``done``
                     # event; record it so a resume's model call counts too.

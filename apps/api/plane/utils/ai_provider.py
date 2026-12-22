@@ -52,6 +52,9 @@ class ResolvedAIProvider:
     # Cap on completion length in tokens; None means "provider default" and the
     # request omits ``max_tokens`` entirely.
     max_tokens: Optional[int] = None
+    # Context window in tokens; None means "auto" (derived from the model name
+    # or a sensible default) by the conversation-budgeting code.
+    context_window: Optional[int] = None
 
     def __init__(
         self,
@@ -63,6 +66,7 @@ class ResolvedAIProvider:
         provider_id: Optional[str] = None,
         max_result_chars: int = 12000,
         max_tokens: Optional[int] = None,
+        context_window: Optional[int] = None,
         **kwargs,
     ) -> None:
         # Accept common aliases so a per-provider cap can be configured under
@@ -86,6 +90,7 @@ class ResolvedAIProvider:
         object.__setattr__(self, "provider_id", provider_id)
         object.__setattr__(self, "max_result_chars", int(max_result_chars or 12000))
         object.__setattr__(self, "max_tokens", max_tokens)
+        object.__setattr__(self, "context_window", context_window)
 
     def is_configured(self) -> bool:
         return bool(self.base_url and self.model)
@@ -160,6 +165,7 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         provider_id=str(provider.id),
         max_result_chars=getattr(provider, "max_result_chars", None) or DEFAULT_RESULT_CHARS,
         max_tokens=getattr(provider, "max_tokens", None),
+        context_window=getattr(provider, "context_window", None),
     )
 
 

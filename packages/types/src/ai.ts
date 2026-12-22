@@ -218,6 +218,8 @@ export type TAICopilotSessionPayload = {
   title: string;
   version: number;
   is_archived: boolean;
+  /** How many earliest messages the server folded into the running summary. */
+  summary_message_count?: number;
   messages: TAICopilotSessionMessage[];
   attachments: TCopilotSessionAttachment[];
 };

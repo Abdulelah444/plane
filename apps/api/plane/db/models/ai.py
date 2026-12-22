@@ -55,6 +55,10 @@ class UserAIProvider(BaseModel):
     # applies. Temperature is deliberately not configurable here — it is left to
     # the provider default unless a future requirement asks for it.
     max_tokens = models.PositiveIntegerField(null=True, blank=True)
+    # The provider's context window, in tokens. Blank means "auto": the copilot
+    # derives a budget from the model name, or falls back to a sensible default.
+    # This is the ceiling the conversation-budgeting below protects.
+    context_window = models.PositiveIntegerField(null=True, blank=True)
 
     class Meta:
         verbose_name = "User AI Provider"
@@ -227,6 +231,15 @@ class CopilotSession(BaseModel):
     # (non-destructive), appear in the history list, and can be reopened.
     is_archived = models.BooleanField(default=False)
     version = models.PositiveIntegerField(default=0)
+    # The running conversation summary: a compressed record of the earliest
+    # turns, generated in the background once the transcript outgrows the
+    # provider's context window. Injected back into later turns so the model
+    # stays coherent without re-reading (or silently dropping) the oldest turns.
+    summary = models.TextField(blank=True, default="")
+    # How many leading messages the summary covers. The worker folds
+    # ``messages[:summary_message_count]`` into ``summary``; turns after that
+    # index are kept verbatim. Monotonic: a summary is only ever extended.
+    summary_message_count = models.PositiveIntegerField(default=0)
 
     class Meta:
         verbose_name = "Copilot Session"

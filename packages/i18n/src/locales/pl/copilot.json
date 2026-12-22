@@ -51,7 +51,8 @@
       "pin": "Przypnij {name}",
       "unpin": "Odepnij {name}",
       "what_copilot_sees": "Co widzi Copilot",
-      "snapshot_from": "migawka z {time}"
+      "snapshot_from": "migawka z {time}",
+      "earlier_messages_summarised": "Wcześniejsze wiadomości podsumowane"
     },
     "actions": {
       "approved_and_applied": "Zatwierdzono i zastosowano.",

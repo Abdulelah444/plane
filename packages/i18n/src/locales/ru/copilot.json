@@ -51,7 +51,8 @@
       "pin": "Закрепить {name}",
       "unpin": "Открепить {name}",
       "what_copilot_sees": "Что видит Copilot",
-      "snapshot_from": "снимок от {time}"
+      "snapshot_from": "снимок от {time}",
+      "earlier_messages_summarised": "Более ранние сообщения сжаты"
     },
     "actions": {
       "approved_and_applied": "Одобрено и применено.",

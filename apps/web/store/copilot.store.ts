@@ -175,6 +175,8 @@ export interface ICopilotStore {
   sessionVersion: number;
   /** The conversation's chat attachments, restored from the session on load. */
   sessionAttachments: TCopilotSessionAttachment[];
+  /** How many earliest messages the server folded into the running summary. */
+  summaryMessageCount: number;
   /** The chat history list: past chats plus the active chat, newest first. */
   sessions: TAICopilotSessionSummary[];
   isLoadingHistory: boolean;
@@ -273,6 +275,7 @@ export class CopilotStore implements ICopilotStore {
   sessionId: string | null = null;
   sessionVersion = 0;
   sessionAttachments: TCopilotSessionAttachment[] = [];
+  summaryMessageCount = 0;
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
   suggestedPrompt: string | undefined = undefined;
@@ -1219,6 +1222,7 @@ export class CopilotStore implements ICopilotStore {
     this.sessionId = session.session_id;
     this.sessionVersion = session.version;
     this.sessionAttachments = session.attachments ?? [];
+    this.summaryMessageCount = session.summary_message_count ?? 0;
     this.turns = session.messages.map((message, index) => ({
       // A message the server knows keeps its own stable id (round-tripped through
       // the snapshot); one loaded fresh falls back to a positional id.

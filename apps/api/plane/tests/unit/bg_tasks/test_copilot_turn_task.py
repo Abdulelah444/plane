@@ -15,8 +15,9 @@ from types import SimpleNamespace
 import pytest
 
 from plane.bgtasks.copilot_turn_task import _run_turn
-from plane.db.models import CopilotMessage, CopilotTurn
+from plane.db.models import CopilotMessage, CopilotSession, CopilotTurn
 from plane.utils import ai_copilot
+from plane.utils.copilot_context import context_window_for, estimate_messages_tokens
 
 
 class FakeRedis:
@@ -199,3 +200,73 @@ class TestCopilotTurnTask:
         append_event(redis, "t", {"type": "text_delta", "text": "b"})
 
         assert [e["text"] for _, e in read_events_since(redis, "t", last_id=first)] == ["b"]
+
+
+class _SummaryResponse:
+    def __init__(self, content):
+        self.choices = [SimpleNamespace(message=SimpleNamespace(content=content))]
+
+
+class _BudgetCompletions:
+    """Answers the propose turn (stream) and the summary generation (non-stream)."""
+
+    def __init__(self, state):
+        self.state = state
+
+    def create(self, **kwargs):
+        if kwargs.get("stream") is False:
+            self.state["summary_calls"] += 1
+            return _SummaryResponse(self.state["summary_text"])
+        self.state["streams"].append(kwargs.get("messages"))
+        return _Stream([_Chunk([_Choice(_Delta(content="Done."))])])
+
+
+class _BudgetClient:
+    def __init__(self, state):
+        self.chat = SimpleNamespace(completions=_BudgetCompletions(state))
+
+
+@pytest.mark.django_db
+class TestContextBudgeting:
+    def test_long_session_stays_under_window_and_summarises(self, workspace, create_user, monkeypatch):
+        """A 60-message transcript is folded into a summary and stays under budget."""
+        session = CopilotSession.objects.create(workspace=workspace, user=create_user)
+        messages = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i} " + "x" * 400}
+            for i in range(60)
+        ]
+
+        state = {"streams": [], "summary_calls": 0, "summary_text": "Earlier: created OWNIT-1 up to OWNIT-50."}
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: _BudgetClient(state))
+
+        provider = SimpleNamespace(
+            api_key="k",
+            base_url="https://x/v1",
+            model="gpt-4o",
+            label="x",
+            source="user",
+            context_window=16_000,
+        )
+        turn = CopilotTurn.objects.create(
+            workspace=workspace,
+            user=create_user,
+            kind=CopilotTurn.KIND_PROPOSE,
+            payload={"messages": messages},
+        )
+        redis = FakeRedis()
+
+        _run_turn(str(turn.id), redis=redis, provider=provider, manage_connections=False)
+
+        session.refresh_from_db()
+        # The worker folded older turns into the running summary, in the background.
+        assert session.summary_message_count > 0
+        assert session.summary
+        assert state["summary_calls"] == 1
+
+        # The model saw the summary, fenced, ahead of the recent verbatim turns.
+        conversation = state["streams"][0]
+        assert any("<conversation_summary>" in str(message.get("content")) for message in conversation)
+
+        # The conversation (summary + recent turns) stays under the window.
+        non_system = [message for message in conversation if message.get("role") != "system"]
+        assert estimate_messages_tokens(non_system) <= context_window_for(provider)

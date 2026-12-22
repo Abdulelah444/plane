@@ -51,7 +51,8 @@
       "pin": "Anclar {name}",
       "unpin": "Desanclar {name}",
       "what_copilot_sees": "Lo que ve el Copilot",
-      "snapshot_from": "instantánea de {time}"
+      "snapshot_from": "instantánea de {time}",
+      "earlier_messages_summarised": "Mensajes anteriores resumidos"
     },
     "actions": {
       "approved_and_applied": "Aprobado y aplicado.",

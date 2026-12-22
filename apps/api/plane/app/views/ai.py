@@ -996,6 +996,7 @@ class CopilotSessionView(BaseAPIView):
             "title": session.title,
             "version": session.version,
             "is_archived": session.is_archived,
+            "summary_message_count": session.summary_message_count,
             "messages": self._message_payloads(session),
             "attachments": self._attachment_payloads(session),
         }

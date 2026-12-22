@@ -51,7 +51,8 @@
       "pin": "固定 {name}",
       "unpin": "取消固定 {name}",
       "what_copilot_sees": "Copilot 所见内容",
-      "snapshot_from": "快照生成于 {time}"
+      "snapshot_from": "快照生成于 {time}",
+      "earlier_messages_summarised": "更早的消息已总结"
     },
     "actions": {
       "approved_and_applied": "已批准并应用。",

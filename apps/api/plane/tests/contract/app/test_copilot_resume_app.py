@@ -98,8 +98,9 @@ class TestCopilotResumeEndpoint:
             turn=None,
             decision=None,
             session_attachments=None,
+            summary=None,
         ):
-            recorder["resume"] = {"turn": turn, "decision": decision}
+            recorder["resume"] = {"turn": turn, "decision": decision, "summary": summary}
             yield {"type": "text_delta", "text": "Done."}
             yield {"type": "done", "proposed": []}
 
@@ -366,6 +367,7 @@ class TestCopilotResumeEndpoint:
             turn=None,
             decision=None,
             session_attachments=None,
+            summary=None,
         ):
             yield {"type": "text_delta", "text": "Done."}
             yield {"type": "done", "proposed": []}

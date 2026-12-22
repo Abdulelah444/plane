@@ -51,7 +51,8 @@
       "pin": "Sematkan {name}",
       "unpin": "Lepas sematan {name}",
       "what_copilot_sees": "Apa yang dilihat copilot",
-      "snapshot_from": "cuplikan dari {time}"
+      "snapshot_from": "cuplikan dari {time}",
+      "earlier_messages_summarised": "Pesan sebelumnya diringkas"
     },
     "actions": {
       "approved_and_applied": "Disetujui dan diterapkan.",

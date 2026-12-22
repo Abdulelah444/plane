@@ -51,7 +51,8 @@
       "pin": "Pin {name}",
       "unpin": "Unpin {name}",
       "what_copilot_sees": "What the copilot sees",
-      "snapshot_from": "snapshot from {time}"
+      "snapshot_from": "snapshot from {time}",
+      "earlier_messages_summarised": "Earlier messages summarized"
     },
     "actions": {
       "approved_and_applied": "Approved and applied.",

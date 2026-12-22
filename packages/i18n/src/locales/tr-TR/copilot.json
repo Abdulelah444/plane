@@ -51,7 +51,8 @@
       "pin": "{name} öğesini sabitle",
       "unpin": "{name} sabitlemesini kaldır",
       "what_copilot_sees": "Copilot ne görüyor",
-      "snapshot_from": "{time} anlık görüntüsü"
+      "snapshot_from": "{time} anlık görüntüsü",
+      "earlier_messages_summarised": "Önceki mesajlar özetlendi"
     },
     "actions": {
       "approved_and_applied": "Onaylandı ve uygulandı.",

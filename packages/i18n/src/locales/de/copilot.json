@@ -51,7 +51,8 @@
       "pin": "{name} anheften",
       "unpin": "{name} lösen",
       "what_copilot_sees": "Was der Copilot sieht",
-      "snapshot_from": "Snapshot von {time}"
+      "snapshot_from": "Snapshot von {time}",
+      "earlier_messages_summarised": "Frühere Nachrichten zusammengefasst"
     },
     "actions": {
       "approved_and_applied": "Genehmigt und angewendet.",

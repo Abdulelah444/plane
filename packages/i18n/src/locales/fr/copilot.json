@@ -51,7 +51,8 @@
       "pin": "Épingler {name}",
       "unpin": "Désépingler {name}",
       "what_copilot_sees": "Ce que voit le Copilot",
-      "snapshot_from": "instantané de {time}"
+      "snapshot_from": "instantané de {time}",
+      "earlier_messages_summarised": "Messages précédents résumés"
     },
     "actions": {
       "approved_and_applied": "Approuvé et appliqué.",

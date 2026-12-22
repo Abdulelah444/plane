@@ -51,7 +51,8 @@
       "pin": "Fixar {name}",
       "unpin": "Desafixar {name}",
       "what_copilot_sees": "O que o Copilot vê",
-      "snapshot_from": "captura de {time}"
+      "snapshot_from": "captura de {time}",
+      "earlier_messages_summarised": "Mensagens anteriores resumidas"
     },
     "actions": {
       "approved_and_applied": "Aprovado e aplicado.",

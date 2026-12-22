@@ -51,7 +51,8 @@
       "pin": "{name}-ის მიმაგრება",
       "unpin": "{name}-ის მიმაგრების მოხსნა",
       "what_copilot_sees": "რას ხედავს კოპილოტი",
-      "snapshot_from": "{time}-ის სურათი"
+      "snapshot_from": "{time}-ის სურათი",
+      "earlier_messages_summarised": "წინა შეტყობინებები შეჯამებულია"
     },
     "actions": {
       "approved_and_applied": "დადასტურდა და გამოიყენა.",

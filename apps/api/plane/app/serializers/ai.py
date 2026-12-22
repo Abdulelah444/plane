@@ -56,6 +56,7 @@ class UserAIProviderSerializer(BaseSerializer):
             "max_result_chars",
             "result_cap",
             "max_tokens",
+            "context_window",
             "task_overrides",
             "is_default",
             "api_key",
@@ -102,6 +103,11 @@ class UserAIProviderSerializer(BaseSerializer):
     def validate_max_tokens(self, value):
         if value is not None and value < 1:
             raise serializers.ValidationError("max_tokens must be at least 1 token")
+        return value
+
+    def validate_context_window(self, value):
+        if value is not None and value < 1:
+            raise serializers.ValidationError("context_window must be at least 1 token")
         return value
 
     def validate_task_overrides(self, value):

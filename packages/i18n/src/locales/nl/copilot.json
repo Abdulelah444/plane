@@ -51,7 +51,8 @@
       "pin": "{name} vastmaken",
       "unpin": "{name} losmaken",
       "what_copilot_sees": "Wat de Copilot ziet",
-      "snapshot_from": "momentopname van {time}"
+      "snapshot_from": "momentopname van {time}",
+      "earlier_messages_summarised": "Eerdere berichten samengevat"
     },
     "actions": {
       "approved_and_applied": "Goedgekeurd en toegepast.",

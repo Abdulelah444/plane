@@ -51,7 +51,8 @@
       "pin": "Připnout {name}",
       "unpin": "Odepnout {name}",
       "what_copilot_sees": "Co Copilot vidí",
-      "snapshot_from": "snímek z {time}"
+      "snapshot_from": "snímek z {time}",
+      "earlier_messages_summarised": "Dřívější zprávy shrnuty"
     },
     "actions": {
       "approved_and_applied": "Schváleno a použito.",

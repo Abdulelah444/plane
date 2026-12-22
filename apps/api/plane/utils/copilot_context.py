@@ -1,0 +1,321 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Keep long copilot conversations inside the model's context window.
+
+Today the client caps the *shape* of a turn (last 20 messages, 8,000 chars each)
+with no idea how many tokens that actually is. A conversation that drifts past
+the provider's context window starts silently losing the oldest turns, or fails
+with a provider truncation error.
+
+This module replaces that blind character cap with token budgeting:
+
+* ``estimate_tokens`` — a tiktoken-compatible estimate, so the budget is
+  computed even when the provider reports no usage yet.
+* ``context_window_for`` / ``conversation_budget`` — the budget is the
+  provider's context window (configured on the provider, or auto-detected from
+  the model name, or a sensible default) minus a reserve for the system prompt,
+  the tool schemas and the completion.
+* ``plan_context`` — decides which turns stay verbatim (the recent tail that
+  fits) and which older turns are folded into a running summary.
+* ``summarise_conversation`` — folds the older turns into the running summary
+  with the *same* provider, keeping the identifiers of every entity touched.
+
+The module is pure where it can be (no database, no network): the caller owns
+when to load sessions and when to persist the summary back.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+# A sensible default context window (tokens) when neither the provider nor the
+# model name tells us one. Matches the current-generation mid-tier models.
+DEFAULT_CONTEXT_WINDOW = 128_000
+
+# Tokens reserved for the parts of a prompt that are not the conversation: the
+# static system prompt, the tool schemas, the screen/attachment/memory context
+# message and headroom for the completion. Kept deliberately generous so a long
+# answer is not cut off by the conversation budget.
+CONTEXT_RESERVE_TOKENS = 12_000
+
+# The running summary is itself bounded, so it can never eat the budget it was
+# created to protect. Kept at the same order as the read-memory cap.
+SUMMARY_MAX_CHARS = 12_000
+
+# A rough per-message overhead for the role framing the providers add around
+# each message (the ``<im_start>``/role markers and separators).
+MESSAGE_OVERHEAD_TOKENS = 4
+
+# Substring → context window (tokens), matched against the model name so a
+# provider that did not configure one still gets a sane budget. Longest-first
+# match wins; a provider that does configure ``context_window`` overrides this.
+_MODEL_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
+    ("gpt-4.1", 1_000_000),
+    ("gpt-4o", 128_000),
+    ("gpt-4-turbo", 128_000),
+    ("gpt-4", 8_192),
+    ("gpt-3.5", 16_384),
+    ("o3", 200_000),
+    ("o1", 200_000),
+    ("claude", 200_000),
+    ("gemini", 1_000_000),
+    ("deepseek", 128_000),
+    ("llama", 128_000),
+    ("mistral", 128_000),
+    ("qwen", 128_000),
+)
+
+
+_tiktoken_encoding = None
+
+
+def _tokenizer():
+    """The tiktoken encoder when it is installed, else ``None``.
+
+    Plane does not depend on tiktoken, so the estimate normally uses the
+    deterministic fallback below. When a deployment does install it (or carries
+    it through the OpenAI SDK), the real BPE count wins, making the budget exact.
+    """
+    global _tiktoken_encoding
+    if _tiktoken_encoding is False:
+        return None
+    if _tiktoken_encoding is not None:
+        return _tiktoken_encoding
+    try:
+        import tiktoken  # type: ignore
+
+        _tiktoken_encoding = tiktoken.get_encoding("cl100k_base")
+    except Exception:  # noqa: BLE001 - optional dependency, fall through
+        _tiktoken_encoding = False
+        return None
+    return _tiktoken_encoding
+
+
+def estimate_tokens(text: str) -> int:
+    """A tiktoken-compatible token estimate for ``text``.
+
+    Uses the real ``cl100k_base`` encoder when tiktoken is installed; otherwise
+    approximates cl100k's behaviour: roughly four ASCII characters per token,
+    with each non-ASCII code point (CJK, Cyrillic, etc.) counted as one token
+    because those rarely merge under the BPE.
+    """
+    if not text:
+        return 0
+    encoder = _tokenizer()
+    if encoder is not None:
+        return len(encoder.encode(text))
+    ascii_chars = 0
+    other_chars = 0
+    for char in text:
+        if ord(char) < 128:
+            ascii_chars += 1
+        else:
+            other_chars += 1
+    return max(1, (ascii_chars + 3) // 4 + other_chars)
+
+
+def estimate_message_tokens(message: dict) -> int:
+    """Tokens one message contributes: its role framing plus its content."""
+    role = message.get("role") if isinstance(message, dict) else None
+    role_tokens = 1 if role else 0
+    content = message.get("content")
+    if isinstance(content, str):
+        return MESSAGE_OVERHEAD_TOKENS + role_tokens + estimate_tokens(content)
+    return MESSAGE_OVERHEAD_TOKENS + role_tokens
+
+
+def estimate_messages_tokens(messages, summary: str = "") -> int:
+    """Tokens for ``messages`` plus the (already rendered) running ``summary``."""
+    total = estimate_tokens(summary)
+    for message in messages:
+        total += estimate_message_tokens(message)
+    return total
+
+
+def context_window_for(provider) -> int:
+    """The provider's context window in tokens, from config, model or default."""
+    configured = getattr(provider, "context_window", None)
+    if isinstance(configured, int) and configured > 0:
+        return configured
+    model = (getattr(provider, "model", "") or "").lower()
+    for fragment, window in _MODEL_CONTEXT_WINDOWS:
+        if fragment in model:
+            return window
+    return DEFAULT_CONTEXT_WINDOW
+
+
+def conversation_budget(provider) -> int:
+    """The token budget the conversation itself may spend.
+
+    The window minus the reserve for everything that is *not* the conversation
+    (system prompt, tools, context message and the completion).
+    """
+    return max(context_window_for(provider) - CONTEXT_RESERVE_TOKENS, 1)
+
+
+@dataclass(frozen=True)
+class ContextPlan:
+    """The outcome of budgeting one conversation.
+
+    ``messages`` are the recent turns kept verbatim; ``folded`` is the older
+    prefix that should be represented by the running ``summary`` instead.
+    ``summary_count`` is how many leading messages the summary covers after this
+    turn; ``needs_summary`` is true when ``folded`` goes beyond the summary the
+    session already holds, so a fresh (re)generation is required. ``total_tokens``
+    is the estimated size of ``summary`` + ``messages``, for assertions and
+    logging.
+    """
+
+    messages: list[dict]
+    folded: list[dict]
+    summary: str
+    summary_count: int
+    needs_summary: bool
+    total_tokens: int
+
+
+def plan_context(
+    messages,
+    *,
+    summary: str = "",
+    summary_count: int = 0,
+    budget: int,
+) -> ContextPlan:
+    """Budget ``messages`` verbatim vs. folded into the running ``summary``.
+
+    ``messages`` is the full ordered transcript (oldest first) as
+    ``{role, content}`` dicts; ``summary`` / ``summary_count`` describe the
+    running summary the session already holds. When everything fits, nothing is
+    folded. Otherwise the smallest prefix is folded such that ``summary`` + the
+    remaining tail fit under ``budget`` (the largest verbatim tail that fits).
+    The newest message is always kept verbatim: the only hard guarantee, so the
+    user's latest line reaches the model even under a degenerate budget.
+    """
+    messages = [
+        message
+        for message in messages
+        if isinstance(message, dict) and message.get("role") in ("user", "assistant")
+    ]
+    n = len(messages)
+
+    def fits(folded_count: int) -> bool:
+        return estimate_messages_tokens(messages[folded_count:], summary) <= budget
+
+    if n == 0:
+        return ContextPlan(
+            messages=[],
+            folded=[],
+            summary=summary,
+            summary_count=summary_count,
+            needs_summary=False,
+            total_tokens=estimate_tokens(summary),
+        )
+
+    if fits(0):
+        return ContextPlan(
+            messages=list(messages),
+            folded=[],
+            summary=summary,
+            summary_count=summary_count,
+            needs_summary=False,
+            total_tokens=estimate_messages_tokens(messages, summary),
+        )
+
+    # Fold the smallest prefix that fits (largest possible verbatim tail), never
+    # folding the newest message away.
+    folded_count = n - 1
+    for candidate in range(1, n):
+        if fits(candidate):
+            folded_count = candidate
+            break
+
+    needs_summary = bool(folded_count) and folded_count > summary_count
+    return ContextPlan(
+        messages=messages[folded_count:],
+        folded=messages[:folded_count],
+        summary=summary,
+        summary_count=max(summary_count, folded_count),
+        needs_summary=needs_summary,
+        total_tokens=estimate_messages_tokens(messages[folded_count:], summary),
+    )
+
+
+SUMMARISE_SYSTEM_PROMPT = (
+    "You compress the earlier turns of a conversation into a concise running "
+    "summary. The summary is injected back as context for later turns, so keep "
+    "everything a future reply would need to stay coherent: decisions, facts, "
+    "the user's preferences and goals, and any outstanding actions.\n"
+    "Preserve the exact identifiers of every entity mentioned or changed — work "
+    "items (e.g. OWNIT-12), projects, cycles, modules, pages, members, labels "
+    "and states — because later replies will look those up.\n"
+    "Drop pleasantries, restated questions and anything a later turn can re-derive. "
+    "Write only the updated running summary, as plain prose with identifiers intact. "
+    "Do not address the user."
+)
+
+
+def _render_transcript(messages) -> str:
+    lines: list[str] = []
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role") or "?"
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            lines.append(f"<{role}>\n{content}\n</{role}>")
+    return "\n".join(lines)
+
+
+def summarise_conversation(
+    client,
+    model: str,
+    messages,
+    existing_summary: str = "",
+    max_chars: int = SUMMARY_MAX_CHARS,
+) -> str:
+    """Fold ``messages`` into the running summary, keeping identifiers.
+
+    ``messages`` are the turns not yet covered by ``existing_summary``; the model
+    returns the complete updated summary (existing summary folded in), which is
+    then bounded to ``max_chars`` so a runaway summary can never eat the budget.
+    A non-streaming call — the only provider call in this module, and the one the
+    stub model in tests keys off (``stream=False``).
+    """
+    transcript = _render_transcript(messages)
+    if existing_summary.strip():
+        existing_block = f"<existing_summary>\n{existing_summary}\n</existing_summary>"
+        body = f"{existing_block}\n\n<new_turns>\n{transcript}\n</new_turns>"
+    else:
+        body = f"<new_turns>\n{transcript}\n</new_turns>"
+
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": SUMMARISE_SYSTEM_PROMPT},
+            {"role": "user", "content": body},
+        ],
+        stream=False,
+    )
+    try:
+        content = response.choices[0].message.content
+    except Exception:  # noqa: BLE001 - a provider deviation must not kill the turn
+        content = ""
+    summary = (content or "").strip()
+    if existing_summary.strip() and not summary:
+        summary = existing_summary
+    return summary[:max_chars]
+
+
+def fold_new_messages(messages, summary_count: int, folded_count: int):
+    """The prefix slice not yet covered by the summary, for regeneration.
+
+    When ``plan_context`` decides to fold up to ``folded_count`` messages and the
+    summary already covers ``summary_count``, only
+    ``messages[summary_count:folded_count]`` are new and need summarising.
+    """
+    if folded_count <= summary_count:
+        return []
+    return messages[summary_count:folded_count]

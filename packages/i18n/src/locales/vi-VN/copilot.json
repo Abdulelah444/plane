@@ -51,7 +51,8 @@
       "pin": "Ghim {name}",
       "unpin": "Bỏ ghim {name}",
       "what_copilot_sees": "Copilot thấy gì",
-      "snapshot_from": "ảnh chụp từ {time}"
+      "snapshot_from": "ảnh chụp từ {time}",
+      "earlier_messages_summarised": "Các tin nhắn trước đã được tóm tắt"
     },
     "actions": {
       "approved_and_applied": "Đã phê duyệt và áp dụng.",

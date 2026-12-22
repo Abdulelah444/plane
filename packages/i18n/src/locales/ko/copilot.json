@@ -51,7 +51,8 @@
       "pin": "{name} 고정",
       "unpin": "{name} 고정 해제",
       "what_copilot_sees": "Copilot이 보는 항목",
-      "snapshot_from": "{time} 시점 스냅샷"
+      "snapshot_from": "{time} 시점 스냅샷",
+      "earlier_messages_summarised": "이전 메시지가 요약됨"
     },
     "actions": {
       "approved_and_applied": "승인 후 적용했습니다.",

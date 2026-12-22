@@ -51,7 +51,8 @@
       "pin": "Fissa {name}",
       "unpin": "Sfissa {name}",
       "what_copilot_sees": "Cosa vede il Copilot",
-      "snapshot_from": "istantanea di {time}"
+      "snapshot_from": "istantanea di {time}",
+      "earlier_messages_summarised": "Messaggi precedenti riepilogati"
     },
     "actions": {
       "approved_and_applied": "Approvato e applicato.",
