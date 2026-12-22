@@ -71,6 +71,12 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-agent-runs": "copilot",
     "copilot-agent-settings": "copilot",
     "copilot-agent-approvers": "copilot",
+    # Card 52's settings surface: the built-in catalogue, adding one, the
+    # caller's own "My agents" switches, and a project admin's agent switches.
+    "copilot-agent-builtins": "copilot",
+    "copilot-agent-builtin-add": "copilot",
+    "copilot-agent-mine": "copilot",
+    "project-agent-settings": "copilot",
     "copilot-suggestions": "copilot",
     "copilot-suggestion-decide": "copilot",
     "user-copilot-settings": "copilot",

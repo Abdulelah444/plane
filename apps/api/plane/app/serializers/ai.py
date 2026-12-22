@@ -182,9 +182,31 @@ class UserCopilotSettingsSerializer(BaseSerializer):
             "always_show_diffs",
             "memory_enabled",
             "inline_edits_enabled",
+            # "My agents": the personal switches card 52 adds. Per person, so
+            # they live with the other Copilot preferences.
+            "agents_enabled",
+            "digest_time",
+            "digest_delivery",
             *SURFACE_FIELDS,
         ]
         read_only_fields: list[str] = []
+
+    def validate_digest_time(self, value):
+        # Blank means "use the rule's own schedule"; anything else is HH:MM.
+        if value in (None, ""):
+            return ""
+        if not isinstance(value, str) or len(value.split(":")) != 2:
+            raise serializers.ValidationError("digest_time must be HH:MM, or blank")
+        hour, minute = value.split(":")
+        if not (hour.isdigit() and minute.isdigit()) or int(hour) > 23 or int(minute) > 59:
+            raise serializers.ValidationError("digest_time must be HH:MM, or blank")
+        return f"{int(hour):02d}:{int(minute):02d}"
+
+    def validate_digest_delivery(self, value):
+        allowed = (UserCopilotSettings.DIGEST_INBOX, UserCopilotSettings.DIGEST_NOTIFICATION, UserCopilotSettings.DIGEST_EMAIL)
+        if value not in allowed:
+            raise serializers.ValidationError(f"digest_delivery must be one of: {', '.join(allowed)}")
+        return value
 
     def validate_mode(self, value):
         if value not in (UserCopilotSettings.MODE_FLOATING, UserCopilotSettings.MODE_DOCKED):
@@ -234,6 +256,11 @@ class CopilotAgentRuleSerializer(BaseSerializer):
     can_run = serializers.SerializerMethodField()
     run_blocked_reason = serializers.SerializerMethodField()
     last_run = serializers.SerializerMethodField()
+    # The card's plain rows: when it runs, whose account pays, and what it has
+    # spent today. Computed here so every screen shows the same words.
+    trigger_summary = serializers.SerializerMethodField()
+    provider = serializers.SerializerMethodField()
+    tokens_today = serializers.SerializerMethodField()
     # When a schedule rule is next due, in its own timezone. Read-only: the beat
     # task owns it (``plane.utils.copilot_agent_runner.advance_schedule``).
     next_run_at = serializers.DateTimeField(read_only=True)
@@ -263,6 +290,9 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "can_run",
             "run_blocked_reason",
             "last_run",
+            "trigger_summary",
+            "provider",
+            "tokens_today",
             "created_at",
             "updated_at",
         ]
@@ -276,6 +306,9 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "can_run",
             "run_blocked_reason",
             "last_run",
+            "trigger_summary",
+            "provider",
+            "tokens_today",
             "created_at",
             "updated_at",
         ]
@@ -318,6 +351,32 @@ class CopilotAgentRuleSerializer(BaseSerializer):
     def get_last_run(self, obj: CopilotAgentRule):
         run = self.context.get("last_runs", {}).get(str(obj.id))
         return CopilotAgentRunSerializer(run).data if run is not None else None
+
+    def get_trigger_summary(self, obj: CopilotAgentRule) -> str:
+        """The rule's trigger in one plain sentence for its card.
+
+        "Every Monday at 09:00 (Europe/Berlin)" or "When a work item is
+        created". A schedule with an unreadable cron falls back to the raw
+        expression, so the card never claims more than it knows.
+        """
+        from plane.utils.copilot_trigger_text import describe_cron, describe_event
+
+        config = obj.trigger_config or {}
+        if obj.trigger_type == CopilotAgentRule.TRIGGER_SCHEDULE:
+            return describe_cron(config.get("cron"), config.get("timezone") or "UTC")
+        events = [describe_event(event) for event in config.get("events") or []]
+        return " or ".join(events) if events else "No event chosen"
+
+    def get_provider(self, obj: CopilotAgentRule) -> str:
+        """The provider a background run will spend (the owner's personal one)."""
+        from plane.utils.copilot_agent_rules import provider_label
+
+        return provider_label(obj)
+
+    def get_tokens_today(self, obj: CopilotAgentRule) -> int:
+        from plane.utils.copilot_agent_rules import rule_tokens_today
+
+        return rule_tokens_today(obj)
 
     def validate_allowed_tools(self, value):
         from plane.utils.copilot_agent_rules import validate_allowed_tools

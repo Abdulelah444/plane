@@ -49,6 +49,13 @@ from plane.db.models import (
 )
 from plane.utils.ai_provider import has_personal_provider
 from plane.utils.copilot import DESTRUCTIVE_TOOLS, MUTATING_TOOLS, READ_TOOLS
+from plane.utils.copilot_builtin_agents import (
+    BUILTIN_AGENTS,
+    builtin_available,
+    disabled_builtins,
+    project_agents_enabled,
+    project_disabled_builtins,
+)
 from plane.utils.copilot_registry import accessible_projects
 from plane.utils.copilot_usage import usage_today, user_token_budget, workspace_token_budget
 
@@ -62,6 +69,10 @@ APPROVAL_POLICIES = (APPROVAL_ADMINS_ONLY, APPROVAL_ADMINS_AND_MEMBERS)
 
 # A workspace that never chose is the safer default: admins only.
 DEFAULT_APPROVAL_POLICY = APPROVAL_ADMINS_ONLY
+
+# Whether members (not only admins) may create personal rules. Absent = yes: a
+# workspace that never chose keeps the permissive default card 44 shipped with.
+MEMBERS_RULES_KEY = "agent_members_can_create_rules"
 
 # The event types an event-triggered rule may listen for. Kept deliberately
 # small and stable: a new subscription is a deliberate addition here, and the
@@ -112,12 +123,33 @@ def is_workspace_member(user, workspace) -> bool:
     return workspace_role(user, workspace) in (20, 15)
 
 
+def members_may_create_personal_rules(workspace) -> bool:
+    """Whether members may create personal rules (an admin's switch).
+
+    Admins decide this because personal rules still spend the workspace's token
+    budget and write to shared projects. Admins themselves are never blocked: a
+    block that also stopped admins would lock the setting behind itself.
+    """
+    return (getattr(workspace, "ai_settings", None) or {}).get(MEMBERS_RULES_KEY) is not False
+
+
+def can_create_personal_rules(user, workspace) -> bool:
+    """Whether ``user`` may create a personal rule right now."""
+    if not is_workspace_member(user, workspace):
+        return False
+    if is_workspace_admin(user, workspace):
+        return True
+    from plane.utils.copilot_agent_runner import agents_enabled
+
+    return agents_enabled(workspace) and members_may_create_personal_rules(workspace)
+
+
 def can_manage_kind(user, workspace, kind: str) -> bool:
     """Whether the user may create a rule of ``kind`` in the workspace."""
     if kind == CopilotAgentRule.KIND_WORKSPACE:
         return is_workspace_admin(user, workspace)
     if kind == CopilotAgentRule.KIND_PERSONAL:
-        return is_workspace_member(user, workspace)
+        return can_create_personal_rules(user, workspace)
     return False
 
 
@@ -292,10 +324,41 @@ class RunBlock:
     code: str
     message: str
     skipped_budget: bool = False
+    # ``config`` blocks persist until an admin fixes the setting (no provider,
+    # agents switched off, a built-in unlisted); ``manual`` is a person's Pause;
+    # the rest are transient and re-checked on the next trigger.
+    kind: str = "transient"
 
 
 def _owner_has_provider(rule) -> bool:
     return has_personal_provider(rule.owner, task="chat")
+
+
+def owner_provider(rule):
+    """The AI provider a background run of ``rule`` will use, or ``None``.
+
+    Background runs always use the *rule owner's* personal provider: the run acts
+    as its owner on shared data, so it must draw on the owner's key and their
+    budget, never on a shared instance key. ``provider_label`` is a plain name
+    for the rule card ("OpenAI · gpt-4o-mini"), so the owner knows whose account
+    will be spent.
+    """
+    if rule.owner is None:
+        return None
+    from plane.utils.ai_provider import require_personal_provider
+
+    try:
+        return require_personal_provider(rule.owner, task="chat")
+    except Exception:  # noqa: BLE001 - a missing provider is not an error here, it is a pause
+        return None
+
+
+def provider_label(rule) -> str:
+    """A plain name for the provider a run would use, or an empty string."""
+    provider = owner_provider(rule)
+    if provider is None:
+        return ""
+    return str(getattr(provider, "label", "") or "AI provider")[:120]
 
 
 def rule_tokens_today(rule) -> int:
@@ -314,15 +377,66 @@ def rule_runs_last_hour(rule) -> int:
     return CopilotAgentRun.objects.filter(rule=rule, created_at__gte=since).count()
 
 
-def check_rule_can_run(rule) -> Optional[RunBlock]:
-    """The reason ``rule`` cannot start right now, or ``None`` when it can."""
-    if not rule.enabled:
-        return RunBlock(CopilotAgentRule.PAUSE_DISABLED, "This agent is switched off.")
+def check_builtin_available(rule) -> Optional[RunBlock]:
+    """Whether the workspace and project still allow this rule's built-in.
 
-    if not _owner_has_provider(rule):
+    A plain rule always passes. A built-in an admin has switched off (or one
+    whose project switched agents off) pauses with a sentence naming the level,
+    because that is the setting a person has to change.
+    """
+    if not rule.builtin_key or rule.builtin_key not in BUILTIN_AGENTS:
+        return None
+    if rule.builtin_key in disabled_builtins(rule.workspace):
+        return RunBlock(
+            CopilotAgentRule.PAUSE_SETTING,
+            "A workspace admin switched this agent off for the whole workspace.",
+            kind="config",
+        )
+    project = rule.project
+    if project is not None:
+        if not project_agents_enabled(project):
+            return RunBlock(
+                CopilotAgentRule.PAUSE_SETTING,
+                "A project admin switched agents off for this project.",
+                kind="config",
+            )
+        if rule.builtin_key in project_disabled_builtins(project):
+            return RunBlock(
+                CopilotAgentRule.PAUSE_SETTING,
+                "A project admin switched this agent off for this project.",
+                kind="config",
+            )
+    return None
+
+
+def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
+    """The reason ``rule`` cannot start right now, or ``None`` when it can.
+
+    ``user`` is who the run would act as; the owner for a background run, and
+    the caller for the "Run now" test (which only previews, so it uses the
+    caller's provider and budget instead of the owner's).
+    """
+    actor = user if user is not None else (rule.owner if rule.owner_id else None)
+    from plane.utils.copilot_agent_runner import agents_enabled
+
+    if not agents_enabled(rule.workspace):
+        return RunBlock(
+            CopilotAgentRule.PAUSE_SETTING,
+            "Proactive agents are switched off for this workspace.",
+            kind="config",
+        )
+    if not rule.enabled:
+        return RunBlock(CopilotAgentRule.PAUSE_DISABLED, "This agent is switched off.", kind="manual")
+
+    blocked = check_builtin_available(rule)
+    if blocked is not None:
+        return blocked
+
+    if actor is None or not has_personal_provider(actor, task="chat"):
         return RunBlock(
             CopilotAgentRule.PAUSE_NO_PROVIDER,
             "Connect a personal AI provider to run this agent.",
+            kind="config",
         )
 
     max_runs = rule.max_runs_per_hour or 0
@@ -333,7 +447,7 @@ def check_rule_can_run(rule) -> Optional[RunBlock]:
         )
 
     workspace = rule.workspace
-    usage = usage_today(workspace, rule.owner)
+    usage = usage_today(workspace, actor)
     spent_user = usage["user"]["prompt_tokens"] + usage["user"]["completion_tokens"]
     user_budget = user_token_budget(workspace)
     if user_budget is not None and spent_user >= user_budget:
@@ -365,16 +479,32 @@ def check_rule_can_run(rule) -> Optional[RunBlock]:
 def apply_pause(rule, block: Optional[RunBlock], *, save: bool = True):
     """Record (or clear) a rule's paused reason from a run check.
 
-    A no-provider block pauses the rule so the UI shows the "connect a
-    provider" prompt; every other block is transient (checked again on the next
-    trigger) and only clears the reason. Clearing an existing pause never
-    touches anything else, so this is safe to call before every run.
+    Only a *persistent* block is written back: a missing provider, agents
+    switched off, or a built-in the workspace no longer lists. Those are the
+    conditions the UI must keep showing until an admin fixes them. Transient
+    blocks (a spent budget, the hourly cap) clear the reason, because they are
+    re-checked on the next trigger on their own.
+
+    A rule a person switched off keeps its Pause until somebody switches it on:
+    an empty or transient check never overwrites it (that would drop the "paused
+    by hand" note), and only a config block or an explicit Resume replaces it.
     """
-    code = ""
-    message = ""
-    if block is not None and block.code == CopilotAgentRule.PAUSE_NO_PROVIDER:
+    if block is not None and (
+        block.kind == "config" or block.code == CopilotAgentRule.PAUSE_NO_PROVIDER
+    ):
+        # A missing provider is a setting to fix wherever it is reported from,
+        # so it always persists (card 44's contract for ``check_rule_can_run``).
         code = block.code
         message = block.message
+    elif not rule.enabled and not block:
+        code = rule.paused_code or CopilotAgentRule.PAUSE_DISABLED
+        message = rule.paused_reason or "Switched off."
+    elif not rule.enabled and rule.paused_code == CopilotAgentRule.PAUSE_DISABLED:
+        code = rule.paused_code
+        message = rule.paused_reason
+    else:
+        code = ""
+        message = ""
     if rule.paused_code == code and rule.paused_reason == message:
         return rule
     rule.paused_code = code
@@ -385,5 +515,232 @@ def apply_pause(rule, block: Optional[RunBlock], *, save: bool = True):
 
 
 def is_rule_paused(rule) -> bool:
-    """Whether the rule is sitting on a recorded pause (e.g. no provider)."""
+    """Whether the rule is sitting on a recorded pause (a provider, a setting,
+    or a person's Pause)."""
     return bool(rule.paused_code)
+
+
+def pause_rule(rule, reason: str = "", *, save: bool = True):
+    """Switch a rule off by hand and record that a person did it."""
+    rule.enabled = False
+    rule.paused_code = CopilotAgentRule.PAUSE_DISABLED
+    rule.paused_reason = reason or "Paused by hand."
+    if save:
+        rule.save(update_fields=["enabled", "paused_code", "paused_reason", "next_run_at", "updated_at"])
+    return rule
+
+
+def resume_rule(rule, user=None):
+    """Switch a rule back on and clear the pause it carried.
+
+    A rule switched on again is checked immediately, so the card comes back with
+    the live reason (for example "connect a provider") instead of a stale one.
+    Returns the block, if any, that still stops the rule.
+    """
+    from plane.utils.copilot_agent_runner import advance_schedule
+
+    was_off = not rule.enabled or rule.paused_code == CopilotAgentRule.PAUSE_DISABLED
+    if was_off:
+        rule.enabled = True
+        rule.paused_code = ""
+        rule.paused_reason = ""
+        rule.save(update_fields=["enabled", "paused_code", "paused_reason", "next_run_at", "updated_at"])
+        if rule.trigger_type == CopilotAgentRule.TRIGGER_SCHEDULE:
+            try:
+                advance_schedule(rule)
+            except Exception:  # noqa: BLE001 - a broken cron leaves the rule unscheduled, not broken
+                pass
+    block = check_rule_can_run(rule, user=user or rule.owner)
+    apply_pause(rule, block)
+    return block
+
+# ---------------------------------------------------------------------------
+# Effective settings (workspace -> project -> person)
+# ---------------------------------------------------------------------------
+
+
+def workspace_fresh_ai_settings(workspace) -> dict:
+    """The workspace's stored ``ai_settings``, read fresh from the database.
+
+    ``getattr(obj, "ai_settings")`` can be a stale copy (a field loaded before
+    another request wrote it, or restored by ``refresh_from_db``), and settings
+    are exactly the kind of data that changes underneath a long-lived object.
+    """
+    if workspace is None or not getattr(workspace, "pk", None):
+        return {}
+    from plane.db.models import Workspace
+
+    value = Workspace.objects.filter(pk=workspace.pk).values_list("ai_settings", flat=True).first()
+    return value if isinstance(value, dict) else {}
+
+
+def project_fresh_ai_settings(project) -> dict:
+    """The project's stored ``ai_settings``, read fresh (see above)."""
+    if project is None or not getattr(project, "pk", None):
+        return {}
+    from plane.db.models import Project
+
+    value = Project.objects.filter(pk=project.pk).values_list("ai_settings", flat=True).first()
+    return value if isinstance(value, dict) else {}
+
+
+def effective_copilot_settings(user, workspace, project=None, *, can_manage_project_agents=False) -> dict:
+    """What is actually true for ``user`` in ``workspace`` (and ``project``).
+
+    One resolver for the three levels, so a screen never has to guess the
+    precedence:
+
+    * **workspace** — an admin's switches. They decide what everybody gets.
+    * **project** — a project admin can only narrow: switching agents off for a
+      project (or an agent off in it) takes effect even though the workspace
+      allows it, and switching them on in a project cannot open what the
+      workspace closed.
+    * **personal** — a person's own switches. They too only narrow: a person can
+      turn suggest-only agents down for themselves, never up past the workspace.
+
+    The narrowest level wins, and no level can exceed the one above it.
+    ``can_manage_project_agents`` is passed by the caller, which is the only
+    place that knows project membership.
+    """
+    from plane.utils.copilot_agent_runner import agents_enabled
+    from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY
+
+    # Read the stored switches, never a possibly stale in-memory copy: settings
+    # are written by one admin's request and read by another's, and a workspace
+    # fetched before the write (a cached field, a deferred one) would otherwise
+    # report the old answer. This is the one function every screen trusts for
+    # "what is actually true", so it pays for the (indexed, primary-key) read.
+    if workspace is None:
+        # Only reachable from a route with an unknown slug; answer conservatively
+        # rather than crashing, so the screen shows "nothing is on here".
+        return {
+            "workspace": {"agents_enabled": False},
+            "project": {"project_id": None, "agents_enabled": False},
+            "personal": {"suggest_only_agents": False, "user_token_budget": None},
+            "agents": [],
+            "permissions": {
+                "can_approve": False,
+                "can_create_workspace": False,
+                "can_create_personal": False,
+                "can_manage_workspace_agents": False,
+                "can_manage_project_agents": False,
+            },
+        }
+
+    settings_ = workspace_fresh_ai_settings(workspace)
+    project_settings = project_fresh_ai_settings(project)
+    # The flags below read the model's own ``ai_settings``; point each object at
+    # the value just read, so one resolver call decides every level from the
+    # same, current snapshot.
+    if workspace is not None and getattr(workspace, "pk", None):
+        workspace.ai_settings = settings_
+    if project is not None and getattr(project, "pk", None):
+        project.ai_settings = project_settings
+    is_admin = is_workspace_admin(user, workspace)
+    is_member = is_workspace_member(user, workspace)
+    workspace_agents = agents_enabled(workspace)
+    project_agents = project_agents_enabled(project) if project is not None else True
+    personal_agents = user_agents_enabled(user)
+
+    disabled_workspace = disabled_builtins(workspace)
+    disabled_project = project_disabled_builtins(project) if project is not None else []
+
+    agents = []
+    for key, entry in BUILTIN_AGENTS.items():
+        listed = key not in disabled_workspace
+        project_ok = key not in disabled_project and project_agents
+        agents.append(
+            {
+                "key": key,
+                "label": entry.label,
+                "description": entry.description,
+                # The switch at each level. ``project_enabled`` deliberately
+                # ignores the workspace: it says "this project does not block
+                # it", which is what a project admin toggles. ``enabled`` is the
+                # one answer that matters, and it needs every level to allow it.
+                "workspace_enabled": listed,
+                "project_enabled": project_ok,
+                "enabled": bool(workspace_agents and listed and project_ok and personal_agents),
+                "preferences": list(entry.preferences),
+            }
+        )
+
+    return {
+        "workspace": {
+            "agents_enabled": workspace_agents,
+            "approval_policy": approval_policy(workspace),
+            "members_can_approve": approval_policy(workspace) == APPROVAL_ADMINS_AND_MEMBERS,
+            "members_can_create_rules": members_may_create_personal_rules(workspace),
+            "is_admin": is_admin,
+            "is_member": is_member,
+        },
+        "project": {
+            "project_id": str(project.id) if project is not None else None,
+            "agents_enabled": project_agents,
+        },
+        "personal": {
+            "suggest_only_agents": personal_agents,
+            "user_token_budget": settings_.get(USER_TOKEN_BUDGET_KEY),
+        },
+        # The built-ins and whether each would run for this caller here.
+        "agents": agents,
+        "permissions": {
+            "can_approve": can_approve_agent_suggestions(user, workspace),
+            "can_create_workspace": can_manage_kind(user, workspace, CopilotAgentRule.KIND_WORKSPACE),
+            "can_create_personal": can_create_personal_rules(user, workspace),
+            "can_manage_workspace_agents": is_admin,
+            "can_manage_project_agents": bool(project is not None and can_manage_project_agents),
+        },
+    }
+
+
+def is_project_admin(user, workspace, project) -> bool:
+    """Whether ``user`` administers ``project`` (or the whole workspace).
+
+    A project admin can switch agents off for their project only; a workspace
+    admin can do it for every project, because they already control the
+    workspace-level switches above them.
+    """
+    from plane.db.models import ProjectMember
+
+    if project is None or user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if is_workspace_admin(user, workspace):
+        return True
+    return ProjectMember.objects.filter(
+        project=project,
+        member=user,
+        workspace=workspace,
+        role=20,
+        is_active=True,
+    ).exists()
+
+
+def user_copilot_settings(user):
+    """The user's Copilot settings row, or ``None`` before they set anything."""
+    from plane.db.models import UserCopilotSettings
+
+    if user is None or not getattr(user, "pk", None):
+        return None
+    return UserCopilotSettings.objects.filter(user=user).first()
+
+
+def user_agents_enabled(user) -> bool:
+    """Whether suggest-only agents are on for ``user`` (default on)."""
+    row = user_copilot_settings(user)
+    return bool(getattr(row, "agents_enabled", True))
+
+
+def user_agents_settings(user) -> dict:
+    """The personal "My agents" switches: on/off, digest time and channel.
+
+    All three are per person, stored on ``UserCopilotSettings`` so they follow
+    the user between devices. A missing row means "never set": agents on, no
+    digest time chosen, delivery to the inbox.
+    """
+    row = user_copilot_settings(user)
+    return {
+        "suggest_only_agents": bool(getattr(row, "agents_enabled", True)),
+        "digest_time": getattr(row, "digest_time", "") or "",
+        "digest_delivery": getattr(row, "digest_delivery", "") or "inbox",
+    }

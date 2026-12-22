@@ -5,11 +5,15 @@
 from django.urls import path
 
 from plane.app.views import (
+    CopilotAgentAddBuiltinEndpoint,
     CopilotAgentApproversEndpoint,
+    CopilotAgentBuiltinsEndpoint,
     CopilotAgentRuleDetailEndpoint,
     CopilotAgentRuleRunsEndpoint,
     CopilotAgentRulesEndpoint,
     CopilotAgentSettingsEndpoint,
+    CopilotUserAgentsSettingsEndpoint,
+    ProjectAgentSettingsEndpoint,
     CopilotAttachmentEndpoint,
     CopilotChangeHistoryEndpoint,
     CopilotFeedbackListEndpoint,
@@ -257,6 +261,30 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/agents/settings/",
         CopilotAgentSettingsEndpoint.as_view(),
         name="copilot-agent-settings",
+    ),
+    # The shipped agents ("built-ins"): what this caller could add and whether
+    # each would run here, plus the add route that seeds one into a rule.
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/builtins/",
+        CopilotAgentBuiltinsEndpoint.as_view(),
+        name="copilot-agent-builtins",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/builtins/add/",
+        CopilotAgentAddBuiltinEndpoint.as_view(),
+        name="copilot-agent-builtin-add",
+    ),
+    # "My agents": the caller's own suggest-only switch, digest time and channel.
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/mine/",
+        CopilotUserAgentsSettingsEndpoint.as_view(),
+        name="copilot-agent-mine",
+    ),
+    # A project admin's own switches: which agents run in this project.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/agents/",
+        ProjectAgentSettingsEndpoint.as_view(),
+        name="project-agent-settings",
     ),
     path(
         "workspaces/<str:slug>/ai/copilot/agents/<uuid:rule_id>/",
