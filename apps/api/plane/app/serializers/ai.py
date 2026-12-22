@@ -233,6 +233,9 @@ class CopilotAgentRuleSerializer(BaseSerializer):
     can_run = serializers.SerializerMethodField()
     run_blocked_reason = serializers.SerializerMethodField()
     last_run = serializers.SerializerMethodField()
+    # When a schedule rule is next due, in its own timezone. Read-only: the beat
+    # task owns it (``plane.utils.copilot_agent_runner.advance_schedule``).
+    next_run_at = serializers.DateTimeField(read_only=True)
 
     class Meta:
         model = CopilotAgentRule
@@ -255,6 +258,7 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "daily_token_budget",
             "max_runs_per_hour",
             "delivery",
+            "next_run_at",
             "can_run",
             "run_blocked_reason",
             "last_run",
@@ -267,6 +271,7 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "kind",
             "paused_reason",
             "paused_code",
+            "next_run_at",
             "can_run",
             "run_blocked_reason",
             "last_run",

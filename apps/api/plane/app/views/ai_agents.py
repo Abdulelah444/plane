@@ -27,6 +27,7 @@ from rest_framework.response import Response
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import CopilotAgentRuleSerializer, CopilotAgentRunSerializer
 from plane.db.models import CopilotAgentRule, CopilotAgentRun, Workspace
+from plane.utils.copilot_agent_runner import AGENTS_ENABLED_KEY, agents_enabled
 from plane.utils.copilot_agent_rules import (
     APPROVAL_POLICIES,
     approval_policy,
@@ -43,6 +44,28 @@ from .base import BaseAPIView
 
 def _workspace(slug):
     return Workspace.objects.filter(slug=slug).first()
+
+
+def _refresh_next_run(rule):
+    """Recompute a rule's stored due time after it is saved.
+
+    A schedule rule gets its next due time from its (possibly just edited) cron
+    so the every-minute beat task has something to read immediately, and a rule
+    whose trigger is no longer a schedule drops the stale one. Best-effort: a
+    bad cron leaves ``next_run_at`` empty (the rule then simply does not fire)
+    rather than failing the save.
+    """
+    from plane.utils.copilot_agent_runner import advance_schedule
+
+    if rule.trigger_type != CopilotAgentRule.TRIGGER_SCHEDULE:
+        if rule.next_run_at is not None:
+            CopilotAgentRule.objects.filter(pk=rule.pk).update(next_run_at=None)
+            rule.next_run_at = None
+        return
+    try:
+        advance_schedule(rule)
+    except Exception as exc:  # noqa: BLE001
+        log_exception(exc)
 
 
 def _run_context(rules):
@@ -142,6 +165,7 @@ class CopilotAgentRulesEndpoint(BaseAPIView):
         rule.paused_code = ""
         rule.paused_reason = ""
         rule.save(update_fields=["paused_code", "paused_reason", "updated_at"])
+        _refresh_next_run(rule)
 
         response_context = {"request": request, "workspace": workspace, **_run_context([rule])}
         return Response(
@@ -198,6 +222,7 @@ class CopilotAgentRuleDetailEndpoint(BaseAPIView):
             )
 
         serializer.save()
+        _refresh_next_run(rule)
         # Re-checking the rule's pause: switching it on clears a stale pause, and
         # the response reflects the live reason so the card is never out of date.
         from plane.utils.copilot_agent_rules import apply_pause
@@ -278,6 +303,7 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
         return {
             "agent_approval_policy": approval_policy(workspace),
             "policies": list(APPROVAL_POLICIES),
+            "agents_enabled": agents_enabled(workspace),
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -295,16 +321,28 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
         if workspace is None:
             return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        value = request.data.get("agent_approval_policy")
-        if value not in APPROVAL_POLICIES:
+        updates = {}
+        if "agent_approval_policy" in request.data:
+            value = request.data.get("agent_approval_policy")
+            if value not in APPROVAL_POLICIES:
+                return Response(
+                    {"error": f"agent_approval_policy must be one of: {', '.join(APPROVAL_POLICIES)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            updates[APPROVAL_POLICY_KEY] = value
+        if "agents_enabled" in request.data:
+            enabled = request.data.get("agents_enabled")
+            if not isinstance(enabled, bool):
+                return Response({"error": "agents_enabled must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
+            updates[AGENTS_ENABLED_KEY] = enabled
+        if not updates:
             return Response(
-                {"error": f"agent_approval_policy must be one of: {', '.join(APPROVAL_POLICIES)}"},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"error": "Send agent_approval_policy or agents_enabled."}, status=status.HTTP_400_BAD_REQUEST
             )
 
         try:
             settings = {**(workspace.ai_settings or {})}
-            settings[APPROVAL_POLICY_KEY] = value
+            settings.update(updates)
             workspace.ai_settings = settings
             workspace.save(update_fields=["ai_settings", "updated_at"])
         except Exception as exc:  # noqa: BLE001 - a settings write failure is a 500, logged

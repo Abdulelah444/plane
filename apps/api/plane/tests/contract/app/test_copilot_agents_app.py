@@ -478,3 +478,73 @@ class TestApprovalPolicy:
         assert workspace.ai_settings["token_budget"] == 5000
         assert workspace.ai_settings["disabled_tools"] == ["delete_work_item"]
         assert workspace.ai_settings[APPROVAL_POLICY_KEY] == APPROVAL_ADMINS_AND_MEMBERS
+
+
+@pytest.mark.contract
+class TestAgentKillSwitch:
+    @pytest.mark.django_db
+    def test_agents_are_on_by_default(self, session_client, workspace):
+        response = session_client.get(reverse("copilot-agent-settings", kwargs={"slug": workspace.slug}))
+
+        assert response.data["agents_enabled"] is True
+
+    @pytest.mark.django_db
+    def test_admin_switches_agents_off(self, session_client, workspace):
+        response = session_client.patch(
+            reverse("copilot-agent-settings", kwargs={"slug": workspace.slug}),
+            {"agents_enabled": False},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["agents_enabled"] is False
+        workspace.refresh_from_db()
+        assert workspace.ai_settings["agents_enabled"] is False
+
+    @pytest.mark.django_db
+    def test_member_cannot_switch_agents_off(self, session_client, workspace):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+
+        response = session_client.patch(
+            reverse("copilot-agent-settings", kwargs={"slug": workspace.slug}),
+            {"agents_enabled": False},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    @pytest.mark.django_db
+    def test_agents_enabled_must_be_boolean(self, session_client, workspace):
+        response = session_client.patch(
+            reverse("copilot-agent-settings", kwargs={"slug": workspace.slug}),
+            {"agents_enabled": "no"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.contract
+class TestNextRunAt:
+    @pytest.mark.django_db
+    def test_creating_a_schedule_rule_sets_a_due_time(self, session_client, workspace):
+        response = session_client.post(_url(workspace.slug), {**PAYLOAD, "kind": "personal"}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert response.data["next_run_at"] is not None
+
+    @pytest.mark.django_db
+    def test_switching_a_rule_to_event_clears_the_due_time(self, session_client, workspace, create_user):
+        rule = _rule(workspace, create_user)
+        CopilotAgentRule.objects.filter(pk=rule.pk).update(next_run_at=timezone.now())
+
+        response = session_client.patch(
+            reverse("copilot-agent-detail", kwargs={"slug": workspace.slug, "rule_id": str(rule.id)}),
+            {"trigger_type": "event", "trigger_config": {"events": ["work_item.created"]}},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        rule.refresh_from_db()
+        assert rule.next_run_at is None

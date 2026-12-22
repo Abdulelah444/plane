@@ -756,6 +756,10 @@ class CopilotPlan(BaseModel):
     # A compact total for the card ("143 items in 3 projects"), computed at
     # grouping time so the panel never has to re-derive it.
     total = models.JSONField(default=dict, blank=True)
+    # Where the plan came from: ``chat`` (a conversation) or ``rule`` (a
+    # proactive agent's run), mirroring ``CopilotProposal.source`` so the change
+    # history can tell a person's plan from an automation's.
+    source = models.CharField(max_length=16, default="chat", blank=True)
 
     class Meta:
         verbose_name = "Copilot Plan"
@@ -921,6 +925,13 @@ class CopilotAgentRule(BaseModel):
     # Where a finished run's proposals land. ``notification`` also raises an
     # in-app notification; ``email`` additionally emails the assignees.
     delivery = models.CharField(max_length=16, choices=DELIVERY_CHOICES, default=DELIVERY_INBOX)
+    # The next moment a schedule rule is due, in its own timezone. The
+    # every-minute beat task only asks for rules whose due time has arrived, so
+    # the scheduler costs one indexed query per minute regardless of how many
+    # rules exist. Advanced *before* a run is queued, so a late or failed run
+    # can never re-fire the same minute. Null for event rules, and for a
+    # schedule rule until its first due time has been computed.
+    next_run_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         verbose_name = "Copilot Agent Rule"
@@ -1014,4 +1025,3 @@ class CopilotAgentRun(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.rule_id} <{self.status}> {self.created_at}"
-

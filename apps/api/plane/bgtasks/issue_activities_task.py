@@ -46,6 +46,28 @@ def extract_ids(data: dict | None, primary_key: str, fallback_key: str) -> set[s
     return {str(x) for x in data.get(fallback_key, [])}
 
 
+def _dispatch_agent_events(activities) -> None:
+    """Hand a freshly written batch of activity to the proactive agents.
+
+    One enqueue per batch (not per row) keeps a bulk edit to a single task, and
+    the agents' own debounce keeps it to one run. The actor travels on each
+    event, so the dispatcher can refuse an agent's own write (``actor ==
+    owner``) per rule. Failure is swallowed: writing activity must never fail
+    because an automation could not be reached.
+    """
+    try:
+        from plane.utils.copilot_agent_runner import events_from_activities
+
+        events = events_from_activities(activities)
+        if not events:
+            return
+        from plane.bgtasks.copilot_agent_task import dispatch_agent_event
+
+        dispatch_agent_event.delay([event.to_payload() for event in events])
+    except Exception as e:  # noqa: BLE001 - see docstring
+        log_exception(e)
+
+
 # Track Changes in name
 def track_name(
     requested_data,
@@ -609,6 +631,10 @@ def create_issue_activity(
     issue_activity.created_at = issue.created_at
     issue_activity.actor_id = issue.created_by_id
     issue_activity.save(update_fields=["created_at", "actor_id"])
+    # Creation is the one activity written directly rather than appended to the
+    # batch, so it is dispatched here; the caller also dispatches the batch it
+    # builds, and the debounce keeps the two from doubling a run.
+    _dispatch_agent_events([issue_activity])
     requested_data = json.loads(requested_data) if requested_data is not None else None
     if requested_data.get("assignee_ids") is not None:
         track_assignees(
@@ -1628,6 +1654,8 @@ def issue_activity(
 
         # Save all the values to database
         issue_activities_created = IssueActivity.objects.bulk_create(issue_activities)
+
+        _dispatch_agent_events(issue_activities_created)
 
         if notification:
             notifications.delay(

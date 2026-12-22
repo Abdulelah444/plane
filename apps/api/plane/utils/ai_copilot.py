@@ -581,7 +581,7 @@ def active_copilot_session(user, slug: str):
         ).first()
 
 
-def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None):
+def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None, origin=None):
     """Persist a pending write proposal and return the row, or ``None`` in tests.
 
     The proposal is the server's record of the write; its uuid is the id the
@@ -589,6 +589,12 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     user/workspace/session (a stub user, an unknown slug) is a silent no-op so
     the streaming loop stays unit-testable without a database. ``plan`` links the
     proposal to a grouped plan when the turn was reviewed as one job.
+
+    ``origin`` is the automation that produced this proposal, when the turn is a
+    proactive rule's run (see ``plane.utils.copilot_agent_runner``): it stamps
+    ``source="rule"``, the ``rule`` and the ``run`` in the *same* insert, so the
+    suggestion inbox never briefly shows an unattributed, unassignable card.
+    Chat turns pass ``None`` and keep the defaults.
     """
     if getattr(user, "pk", None) is None:
         return None
@@ -608,6 +614,10 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     if scope is not None:
         preview["scope"] = scope
 
+    provenance = {}
+    if origin is not None:
+        provenance = {"source": "rule", "rule": origin.rule, "run": origin.run, "assignee": user}
+
     return CopilotProposal.objects.create(
         session=session,
         user=user,
@@ -618,6 +628,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         preview_diff=preview,
         plan=plan,
         expires_at=timezone.now() + PROPOSAL_TTL,
+        **provenance,
     )
 
 
@@ -650,14 +661,15 @@ CARD_EDITABLE_KEYS: dict[str, frozenset[str]] = {
 }
 
 
-def create_plan(user, slug: str, actions: list[dict]):
+def create_plan(user, slug: str, actions: list[dict], origin=None):
     """Persist a grouped plan and link its step proposals, or ``None`` in tests.
 
     Each ``action`` is a proposed write already persisted as a ``CopilotProposal``
     (its ``id`` is the proposal uuid). The plan is the ordered container: its
     ``step_ids`` record the execution order, and each proposal's ``plan`` foreign
     key points back. A missing user/workspace/session is a silent no-op so the
-    streaming loop stays unit-testable without a database.
+    streaming loop stays unit-testable without a database. ``origin`` marks a
+    proactive rule's plan with ``source="rule"``; a chat turn leaves it ``None``.
     """
     if getattr(user, "pk", None) is None:
         return None
@@ -678,6 +690,7 @@ def create_plan(user, slug: str, actions: list[dict]):
         step_ids=step_ids,
         total={"items": total_items(actions), "steps": len(actions)},
         expires_at=timezone.now() + PROPOSAL_TTL,
+        source="rule" if origin is not None else "chat",
     )
     # Link each step proposal to the plan so a reload and the resume endpoint can
     # resolve the plan's steps from their proposal rows.
@@ -1447,11 +1460,14 @@ def propose_turn(
     memory: Optional[list[dict]] = None,
     session_attachments: Optional[list[dict]] = None,
     summary: Optional[str] = None,
+    origin=None,
 ) -> Generator[dict, None, None]:
     """Stream one assistant turn.
 
     Yields event dicts: ``text_delta``, ``tool_call_proposed``, ``tool_result``,
-    ``error``, ``done``.
+    ``error``, ``done``. ``origin`` is set only by a proactive rule's run, so
+    the writes this turn proposes are stamped as that rule's for a human to
+    approve; a chat turn leaves it ``None``.
     """
     cap = current_result_cap(provider)
     with result_cap(cap):
@@ -1466,6 +1482,7 @@ def propose_turn(
             session_attachments=session_attachments,
             summary=summary,
             cap=cap,
+            origin=origin,
         )
 
 
@@ -1506,6 +1523,7 @@ def run_loop(
     loaded_areas: Optional[set[str]] = None,
     max_tokens: Optional[int] = None,
     parallel_tool_calls: bool = False,
+    origin=None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -1520,6 +1538,10 @@ def run_loop(
     The tool list is recomputed each round: a ``load_tools(area)`` call adds its
     area to ``loaded_areas``, so the next round re-sends the tools with that
     area's group appended after the stable core prefix.
+
+    ``origin`` is set only by a proactive rule's run: it stamps every proposal
+    (and plan) this loop creates as that rule's, for a human to approve. A chat
+    turn leaves it ``None``.
     """
     proposed: list[dict] = []
     loaded_areas = set(loaded_areas or ())
@@ -1846,7 +1868,7 @@ def run_loop(
                 editable_fields = list(CARD_EDITABLE_KEYS.get(call["name"], ()))
                 write_span = start_tool_span(call["name"], args)
                 write_started = time.monotonic()
-                proposal = create_proposal(user, slug, call["name"], args, editable_fields)
+                proposal = create_proposal(user, slug, call["name"], args, editable_fields, origin=origin)
                 finish_span(write_span, latency_ms=(time.monotonic() - write_started) * 1000, action="proposed")
                 action = {
                     "id": str(proposal.id) if proposal is not None else call["id"],
@@ -1899,7 +1921,7 @@ def run_loop(
     except Exception:  # noqa: BLE001 - a missing database means no grouping
         workspace = None
     if proposed and should_group(workspace, proposed):
-        plan = create_plan(user, slug, proposed)
+        plan = create_plan(user, slug, proposed, origin=origin)
         if plan is not None:
             steps = []
             for action in proposed:
@@ -1930,6 +1952,7 @@ def _propose_turn(
     summary: Optional[str] = None,
     *,
     cap: int,
+    origin=None,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
@@ -1966,6 +1989,7 @@ def _propose_turn(
             context=context,
             max_tokens=getattr(provider, "max_tokens", None),
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
+            origin=origin,
         ):
             if event.get("type") == "done" and not event.get("trace_id"):
                 yield {**event, "trace_id": current_trace_id()}
@@ -2454,9 +2478,7 @@ def decide_plan(user, workspace, plan_id: str, decision: dict, disabled_tools: O
         any_applied = False
         for index, step_id in enumerate(step_ids):
             proposal = (
-                CopilotProposal.objects.select_for_update()
-                .filter(pk=step_id, user=user, workspace=workspace)
-                .first()
+                CopilotProposal.objects.select_for_update().filter(pk=step_id, user=user, workspace=workspace).first()
             )
             if proposal is None:
                 results.append({"id": step_id, "status": "failed", "error": "Unknown step"})
@@ -2522,9 +2544,7 @@ def undo_plan(user, workspace, plan_id: str, mode: str = "default") -> dict:
         errors: list[str] = []
         for step_id in reversed(step_ids):
             proposal = (
-                CopilotProposal.objects.select_for_update()
-                .filter(pk=step_id, user=user, workspace=workspace)
-                .first()
+                CopilotProposal.objects.select_for_update().filter(pk=step_id, user=user, workspace=workspace).first()
             )
             if proposal is None or proposal.status != CopilotProposal.STATUS_APPLIED:
                 continue
