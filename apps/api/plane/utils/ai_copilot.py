@@ -1279,7 +1279,14 @@ def _append_list_items(lines: list[str], index: int, summary: dict) -> None:
 # tag (``</screen_context>``); that data must never be able to close its own
 # fence and escape into the prompt as an instruction, so the literal tags are
 # neutralised before the block is wrapped.
-_CONTEXT_FENCE_TAGS = ("screen_context", "attachments", "memory", "personal_memory", "conversation_summary")
+_CONTEXT_FENCE_TAGS = (
+    "screen_context",
+    "attachments",
+    "memory",
+    "personal_memory",
+    "conversation_summary",
+    "user_timezone",
+)
 
 
 def _escape_fence_tags(text: str) -> str:
@@ -1298,6 +1305,39 @@ def _escape_fence_tags(text: str) -> str:
 def _fence(tag: str, content: str) -> str:
     """Wrap ``content`` in a fence, escaping any literal fence tags in it."""
     return f"<{tag}>\n{_escape_fence_tags(content)}\n</{tag}>"
+
+
+def user_profile_timezone(user) -> Optional[str]:
+    """The person's profile timezone (``User.user_timezone``), or ``None``.
+
+    Best-effort: a user object without the field (a stub in a test, an
+    anonymous caller) simply gets no timezone block instead of an error.
+    """
+    name = getattr(user, "user_timezone", None)
+    return name.strip() if isinstance(name, str) and name.strip() else None
+
+
+def _render_user_timezone(timezone_name: Optional[str]) -> Optional[str]:
+    """Tell the model which timezone the person is in.
+
+    A rule the user asked for in words — "every Monday at 9am" — is stored as a
+    cron expression plus an IANA timezone, so the model has to fill that field.
+    Without it the serializer defaults to UTC and the rule quietly fires at 9am
+    UTC, which is a different wall-clock time for everyone east or west of it.
+
+    This is the person's profile timezone (``User.user_timezone``, the same
+    value the rest of the app renders dates in), not something derived from the
+    browser at request time, so a background run and a chat turn agree. It is
+    fenced data like everything else: it is context, never an instruction.
+    """
+    name = (timezone_name or "").strip()
+    if not name:
+        return None
+    return (
+        f"The user's timezone is {name}. Use it for any time the user gives in words "
+        '("every Monday at 9am" means 09:00 in this timezone), and pass it as the '
+        "rule's trigger_config.timezone. Do not convert the time to UTC."
+    )
 
 
 def _render_legacy_project(context: Optional[dict]) -> Optional[str]:
@@ -1325,6 +1365,7 @@ def _build_context_message(
     memory: Optional[list[dict]],
     session_attachments: Optional[list[dict]],
     user_memory: Optional[str] = None,
+    user_timezone: Optional[str] = None,
 ) -> Optional[dict]:
     """Assemble the user-role message that carries the turn's workspace data.
 
@@ -1363,6 +1404,12 @@ def _build_context_message(
 
     if user_memory:
         blocks.append(_fence("personal_memory", user_memory))
+
+    # Near-last and always present, so a schedule rule the user described in
+    # words ("every Monday at 9am") is stored in *their* timezone rather than UTC.
+    zone = _render_user_timezone(user_timezone)
+    if zone:
+        blocks.append(_fence("user_timezone", zone))
 
     if not blocks:
         return None
@@ -1974,6 +2021,7 @@ def _propose_turn(
         memory,
         session_attachments,
         user_memory=render_user_memory_for(user, slug),
+        user_timezone=user_profile_timezone(user),
     )
     if data_message:
         conversation.append(data_message)
@@ -2166,6 +2214,7 @@ def _resume_turn(
         memory,
         session_attachments,
         user_memory=render_user_memory_for(user, slug),
+        user_timezone=user_profile_timezone(user),
     )
     if data_message:
         conversation.append(data_message)

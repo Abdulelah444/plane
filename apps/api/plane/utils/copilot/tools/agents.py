@@ -403,7 +403,13 @@ TRIGGER_SCHEMA = {
     ),
     "properties": {
         "cron": {"type": "string", "description": "Five-field cron, e.g. '0 9 * * 1' for Mondays at 9am"},
-        "timezone": {"type": "string", "description": "IANA timezone, e.g. Europe/Berlin. Default UTC."},
+        "timezone": {
+            "type": "string",
+            "description": (
+                "IANA timezone, e.g. Europe/Berlin. Use the user's own timezone from <user_timezone> so "
+                "the cron's hour is their wall-clock hour; only fall back to UTC when no timezone is given."
+            ),
+        },
         "events": {
             "type": "array",
             "items": {"type": "string"},

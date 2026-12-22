@@ -195,11 +195,18 @@ def _window(timezone_name: str = "UTC") -> tuple[datetime, datetime, date, date]
 
 
 def _line(count: int, unit: str, window_label: str, region: str) -> str:
-    """The plain-English sentence the card shows for a count."""
+    """The plain-English sentence the card shows for a count.
+
+    ``region`` is a comma-joined clause, so it only reads right when it is set
+    off from the trigger by "for" — "scheduledevery project" is what a bare
+    concatenation produces, and an event phrase ("a work item is created,
+    every project") reads as if the project were part of the condition.
+    """
+    elsewhere = f" for {region}" if region else ""
     if count == 0:
-        return f"This would not have fired {window_label} ({unit}{region})."
+        return f"This would not have fired {window_label} ({unit}{elsewhere})."
     times = "time" if count == 1 else "times"
-    sentence = f"This would have fired {count} {times} {window_label} ({unit}{region})."
+    sentence = f"This would have fired {count} {times} {window_label} ({unit}{elsewhere})."
     if count > BUSY_THRESHOLD:
         sentence += " That is very often — consider narrowing the trigger."
     return sentence
