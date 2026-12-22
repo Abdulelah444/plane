@@ -380,6 +380,9 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "resolve_thread",
             "edit_work_item_comment",
             "delete_work_item_comment",
+            # Attaching a file to a comment is a work-item comment write, so a
+            # workspace that switched comments off does not get it either.
+            "add_comment_attachment",
             "add_work_item_comment_reaction",
             "remove_work_item_comment_reaction",
         }
@@ -423,6 +426,10 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "archive_page",
             "delete_page",
             "add_page_comment",
+            "edit_page_comment",
+            "delete_page_comment",
+            "set_page_comment_resolved",
+            "attach_file_to_page",
         }
     ),
     "sticky": frozenset({"create_sticky", "update_sticky", "sticky_to_work_item", "delete_sticky"}),

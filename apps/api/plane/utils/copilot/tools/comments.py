@@ -262,6 +262,60 @@ def _execute_delete_work_item_comment(user, slug, args, project, project_id):
     return {"id": comment_id, "identifier": _issue_identifier(issue), "deleted": True}
 
 
+def _execute_add_comment_attachment(user, slug, args, project, project_id):
+    """Attach a stored file (vault or chat) to a comment, like the comment box does.
+
+    The app's comment box uploads into a ``COMMENT_DESCRIPTION`` asset bound to
+    the comment and inserts the file's URL in the body; this links the same
+    bytes through the same asset shape, and appends the reference to the
+    comment's HTML so anyone reading the comment sees the file.
+    """
+    from plane.utils import copilot_assets
+    from plane.utils.content_validator import validate_html_content
+
+    issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    if not _can_modify_comment(user, slug, project_id, comment):
+        return {"error": "Only the comment author or a project admin can attach a file to this comment"}
+
+    info = copilot_assets.resolve_file(
+        user,
+        slug,
+        project,
+        args.get("source"),
+        vault_path=args.get("vault_path") or "",
+        attachment_id=args.get("attachment_id") or "",
+    )
+    if info.get("error"):
+        return info
+
+    set_current_user(user)
+    try:
+        asset = copilot_assets.comment_attachment(user, project, comment, info)
+        reference = copilot_assets.asset_reference(asset)
+        # The comment body links the file the way the editor does, then goes
+        # through the same sanitizer every comment save uses.
+        appended = f'{comment.comment_html or ""}<p><a href="{reference["url"]}">{reference["name"]}</a></p>'
+        is_valid, message, clean_html = validate_html_content(appended)
+        if not is_valid:
+            asset.delete()
+            return {"error": f"Comment rejected: {message}"}
+        comment.comment_html = clean_html or appended
+        comment.edited_at = timezone.now()
+        comment.save()
+    finally:
+        set_current_user(None)
+
+    return {
+        "id": str(comment.id),
+        "identifier": _issue_identifier(issue),
+        "asset_id": reference["asset_id"],
+        "url": reference["url"],
+        "attached": reference["name"],
+    }
+
+
 def _execute_add_work_item_comment_reaction(user, slug, args, project, project_id):
     issue, comment = _resolve_comment(user, slug, project_id, args.get("identifier", ""), args.get("comment_id", ""))
     if comment is None:
@@ -303,6 +357,11 @@ def _describe_edit_work_item_comment(user, slug, args):
 
 def _describe_delete_work_item_comment(user, slug, args):
     return f"Delete a comment on {args.get('identifier', 'the work item')} permanently"
+
+
+def _describe_add_comment_attachment(user, slug, args):
+    what = args.get("vault_path") or args.get("attachment_id") or "a file"
+    return f"Attach {what} to a comment on {args.get('identifier', 'the work item')}"
 
 
 def _describe_add_work_item_comment_reaction(user, slug, args):
@@ -514,6 +573,45 @@ TOOLS = [
             },
         execute=_execute_delete_work_item_comment,
         describe=_describe_delete_work_item_comment,
+    ),
+    Tool(
+        name='add_comment_attachment',
+        tier="mutating",
+        area='comments',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "add_comment_attachment",
+                "description": (
+                    "Attach a file to a work item comment, the way the comment box's upload does: "
+                    "the file becomes a comment asset and a link to it is added to the comment body. "
+                    "The bytes come from the project vault (source 'vault' + vault_path) or from a "
+                    "file the user attached to this chat (source 'chat' + attachment_id). Upload it "
+                    "to the vault first with vault_save_file when it is only in the chat. Only the "
+                    "comment's author or a project admin can attach a file. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string", "description": "The work item UUID or PROJ-12 identifier"},
+                        "comment_id": {"type": "string", "description": "The comment UUID"},
+                        "source": {"type": "string", "enum": ["vault", "chat"]},
+                        "vault_path": {
+                            "type": "string",
+                            "description": "The vault file path, when source is 'vault'",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "The chat attachment id, when source is 'chat'",
+                        },
+                    },
+                    "required": ["project_id", "identifier", "comment_id", "source"],
+                },
+            },
+            },
+        execute=_execute_add_comment_attachment,
+        describe=_describe_add_comment_attachment,
     ),
     Tool(
         name='add_work_item_comment_reaction',

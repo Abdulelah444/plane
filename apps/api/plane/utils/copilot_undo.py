@@ -676,6 +676,102 @@ def _snap_page_comment(user, slug, args, project, project_id):
     return {"project_id": project_id, "page_id": str(page.id)}
 
 
+def _snap_comment_body(user, slug, args, project, project_id):
+    """A comment's body, for undoing an edit or a file attached to it.
+
+    Reads the body key straight from the args so one snapshot serves a work
+    item comment (``identifier``) and a page comment (``page_id``).
+    """
+    from plane.db.models import IssueComment, PageComment
+
+    comment_id = args.get("comment_id")
+    if not comment_id:
+        return {}
+    if args.get("page_id"):
+        page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+        if page is None:
+            return {}
+        comment = PageComment.objects.filter(pk=comment_id, page_id=page.id, deleted_at__isnull=True).first()
+        if comment is None:
+            return {}
+        return {
+            "project_id": project_id,
+            "page_id": str(page.id),
+            "items": [{"id": str(comment.id), "fields": _fields_of(comment, ("comment_html",))}],
+        }
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    comment = IssueComment.objects.filter(pk=comment_id, issue_id=issue.id, deleted_at__isnull=True).first()
+    if comment is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "issue_id": str(issue.id),
+        "comment_id": str(comment.id),
+        "items": [{"id": str(comment.id), "fields": _fields_of(comment, ("comment_html",))}],
+    }
+
+
+def _snap_page_comment_thread(user, slug, args, project, project_id):
+    """Every comment in a page thread and its resolve state, for the undo."""
+    from plane.db.models import PageComment
+
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {}
+    thread_id = str(args.get("thread_id") or "")
+    if not thread_id:
+        return {}
+    states = []
+    for comment in PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True):
+        if comment.thread_id == thread_id:
+            states.append(
+                {
+                    "id": str(comment.id),
+                    "anchor": "primary",
+                    "resolved": comment.resolved_at is not None,
+                }
+            )
+        for index, extra in enumerate(comment.extra_anchors or []):
+            if isinstance(extra, dict) and extra.get("thread_id") == thread_id:
+                states.append(
+                    {
+                        "id": str(comment.id),
+                        "anchor": index,
+                        "resolved": bool(extra.get("resolved_at")),
+                    }
+                )
+    if not states:
+        return {}
+    return {"project_id": project_id, "page_id": str(page.id), "thread_id": thread_id, "states": states}
+
+
+def _snap_page_assets(user, slug, args, project, project_id):
+    """The page body and its stored files, for undoing an attached file."""
+    from plane.utils import copilot_assets
+
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {}
+    comment = None
+    if args.get("target") == "comment" and args.get("comment_id"):
+        from plane.db.models import PageComment
+
+        comment = PageComment.objects.filter(pk=args["comment_id"], page_id=page.id, deleted_at__isnull=True).first()
+        if comment is None:
+            return {}
+    return {
+        "project_id": project_id,
+        "page_id": str(page.id),
+        "page": _fields_of(page, ("description_html",)),
+        "assets": [str(asset.id) for asset in copilot_assets.page_assets(page)],
+        "comment": (
+            {"id": str(comment.id), "fields": _fields_of(comment, ("comment_html",))} if comment is not None else None
+        ),
+    }
+
+
 def _snap_label(user, slug, args, project, project_id):
     label = _resolve_label(user, slug, project_id, args.get("label_id") or "")
     if label is None:
@@ -1363,6 +1459,57 @@ def _inv_delete_page_comment(args, before, result):
     if result.get("error") or not result.get("id"):
         return _not_undoable("The page comment was not added.")
     return _plan([{"op": "delete_page_comment", "id": str(result["id"])}], "Delete the page comment")
+
+
+def _inv_restore_comment_body(args, before, result):
+    """Undo an edit to a work item or page comment by restoring its body."""
+    items = before.get("items") or []
+    if result.get("error") or not items:
+        return _not_undoable("The comment change could not be undone.")
+    op = "set_page_comment" if args.get("page_id") else "set_comment"
+    return _plan([{"op": op, "items": items}], "Restore the comment")
+
+
+def _inv_restore_page_comment_thread(args, before, result):
+    states = before.get("states") or []
+    if result.get("error") or not states:
+        return _not_undoable("The thread change could not be undone.")
+    return _plan(
+        [{"op": "set_page_comment_thread", "page_id": before.get("page_id"), "states": states}],
+        "Restore the comment thread's resolve state",
+    )
+
+
+def _inv_remove_page_attachment(args, before, result):
+    """Undo an attached file: drop its block from the body and delete the asset.
+
+    Only the asset this call created is deleted; the page's other files stay
+    (a page body can reference several of them).
+    """
+    if result.get("error") or not result.get("asset_id"):
+        return _not_undoable("Nothing was attached, so there is nothing to undo.")
+    if not before.get("page_id"):
+        return _not_undoable("The attached file could not be undone.")
+    if result.get("target") == "comment" and result.get("comment_id"):
+        return _plan(
+            [
+                {"op": "set_page_comment", "items": before.get("comment") or []},
+                {"op": "delete_page_asset", "id": str(result["asset_id"])},
+            ],
+            "Remove the file from the page comment",
+        )
+    return _plan(
+        [
+            {
+                "op": "set_page_assets",
+                "page_id": before.get("page_id"),
+                "page": before.get("page"),
+                "assets": before.get("assets") or [],
+                "remove": [str(result["asset_id"])],
+            }
+        ],
+        "Remove the file from the page",
+    )
 
 
 def _inv_restore_labels(args, before, result):
@@ -2053,6 +2200,69 @@ def _apply_delete_page_comment(user, step):
         PageComment.objects.filter(pk=step["id"]).delete()
 
 
+def _apply_set_page_comment(user, step):
+    """Restore a page comment's body (an undone edit or attached file)."""
+    from plane.db.models import PageComment
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            comment = PageComment.objects.filter(pk=item.get("id")).first()
+            if comment is None:
+                continue
+            fields = item.get("fields") or {}
+            if "comment_html" in fields:
+                comment.comment_html = fields["comment_html"]
+            comment.save()
+
+
+def _apply_set_page_comment_thread(user, step):
+    """Restore the resolve state of the comments in a page thread."""
+    from plane.db.models import PageComment
+
+    with _acting(user):
+        for state in step.get("states") or []:
+            comment = PageComment.objects.filter(pk=state.get("id")).first()
+            if comment is None:
+                continue
+            resolved = bool(state.get("resolved"))
+            if state.get("anchor") == "primary":
+                comment.resolved_at = timezone.now() if resolved else None
+                comment.save(update_fields=["resolved_at", "updated_at"])
+            else:
+                extras = list(comment.extra_anchors or [])
+                index = state.get("anchor")
+                if isinstance(index, int) and 0 <= index < len(extras):
+                    extras[index] = {
+                        **extras[index],
+                        "resolved_at": timezone.now().isoformat() if resolved else None,
+                    }
+                    comment.extra_anchors = extras
+                    comment.save(update_fields=["extra_anchors", "updated_at"])
+
+
+def _apply_delete_page_asset(user, step):
+    """Delete one page asset that an undone attachment created."""
+    from plane.db.models import FileAsset
+
+    with _acting(user):
+        FileAsset.objects.filter(pk=step["id"]).delete()
+
+
+def _apply_set_page_assets(user, step):
+    """Restore a page body and delete only the file the undone call added."""
+    from plane.db.models import FileAsset, Page
+
+    with _acting(user):
+        page = Page.objects.filter(pk=step.get("page_id")).first()
+        if page is not None and step.get("page"):
+            page.description_html = step["page"].get("description_html")
+            page.save()
+        keep = step.get("assets") or []
+        remove = [asset_id for asset_id in step.get("remove") or [] if asset_id not in keep]
+        if remove:
+            FileAsset.objects.filter(pk__in=remove).delete()
+
+
 def _apply_set_intake_items(user, step):
     from plane.db.models import IntakeIssue
 
@@ -2224,6 +2434,10 @@ _OPS = {
     "remove_comment_reaction": _apply_remove_comment_reaction,
     "add_comment_reaction": _apply_add_comment_reaction,
     "delete_page_comment": _apply_delete_page_comment,
+    "set_page_comment": _apply_set_page_comment,
+    "set_page_comment_thread": _apply_set_page_comment_thread,
+    "delete_page_asset": _apply_delete_page_asset,
+    "set_page_assets": _apply_set_page_assets,
     "set_intake_items": _apply_set_intake_items,
     "set_labels": _apply_set_labels,
     "delete_labels": _apply_delete_labels,
@@ -2250,6 +2464,7 @@ NOT_UNDOABLE: dict[str, str] = {
     "delete_work_item": "Work items are deleted permanently and cannot be restored.",
     "delete_work_items": "Work items are deleted permanently and cannot be restored.",
     "delete_work_item_comment": "Comments are deleted permanently and cannot be restored.",
+    "delete_page_comment": "Comments are deleted permanently and cannot be restored.",
     "invite_project_members": "Invitations are sent by email and cannot be recalled.",
     "insert_html_block": "This splices HTML into a description in place and cannot be reversed automatically.",
     "create_work_items_from_table": "The rows created from a table cannot be reversed as one unit.",
@@ -2359,6 +2574,10 @@ SNAPSHOT: dict[str, Callable] = {
     "add_work_item_comment_reaction": _snap_comment_reaction,
     "remove_work_item_comment_reaction": _snap_comment_reaction,
     "add_page_comment": _snap_page_comment,
+    "add_comment_attachment": _snap_comment_body,
+    "edit_page_comment": _snap_comment_body,
+    "set_page_comment_resolved": _snap_page_comment_thread,
+    "attach_file_to_page": _snap_page_assets,
     "accept_intake_item": _snap_accept_intake_item,
     "decline_intake_item": _snap_intake_status,
     "snooze_intake_item": _snap_intake_status,
@@ -2451,6 +2670,10 @@ INVERSE: dict[str, Callable] = {
     "add_work_item_comment_reaction": _inv_remove_comment_reaction,
     "remove_work_item_comment_reaction": _inv_add_comment_reaction,
     "add_page_comment": _inv_delete_page_comment,
+    "add_comment_attachment": _inv_restore_comment_body,
+    "edit_page_comment": _inv_restore_comment_body,
+    "set_page_comment_resolved": _inv_restore_page_comment_thread,
+    "attach_file_to_page": _inv_remove_page_attachment,
     "accept_intake_item": _inv_accept_intake_item,
     "decline_intake_item": _inv_restore_intake,
     "snooze_intake_item": _inv_restore_intake,

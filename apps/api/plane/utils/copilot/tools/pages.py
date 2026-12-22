@@ -394,8 +394,258 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
     }
 
 
+def _page_comment(user, slug, project_id, page_id, comment_id):
+    """The page and a non-deleted comment on it, or ``(page, None)``."""
+    page = _resolve_page(user, slug, project_id, page_id or "")
+    if page is None:
+        return None, None
+    comment = PageComment.objects.filter(pk=comment_id, page_id=page.id, deleted_at__isnull=True).first()
+    return page, comment
+
+
+def _can_modify_page_comment(user, slug, project_id, page, comment):
+    """The author, the page owner and a project admin may change a page comment.
+
+    Exactly the rule ``PageCommentViewSet.destroy`` applies in the app.
+    """
+    return (
+        comment.actor_id == user.id
+        or page.owned_by_id == user.id
+        or _is_project_admin(user, slug, project_id)
+    )
+
+
+def _execute_edit_page_comment(user, slug, args, project, project_id):
+    from plane.utils.content_validator import validate_html_content
+
+    page, comment = _page_comment(user, slug, project_id, args.get("page_id"), args.get("comment_id"))
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can comment on a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+    if not _can_modify_page_comment(user, slug, project_id, page, comment):
+        return {"error": "Only the comment author, the page owner or a project admin can edit this comment"}
+
+    is_valid, message, clean_html = validate_html_content(args.get("comment_html") or "")
+    if not is_valid:
+        return {"error": f"Comment rejected: {message}"}
+    if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
+        return {"error": "The comment is empty"}
+
+    from bs4 import BeautifulSoup
+
+    set_current_user(user)
+    try:
+        comment.comment_html = clean_html
+        # The stripped text is a denormalised search field and is kept in step
+        # with the body, the same way the serializer recomputes it note-stripped.
+        comment.comment_stripped = BeautifulSoup(clean_html, "html.parser").get_text(strip=True) or ""
+        comment.save()
+    finally:
+        set_current_user(None)
+    return {"id": str(comment.id), "page_id": str(page.id), "edited": True}
+
+
+def _execute_delete_page_comment(user, slug, args, project, project_id):
+    page, comment = _page_comment(user, slug, project_id, args.get("page_id"), args.get("comment_id"))
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if comment is None:
+        return {"error": "Comment not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can comment on a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+    if not _can_modify_page_comment(user, slug, project_id, page, comment):
+        return {"error": "Only the comment author, the page owner or a project admin can delete this comment"}
+
+    comment_id = str(comment.id)
+    set_current_user(user)
+    try:
+        comment.delete()
+    finally:
+        set_current_user(None)
+    return {"id": comment_id, "page_id": str(page.id), "deleted": True}
+
+
+def _execute_set_page_comment_resolved(user, slug, args, project, project_id):
+    from django.utils import timezone as _timezone
+
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can comment on a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+
+    thread_id = args.get("thread_id")
+    if not thread_id:
+        return {"error": "A thread_id is required"}
+    thread_id = str(thread_id)
+
+    # A thread groups every comment sharing thread_id, both the primary anchor
+    # and any extra anchor — the same grouping the app's resolve endpoint uses.
+    comments = list(PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True))
+    matching = [
+        comment
+        for comment in comments
+        if comment.thread_id == thread_id
+        or any(
+            isinstance(extra, dict) and extra.get("thread_id") == thread_id
+            for extra in (comment.extra_anchors or [])
+        )
+    ]
+    if not matching:
+        return {"error": "Thread not found"}
+
+    resolve = bool(args.get("resolve", True))
+    updated_at = _timezone.now()
+    resolved_by_id = user.id if resolve else None
+    set_current_user(user)
+    try:
+        for comment in matching:
+            if comment.thread_id == thread_id:
+                comment.resolved_at = updated_at if resolve else None
+                comment.resolved_by_id = resolved_by_id
+                comment.updated_at = updated_at
+                comment.save(update_fields=["resolved_at", "resolved_by", "updated_at"])
+            extras = list(comment.extra_anchors or [])
+            changed = False
+            for index, extra in enumerate(extras):
+                if isinstance(extra, dict) and extra.get("thread_id") == thread_id:
+                    extras[index] = {
+                        **extra,
+                        "resolved_at": updated_at.isoformat() if resolve else None,
+                        "resolved_by": str(resolved_by_id) if resolved_by_id else None,
+                    }
+                    changed = True
+            if changed:
+                comment.extra_anchors = extras
+                comment.updated_at = updated_at
+                comment.save(update_fields=["extra_anchors", "updated_at"])
+    finally:
+        set_current_user(None)
+    return {"page_id": str(page.id), "thread_id": thread_id, "resolved": resolve, "comment_count": len(matching)}
+
+
+def _execute_attach_file_to_page(user, slug, args, project, project_id):
+    """Attach a stored file to a page and insert it in the body.
+
+    The page editor stores an uploaded image as a ``PAGE_DESCRIPTION`` asset
+    bound to the page and inserts an ``<image-component>`` that points at the
+    asset's URL; the page comment box does the same for a file dropped on a
+    comment. This produces exactly those assets, so the insertion renders for
+    every reader and the "read the attachment" round-trip works through the
+    app's own asset download route.
+    """
+    from plane.utils import copilot_assets
+    from plane.utils.content_validator import validate_html_content
+
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can edit a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+
+    target = args.get("target") or "page"
+    if target not in ("page", "comment"):
+        return {"error": "target must be 'page' or 'comment'"}
+    comment = None
+    if target == "comment":
+        page, comment = _page_comment(user, slug, project_id, page.id, args.get("comment_id"))
+        if comment is None:
+            return {"error": "Comment not found on this page"}
+        if not _can_modify_page_comment(user, slug, project_id, page, comment):
+            return {
+                "error": "Only the comment author, the page owner or a project admin can attach a file to this comment"
+            }
+
+    info = copilot_assets.resolve_file(
+        user,
+        slug,
+        project,
+        args.get("source"),
+        vault_path=args.get("vault_path") or "",
+        attachment_id=args.get("attachment_id") or "",
+    )
+    if info.get("error"):
+        return info
+
+    heading = (args.get("section") or "").strip()
+
+    set_current_user(user)
+    try:
+        asset = copilot_assets.page_attachment(user, project, page, info)
+        reference = copilot_assets.asset_reference(asset)
+        if comment is not None:
+            appended = f'{comment.comment_html or ""}<p><a href="{reference["url"]}">{reference["name"]}</a></p>'
+            is_valid, message, clean_html = validate_html_content(appended)
+            if not is_valid:
+                asset.delete()
+                return {"error": f"Comment rejected: {message}"}
+            comment.comment_html = clean_html or appended
+            comment.save()
+        else:
+            block = copilot_assets.page_asset_markup(asset)
+            if heading:
+                block = f"<h2>{heading}</h2>{block}"
+            combined = f"{page.description_html or '<p></p>'}{block}"
+            is_valid, message, clean_html = validate_html_content(combined)
+            if not is_valid:
+                asset.delete()
+                return {"error": f"Page body rejected: {message}"}
+            # The sanitizer keeps the asset marker; refuse rather than store a
+            # body that silently dropped the file the caller asked to attach.
+            if reference["url"] not in (clean_html or ""):
+                asset.delete()
+                return {"error": "The page body would not keep this file; nothing was changed."}
+            page.description_html = clean_html or combined
+            page.save()
+    finally:
+        set_current_user(None)
+
+    result = {
+        "page_id": str(page.id),
+        "asset_id": reference["asset_id"],
+        "url": reference["url"],
+        "attached": reference["name"],
+        "target": target,
+    }
+    if comment is not None:
+        result["comment_id"] = str(comment.id)
+    if heading and comment is None:
+        result["section"] = heading
+    return result
+
+
 def _describe_list_page_comments(user, slug, args):
     return "Run list_page_comments"
+
+
+def _describe_edit_page_comment(user, slug, args):
+    return f"Edit a comment on page {args.get('page_id', '')}"
+
+
+def _describe_delete_page_comment(user, slug, args):
+    return f"Delete a comment on page {args.get('page_id', '')} permanently"
+
+
+def _describe_set_page_comment_resolved(user, slug, args):
+    verb = "Resolve" if args.get("resolve", True) else "Reopen"
+    return f"{verb} a comment thread on page {args.get('page_id', '')}"
+
+
+def _describe_attach_file_to_page(user, slug, args):
+    what = args.get("vault_path") or args.get("attachment_id") or "a file"
+    where = "a comment" if args.get("target") == "comment" else "page"
+    return f"Attach {what} to {where} on page {args.get('page_id', '')}"
 
 
 def _describe_add_page_comment(user, slug, args):
@@ -795,6 +1045,141 @@ TOOLS = [
             },
         execute=_execute_add_page_comment,
         describe=_describe_add_page_comment,
+    ),
+    Tool(
+        name='edit_page_comment',
+        tier="mutating",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "edit_page_comment",
+                "description": (
+                    "Edit the body of a page comment. Only the comment's author, the page's owner or a "
+                    "project admin can edit it, and not while the page is locked. Pass the comment's id "
+                    "from list_page_comments. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string", "description": "The page id (UUID)"},
+                        "comment_id": {"type": "string", "description": "The page comment UUID"},
+                        "comment_html": {"type": "string", "description": "The new comment body as HTML"},
+                    },
+                    "required": ["project_id", "page_id", "comment_id", "comment_html"],
+                },
+            },
+            },
+        execute=_execute_edit_page_comment,
+        describe=_describe_edit_page_comment,
+    ),
+    Tool(
+        name='delete_page_comment',
+        tier="destructive",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "delete_page_comment",
+                "description": (
+                    "Delete a page comment permanently (a soft delete). Only the comment's author, the "
+                    "page's owner or a project admin can delete it, and not while the page is locked. "
+                    "Requires a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "comment_id": {"type": "string"},
+                    },
+                    "required": ["project_id", "page_id", "comment_id"],
+                },
+            },
+            },
+        execute=_execute_delete_page_comment,
+        describe=_describe_delete_page_comment,
+    ),
+    Tool(
+        name='set_page_comment_resolved',
+        tier="mutating",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "set_page_comment_resolved",
+                "description": (
+                    "Resolve (or reopen) a page comment thread: every comment sharing the thread_id is "
+                    "marked resolved, matching the page's thread-resolve route. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "thread_id": {"type": "string"},
+                        "resolve": {
+                            "type": "boolean",
+                            "description": "true to resolve, false to reopen (default true)",
+                        },
+                    },
+                    "required": ["project_id", "page_id", "thread_id"],
+                },
+            },
+            },
+        execute=_execute_set_page_comment_resolved,
+        describe=_describe_set_page_comment_resolved,
+    ),
+    Tool(
+        name='attach_file_to_page',
+        tier="mutating",
+        area='pages',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "attach_file_to_page",
+                "description": (
+                    "Attach a file to a page — the same upload-then-insert flow the page editor uses: "
+                    "the file becomes a page asset and is inserted at the end of the page body as an "
+                    "image, optionally under a new heading (section). Set target 'comment' with a "
+                    "comment_id to attach the file to one of the page's comments instead. The bytes "
+                    "come from the project vault (source 'vault' + vault_path) or a file the user "
+                    "attached to this chat (source 'chat' + attachment_id; save it with vault_save_file "
+                    "first). Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "page_id": {"type": "string"},
+                        "source": {"type": "string", "enum": ["vault", "chat"]},
+                        "vault_path": {"type": "string", "description": "The vault file path, when source is 'vault'"},
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "The chat attachment id, when source is 'chat'",
+                        },
+                        "section": {
+                            "type": "string",
+                            "description": "Optional heading to insert the file under",
+                        },
+                        "target": {
+                            "type": "string",
+                            "enum": ["page", "comment"],
+                            "description": "Where the file goes: the page body (default) or a page comment",
+                        },
+                        "comment_id": {
+                            "type": "string",
+                            "description": "The page comment id, when target is 'comment'",
+                        },
+                    },
+                    "required": ["project_id", "page_id", "source"],
+                },
+            },
+            },
+        execute=_execute_attach_file_to_page,
+        describe=_describe_attach_file_to_page,
+        editable_fields=frozenset(("section",)),
     ),
 ]
 

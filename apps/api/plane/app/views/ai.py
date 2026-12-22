@@ -398,6 +398,7 @@ COPILOT_TOOL_CATALOGUE = {
     "resolve_thread": {"label": "Resolve comment threads", "kind": "write"},
     "edit_work_item_comment": {"label": "Edit a work item comment", "kind": "write"},
     "delete_work_item_comment": {"label": "Delete work item comments", "kind": "destructive"},
+    "add_comment_attachment": {"label": "Attach vault files to work item comments", "kind": "write"},
     "add_work_item_comment_reaction": {"label": "React to work item comments", "kind": "write"},
     "remove_work_item_comment_reaction": {"label": "Remove a reaction from a work item comment", "kind": "write"},
     "insert_html_block": {"label": "Write HTML visuals into a work item", "kind": "write"},
@@ -425,6 +426,10 @@ COPILOT_TOOL_CATALOGUE = {
     "list_page_versions": {"label": "List a page's saved versions", "kind": "read"},
     "list_page_comments": {"label": "Read a page's comments", "kind": "read"},
     "add_page_comment": {"label": "Comment on pages", "kind": "write"},
+    "edit_page_comment": {"label": "Edit a page comment", "kind": "write"},
+    "delete_page_comment": {"label": "Delete page comments", "kind": "destructive"},
+    "set_page_comment_resolved": {"label": "Resolve page comment threads", "kind": "write"},
+    "attach_file_to_page": {"label": "Attach vault files to pages and page comments", "kind": "write"},
     # Modules
     "create_module": {"label": "Create modules", "kind": "write"},
     "create_modules": {"label": "Create several modules at once", "kind": "write"},
