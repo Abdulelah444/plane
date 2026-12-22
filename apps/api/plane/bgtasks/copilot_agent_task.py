@@ -89,11 +89,25 @@ def run_agent_rule(rule_id, events=None, trigger_payload=None):
 
 @shared_task(name="plane.copilot.agents_tick")
 def agents_schedule_tick():
-    """Every-minute beat: queue the schedule rules whose due time has arrived."""
-    from plane.utils.copilot_agent_runner import advance_schedule, due_schedule_rules
+    """Every-minute beat: queue the rules that are due.
+
+    Two kinds: schedule rules whose ``next_run_at`` has arrived, and cycle-report
+    rules whose watched cycle ended since their last run (a cycle ends because a
+    date passed, not because anyone wrote an activity row).
+    """
+    from plane.utils.copilot_agent_runner import advance_schedule, due_cycle_report_rules, due_schedule_rules
 
     try:
         now = timezone.now()
+        for rule in due_cycle_report_rules(now=now):
+            try:
+                run_agent_rule.apply_async(
+                    args=[str(rule.pk)],
+                    kwargs={"trigger_payload": {"trigger": "schedule", "due_at": now.isoformat()}},
+                    queue=COPILOT_QUEUE,
+                )
+            except Exception as exc:  # noqa: BLE001 - one rule must not stop the tick
+                log_exception(exc)
         for rule in due_schedule_rules(now=now):
             config = rule.trigger_config if isinstance(rule.trigger_config, dict) else {}
             due_at = rule.next_run_at

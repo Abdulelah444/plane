@@ -201,6 +201,33 @@ def _render_prompt(activity: dict) -> str:
     return "\n".join(lines)
 
 
+def call_model_text(provider, system_prompt: str, user_prompt: str, *, max_chars: int = 0) -> str:
+    """One plain chat completion, with tags stripped from the answer.
+
+    The one call shape both this module and the proactive agents use, so a
+    digest, a cycle report and the home summary ask the model the same way. The
+    answer comes back as plain text (any HTML the model emitted is removed), so a
+    caller never has to trust markup it did not sanitise. ``max_chars`` caps the
+    answer when set.
+    """
+    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=REQUEST_TIMEOUT_SECONDS)
+    try:
+        completion = client.chat.completions.create(
+            model=provider.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        )
+        text = (completion.choices[0].message.content or "").strip()
+    except Exception as e:
+        log_exception(e)
+        raise
+
+    text = _strip_html(text)
+    return text[:max_chars] if max_chars else text
+
+
 def generate_day_summary(provider: ResolvedAIProvider, user, workspace) -> str:
     """Return a short, plain-text summary of ``user``'s recent work.
 
@@ -211,18 +238,4 @@ def generate_day_summary(provider: ResolvedAIProvider, user, workspace) -> str:
     if not activity.get("has_data"):
         return ""
 
-    client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=REQUEST_TIMEOUT_SECONDS)
-    try:
-        completion = client.chat.completions.create(
-            model=provider.model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": _render_prompt(activity)},
-            ],
-        )
-        text = (completion.choices[0].message.content or "").strip()
-    except Exception as e:
-        log_exception(e)
-        raise
-
-    return _strip_html(text)[:MAX_SUMMARY_CHARS]
+    return call_model_text(provider, SYSTEM_PROMPT, _render_prompt(activity), max_chars=MAX_SUMMARY_CHARS)

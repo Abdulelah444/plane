@@ -141,6 +141,24 @@ class UserCopilotSettings(BaseModel):
     sources_enabled = models.BooleanField(default=True)
     insert_into_page_workspace_enabled = models.BooleanField(default=True)
     insert_into_page_enabled = models.BooleanField(default=True)
+    # Whether suggest-only proactive agents (the built-ins and the person's own
+    # rules) are on for this user. On by default; a person can switch them off
+    # for themselves, and an admin switches them off for the whole workspace.
+    agents_enabled = models.BooleanField(default=True)
+    # When a digest should be delivered, as ``HH:MM`` in the server's timezone,
+    # or blank for "use the rule's own schedule". A person's own preference.
+    digest_time = models.CharField(max_length=5, blank=True, default="")
+    # Where a digest goes: the suggestion inbox, an in-app notification, or
+    # email when the instance has it configured.
+    DIGEST_INBOX = "inbox"
+    DIGEST_NOTIFICATION = "notification"
+    DIGEST_EMAIL = "email"
+    DIGEST_CHOICES = (
+        (DIGEST_INBOX, "Suggestion inbox"),
+        (DIGEST_NOTIFICATION, "Notification"),
+        (DIGEST_EMAIL, "Email"),
+    )
+    digest_delivery = models.CharField(max_length=16, choices=DIGEST_CHOICES, default=DIGEST_INBOX)
 
     class Meta:
         verbose_name = "User Copilot Settings"
@@ -911,11 +929,15 @@ class CopilotAgentRule(BaseModel):
     PAUSE_BUDGET = "budget"
     PAUSE_RATE_LIMIT = "rate_limit"
     PAUSE_DISABLED = "disabled"
+    # An admin's setting stops it: agents are off for the workspace, or the
+    # built-in was unlisted (workspace) or switched off (project).
+    PAUSE_SETTING = "setting"
     PAUSE_CHOICES = (
         (PAUSE_NO_PROVIDER, "Owner has no AI provider"),
         (PAUSE_BUDGET, "Daily token budget spent"),
         (PAUSE_RATE_LIMIT, "Hourly run limit reached"),
         (PAUSE_DISABLED, "Switched off"),
+        (PAUSE_SETTING, "Switched off by a workspace or project setting"),
     )
 
     workspace = models.ForeignKey(
