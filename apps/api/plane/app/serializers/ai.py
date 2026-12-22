@@ -268,6 +268,10 @@ class CopilotAgentRuleSerializer(BaseSerializer):
     # When a schedule rule is next due, in its own timezone. Read-only: the beat
     # task owns it (``plane.utils.copilot_agent_runner.advance_schedule``).
     next_run_at = serializers.DateTimeField(read_only=True)
+    # The options the rule was added with (``stale_days``, ``digest_frequency``),
+    # so its card can show what the person chose rather than only the filled-in
+    # instruction.
+    preferences = serializers.SerializerMethodField()
 
     class Meta:
         model = CopilotAgentRule
@@ -297,6 +301,7 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "trigger_summary",
             "provider",
             "tokens_today",
+            "preferences",
             "created_at",
             "updated_at",
         ]
@@ -313,6 +318,7 @@ class CopilotAgentRuleSerializer(BaseSerializer):
             "trigger_summary",
             "provider",
             "tokens_today",
+            "preferences",
             "created_at",
             "updated_at",
         ]
@@ -324,6 +330,20 @@ class CopilotAgentRuleSerializer(BaseSerializer):
 
     def get_workspace(self, obj: CopilotAgentRule):
         return str(obj.workspace_id)
+
+    def get_preferences(self, obj: CopilotAgentRule) -> dict:
+        """The stored options of a built-in rule (``{}`` for a plain rule).
+
+        Only the options its catalogue entry actually offers, so the card can
+        never show an option the agent does not read.
+        """
+        from plane.utils.copilot_builtin_agents import BUILTIN_AGENTS
+
+        agent = BUILTIN_AGENTS.get(obj.builtin_key or "")
+        stored = (obj.trigger_config or {}).get("options")
+        if agent is None or not isinstance(stored, dict):
+            return {}
+        return {name: stored[name] for name in agent.preferences if name in stored}
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

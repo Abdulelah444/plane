@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Повернути значення за замовчуванням ({percent} %)",
       "thresholds_fields_label": "Що пропонує тріаж",
       "thresholds_fields_explanation": "Вимкніть поле, щоб залишити його людині. Будь-яке ввімкнене поле все одно лише пропозиція на затвердження.",
+      "thresholds_stale_label": "Що вважається застояним",
+      "thresholds_stale_explanation": "Враховується лише робота в розпочатому статусі. Вона вважається застояною, якщо протягом стількох днів у ній нічого не оновлювалося, не коментувалося й не змінювалося в інший спосіб. За замовчуванням розпочаті елементи залишаються без змін {days} днів.",
+      "thresholds_stale_reset": "Повернути значення за замовчуванням ({days} днів)",
       "triage_field_priority": "Пріоритет",
       "triage_field_priority_explanation": "Пропонує пріоритет за тим, як звучить запит.",
       "triage_field_labels": "Мітки",
@@ -480,6 +483,8 @@
       "builtin_badge": "вбудований",
       "row_when": "Запускається коли",
       "row_does": "Що робить",
+      "row_stale_after": "Застій після",
+      "rule_stale_days_value": "{days} днів без оновлень",
       "row_owner": "Власник",
       "row_provider": "Використовує",
       "row_last_run": "Останній запуск",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Як часто",
       "ready_weekly": "Щотижня",
       "ready_daily": "Щодня",
+      "ready_stale_after": "Без змін",
+      "ready_stale_days_suffix": "днів",
       "ready_blocked_admin": "Адміністратор робочого простору вимкнув це."
     }
   }

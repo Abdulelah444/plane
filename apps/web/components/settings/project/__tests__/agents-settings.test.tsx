@@ -56,8 +56,14 @@ const settings = (overrides: Partial<TProjectAgentSettings> = {}): TProjectAgent
   thresholds: {
     similarity_cutoff: 0.82,
     triage_fields: ["priority", "duplicate"],
-    defaults: { similarity_cutoff: 0.82, triage_fields: ["priority", "labels", "assignee", "duplicate"] },
+    stale_days: null,
+    defaults: {
+      similarity_cutoff: 0.82,
+      triage_fields: ["priority", "labels", "assignee", "duplicate"],
+      stale_days: 7,
+    },
     triage_field_choices: ["priority", "labels", "assignee", "duplicate", "title", "description"],
+    stale_days_range: { min: 1, max: 365 },
   },
   ...overrides,
 });
@@ -164,5 +170,99 @@ describe("ProjectAgentsSettings thresholds", () => {
     expect(screen.getByTestId("project-agents-cutoff-value").textContent).toBe("82%");
     expect((screen.getByTestId("project-agents-cutoff") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByTestId("project-agents-field-labels") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("project-agents-stale-input") as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe("ProjectAgentsSettings stale threshold", () => {
+  beforeEach(() => {
+    cleanup();
+    service.getProjectAgentSettings.mockReset();
+    service.updateProjectAgentSettings.mockReset();
+    toast.mockReset();
+  });
+
+  it("shows the default when the project has never set one, and explains the definition", async () => {
+    await renderSettings();
+
+    const input = screen.getByTestId("project-agents-stale-input") as HTMLInputElement;
+    expect(input.value).toBe("7");
+    // One caption says what counts: started work, quiet days, default 7.
+    const definition = screen.getByTestId("project-agents-stale-definition").textContent ?? "";
+    expect(definition).toContain("started");
+    expect(definition).toContain("7");
+    // Nothing to reset to when it is already the default.
+    expect(screen.queryByTestId("project-agents-stale-reset")).toBeNull();
+  });
+
+  it("shows the project's own threshold when it has one", async () => {
+    await renderSettings({
+      ...settings(),
+      thresholds: { ...settings().thresholds!, stale_days: 21 },
+    });
+
+    expect((screen.getByTestId("project-agents-stale-input") as HTMLInputElement).value).toBe("21");
+    expect(screen.getByTestId("project-agents-stale-reset")).toBeTruthy();
+  });
+
+  it("saves the days on blur, not on every keystroke", async () => {
+    const user = userEvent.setup();
+    await renderSettings();
+    const input = screen.getByTestId("project-agents-stale-input");
+
+    await user.clear(input);
+    await user.type(input, "14");
+    expect(service.updateProjectAgentSettings).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+
+    expect(service.updateProjectAgentSettings).toHaveBeenCalledWith("acme", "project-1", { stale_days: 14 });
+  });
+
+  it("does not save when the field is left as it was", async () => {
+    await renderSettings();
+
+    fireEvent.blur(screen.getByTestId("project-agents-stale-input"));
+
+    expect(service.updateProjectAgentSettings).not.toHaveBeenCalled();
+  });
+
+  it("ignores a value outside the allowed range and puts the saved one back", async () => {
+    const user = userEvent.setup();
+    await renderSettings();
+    const input = screen.getByTestId("project-agents-stale-input");
+
+    await user.clear(input);
+    await user.type(input, "999");
+    fireEvent.blur(input);
+
+    expect(service.updateProjectAgentSettings).not.toHaveBeenCalled();
+    expect((screen.getByTestId("project-agents-stale-input") as HTMLInputElement).value).toBe("7");
+  });
+
+  it("clears the project's own value back to the default when emptied", async () => {
+    const user = userEvent.setup();
+    await renderSettings({
+      ...settings(),
+      thresholds: { ...settings().thresholds!, stale_days: 21 },
+    });
+    const input = screen.getByTestId("project-agents-stale-input");
+
+    await user.clear(input);
+    fireEvent.blur(input);
+
+    // Null drops the project's own value on the server, so it falls back to the default.
+    expect(service.updateProjectAgentSettings).toHaveBeenCalledWith("acme", "project-1", { stale_days: null });
+  });
+
+  it("resets to the default from the reset button", async () => {
+    await renderSettings({
+      ...settings(),
+      thresholds: { ...settings().thresholds!, stale_days: 21 },
+    });
+
+    await userEvent.click(screen.getByTestId("project-agents-stale-reset"));
+
+    expect(service.updateProjectAgentSettings).toHaveBeenCalledWith("acme", "project-1", { stale_days: null });
   });
 });

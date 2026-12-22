@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "기본값({percent}%)으로 되돌리기",
       "thresholds_fields_label": "트리아지가 제안하는 항목",
       "thresholds_fields_explanation": "필드를 끄면 사람이 직접 처리하도록 남겨 둡니다. 켜 둔 필드도 승인을 기다리는 제안일 뿐입니다.",
+      "thresholds_stale_label": "정체된 작업의 기준",
+      "thresholds_stale_explanation": "시작된 상태의 작업만 대상입니다. 이 기간(일) 동안 업데이트, 댓글, 그 밖의 변경이 전혀 없으면 정체된 것으로 봅니다. 시작된 항목은 기본적으로 {days}일 동안 그대로입니다.",
+      "thresholds_stale_reset": "기본값으로 되돌리기({days}일)",
       "triage_field_priority": "우선순위",
       "triage_field_priority_explanation": "요청의 문구를 바탕으로 우선순위를 제안합니다.",
       "triage_field_labels": "레이블",
@@ -480,6 +483,8 @@
       "builtin_badge": "내장",
       "row_when": "실행 조건",
       "row_does": "하는 일",
+      "row_stale_after": "정체 기준",
+      "rule_stale_days_value": "{days}일 동안 업데이트 없음",
       "row_owner": "소유자",
       "row_provider": "사용",
       "row_last_run": "마지막 실행",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "실행 주기",
       "ready_weekly": "매주",
       "ready_daily": "매일",
+      "ready_stale_after": "변동 없는 기간",
+      "ready_stale_days_suffix": "일",
       "ready_blocked_admin": "워크스페이스 관리자가 이를 껐습니다."
     }
   }

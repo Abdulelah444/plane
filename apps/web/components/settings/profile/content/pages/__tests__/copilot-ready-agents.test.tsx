@@ -122,8 +122,38 @@ describe("CopilotReadyAgents", () => {
     await user.click(screen.getByTestId("ready-agent-add-stale_work"));
 
     await waitFor(() =>
-      expect(service.addCopilotBuiltinAgent).toHaveBeenCalledWith("acme", { builtin_key: "stale_work" })
+      expect(service.addCopilotBuiltinAgent).toHaveBeenCalledWith("acme", {
+        builtin_key: "stale_work",
+        stale_days: 7,
+      })
     );
+  });
+
+  it("sends the days the person chose for stale work", async () => {
+    const user = userEvent.setup();
+    await renderReady();
+    const days = screen.getByTestId("ready-agent-stale-days");
+
+    // The shipped default is 7 and it is shown, not hidden.
+    expect((days as HTMLInputElement).value).toBe("7");
+    await user.clear(days);
+    await user.type(days, "3");
+    await user.click(screen.getByTestId("ready-agent-add-stale_work"));
+
+    await waitFor(() =>
+      expect(service.addCopilotBuiltinAgent).toHaveBeenCalledWith("acme", {
+        builtin_key: "stale_work",
+        stale_days: 3,
+      })
+    );
+  });
+
+  it("shows the days field only for an agent that offers one", async () => {
+    await renderReady();
+
+    expect(screen.getByTestId("ready-agent-stale-days")).toBeTruthy();
+    // Only one such field: the digest has no days.
+    expect(screen.getAllByTestId("ready-agent-stale-days")).toHaveLength(1);
   });
 
   it("shows the section only when the person may add an agent", async () => {

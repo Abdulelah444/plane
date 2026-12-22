@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Înapoi la valoarea implicită ({percent}%)",
       "thresholds_fields_label": "Ce propune triajul",
       "thresholds_fields_explanation": "Oprește un câmp pentru a-l lăsa unei persoane. Orice câmp pornit rămâne doar o sugestie de aprobat.",
+      "thresholds_stale_label": "Ce înseamnă că a stagnat",
+      "thresholds_stale_explanation": "Contează doar munca aflată într-o stare începută. Ea este stagnantă atunci când nimic nu a fost actualizat, comentat sau modificat în ea atât de multe zile. În mod implicit, elementele începute rămân neschimbate {days} zile.",
+      "thresholds_stale_reset": "Revenire la valoarea implicită ({days} zile)",
       "triage_field_priority": "Prioritate",
       "triage_field_priority_explanation": "Propune o prioritate după cum sună cererea.",
       "triage_field_labels": "Etichete",
@@ -480,6 +483,8 @@
       "builtin_badge": "integrat",
       "row_when": "Rulează când",
       "row_does": "Ce face",
+      "row_stale_after": "Stagnant după",
+      "rule_stale_days_value": "{days} zile fără actualizări",
       "row_owner": "Proprietar",
       "row_provider": "Folosește",
       "row_last_run": "Ultima rulare",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Cât de des",
       "ready_weekly": "Săptămânal",
       "ready_daily": "Zilnic",
+      "ready_stale_after": "Neschimbat de",
+      "ready_stale_days_suffix": "zile",
       "ready_blocked_admin": "Un administrator al spațiului de lucru a dezactivat asta."
     }
   }

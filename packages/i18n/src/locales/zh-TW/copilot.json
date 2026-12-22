@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "恢復預設值（{percent}%）",
       "thresholds_fields_label": "分診建議的內容",
       "thresholds_fields_explanation": "關閉某個欄位即可交由人工處理。任何開啟的欄位仍然只是待批准的提議。",
+      "thresholds_stale_label": "停滯的判定標準",
+      "thresholds_stale_explanation": "只計入處於已開始狀態的工作。若在這麼多天內沒有任何更新、留言或其他變動，就視為停滯。已開始的工作項預設保持 {days} 天不變。",
+      "thresholds_stale_reset": "恢復預設值（{days} 天）",
       "triage_field_priority": "優先順序",
       "triage_field_priority_explanation": "根據請求的措辭建議優先順序。",
       "triage_field_labels": "標籤",
@@ -480,6 +483,8 @@
       "builtin_badge": "內建",
       "row_when": "執行條件",
       "row_does": "所做的工作",
+      "row_stale_after": "停滯判定",
+      "rule_stale_days_value": "{days} 天未更新",
       "row_owner": "擁有者",
       "row_provider": "使用",
       "row_last_run": "上次執行",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "執行頻率",
       "ready_weekly": "每週",
       "ready_daily": "每天",
+      "ready_stale_after": "保持不變的時長",
+      "ready_stale_days_suffix": "天",
       "ready_blocked_admin": "工作空間管理員已關閉此項。"
     }
   }

@@ -346,6 +346,8 @@ export class AICopilotService extends APIService {
       disabled?: string[];
       similarity_cutoff?: number;
       triage_fields?: string[];
+      /** Days that make started work stale; null clears it back to the default. */
+      stale_days?: number | null;
       copilot_enabled?: boolean;
       indexed?: boolean;
     }

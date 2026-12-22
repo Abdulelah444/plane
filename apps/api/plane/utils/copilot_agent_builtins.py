@@ -41,7 +41,13 @@ from django.utils import timezone
 from plane.db.models import IssueActivity, IssueRelation
 from plane.utils.ai_summary import SYSTEM_PROMPT as DIGEST_SYSTEM_PROMPT
 from plane.utils.ai_summary import call_model_text
-from plane.utils.copilot_builtin_agents import DIGEST_DELIVERY_KEY, DIGEST_TIME_KEY
+from plane.utils.copilot_builtin_agents import (
+    DEFAULT_STALE_DAYS,
+    DIGEST_DELIVERY_KEY,
+    DIGEST_TIME_KEY,
+    MAX_STALE_DAYS,
+    MIN_STALE_DAYS,
+)
 from plane.utils.exception_logger import log_exception
 
 # The built-ins whose run behaviour this module owns. A key absent here is
@@ -51,11 +57,11 @@ IMPLEMENTED_KEYS = frozenset(
     {"weekly_digest", "stale_work", "blocked_items", "cycle_report", "intake_triage", "duplicate_guard"}
 )
 
-# "Started" work that has not moved for this many days is stale. A project can
-# set its own (``Project.ai_settings["agents"]["stale_days"]``).
-DEFAULT_STALE_DAYS = 7
-MIN_STALE_DAYS = 1
-MAX_STALE_DAYS = 365
+# "Started" work that has not moved for ``DEFAULT_STALE_DAYS`` days is stale. A
+# project may set its own (``Project.ai_settings["agents"]["stale_days"]``, via
+# the project agent settings API); the default and its range live in
+# :mod:`plane.utils.copilot_builtin_agents`, beside the rule's own preference,
+# so the project setting and an individual rule read the same numbers.
 
 # How many rows any one selection returns. A digest or a report is a skim, not
 # an export: the model is told the total and the list is cut, never pasted at

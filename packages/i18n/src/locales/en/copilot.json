@@ -447,6 +447,9 @@
       "thresholds_cutoff_reset": "Back to the default ({percent}%)",
       "thresholds_fields_label": "What triage suggests",
       "thresholds_fields_explanation": "Switch a field off to leave it for a person. Any field left on is still only a suggestion to approve.",
+      "thresholds_stale_label": "What counts as stale",
+      "thresholds_stale_explanation": "Only work that is in a started state counts. It is stale when nothing has been updated, commented on or otherwise changed on it for this many days. Started items are quiet for {days} days by default.",
+      "thresholds_stale_reset": "Back to the default ({days} days)",
       "triage_field_priority": "Priority",
       "triage_field_priority_explanation": "Suggest a priority from how the request reads.",
       "triage_field_labels": "Labels",
@@ -477,6 +480,8 @@
       "builtin_badge": "built in",
       "row_when": "Runs when",
       "row_does": "What it does",
+      "row_stale_after": "Stale after",
+      "rule_stale_days_value": "{days} days without an update",
       "row_owner": "Owner",
       "row_provider": "Uses",
       "row_last_run": "Last run",
@@ -504,6 +509,8 @@
       "ready_frequency_label": "How often",
       "ready_weekly": "Weekly",
       "ready_daily": "Daily",
+      "ready_stale_after": "Quiet for",
+      "ready_stale_days_suffix": "days",
       "ready_blocked_admin": "A workspace admin has switched this off."
     }
   }

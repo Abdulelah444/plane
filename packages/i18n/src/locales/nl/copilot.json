@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Terug naar de standaard ({percent}%)",
       "thresholds_fields_label": "Wat triage voorstelt",
       "thresholds_fields_explanation": "Zet een veld uit om het aan een mens te laten. Elk veld dat aan blijft is nog steeds alleen een voorstel om goed te keuren.",
+      "thresholds_stale_label": "Wat als verouderd telt",
+      "thresholds_stale_explanation": "Alleen werk in een begonnen status telt. Het is verouderd als er al deze dagen niets aan is bijgewerkt, becommentarieerd of anderszins gewijzigd. Begonnen items blijven standaard {days} dagen ongewijzigd.",
+      "thresholds_stale_reset": "Terug naar de standaard ({days} dagen)",
       "triage_field_priority": "Prioriteit",
       "triage_field_priority_explanation": "Stelt een prioriteit voor op basis van hoe het verzoek klinkt.",
       "triage_field_labels": "Labels",
@@ -480,6 +483,8 @@
       "builtin_badge": "ingebouwd",
       "row_when": "Draait wanneer",
       "row_does": "Wat hij doet",
+      "row_stale_after": "Verouderd na",
+      "rule_stale_days_value": "{days} dagen zonder wijziging",
       "row_owner": "Eigenaar",
       "row_provider": "Gebruikt",
       "row_last_run": "Laatste run",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Hoe vaak",
       "ready_weekly": "Wekelijks",
       "ready_daily": "Dagelijks",
+      "ready_stale_after": "Ongewijzigd sinds",
+      "ready_stale_days_suffix": "dagen",
       "ready_blocked_admin": "Een workspace-beheerder heeft dit uitgezet."
     }
   }

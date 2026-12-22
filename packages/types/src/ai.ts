@@ -719,6 +719,7 @@ export type TCopilotAgentRule = {
   instruction: string;
   trigger_type: "event" | "schedule";
   trigger_config: { events?: string[]; cron?: string; timezone?: string; filters?: Record<string, unknown> };
+  /** Everything it may do, in one list: a destructive tool appearing here is a bug, not a coincidence. */
   allowed_tools: string[];
   enabled: boolean;
   /** Plain sentence for the UI when the rule cannot run right now. */
@@ -737,6 +738,11 @@ export type TCopilotAgentRule = {
   provider: string;
   /** Tokens this rule's runs used today. */
   tokens_today: number;
+  /**
+   * The options the person chose when adding this built-in (``stale_days``,
+   * ``digest_frequency``). Empty for a written rule.
+   */
+  preferences?: Record<string, string | number | boolean>;
   created_at: string;
   updated_at: string;
 };
@@ -963,8 +969,16 @@ export type TProjectAgentThresholds = {
   similarity_cutoff: number;
   /** Which fields intake triage proposes. */
   triage_fields: string[];
-  defaults: { similarity_cutoff: number; triage_fields: string[] };
+  /**
+   * How many quiet days make started work stale (the stale-work sweep and the
+   * digest's "not moving" list). Null when the project has never set one; the
+   * backend then uses ``defaults.stale_days``.
+   */
+  stale_days?: number | null;
+  defaults: { similarity_cutoff: number; triage_fields: string[]; stale_days?: number };
   triage_field_choices: string[];
+  /** The range a project may pick for ``stale_days``. */
+  stale_days_range?: { min: number; max: number };
 };
 
 /** "My agents": one person's own switches. */

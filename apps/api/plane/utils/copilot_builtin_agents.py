@@ -207,6 +207,63 @@ def digest_frequency(options: dict) -> str:
     return value if value in DIGEST_FREQUENCIES else DIGEST_WEEKLY
 
 
+# How many quiet days make started work stale, and the range a person may pick.
+# The bounds live here, beside the two settings that read them (the project's
+# ``stale_days`` and a rule's own preference) and imported by the API, so one
+# definition answers "is this a sane number of days" everywhere.
+DEFAULT_STALE_DAYS = 7
+MIN_STALE_DAYS = 1
+MAX_STALE_DAYS = 365
+
+
+def clean_stale_days(raw) -> int | None:
+    """``raw`` as a stale-days threshold, or ``None`` when it is not one.
+
+    Accepts a whole number (or a string of digits, which is what an HTML number
+    field sends) within :data:`MIN_STALE_DAYS`..:data:`MAX_STALE_DAYS`. Every
+    caller that *writes* the setting goes through this, so a rule's option and
+    the project's setting can never disagree about what a valid day count is.
+    """
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        days = int(raw.strip()) if isinstance(raw, str) else int(raw)
+    except (TypeError, ValueError):
+        return None
+    # ``4.5`` and ``"4.5"`` are not whole days.
+    if isinstance(raw, float) and raw != days:
+        return None
+    if not (MIN_STALE_DAYS <= days <= MAX_STALE_DAYS):
+        return None
+    return days
+
+
+def chosen_options(agent: BuiltinAgent, options: dict) -> dict:
+    """The options ``agent`` itself offers, kept as the person chose them.
+
+    Only a catalogue entry's own ``preferences`` survive, and each keeps its
+    declared type: ``stale_days`` is a whole number in range and
+    ``digest_frequency`` one of two words. An absent or nonsensical choice is
+    dropped (the instruction then uses its shipped default), so a stored option
+    can always be shown back to the person honestly.
+    """
+    chosen: dict = {}
+    for name in agent.preferences:
+        value = options.get(name)
+        if value is None:
+            continue
+        if name == "stale_days":
+            days = clean_stale_days(value)
+            if days is not None:
+                chosen[name] = days
+        elif name == "digest_frequency":
+            if value in DIGEST_FREQUENCIES:
+                chosen[name] = value
+        elif isinstance(value, (str, int, bool)):
+            chosen[name] = value
+    return chosen
+
+
 def render_instruction(agent: BuiltinAgent, options: dict) -> str:
     """The instruction with its options filled in.
 
@@ -215,9 +272,7 @@ def render_instruction(agent: BuiltinAgent, options: dict) -> str:
     malformed preference can never make a rule that says "not updated in  days".
     """
     options = options if isinstance(options, dict) else {}
-    days = options.get("stale_days")
-    if not isinstance(days, int) or days < 1:
-        days = 7
+    days = clean_stale_days(options.get("stale_days")) or DEFAULT_STALE_DAYS
     period = "last week" if digest_frequency(options) == DIGEST_WEEKLY else "last day"
     return agent.instruction.replace("{stale_days}", str(days)).replace("{digest_period}", period)
 
@@ -318,6 +373,11 @@ def builtin_seed(key: str, *, project=None, options: dict | None = None) -> dict
         trigger_config["digest"] = frequency
     if project is not None:
         trigger_config = {**trigger_config, "filters": {"project_id": str(project.id)}}
+    # The person's own choices, kept beside the trigger so their card can show
+    # them ("after 3 quiet days") and a later edit need not parse the sentence.
+    chosen = chosen_options(agent, options)
+    if chosen:
+        trigger_config["options"] = chosen
     return {
         "builtin_key": key,
         "name": agent.name,

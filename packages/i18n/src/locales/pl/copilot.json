@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Przywróć wartość domyślną ({percent}%)",
       "thresholds_fields_label": "Co proponuje triage",
       "thresholds_fields_explanation": "Wyłącz pole, aby zostawić je człowiekowi. Każde włączone pole to nadal tylko propozycja do zatwierdzenia.",
+      "thresholds_stale_label": "Co uznajemy za zastane",
+      "thresholds_stale_explanation": "Liczy się tylko praca w statusie rozpoczętym. Jest zastana, gdy przez tyle dni nic nie zostało w niej zaktualizowane, skomentowane ani w inny sposób zmienione. Domyślnie rozpoczęte zadania pozostają bez zmian przez {days} dni.",
+      "thresholds_stale_reset": "Przywróć domyślną wartość ({days} dni)",
       "triage_field_priority": "Priorytet",
       "triage_field_priority_explanation": "Proponuje priorytet na podstawie brzmienia zgłoszenia.",
       "triage_field_labels": "Etykiety",
@@ -480,6 +483,8 @@
       "builtin_badge": "wbudowany",
       "row_when": "Działa gdy",
       "row_does": "Co robi",
+      "row_stale_after": "Zastane po",
+      "rule_stale_days_value": "{days} dni bez zmian",
       "row_owner": "Właściciel",
       "row_provider": "Używa",
       "row_last_run": "Ostatnie uruchomienie",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Jak często",
       "ready_weekly": "Co tydzień",
       "ready_daily": "Codziennie",
+      "ready_stale_after": "Bez zmian przez",
+      "ready_stale_days_suffix": "dni",
       "ready_blocked_admin": "Administrator obszaru roboczego to wyłączył."
     }
   }

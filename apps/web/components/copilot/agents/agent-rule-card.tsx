@@ -153,6 +153,13 @@ export const AgentRuleCard = observer(function AgentRuleCard(props: Props) {
         <Row label={t("copilot.agents.row_does")} testId="agent-rule-instruction">
           {rule.instruction}
         </Row>
+        {typeof rule.preferences?.stale_days === "number" && (
+          // What the owner chose when they added the agent, not just the
+          // sentence that happens to contain the same number.
+          <Row label={t("copilot.agents.row_stale_after")} testId="agent-rule-stale-days">
+            {t("copilot.agents.rule_stale_days_value", { days: rule.preferences.stale_days })}
+          </Row>
+        )}
         <Row label={t("copilot.agents.row_owner")} testId="agent-rule-owner">
           {rule.owner?.display_name || rule.owner?.email || "—"}
           {rule.kind === "workspace" ? ` · ${t("copilot.agents.shared_with_workspace")}` : ""}

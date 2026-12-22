@@ -38,21 +38,53 @@ function DuplicateDetection({
 }: {
   thresholds: TProjectAgentThresholds;
   canManage: boolean;
-  onChange: (update: { similarity_cutoff?: number; triage_fields?: string[] }) => void;
+  onChange: (update: { similarity_cutoff?: number; triage_fields?: string[]; stale_days?: number | null }) => void;
 }) {
   const { t } = useTranslation();
   // The slider moves continuously; only its committed value is saved, so
   // dragging fires one request instead of one per pixel.
   const [cutoff, setCutoff] = useState(thresholds.similarity_cutoff);
+  // The stale threshold is typed, so it is saved on blur (one save per edit,
+  // not one per keystroke) and cleared back to the default when emptied.
+  const defaultStaleDays = thresholds.defaults.stale_days ?? 7;
+  const staleDays = thresholds.stale_days ?? defaultStaleDays;
+  const staleRange = thresholds.stale_days_range ?? { min: 1, max: 365 };
+  const [staleInput, setStaleInput] = useState(String(staleDays));
 
   useEffect(() => {
     setCutoff(thresholds.similarity_cutoff);
   }, [thresholds.similarity_cutoff]);
 
+  useEffect(() => {
+    setStaleInput(String(thresholds.stale_days ?? defaultStaleDays));
+  }, [thresholds.stale_days, defaultStaleDays]);
+
   const commitCutoff = () => {
     // Releasing the slider without moving it is not a change worth a request.
     if (Math.abs(cutoff - thresholds.similarity_cutoff) < 0.0001) return;
     onChange({ similarity_cutoff: cutoff });
+  };
+
+  const commitStaleDays = () => {
+    const trimmed = staleInput.trim();
+    if (trimmed === "") {
+      // Empty means "use the default": send null so the project drops its own
+      // value rather than storing "zero days".
+      const current = thresholds.stale_days;
+      if (current === null || current === undefined) return;
+      onChange({ stale_days: null });
+      return;
+    }
+    const value = Number(trimmed);
+    const valid =
+      Number.isInteger(value) && value >= staleRange.min && value <= staleRange.max && String(value) === trimmed;
+    if (!valid) {
+      // Put the saved value back so the field never claims something unsaved.
+      setStaleInput(String(thresholds.stale_days ?? defaultStaleDays));
+      return;
+    }
+    if (value === (thresholds.stale_days ?? defaultStaleDays)) return;
+    onChange({ stale_days: value });
   };
 
   const percent = Math.round(cutoff * 100);
@@ -116,6 +148,47 @@ function DuplicateDetection({
         )}
       </div>
 
+      <div className="flex flex-col gap-3 rounded-md border border-subtle px-4 py-3" data-testid="project-agents-stale">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-4">
+            <label htmlFor="agent-stale-days" className="text-body-sm-regular text-primary">
+              {t("copilot.agents.thresholds_stale_label")}
+            </label>
+            <input
+              id="agent-stale-days"
+              type="number"
+              min={staleRange.min}
+              max={staleRange.max}
+              step={1}
+              className="w-20 rounded-sm border border-subtle bg-layer-1 px-2 py-1 text-body-sm-regular text-primary"
+              value={staleInput}
+              placeholder={String(defaultStaleDays)}
+              disabled={!canManage}
+              // Saved on blur: one request per edit, never one per keystroke.
+              onChange={(event) => setStaleInput(event.target.value)}
+              onBlur={commitStaleDays}
+              data-testid="project-agents-stale-input"
+            />
+          </div>
+          {/* What "stale" means, in one sentence: no update, comment or other
+              activity for N days, for started work only. */}
+          <p className="text-caption-sm-regular text-tertiary" data-testid="project-agents-stale-definition">
+            {t("copilot.agents.thresholds_stale_explanation", { days: defaultStaleDays })}
+          </p>
+        </div>
+        {thresholds.stale_days != null && (
+          <button
+            type="button"
+            className="self-start text-caption-sm-regular text-accent-primary hover:underline disabled:opacity-70"
+            disabled={!canManage}
+            onClick={() => onChange({ stale_days: null })}
+            data-testid="project-agents-stale-reset"
+          >
+            {t("copilot.agents.thresholds_stale_reset", { days: defaultStaleDays })}
+          </button>
+        )}
+      </div>
+
       <div className="flex flex-col gap-2">
         <div className="flex flex-col gap-1">
           <h4 className="text-body-sm-medium text-primary">{t("copilot.agents.thresholds_fields_label")}</h4>
@@ -145,7 +218,10 @@ function DuplicateDetection({
  * Three decisions, each erring towards less: whether agents work in this project
  * at all, which shipped agents are allowed here, and — for intake triage and the
  * duplicate guard — how similar two items must be before they count as the same
- * and which fields triage proposes. A project can only narrow what the
+ * and which fields triage proposes. The stale threshold is a project-wide
+ * number: started work with no update, comment or other activity for that many
+ * days is what the stale-work sweep (and the digest's "not moving" list)
+ * reports. A project can only narrow what the
  * workspace allows — an agent a workspace admin has switched off is shown as
  * unavailable and cannot be turned on from here.
  */
@@ -167,6 +243,7 @@ export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ w
     disabled?: string[];
     similarity_cutoff?: number;
     triage_fields?: string[];
+    stale_days?: number | null;
     copilot_enabled?: boolean;
     indexed?: boolean;
   }) => {

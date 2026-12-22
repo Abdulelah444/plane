@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Вернуть значение по умолчанию ({percent} %)",
       "thresholds_fields_label": "Что предлагает триаж",
       "thresholds_fields_explanation": "Отключите поле, чтобы оставить его человеку. Любое включённое поле остаётся лишь предложением на утверждение.",
+      "thresholds_stale_label": "Что считается застоявшимся",
+      "thresholds_stale_explanation": "Учитывается только работа в начатом статусе. Она считается застоявшейся, если в течение стольких дней в ней ничего не обновлялось, не комментировалось и не менялось иным образом. По умолчанию начатые задачи остаются без изменений {days} дн.",
+      "thresholds_stale_reset": "Вернуть значение по умолчанию ({days} дн.)",
       "triage_field_priority": "Приоритет",
       "triage_field_priority_explanation": "Предлагает приоритет по тому, как звучит запрос.",
       "triage_field_labels": "Метки",
@@ -480,6 +483,8 @@
       "builtin_badge": "встроенный",
       "row_when": "Запускается когда",
       "row_does": "Что делает",
+      "row_stale_after": "Застой после",
+      "rule_stale_days_value": "{days} дн. без обновлений",
       "row_owner": "Владелец",
       "row_provider": "Использует",
       "row_last_run": "Последний запуск",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Как часто",
       "ready_weekly": "Раз в неделю",
       "ready_daily": "Каждый день",
+      "ready_stale_after": "Без изменений",
+      "ready_stale_days_suffix": "дн.",
       "ready_blocked_admin": "Администратор рабочего пространства отключил это."
     }
   }

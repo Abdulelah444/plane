@@ -17,6 +17,11 @@ const copilotService = new AICopilotService();
 
 type TDigestFrequency = "weekly" | "daily";
 
+/** How many quiet days make work stale unless the person says otherwise. */
+const DEFAULT_STALE_DAYS = 7;
+const MIN_STALE_DAYS = 1;
+const MAX_STALE_DAYS = 365;
+
 /**
  * Personal → Copilot → "My agents" → "Ready to use".
  *
@@ -32,6 +37,8 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
   );
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [digestFrequency, setDigestFrequency] = useState<TDigestFrequency>("weekly");
+  // Stale work asks how many quiet days count; the shipped default is 7.
+  const [staleDays, setStaleDays] = useState(String(DEFAULT_STALE_DAYS));
   const [addedKey, setAddedKey] = useState<string | null>(null);
 
   // A message about one row is about that row only: drop it once the list has
@@ -62,10 +69,21 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
   const add = async (agent: TCopilotBuiltinAgent) => {
     setBusyKey(agent.key);
     try {
+      // Only an agent that offers ``stale_days`` gets one; a day count the
+      // field cannot vouch for is never sent, so Add cannot fail on a typo.
+      const days = Number(staleDays.trim());
+      const staleOption =
+        agent.preferences?.includes("stale_days") &&
+        Number.isInteger(days) &&
+        days >= MIN_STALE_DAYS &&
+        days <= MAX_STALE_DAYS
+          ? { stale_days: days }
+          : {};
       await copilotService.addCopilotBuiltinAgent(workspaceSlug, {
         builtin_key: agent.key,
         // Only the digest takes a frequency; the backend rejects it elsewhere.
         ...(agent.key === "weekly_digest" ? { digest_frequency: digestFrequency } : {}),
+        ...staleOption,
       });
       setAddedKey(agent.key);
       // Re-read so the row shows it is on, rather than trusting our own guess.
@@ -135,6 +153,26 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
                       </button>
                     ))}
                   </div>
+                )}
+
+                {agent.preferences?.includes("stale_days") && (
+                  <label className="flex items-center gap-1 text-caption-sm-regular text-secondary">
+                    <span>{t("copilot.agents.ready_stale_after")}</span>
+                    <input
+                      type="number"
+                      min={MIN_STALE_DAYS}
+                      max={MAX_STALE_DAYS}
+                      step={1}
+                      className="w-16 rounded-sm border border-subtle bg-layer-1 px-2 py-1 text-body-sm-regular text-primary"
+                      value={staleDays}
+                      placeholder={String(DEFAULT_STALE_DAYS)}
+                      disabled={busyKey !== null || Boolean(blocked)}
+                      onChange={(event) => setStaleDays(event.target.value)}
+                      aria-label={t("copilot.agents.ready_stale_after")}
+                      data-testid="ready-agent-stale-days"
+                    />
+                    <span>{t("copilot.agents.ready_stale_days_suffix")}</span>
+                  </label>
                 )}
 
                 <button

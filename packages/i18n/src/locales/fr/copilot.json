@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Revenir à la valeur par défaut ({percent} %)",
       "thresholds_fields_label": "Ce que suggère le triage",
       "thresholds_fields_explanation": "Désactivez un champ pour le laisser à une personne. Un champ activé ne reste qu'une suggestion à approuver.",
+      "thresholds_stale_label": "Ce qui compte comme stagnant",
+      "thresholds_stale_explanation": "Seul le travail dans un état commencé compte. Il est considéré comme stagnant quand rien n'y a été mis à jour, commenté ou modifié pendant ce nombre de jours. Par défaut, un élément commencé reste sans changement pendant {days} jours.",
+      "thresholds_stale_reset": "Revenir à la valeur par défaut ({days} jours)",
       "triage_field_priority": "Priorité",
       "triage_field_priority_explanation": "Suggère une priorité d'après la formulation de la demande.",
       "triage_field_labels": "Étiquettes",
@@ -480,6 +483,8 @@
       "builtin_badge": "intégré",
       "row_when": "S'exécute quand",
       "row_does": "Ce qu'il fait",
+      "row_stale_after": "Stagnant après",
+      "rule_stale_days_value": "{days} jours sans changement",
       "row_owner": "Propriétaire",
       "row_provider": "Utilise",
       "row_last_run": "Dernière exécution",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Fréquence",
       "ready_weekly": "Chaque semaine",
       "ready_daily": "Chaque jour",
+      "ready_stale_after": "Sans changement pendant",
+      "ready_stale_days_suffix": "jours",
       "ready_blocked_admin": "Un administrateur de l'espace de travail a désactivé ceci."
     }
   }

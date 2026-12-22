@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Varsayılana dön (%{percent})",
       "thresholds_fields_label": "Triyajın önerdiği alanlar",
       "thresholds_fields_explanation": "Bir alanı bir kişiye bırakmak için kapatın. Açık bırakılan her alan yine de yalnızca onaylanacak bir öneridir.",
+      "thresholds_stale_label": "Neyin eskimiş sayılacağı",
+      "thresholds_stale_explanation": "Yalnızca başlatılmış durumdaki işler sayılır. Bu işler, bu kadar gün boyunca hiçbir güncelleme, yorum veya başka bir değişiklik yapılmadığında eskimiş kabul edilir. Başlatılmış öğeler varsayılan olarak {days} gün değişmeden kalır.",
+      "thresholds_stale_reset": "Varsayılana dön ({days} gün)",
       "triage_field_priority": "Öncelik",
       "triage_field_priority_explanation": "Talebin ifadesinden bir öncelik önerir.",
       "triage_field_labels": "Etiketler",
@@ -480,6 +483,8 @@
       "builtin_badge": "yerleşik",
       "row_when": "Şu durumda çalışır",
       "row_does": "Ne yapar",
+      "row_stale_after": "Eskimeden önceki süre",
+      "rule_stale_days_value": "{days} gün güncelleme yok",
       "row_owner": "Sahip",
       "row_provider": "Kullandığı",
       "row_last_run": "Son çalışma",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Ne sıklıkla",
       "ready_weekly": "Haftalık",
       "ready_daily": "Günlük",
+      "ready_stale_after": "Değişmediği süre",
+      "ready_stale_days_suffix": "gün",
       "ready_blocked_admin": "Bir çalışma alanı yöneticisi bunu kapattı."
     }
   }

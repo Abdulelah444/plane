@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Zurück zum Standard ({percent} %)",
       "thresholds_fields_label": "Was die Triage vorschlägt",
       "thresholds_fields_explanation": "Schalten Sie ein Feld aus, um es einem Menschen zu überlassen. Jedes eingeschaltete Feld bleibt nur ein Vorschlag zum Bestätigen.",
+      "thresholds_stale_label": "Was als veraltet gilt",
+      "thresholds_stale_explanation": "Nur Arbeit in einem begonnenen Status zählt. Sie gilt als veraltet, wenn an ihr seit so vielen Tagen nichts aktualisiert, kommentiert oder anderweitig geändert wurde. Begonnene Arbeitselemente bleiben standardmäßig {days} Tage unverändert.",
+      "thresholds_stale_reset": "Zurück zum Standard ({days} Tage)",
       "triage_field_priority": "Priorität",
       "triage_field_priority_explanation": "Schlägt eine Priorität danach vor, wie die Anfrage klingt.",
       "triage_field_labels": "Labels",
@@ -480,6 +483,8 @@
       "builtin_badge": "integriert",
       "row_when": "Läuft wenn",
       "row_does": "Was er tut",
+      "row_stale_after": "Veraltet nach",
+      "rule_stale_days_value": "{days} Tage ohne Änderung",
       "row_owner": "Besitzer",
       "row_provider": "Verwendet",
       "row_last_run": "Letzter Lauf",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Wie oft",
       "ready_weekly": "Wöchentlich",
       "ready_daily": "Täglich",
+      "ready_stale_after": "Unverändert seit",
+      "ready_stale_days_suffix": "Tage",
       "ready_blocked_admin": "Ein Workspace-Administrator hat dies ausgeschaltet."
     }
   }

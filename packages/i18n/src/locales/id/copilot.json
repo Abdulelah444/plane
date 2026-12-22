@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Kembali ke bawaan ({percent}%)",
       "thresholds_fields_label": "Apa yang disarankan triage",
       "thresholds_fields_explanation": "Matikan sebuah kolom agar diserahkan kepada orang. Kolom yang tetap aktif tetap hanya saran untuk disetujui.",
+      "thresholds_stale_label": "Apa yang dianggap terbengkalai",
+      "thresholds_stale_explanation": "Hanya pekerjaan yang berstatus sudah dimulai yang dihitung. Pekerjaan itu dianggap terbengkalai bila tidak ada yang diperbarui, dikomentari, atau diubah selama sejumlah hari ini. Secara bawaan, item yang sudah dimulai tidak berubah selama {days} hari.",
+      "thresholds_stale_reset": "Kembali ke bawaan ({days} hari)",
       "triage_field_priority": "Prioritas",
       "triage_field_priority_explanation": "Menyarankan prioritas dari cara permintaan ditulis.",
       "triage_field_labels": "Label",
@@ -480,6 +483,8 @@
       "builtin_badge": "bawaan",
       "row_when": "Berjalan saat",
       "row_does": "Apa yang dilakukannya",
+      "row_stale_after": "Terbengkalai setelah",
+      "rule_stale_days_value": "{days} hari tanpa pembaruan",
       "row_owner": "Pemilik",
       "row_provider": "Memakai",
       "row_last_run": "Jalan terakhir",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Seberapa sering",
       "ready_weekly": "Mingguan",
       "ready_daily": "Harian",
+      "ready_stale_after": "Tanpa perubahan selama",
+      "ready_stale_days_suffix": "hari",
       "ready_blocked_admin": "Admin ruang kerja mematikan ini."
     }
   }

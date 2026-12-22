@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "ნაგულისხმევზე დაბრუნება ({percent}%)",
       "thresholds_fields_label": "რას გვთავაზობს ტრიაჟი",
       "thresholds_fields_explanation": "გამორთეთ ველი, რომ ადამიანს დაუტოვოთ. ნებისმიერი ჩართული ველი მაინც მხოლოდ დასამტკიცებელი წინადადებაა.",
+      "thresholds_stale_label": "რა ითვლება მივიწყებულად",
+      "thresholds_stale_explanation": "ითვლება მხოლოდ დაწყებული სტატუსის მქონე სამუშაო. ის მივიწყებულად ითვლება, თუ ამ რაოდენობის დღის განმავლობაში მასზე არაფერი განახლებულა, კომენტარი არ დაწერილა და არ შეცვლილა. ნაგულისხმევად, დაწყებული ელემენტები {days} დღე უცვლელია.",
+      "thresholds_stale_reset": "ნაგულისხმევზე დაბრუნება ({days} დღე)",
       "triage_field_priority": "პრიორიტეტი",
       "triage_field_priority_explanation": "პრიორიტეტს გვთავაზობს მოთხოვნის ფორმულირების მიხედვით.",
       "triage_field_labels": "ეტიკეტები",
@@ -480,6 +483,8 @@
       "builtin_badge": "ჩაშენებული",
       "row_when": "მუშაობს როცა",
       "row_does": "რას აკეთებს",
+      "row_stale_after": "მივიწყებული",
+      "rule_stale_days_value": "{days} დღე განახლების გარეშე",
       "row_owner": "მფლობელი",
       "row_provider": "იყენებს",
       "row_last_run": "ბოლო გაშვება",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "რამდენად ხშირად",
       "ready_weekly": "ყოველკვირეულად",
       "ready_daily": "ყოველდღიურად",
+      "ready_stale_after": "უცვლელი",
+      "ready_stale_days_suffix": "დღე",
       "ready_blocked_admin": "სამუშაო სივრცის ადმინისტრატორმა ეს გამორთო."
     }
   }

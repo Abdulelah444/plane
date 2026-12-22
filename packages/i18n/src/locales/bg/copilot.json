@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Връщане към стойността по подразбиране ({percent}%)",
       "thresholds_fields_label": "Какво предлага триажът",
       "thresholds_fields_explanation": "Изключете поле, за да го оставите за човек. Всяко включено поле все още е само предложение за одобрение.",
+      "thresholds_stale_label": "Какво се брои за застояло",
+      "thresholds_stale_explanation": "Отчита се само работата в започнато състояние. Тя е застояла, когато по нея нищо не е обновявано, коментирано или променяно толкова дни. По подразбиране започнатите задачи остават без промяна {days} дни.",
+      "thresholds_stale_reset": "Обратно към стойността по подразбиране ({days} дни)",
       "triage_field_priority": "Приоритет",
       "triage_field_priority_explanation": "Предложете приоритет според това как звучи заявката.",
       "triage_field_labels": "Етикети",
@@ -480,6 +483,8 @@
       "builtin_badge": "вграден",
       "row_when": "Работи когато",
       "row_does": "Какво прави",
+      "row_stale_after": "Застояло след",
+      "rule_stale_days_value": "{days} дни без промяна",
       "row_owner": "Собственик",
       "row_provider": "Използва",
       "row_last_run": "Последно изпълнение",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Колко често",
       "ready_weekly": "Седмично",
       "ready_daily": "Ежедневно",
+      "ready_stale_after": "Без промяна",
+      "ready_stale_days_suffix": "дни",
       "ready_blocked_admin": "Администратор на работното пространство го е изключил."
     }
   }

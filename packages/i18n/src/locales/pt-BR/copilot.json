@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Voltar ao padrão ({percent}%)",
       "thresholds_fields_label": "O que a triagem sugere",
       "thresholds_fields_explanation": "Desligue um campo para deixá-lo para uma pessoa. Qualquer campo ligado continua sendo apenas uma sugestão para aprovar.",
+      "thresholds_stale_label": "O que conta como parado",
+      "thresholds_stale_explanation": "Só conta o trabalho em um estado iniciado. Ele está parado quando nada foi atualizado, comentado ou alterado nele por esse número de dias. Por padrão, itens iniciados ficam sem alterações por {days} dias.",
+      "thresholds_stale_reset": "Voltar ao padrão ({days} dias)",
       "triage_field_priority": "Prioridade",
       "triage_field_priority_explanation": "Sugere uma prioridade conforme o texto da solicitação.",
       "triage_field_labels": "Rótulos",
@@ -480,6 +483,8 @@
       "builtin_badge": "integrado",
       "row_when": "Executa quando",
       "row_does": "O que faz",
+      "row_stale_after": "Parado após",
+      "rule_stale_days_value": "{days} dias sem atualização",
       "row_owner": "Proprietário",
       "row_provider": "Usa",
       "row_last_run": "Última execução",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Com que frequência",
       "ready_weekly": "Semanalmente",
       "ready_daily": "Diariamente",
+      "ready_stale_after": "Sem alterações há",
+      "ready_stale_days_suffix": "dias",
       "ready_blocked_admin": "Um administrador do espaço de trabalho desativou isto."
     }
   }

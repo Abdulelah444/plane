@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "既定値（{percent}%）に戻す",
       "thresholds_fields_label": "トリアージが提案する内容",
       "thresholds_fields_explanation": "フィールドをオフにすると、その項目は人に任せます。オンになっているフィールドも、承認を待つ提案にすぎません。",
+      "thresholds_stale_label": "停滞とみなされる条件",
+      "thresholds_stale_explanation": "「開始済み」の状態にある作業だけが対象です。この日数の間、更新・コメント・その他の変更が一切ない場合に停滞とみなします。開始済みの作業は、既定では{days}日間そのままの状態です。",
+      "thresholds_stale_reset": "既定値に戻す（{days}日）",
       "triage_field_priority": "優先度",
       "triage_field_priority_explanation": "依頼の書き方から優先度を提案します。",
       "triage_field_labels": "ラベル",
@@ -480,6 +483,8 @@
       "builtin_badge": "組み込み",
       "row_when": "実行条件",
       "row_does": "実行内容",
+      "row_stale_after": "停滞するまでの期間",
+      "rule_stale_days_value": "{days}日間更新なし",
       "row_owner": "所有者",
       "row_provider": "使用する",
       "row_last_run": "前回の実行",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "頻度",
       "ready_weekly": "毎週",
       "ready_daily": "毎日",
+      "ready_stale_after": "更新なしの期間",
+      "ready_stale_days_suffix": "日",
       "ready_blocked_admin": "ワークスペースの管理者がこれをオフにしています。"
     }
   }

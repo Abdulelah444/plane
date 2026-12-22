@@ -117,6 +117,23 @@ describe("AgentRuleCard", () => {
     expect(screen.getByTestId("agent-rule-last-run").textContent).toBe("Has not run yet");
   });
 
+  it("shows the stale threshold its owner chose", () => {
+    setup({
+      builtin_key: "stale_work",
+      name: "Stale work",
+      instruction: "The work items ... have not moved in 3 days.",
+      preferences: { stale_days: 3 },
+    });
+
+    expect(screen.getByTestId("agent-rule-stale-days").textContent).toBe("3 days without an update");
+  });
+
+  it("shows no stale row for a rule without that preference", () => {
+    setup();
+
+    expect(screen.queryByTestId("agent-rule-stale-days")).toBeNull();
+  });
+
   it("shows the last run's time, tokens and suggestions", () => {
     setup({
       last_run: {

@@ -34,6 +34,12 @@ from plane.db.models import (
 from plane.utils.copilot_agent_runner import AGENTS_ENABLED_KEY
 from plane.utils.copilot_agent_rules import effective_copilot_settings
 from plane.utils.copilot_builtin_agents import BUILTIN_AVAILABILITY_KEY, PROJECT_AGENTS_KEY
+from plane.utils.copilot_agent_builtins import (
+    DEFAULT_STALE_DAYS,
+    MAX_STALE_DAYS,
+    MIN_STALE_DAYS,
+    stale_days,
+)
 
 PAYLOAD = {
     "name": "Weekly block report",
@@ -103,9 +109,7 @@ def _fake_run(rule, *, events=None, trigger_payload=None, provider=None, now=Non
     from plane.utils.copilot_agent_runner import RunOutcome
 
     _seen["actor"] = actor
-    run = CopilotAgentRun.objects.create(
-        rule=rule, trigger_summary="run_now", status=CopilotAgentRun.STATUS_DONE
-    )
+    run = CopilotAgentRun.objects.create(rule=rule, trigger_summary="run_now", status=CopilotAgentRun.STATUS_DONE)
     from datetime import timedelta
 
     from django.utils import timezone
@@ -153,15 +157,15 @@ class TestWorkspaceAdminSettings:
         workspace.refresh_from_db()
         assert workspace.ai_settings[AGENTS_ENABLED_KEY] is False
         # The next read of any rule says why it will not run.
-        detail = session_client.get(reverse("copilot-agent-detail", kwargs={"slug": workspace.slug, "rule_id": rule.id}))
+        detail = session_client.get(
+            reverse("copilot-agent-detail", kwargs={"slug": workspace.slug, "rule_id": rule.id})
+        )
         assert detail.data["can_run"] is False
         assert "switched off" in detail.data["run_blocked_reason"].lower()
 
     @pytest.mark.django_db
     def test_an_admin_unlists_a_builtin_for_the_workspace(self, session_client, workspace):
-        response = session_client.patch(
-            _settings_url(workspace.slug), {"builtins": ["stale_work"]}, format="json"
-        )
+        response = session_client.patch(_settings_url(workspace.slug), {"builtins": ["stale_work"]}, format="json")
 
         assert response.status_code == status.HTTP_200_OK
         workspace.refresh_from_db()
@@ -181,7 +185,9 @@ class TestWorkspaceAdminSettings:
         member = _member(workspace)
         session_client.force_authenticate(user=member)
 
-        response = session_client.patch(_settings_url(workspace.slug), {"members_can_create_rules": False}, format="json")
+        response = session_client.patch(
+            _settings_url(workspace.slug), {"members_can_create_rules": False}, format="json"
+        )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert (workspace.ai_settings or {}).get("agent_members_can_create_rules") is None
@@ -206,7 +212,9 @@ class TestWorkspaceAdminSettings:
         workspace.save(update_fields=["ai_settings"], force_update=True)
         session_client.force_authenticate(user=member)
 
-        response = session_client.post(reverse("copilot-agents", kwargs={"slug": workspace.slug}), PAYLOAD, format="json")
+        response = session_client.post(
+            reverse("copilot-agents", kwargs={"slug": workspace.slug}), PAYLOAD, format="json"
+        )
 
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert "switched off" in response.data["error"].lower()
@@ -246,9 +254,7 @@ class TestProjectAdminSettings:
     def test_a_project_switch_never_widens_the_workspace(self, session_client, workspace, create_user):
         # The admin unlists every built-in except the digest, through the real
         # settings route (which stores the disabled inverse).
-        response = session_client.patch(
-            _settings_url(workspace.slug), {"builtins": ["weekly_digest"]}, format="json"
-        )
+        response = session_client.patch(_settings_url(workspace.slug), {"builtins": ["weekly_digest"]}, format="json")
         assert response.status_code == status.HTTP_200_OK
         offered = {row["key"]: row["enabled"] for row in response.data["builtins"]}
         assert offered["weekly_digest"] is True
@@ -274,6 +280,116 @@ class TestProjectAdminSettings:
         for key, agent in served.items():
             assert agent == next(row for row in effective["agents"] if row["key"] == key)
 
+    @pytest.mark.django_db
+    def test_a_project_admin_sets_its_stale_threshold(self, session_client, workspace):
+        member = _member(workspace)
+        project = _project(workspace, admins=[member])
+        session_client.force_authenticate(user=member)
+        url = reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id})
+
+        # A project with nothing set reports the shipped default.
+        before = session_client.get(url)
+        assert before.status_code == status.HTTP_200_OK
+        assert before.data["thresholds"]["stale_days"] == DEFAULT_STALE_DAYS
+        assert before.data["thresholds"]["defaults"]["stale_days"] == DEFAULT_STALE_DAYS
+        assert before.data["thresholds"]["stale_days_range"] == {"min": MIN_STALE_DAYS, "max": MAX_STALE_DAYS}
+
+        response = session_client.patch(url, {"stale_days": 14}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["thresholds"]["stale_days"] == 14
+        project.refresh_from_db()
+        assert project.ai_settings[PROJECT_AGENTS_KEY]["stale_days"] == 14
+        # The stale sweep actually reads the new threshold.
+        assert stale_days(project) == 14
+        # Reading it back is the same number.
+        assert session_client.get(url).data["thresholds"]["stale_days"] == 14
+
+    @pytest.mark.django_db
+    def test_clearing_the_stale_threshold_returns_to_the_default(self, session_client, workspace):
+        member = _member(workspace)
+        project = _project(workspace, admins=[member])
+        session_client.force_authenticate(user=member)
+        url = reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id})
+
+        session_client.patch(url, {"stale_days": 30}, format="json")
+        response = session_client.patch(url, {"stale_days": None}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["thresholds"]["stale_days"] == DEFAULT_STALE_DAYS
+        project.refresh_from_db()
+        # Cleared means "unset", not "null": the key is gone, so every reader
+        # of the setting falls back to the same default.
+        assert "stale_days" not in project.ai_settings[PROJECT_AGENTS_KEY]
+        assert stale_days(project) == DEFAULT_STALE_DAYS
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("raw", [0, -3, 366, 1000, 4.5, "lots", True, [7]])
+    def test_a_nonsense_stale_threshold_is_refused(self, session_client, workspace, raw):
+        member = _member(workspace)
+        project = _project(workspace, admins=[member])
+        session_client.force_authenticate(user=member)
+
+        response = session_client.patch(
+            reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id}),
+            {"stale_days": raw},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "stale_days" in response.data["error"]
+        project.refresh_from_db()
+        assert "stale_days" not in (project.ai_settings or {}).get(PROJECT_AGENTS_KEY, {})
+
+    @pytest.mark.django_db
+    def test_the_stale_threshold_accepts_a_whole_number_sent_as_text(self, session_client, workspace):
+        # An HTML number field sends "14", and that is the same setting.
+        member = _member(workspace)
+        project = _project(workspace, admins=[member])
+        session_client.force_authenticate(user=member)
+
+        response = session_client.patch(
+            reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id}),
+            {"stale_days": "14"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["thresholds"]["stale_days"] == 14
+
+    @pytest.mark.django_db
+    def test_a_malformed_stored_stale_threshold_falls_back_to_the_default(self, session_client, workspace):
+        # Written by a hand edit, not by this API: reading it must not break the
+        # screen, and the sweep must not nag about everything or nothing.
+        member = _member(workspace)
+        project = _project(workspace, admins=[member])
+        project.ai_settings = {**(project.ai_settings or {}), PROJECT_AGENTS_KEY: {"stale_days": "soon"}}
+        project.save(update_fields=["ai_settings"])
+        session_client.force_authenticate(user=member)
+
+        response = session_client.get(
+            reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id})
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["thresholds"]["stale_days"] == DEFAULT_STALE_DAYS
+        assert stale_days(project) == DEFAULT_STALE_DAYS
+
+    @pytest.mark.django_db
+    def test_an_ordinary_member_cannot_set_the_stale_threshold(self, session_client, workspace):
+        member = _member(workspace)
+        project = _project(workspace)  # a project they do not administer
+        session_client.force_authenticate(user=member)
+
+        response = session_client.patch(
+            reverse("project-agent-settings", kwargs={"slug": workspace.slug, "project_id": project.id}),
+            {"stale_days": 10},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert stale_days(project) == DEFAULT_STALE_DAYS
+
 
 @pytest.mark.contract
 class TestMemberSettings:
@@ -282,9 +398,7 @@ class TestMemberSettings:
         member = _member(workspace)
         session_client.force_authenticate(user=member)
 
-        response = session_client.get(
-            reverse("copilot-agent-builtins", kwargs={"slug": workspace.slug})
-        )
+        response = session_client.get(reverse("copilot-agent-builtins", kwargs={"slug": workspace.slug}))
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["permissions"]["can_manage_workspace_agents"] is False
@@ -339,6 +453,38 @@ class TestMemberSettings:
         assert "last day" in rule.instruction
         # It may save the report as a page, so a digest is not a dead end.
         assert "create_page" in rule.allowed_tools
+
+    @pytest.mark.django_db
+    def test_a_member_turns_on_stale_work_with_their_own_days(self, session_client, workspace):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+        url = reverse("copilot-agent-builtin-add", kwargs={"slug": workspace.slug})
+
+        response = session_client.post(url, {"builtin_key": "stale_work", "stale_days": 3}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        rule = CopilotAgentRule.objects.get(pk=response.data["id"])
+        # The instruction the agent runs carries the chosen number…
+        assert "3 days" in rule.instruction
+        # …and the card can show the choice, not just the sentence.
+        assert rule.trigger_config["options"]["stale_days"] == 3
+        assert response.data["preferences"] == {"stale_days": 3}
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("raw", [0, 366, "lots", 4.5])
+    def test_a_nonsense_stale_days_is_refused_when_adding(self, session_client, workspace, raw):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+
+        response = session_client.post(
+            reverse("copilot-agent-builtin-add", kwargs={"slug": workspace.slug}),
+            {"builtin_key": "stale_work", "stale_days": raw},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "stale_days" in response.data
+        assert not CopilotAgentRule.objects.filter(owner=member, builtin_key="stale_work").exists()
 
     @pytest.mark.django_db
     def test_an_unknown_digest_frequency_is_refused(self, session_client, workspace):

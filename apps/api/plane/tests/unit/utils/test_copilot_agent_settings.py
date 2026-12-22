@@ -124,6 +124,54 @@ class TestBuiltinCatalogue:
 
         assert "7 days" in seed["instruction"]
 
+    def test_a_seeded_rule_remembers_the_chosen_stale_days(self):
+        # Stored beside the trigger so the rule's card can show the choice, and
+        # the instruction still carries it.
+        seed = builtin_seed("stale_work", options={"stale_days": 3})
+
+        assert seed["trigger_config"]["options"] == {"stale_days": 3}
+        assert "3 days" in seed["instruction"]
+
+    @pytest.mark.parametrize("raw", ["lots", 0, 366, 4.5, True, None])
+    def test_a_seeded_rule_drops_a_nonsense_stale_days(self, raw):
+        # Nothing malformed is ever stored as if the person had chosen it.
+        seed = builtin_seed("stale_work", options={"stale_days": raw})
+
+        assert "options" not in seed["trigger_config"]
+        assert "7 days" in seed["instruction"]
+
+    def test_a_seeded_rule_keeps_only_the_choices_its_agent_offers(self):
+        seed = builtin_seed("stale_work", options={"stale_days": 5, "digest_frequency": "daily"})
+
+        # Stale work takes days, not a digest frequency.
+        assert seed["trigger_config"]["options"] == {"stale_days": 5}
+        assert "5 days" in seed["instruction"]
+
+    def test_a_saved_seeded_rule_carries_its_days_on_the_card(self, workspace, create_user, project_for_seed):
+        # The whole path: seed → rule row → what the card's serializer reports.
+        seed = builtin_seed("stale_work", project=project_for_seed, options={"stale_days": 4})
+        rule = CopilotAgentRule.objects.create(
+            workspace=workspace,
+            owner=create_user,
+            kind=CopilotAgentRule.KIND_PERSONAL,
+            project=project_for_seed,
+            **seed,
+        )
+        from plane.app.serializers import CopilotAgentRuleSerializer
+
+        data = CopilotAgentRuleSerializer(rule, context={"workspace": workspace}).data
+
+        assert "4 days" in rule.instruction
+        assert data["preferences"] == {"stale_days": 4}
+
+    def test_a_plain_rule_reports_no_builtin_preferences(self, workspace, create_user):
+        from plane.app.serializers import CopilotAgentRuleSerializer
+
+        rule = _rule(workspace, create_user)
+        data = CopilotAgentRuleSerializer(rule, context={"workspace": workspace}).data
+
+        assert data["preferences"] == {}
+
     def test_default_tools_are_the_mutating_set_minus_destructive(self):
         tools = default_allowed_tools(None)
 

@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Trở về mặc định ({percent}%)",
       "thresholds_fields_label": "Phân loại đề xuất gì",
       "thresholds_fields_explanation": "Tắt một trường để dành cho người tự xử lý. Trường còn bật vẫn chỉ là đề xuất chờ duyệt.",
+      "thresholds_stale_label": "Tiêu chí coi là trì trệ",
+      "thresholds_stale_explanation": "Chỉ tính công việc đang ở trạng thái đã bắt đầu. Công việc bị coi là trì trệ khi không có cập nhật, bình luận hay thay đổi nào trong bấy nhiêu ngày. Theo mặc định, các mục đã bắt đầu không thay đổi trong {days} ngày.",
+      "thresholds_stale_reset": "Trở về mặc định ({days} ngày)",
       "triage_field_priority": "Mức ưu tiên",
       "triage_field_priority_explanation": "Đề xuất mức ưu tiên dựa trên cách yêu cầu được viết.",
       "triage_field_labels": "Nhãn",
@@ -480,6 +483,8 @@
       "builtin_badge": "tích hợp sẵn",
       "row_when": "Chạy khi",
       "row_does": "Việc nó làm",
+      "row_stale_after": "Trì trệ sau",
+      "rule_stale_days_value": "{days} ngày không cập nhật",
       "row_owner": "Chủ sở hữu",
       "row_provider": "Sử dụng",
       "row_last_run": "Lần chạy cuối",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Tần suất",
       "ready_weekly": "Hằng tuần",
       "ready_daily": "Hằng ngày",
+      "ready_stale_after": "Không thay đổi trong",
+      "ready_stale_days_suffix": "ngày",
       "ready_blocked_admin": "Quản trị viên không gian làm việc đã tắt mục này."
     }
   }

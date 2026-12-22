@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "恢复默认值（{percent}%）",
       "thresholds_fields_label": "分诊建议的内容",
       "thresholds_fields_explanation": "关闭某个字段即可交由人工处理。任何开启的字段仍然只是待批准的提议。",
+      "thresholds_stale_label": "停滞的判定标准",
+      "thresholds_stale_explanation": "只统计处于已开始状态的工作。若在这么多天内没有任何更新、评论或其他改动，就视为停滞。已开始的工作项默认保持 {days} 天不变。",
+      "thresholds_stale_reset": "恢复默认值（{days} 天）",
       "triage_field_priority": "优先级",
       "triage_field_priority_explanation": "根据请求的措辞建议优先级。",
       "triage_field_labels": "标签",
@@ -480,6 +483,8 @@
       "builtin_badge": "内置",
       "row_when": "运行条件",
       "row_does": "所做的工作",
+      "row_stale_after": "停滞判定",
+      "rule_stale_days_value": "{days} 天未更新",
       "row_owner": "所有者",
       "row_provider": "使用",
       "row_last_run": "上次运行",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "运行频率",
       "ready_weekly": "每周",
       "ready_daily": "每天",
+      "ready_stale_after": "保持不变的时长",
+      "ready_stale_days_suffix": "天",
       "ready_blocked_admin": "工作空间管理员已关闭此项。"
     }
   }

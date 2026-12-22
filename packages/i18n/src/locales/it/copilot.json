@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Torna al valore predefinito ({percent}%)",
       "thresholds_fields_label": "Cosa suggerisce il triage",
       "thresholds_fields_explanation": "Disattiva un campo per lasciarlo a una persona. Ogni campo attivo resta solo un suggerimento da approvare.",
+      "thresholds_stale_label": "Cosa conta come fermo",
+      "thresholds_stale_explanation": "Conta solo il lavoro in uno stato avviato. È fermo quando nulla è stato aggiornato, commentato o modificato per questo numero di giorni. Per impostazione predefinita, gli elementi avviati restano invariati per {days} giorni.",
+      "thresholds_stale_reset": "Torna al valore predefinito ({days} giorni)",
       "triage_field_priority": "Priorità",
       "triage_field_priority_explanation": "Suggerisce una priorità da come è scritta la richiesta.",
       "triage_field_labels": "Etichette",
@@ -480,6 +483,8 @@
       "builtin_badge": "integrato",
       "row_when": "Si esegue quando",
       "row_does": "Cosa fa",
+      "row_stale_after": "Fermo dopo",
+      "rule_stale_days_value": "{days} giorni senza aggiornamenti",
       "row_owner": "Proprietario",
       "row_provider": "Usa",
       "row_last_run": "Ultima esecuzione",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Con quale frequenza",
       "ready_weekly": "Ogni settimana",
       "ready_daily": "Ogni giorno",
+      "ready_stale_after": "Fermo da",
+      "ready_stale_days_suffix": "giorni",
       "ready_blocked_admin": "Un amministratore dello spazio di lavoro l'ha disattivato."
     }
   }

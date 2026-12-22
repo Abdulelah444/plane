@@ -1095,6 +1095,14 @@ class CopilotAgentAddBuiltinEndpoint(BaseAPIView):
                 {"digest_frequency": f"Choose one of: {', '.join(DIGEST_FREQUENCIES)}."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if request.data.get("stale_days") is not None:
+            from plane.utils.copilot_builtin_agents import MAX_STALE_DAYS, MIN_STALE_DAYS, clean_stale_days
+
+            if clean_stale_days(request.data.get("stale_days")) is None:
+                return Response(
+                    {"stale_days": (f"Choose a whole number of days between {MIN_STALE_DAYS} and {MAX_STALE_DAYS}.")},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         seed = builtin_seed(key, project=project, options=options)
         rule = CopilotAgentRule.objects.create(
             workspace=workspace,
@@ -1223,6 +1231,7 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
 
     def _thresholds(self, project):
         """The triage/duplicate-guard thresholds a project sets for itself."""
+        from plane.utils.copilot_agent_builtins import DEFAULT_STALE_DAYS, MAX_STALE_DAYS, MIN_STALE_DAYS, stale_days
         from plane.utils.copilot_agent_triage import (
             DEFAULT_SIMILARITY_CUTOFF,
             DEFAULT_TRIAGE_FIELDS,
@@ -1234,11 +1243,17 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
         return {
             "similarity_cutoff": similarity_cutoff(project),
             "triage_fields": triage_fields(project),
+            # How many quiet days make started work stale: the project's own
+            # threshold (7 when it has never set one), shown beside the
+            # duplicate cut-off so a project admin sets both on one screen.
+            "stale_days": stale_days(project),
             "defaults": {
                 "similarity_cutoff": DEFAULT_SIMILARITY_CUTOFF,
                 "triage_fields": list(DEFAULT_TRIAGE_FIELDS),
+                "stale_days": DEFAULT_STALE_DAYS,
             },
             "triage_field_choices": list(TRIAGE_FIELD_CHOICES),
+            "stale_days_range": {"min": MIN_STALE_DAYS, "max": MAX_STALE_DAYS},
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -1336,14 +1351,43 @@ class ProjectAgentSettingsEndpoint(BaseAPIView):
                     {"error": f"Unknown field(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates["triage_fields"] = sorted(set(fields))
+        if "stale_days" in request.data:
+            from plane.utils.copilot_builtin_agents import MAX_STALE_DAYS, MIN_STALE_DAYS, clean_stale_days
+
+            raw = request.data.get("stale_days")
+            if raw is None:
+                # Clearing the field puts the project back on the shipped
+                # default rather than storing "zero days": the setting is
+                # dropped, so ``stale_days()`` answers 7 again.
+                stale_days_update = None
+            else:
+                stale_days_update = clean_stale_days(raw)
+                if stale_days_update is None:
+                    return Response(
+                        {
+                            "error": (
+                                f"stale_days must be a whole number of days between "
+                                f"{MIN_STALE_DAYS} and {MAX_STALE_DAYS}"
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            updates["stale_days"] = stale_days_update
         if not updates and copilot_enabled is _UNSET and indexed is _UNSET:
             return Response(
-                {"error": "Send enabled, disabled, similarity_cutoff, triage_fields, copilot_enabled or indexed."},
+                {
+                    "error": "Send enabled, disabled, similarity_cutoff, triage_fields, stale_days, "
+                    "copilot_enabled or indexed."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         settings = {**(project.ai_settings or {})}
-        settings[PROJECT_AGENTS_KEY] = {**project_agent_settings(project), **updates}
+        agents = {**project_agent_settings(project), **updates}
+        # A cleared threshold is stored as "unset", not as null.
+        for key in [key for key, value in agents.items() if value is None]:
+            agents.pop(key, None)
+        settings[PROJECT_AGENTS_KEY] = agents
         # The two copilot switches live beside the agent block, not inside it.
         if copilot_enabled is not _UNSET:
             settings[PROJECT_COPILOT_KEY] = {"enabled": copilot_enabled}

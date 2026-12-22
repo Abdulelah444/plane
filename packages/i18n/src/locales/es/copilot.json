@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Volver al valor predeterminado ({percent} %)",
       "thresholds_fields_label": "Qué sugiere el triage",
       "thresholds_fields_explanation": "Desactiva un campo para dejarlo a una persona. Cualquier campo activo sigue siendo solo una sugerencia para aprobar.",
+      "thresholds_stale_label": "Qué cuenta como estancado",
+      "thresholds_stale_explanation": "Solo cuenta el trabajo que está en un estado iniciado. Está estancado cuando no se ha actualizado, comentado ni cambiado nada en él durante este número de días. De forma predeterminada, los elementos iniciados quedan sin cambios {days} días.",
+      "thresholds_stale_reset": "Volver al valor predeterminado ({days} días)",
       "triage_field_priority": "Prioridad",
       "triage_field_priority_explanation": "Sugiere una prioridad según cómo suena la solicitud.",
       "triage_field_labels": "Etiquetas",
@@ -480,6 +483,8 @@
       "builtin_badge": "integrado",
       "row_when": "Se ejecuta cuando",
       "row_does": "Qué hace",
+      "row_stale_after": "Estancado tras",
+      "rule_stale_days_value": "{days} días sin cambios",
       "row_owner": "Propietario",
       "row_provider": "Usa",
       "row_last_run": "Última ejecución",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Con qué frecuencia",
       "ready_weekly": "Semanalmente",
       "ready_daily": "A diario",
+      "ready_stale_after": "Sin cambios durante",
+      "ready_stale_days_suffix": "días",
       "ready_blocked_admin": "Un administrador del espacio de trabajo lo ha desactivado."
     }
   }

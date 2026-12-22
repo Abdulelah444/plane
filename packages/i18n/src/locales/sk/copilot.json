@@ -450,6 +450,9 @@
       "thresholds_cutoff_reset": "Späť na predvolenú hodnotu ({percent} %)",
       "thresholds_fields_label": "Čo triage navrhuje",
       "thresholds_fields_explanation": "Vypnite pole, aby ste ho nechali na človeka. Každé zapnuté pole je stále len návrh na schválenie.",
+      "thresholds_stale_label": "Čo sa považuje za zastarané",
+      "thresholds_stale_explanation": "Počíta sa len práca v stave začaté. Je zastaraná, keď na nej po tento počet dní nebolo nič aktualizované, okomentované ani inak zmenené. Začaté položky sú predvolene bez zmien {days} dní.",
+      "thresholds_stale_reset": "Späť na predvolenú hodnotu ({days} dní)",
       "triage_field_priority": "Priorita",
       "triage_field_priority_explanation": "Navrhne prioritu podľa toho, ako požiadavka znie.",
       "triage_field_labels": "Štítky",
@@ -480,6 +483,8 @@
       "builtin_badge": "vstavaný",
       "row_when": "Beží keď",
       "row_does": "Čo robí",
+      "row_stale_after": "Zastarané po",
+      "rule_stale_days_value": "{days} dní bez zmeny",
       "row_owner": "Vlastník",
       "row_provider": "Používa",
       "row_last_run": "Posledný beh",
@@ -507,6 +512,8 @@
       "ready_frequency_label": "Ako často",
       "ready_weekly": "Týždenne",
       "ready_daily": "Denne",
+      "ready_stale_after": "Bez zmien",
+      "ready_stale_days_suffix": "dní",
       "ready_blocked_admin": "Správca pracovného priestoru to vypol."
     }
   }
