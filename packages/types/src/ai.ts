@@ -218,6 +218,7 @@ export type TAICopilotSessionPayload = {
   title: string;
   version: number;
   is_archived: boolean;
+  is_pinned?: boolean;
   /** How many earliest messages the server folded into the running summary. */
   summary_message_count?: number;
   messages: TAICopilotSessionMessage[];
@@ -229,10 +230,21 @@ export type TAICopilotSessionSummary = {
   id: string;
   title: string;
   is_archived: boolean;
+  /** Pinned chats sort above the rest of the history. */
+  is_pinned: boolean;
   version: number;
   updated_at: string;
   message_count: number;
   preview: string;
+};
+
+/** One page of the chat history list. */
+export type TAICopilotSessionsPage = {
+  sessions: TAICopilotSessionSummary[];
+  /** How many chats match (after any search), across every page. */
+  total: number;
+  /** True when another page follows the one returned. */
+  hasMore: boolean;
 };
 
 /** A write the copilot wants to perform, pending user approval. */

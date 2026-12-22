@@ -146,6 +146,18 @@ export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Re
 }
 
 /** The settings-API keys a person's own switch writes, per surface. */
+/**
+ * The order the history list is shown in, mirroring the server's: pinned chats
+ * first, then the chat whose last message is newest.
+ */
+export function sortSessions(sessions: TAICopilotSessionSummary[]): TAICopilotSessionSummary[] {
+  // oxlint-disable-next-line no-array-sort -- sorts a copy, never the source array.
+  return [...sessions].sort((a, b) => {
+    if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+    return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+  });
+}
+
 const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   richResults: "rich_results_enabled",
   sources: "sources_enabled",
@@ -298,6 +310,14 @@ export interface ICopilotStore {
   /** The chat history list: past chats plus the active chat, newest first. */
   sessions: TAICopilotSessionSummary[];
   isLoadingHistory: boolean;
+  /** True while the next history page is loading (infinite scroll). */
+  isLoadingMoreHistory: boolean;
+  /** How many chats match the current search, across every loaded page. */
+  historyTotal: number;
+  /** True when another page of history follows the loaded ones. */
+  historyHasMore: boolean;
+  /** The history search term (name or anything said in a chat). */
+  historySearch: string;
   /** A ready-made prompt injected by an "Ask copilot about this" entry point,
    * picked up by the panel and pre-filled into the input. */
   suggestedPrompt: string | undefined;
@@ -369,10 +389,18 @@ export interface ICopilotStore {
   setSurfaceWorkspaceEnabled: (surface: TCopilotInlineSurface, enabled: boolean) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
-  /** Load the chat history list for the workspace. */
-  listHistory: (workspaceSlug: string) => Promise<void>;
+  /** Load the first page of the chat history list for the workspace (optionally searched). */
+  listHistory: (workspaceSlug: string, search?: string) => Promise<void>;
+  /** Load the next page of history and append it (infinite scroll). */
+  loadMoreHistory: (workspaceSlug: string) => Promise<void>;
   /** Reopen a past chat: it becomes the active session (the current one is archived). */
   openSession: (workspaceSlug: string, sessionId: string) => Promise<void>;
+  /** Rename a chat in the history list; an empty title restores the automatic one. */
+  renameSession: (workspaceSlug: string, sessionId: string, title: string) => Promise<void>;
+  /** Pin a chat to the top of the history (or unpin it). */
+  setSessionPinned: (workspaceSlug: string, sessionId: string, isPinned: boolean) => Promise<void>;
+  /** Delete a chat for good; deletes the open chat's session locally too. */
+  deleteSession: (workspaceSlug: string, sessionId: string) => Promise<void>;
   /** Load the user's window-mode preference from the server (once per user). */
   loadWindowSettings: () => Promise<void>;
   /** Persist a changed window mode to the server and update the live panel. */
@@ -413,6 +441,10 @@ export class CopilotStore implements ICopilotStore {
   summaryMessageCount = 0;
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
+  isLoadingMoreHistory = false;
+  historyTotal = 0;
+  historyHasMore = false;
+  historySearch = "";
   suggestedPrompt: string | undefined = undefined;
   mode: TCopilotWindowMode = "docked";
   dockSide: TCopilotDockSide = "right";
@@ -454,6 +486,10 @@ export class CopilotStore implements ICopilotStore {
       sessionAttachments: observable,
       sessions: observable,
       isLoadingHistory: observable,
+      isLoadingMoreHistory: observable,
+      historyTotal: observable,
+      historyHasMore: observable,
+      historySearch: observable,
       suggestedPrompt: observable.ref,
       mode: observable,
       dockSide: observable,
@@ -489,7 +525,11 @@ export class CopilotStore implements ICopilotStore {
       loadSession: action,
       newChat: action,
       listHistory: action,
+      loadMoreHistory: action,
       openSession: action,
+      renameSession: action,
+      setSessionPinned: action,
+      deleteSession: action,
       loadWindowSettings: action,
       setMode: action,
       setDockSide: action,
@@ -1700,23 +1740,88 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
-  /** Load the workspace's chat history list (past chats plus the active chat). */
-  listHistory = async (workspaceSlug: string) => {
+  /** How many chats one page of history holds. */
+  static readonly HISTORY_PAGE_SIZE = 20;
+  /**
+   * The search the newest history request was made with. A slower, older
+   * request (a previous search, or the first page of a term the user has since
+   * replaced) must not overwrite the list the user is looking at now.
+   */
+  private historyRequest: string | null = null;
+
+  /**
+   * Load the first page of the workspace's chat history: past chats plus the
+   * active chat, newest activity first, pinned above the rest. ``search``
+   * narrows to chats whose title or any message contains it; the server does
+   * the matching, so it covers full transcripts the panel never loaded.
+   */
+  listHistory = async (workspaceSlug: string, search?: string) => {
+    const term = (search ?? "").trim();
+    const requestKey = `${workspaceSlug}::${term}`;
+    this.historyRequest = requestKey;
+    this.historySearch = term;
     this.isLoadingHistory = true;
     this.historyLoadError = null;
     try {
-      const sessions = await copilotService.getCopilotSessions(workspaceSlug);
+      const page = await copilotService.getCopilotSessions(workspaceSlug, {
+        search: term || undefined,
+        limit: CopilotStore.HISTORY_PAGE_SIZE,
+        offset: 0,
+      });
+      if (this.historyRequest !== requestKey) return;
       runInAction(() => {
-        this.sessions = sessions;
+        this.sessions = page.sessions;
+        this.historyTotal = page.total;
+        this.historyHasMore = page.hasMore;
       });
     } catch (caught) {
+      if (this.historyRequest !== requestKey) return;
       runInAction(() => {
         this.sessions = [];
+        this.historyTotal = 0;
+        this.historyHasMore = false;
+        this.historyLoadError = this.errorMessage(caught, "The copilot could not load past chats.");
+      });
+    } finally {
+      if (this.historyRequest === requestKey) {
+        runInAction(() => {
+          this.isLoadingHistory = false;
+        });
+      }
+    }
+  };
+
+  /** Load the next page of history and append it (the history list's infinite scroll). */
+  loadMoreHistory = async (workspaceSlug: string) => {
+    if (this.isLoadingHistory || this.isLoadingMoreHistory || !this.historyHasMore) return;
+    const term = this.historySearch;
+    const requestKey = `${workspaceSlug}::${term}`;
+    const offset = this.sessions.length;
+    this.isLoadingMoreHistory = true;
+    try {
+      const page = await copilotService.getCopilotSessions(workspaceSlug, {
+        search: term || undefined,
+        limit: CopilotStore.HISTORY_PAGE_SIZE,
+        offset,
+      });
+      // The search changed under this request: its rows no longer belong.
+      if (this.historyRequest !== requestKey) return;
+      runInAction(() => {
+        // De-duplicate on id: a chat that moved (a new message, a pin) between
+        // pages could otherwise arrive twice.
+        const known = new Set(this.sessions.map((session) => session.id));
+        this.sessions = [...this.sessions, ...page.sessions.filter((session) => !known.has(session.id))];
+        this.historyTotal = page.total;
+        this.historyHasMore = page.hasMore;
+      });
+    } catch (caught) {
+      if (this.historyRequest !== requestKey) return;
+      runInAction(() => {
         this.historyLoadError = this.errorMessage(caught, "The copilot could not load past chats.");
       });
     } finally {
       runInAction(() => {
-        this.isLoadingHistory = false;
+        this.isLoadingMoreHistory = false;
       });
     }
   };
@@ -1736,5 +1841,90 @@ export class CopilotStore implements ICopilotStore {
     } catch {
       // A failed switch leaves the current chat untouched.
     }
+  };
+
+  /**
+   * Rename a chat. The list updates immediately (the optimistic title) and
+   * takes the server's answer, which is authoritative: an empty title comes
+   * back as the automatic one rather than the panel inventing a fallback.
+   */
+  renameSession = async (workspaceSlug: string, sessionId: string, title: string) => {
+    const previous = this.sessions.find((session) => session.id === sessionId);
+    if (!previous) return;
+    runInAction(() => {
+      this.sessions = this.sessions.map((session) => (session.id === sessionId ? { ...session, title } : session));
+    });
+    try {
+      const saved = await copilotService.renameCopilotSession(workspaceSlug, sessionId, title);
+      runInAction(() => {
+        this.sessions = this.sessions.map((session) =>
+          session.id === sessionId ? { ...session, title: saved.title } : session
+        );
+      });
+    } catch {
+      // Keep the old title rather than a rename that never reached the server.
+      runInAction(() => {
+        this.sessions = this.sessions.map((session) => (session.id === sessionId ? previous : session));
+      });
+    }
+  };
+
+  /**
+   * Pin (or unpin) a chat. Pinned chats sort above the rest, so the list is
+   * re-sorted locally and then re-read from the server to get the same order
+   * paging will use.
+   */
+  setSessionPinned = async (workspaceSlug: string, sessionId: string, isPinned: boolean) => {
+    const previous = this.sessions.find((session) => session.id === sessionId);
+    if (!previous) return;
+    runInAction(() => {
+      this.sessions = sortSessions(
+        this.sessions.map((session) => (session.id === sessionId ? { ...session, is_pinned: isPinned } : session))
+      );
+    });
+    try {
+      await copilotService.setCopilotSessionPinned(workspaceSlug, sessionId, isPinned);
+      await this.listHistory(workspaceSlug, this.historySearch);
+    } catch {
+      runInAction(() => {
+        this.sessions = this.sessions.map((session) => (session.id === sessionId ? previous : session));
+      });
+    }
+  };
+
+  /**
+   * Delete a chat for good. Deleting the open chat leaves the panel with no
+   * session, so it starts an empty chat on the next save instead of pointing at
+   * rows that are gone.
+   */
+  deleteSession = async (workspaceSlug: string, sessionId: string) => {
+    const previous = this.sessions;
+    const previousTotal = this.historyTotal;
+    const wasOpen = this.sessionId === sessionId;
+    runInAction(() => {
+      this.sessions = this.sessions.filter((session) => session.id !== sessionId);
+      this.historyTotal = Math.max(0, this.historyTotal - 1);
+      if (this.sessionId === sessionId) {
+        this.sessionId = null;
+        this.sessionVersion = 0;
+        this.turns = [];
+        this.sessionAttachments = [];
+        this.summaryMessageCount = 0;
+      }
+    });
+    try {
+      await copilotService.deleteCopilotSession(workspaceSlug, sessionId);
+    } catch {
+      // The chat is still there: put the list back rather than hide it (and
+      // re-read the open chat if it was the one being deleted).
+      runInAction(() => {
+        this.sessions = previous;
+        this.historyTotal = previousTotal;
+      });
+      if (wasOpen) await this.loadSession(workspaceSlug);
+      return;
+    }
+    // Re-read the first page so the list fills back up and paging stays aligned.
+    await this.listHistory(workspaceSlug, this.historySearch);
   };
 }

@@ -11,8 +11,11 @@ version is rejected), invalid payloads are rejected, and one user cannot read
 another's conversation.
 """
 
+import time
+
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
 from plane.db.models import CopilotMessage, CopilotSession
@@ -385,7 +388,7 @@ class TestCopilotSessionHistory:
         assert session_client.get(session_url).data["session_id"] == first_id
 
     @pytest.mark.django_db
-    def test_archive_via_patch_and_delete(self, session_client, create_user, workspace, session_url):
+    def test_archive_via_patch_then_delete_removes_it(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
         session_client.put(session_url, {"messages": [{"role": "user", "content": "hello"}]}, format="json")
         session_id = session_client.get(session_url).data["session_id"]
@@ -396,11 +399,12 @@ class TestCopilotSessionHistory:
         # Messages survive archiving (non-destructive).
         assert archived.data["messages"] == [{"role": "user", "content": "hello"}]
 
-        # Reopen, then archive again through DELETE on the detail route.
-        session_client.patch(detail_url(workspace, session_id), {"is_archived": False}, format="json")
+        # Reopen (the only way to switch back), then DELETE removes it for good.
+        reopened = session_client.patch(detail_url(workspace, session_id), {"is_archived": False}, format="json")
+        assert reopened.data["is_archived"] is False
         removed = session_client.delete(detail_url(workspace, session_id))
         assert removed.status_code == status.HTTP_204_NO_CONTENT
-        assert CopilotSession.objects.get(pk=session_id).is_archived is True
+        assert CopilotSession.objects.filter(pk=session_id).exists() is False
 
     @pytest.mark.django_db
     def test_detail_unknown_session_is_not_found(self, session_client, create_user, workspace):
@@ -423,3 +427,312 @@ class TestCopilotSessionHistory:
         session_client.force_authenticate(user=other)
         response = session_client.get(detail_url(workspace, session_id))
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+def _chat_rows(workspace, user, count):
+    """Create ``count`` archived chats, each a moment after the last.
+
+    ``updated_at`` is ``auto_now`` (it ignores whatever the object carries), so
+    the rows get distinct timestamps by saving them one at a time.
+    """
+    rows = []
+    for index in range(count):
+        session = CopilotSession.objects.create(workspace=workspace, user=user, title=f"chat {index}", is_archived=True)
+        # One message each: an empty chat is left out of the history list.
+        CopilotMessage.objects.create(session=session, role=CopilotMessage.ROLE_USER, content=f"message {index}")
+        rows.append(session)
+        time.sleep(0.01)
+    return rows
+
+
+def _archive_chat(client, workspace, session_url, sessions_url, content):
+    """Save one chat, then archive it as a past chat; returns its id."""
+    client.put(session_url, {"messages": [{"role": "user", "content": content}]}, format="json")
+    session_id = client.get(session_url).data["session_id"]
+    client.post(sessions_url, format="json")
+    return session_id
+
+
+@pytest.mark.contract
+class TestCopilotChatSearch:
+    """Search matches a chat's title or anything said in it, case-insensitively."""
+
+    @pytest.mark.django_db
+    def test_search_matches_message_content(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        deployment = _archive_chat(
+            session_client, workspace, session_url, sessions_url, "How is the OWNIT deployment going?"
+        )
+        _archive_chat(session_client, workspace, session_url, sessions_url, "Draft the Q1 retro")
+
+        response = session_client.get(sessions_url, {"search": "deployment"})
+
+        assert response.status_code == status.HTTP_200_OK
+        assert [item["id"] for item in response.data["sessions"]] == [deployment]
+
+    @pytest.mark.django_db
+    def test_search_is_case_insensitive_and_finds_assistant_text(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        session_client.force_authenticate(user=create_user)
+        session_client.put(
+            session_url,
+            {
+                "messages": [
+                    {"role": "user", "content": "What is blocking us?"},
+                    {"role": "assistant", "content": "Two DEPLOYMENTS are blocked on QA sign-off."},
+                ]
+            },
+            format="json",
+        )
+        _archive_chat(session_client, workspace, session_url, sessions_url, "Unrelated chat")
+
+        response = session_client.get(sessions_url, {"search": "deployments"})
+
+        assert [item["title"] for item in response.data["sessions"]] == ["What is blocking us?"]
+
+    @pytest.mark.django_db
+    def test_search_matches_a_renamed_title(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        session_id = _archive_chat(session_client, workspace, session_url, sessions_url, "hello there")
+        session_client.patch(detail_url(workspace, session_id), {"title": "Release train"}, format="json")
+
+        response = session_client.get(sessions_url, {"search": "release train"})
+
+        assert [item["id"] for item in response.data["sessions"]] == [session_id]
+
+    @pytest.mark.django_db
+    def test_search_without_matches_is_empty(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        _archive_chat(session_client, workspace, session_url, sessions_url, "first chat")
+
+        response = session_client.get(sessions_url, {"search": "nothing-like-this"})
+
+        assert response.data["sessions"] == []
+        assert response.data["total"] == 0
+
+    @pytest.mark.django_db
+    def test_search_ignores_another_users_chats(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        from plane.db.models import User, WorkspaceMember
+
+        other = User.objects.create(email="copilot-search@example.com", username="copilotsearch")
+        WorkspaceMember.objects.create(workspace=workspace, member=other, role=20, is_active=True)
+
+        session_client.force_authenticate(user=other)
+        _archive_chat(session_client, workspace, session_url, sessions_url, "secret zebra plan")
+
+        session_client.force_authenticate(user=create_user)
+        response = session_client.get(sessions_url, {"search": "zebra"})
+
+        assert response.data["sessions"] == []
+
+
+@pytest.mark.contract
+class TestCopilotChatPaging:
+    """The history list pages with ``limit``/``offset`` and never duplicates a row."""
+
+    @pytest.mark.django_db
+    def test_limit_and_offset_page_without_overlap(self, session_client, create_user, workspace, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        _chat_rows(workspace, create_user, 5)
+
+        first = session_client.get(sessions_url, {"limit": 2, "offset": 0})
+        second = session_client.get(sessions_url, {"limit": 2, "offset": 2})
+        last = session_client.get(sessions_url, {"limit": 2, "offset": 4})
+
+        assert first.data["total"] == 5
+        assert first.data["has_more"] is True
+        assert len(first.data["sessions"]) == 2
+        assert len(second.data["sessions"]) == 2
+        assert last.data["has_more"] is False
+        assert len(last.data["sessions"]) == 1
+        ids = [item["id"] for page in (first, second, last) for item in page.data["sessions"]]
+        assert len(ids) == len(set(ids)) == 5
+
+    @pytest.mark.django_db
+    def test_without_limit_the_whole_list_is_returned(self, session_client, create_user, workspace, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        _chat_rows(workspace, create_user, 3)
+
+        response = session_client.get(sessions_url)
+
+        assert len(response.data["sessions"]) == 3
+        assert response.data["total"] == 3
+        assert "has_more" not in response.data
+
+    @pytest.mark.django_db
+    def test_limit_is_capped(self, session_client, create_user, workspace, sessions_url):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.get(sessions_url, {"limit": 5000})
+
+        assert response.data["limit"] == 50
+
+    @pytest.mark.django_db
+    def test_invalid_paging_is_rejected(self, session_client, create_user, workspace, sessions_url):
+        session_client.force_authenticate(user=create_user)
+
+        assert session_client.get(sessions_url, {"limit": "abc"}).status_code == status.HTTP_400_BAD_REQUEST
+        assert session_client.get(sessions_url, {"limit": 0}).status_code == status.HTTP_400_BAD_REQUEST
+        assert session_client.get(sessions_url, {"offset": -1}).status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.contract
+class TestCopilotChatManagement:
+    """Rename, pin and delete a past chat."""
+
+    @pytest.mark.django_db
+    def test_rename_sets_the_title_and_clearing_restores_the_auto_title(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        session_client.force_authenticate(user=create_user)
+        session_id = _archive_chat(session_client, workspace, session_url, sessions_url, "original question")
+
+        renamed = session_client.patch(detail_url(workspace, session_id), {"title": "  Shipping plan  "}, format="json")
+        assert renamed.status_code == status.HTTP_200_OK
+        assert renamed.data["title"] == "Shipping plan"
+        listed = {item["id"]: item for item in session_client.get(sessions_url).data["sessions"]}
+        assert listed[session_id]["title"] == "Shipping plan"
+
+        # Clearing the title falls back to the automatic one, not "Untitled".
+        cleared = session_client.patch(detail_url(workspace, session_id), {"title": ""}, format="json")
+        assert cleared.data["title"] == "original question"
+
+    @pytest.mark.django_db
+    def test_rename_does_not_advance_the_concurrency_version(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        """A rename is not a transcript write, so an open chat's next save still matches."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "hi"}]}, format="json")
+        active = session_client.get(session_url).data
+        session_client.post(sessions_url, format="json")
+        session_id = active["session_id"]
+        version = CopilotSession.objects.get(pk=session_id).version
+
+        session_client.patch(detail_url(workspace, session_id), {"title": "renamed"}, format="json")
+
+        assert CopilotSession.objects.get(pk=session_id).version == version
+
+    @pytest.mark.django_db
+    def test_non_string_title_is_rejected(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        session_id = _archive_chat(session_client, workspace, session_url, sessions_url, "hi")
+
+        response = session_client.patch(detail_url(workspace, session_id), {"title": 42}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_pinned_chats_sort_first(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        oldest = _archive_chat(session_client, workspace, session_url, sessions_url, "oldest")
+        time.sleep(0.2)
+        _archive_chat(session_client, workspace, session_url, sessions_url, "newest")
+
+        listed = session_client.get(sessions_url).data["sessions"]
+        assert listed[0]["title"] == "newest"
+        pinned_id = oldest
+
+        pinned = session_client.patch(detail_url(workspace, oldest), {"is_pinned": True}, format="json")
+        assert pinned.status_code == status.HTTP_200_OK
+        assert pinned.data["is_pinned"] is True
+
+        listed = session_client.get(sessions_url).data["sessions"]
+        assert listed[0]["id"] == oldest
+        assert listed[0]["is_pinned"] is True
+
+        # Unpinning puts it back in activity order, and the last edited chat is
+        # the one just edited.
+        session_client.patch(detail_url(workspace, pinned_id), {"is_pinned": False}, format="json")
+        listed = session_client.get(sessions_url).data["sessions"]
+        assert listed[0]["id"] == pinned_id
+        assert listed[0]["is_pinned"] is False
+
+    @pytest.mark.django_db
+    def test_non_boolean_pin_is_rejected(self, session_client, create_user, workspace, session_url, sessions_url):
+        session_client.force_authenticate(user=create_user)
+        session_id = _archive_chat(session_client, workspace, session_url, sessions_url, "hi")
+
+        response = session_client.patch(detail_url(workspace, session_id), {"is_pinned": "yes"}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_delete_removes_the_chat_and_its_messages(
+        self, session_client, create_user, workspace, session_url, sessions_url
+    ):
+        session_client.force_authenticate(user=create_user)
+        session_id = _archive_chat(session_client, workspace, session_url, sessions_url, "to be deleted")
+        assert CopilotMessage.objects.filter(session_id=session_id).count() == 1
+
+        response = session_client.delete(detail_url(workspace, session_id))
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        assert CopilotSession.objects.filter(pk=session_id).exists() is False
+        assert CopilotMessage.objects.filter(session_id=session_id).count() == 0
+        assert session_id not in [item["id"] for item in session_client.get(sessions_url).data["sessions"]]
+
+    @pytest.mark.django_db
+    def test_deleting_the_active_chat_leaves_no_active_session(
+        self, session_client, create_user, workspace, session_url
+    ):
+        """The next get or save starts a fresh chat rather than resurrecting it."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "live chat"}]}, format="json")
+        session_id = session_client.get(session_url).data["session_id"]
+
+        assert session_client.delete(detail_url(workspace, session_id)).status_code == status.HTTP_204_NO_CONTENT
+
+        assert session_client.get(session_url).data["session_id"] is None
+        saved = session_client.put(session_url, {"messages": [{"role": "user", "content": "new"}]}, format="json")
+        assert saved.status_code == status.HTTP_200_OK
+        assert saved.data["session_id"] != session_id
+
+    @pytest.mark.django_db
+    def test_delete_keeps_the_proposals_in_the_change_history(
+        self, session_client, create_user, workspace, session_url
+    ):
+        """A chat's applied changes survive the chat being deleted, detached."""
+        from plane.db.models import CopilotProposal
+
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "do it"}]}, format="json")
+        session_id = session_client.get(session_url).data["session_id"]
+        # The proposal's message goes with the chat (CASCADE); its own audit row
+        # must not, so the change history still explains what the chat changed.
+        proposal = CopilotProposal.objects.create(
+            workspace=workspace,
+            user=create_user,
+            session_id=session_id,
+            tool="update_work_item",
+            status=CopilotProposal.STATUS_APPLIED,
+            expires_at=timezone.now(),
+        )
+        assert CopilotMessage.objects.filter(session_id=session_id).exists()
+
+        session_client.delete(detail_url(workspace, session_id))
+
+        kept = CopilotProposal.objects.get(pk=proposal.pk)
+        assert kept.session_id is None
+        assert kept.status == CopilotProposal.STATUS_APPLIED
+        history = session_client.get(reverse("copilot-change-history", kwargs={"slug": workspace.slug}))
+        assert history.status_code == status.HTTP_200_OK
+
+    @pytest.mark.django_db
+    def test_delete_another_users_chat_is_not_found(self, session_client, create_user, workspace, session_url):
+        from plane.db.models import User, WorkspaceMember
+
+        other = User.objects.create(email="copilot-other3@example.com", username="copilotother3")
+        WorkspaceMember.objects.create(workspace=workspace, member=other, role=20, is_active=True)
+
+        session_client.force_authenticate(user=create_user)
+        session_client.put(session_url, {"messages": [{"role": "user", "content": "private"}]}, format="json")
+        session_id = session_client.get(session_url).data["session_id"]
+
+        session_client.force_authenticate(user=other)
+        assert session_client.delete(detail_url(workspace, session_id)).status_code == status.HTTP_404_NOT_FOUND
+        # And the owner's chat is untouched.
+        assert CopilotSession.objects.filter(pk=session_id).exists()

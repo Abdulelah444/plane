@@ -18,6 +18,7 @@ import type {
   TAICopilotSessionMessage,
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
+  TAICopilotSessionsPage,
   TAICopilotStreamEvent,
   TAICopilotUndoResult,
   TAIProvider,
@@ -336,9 +337,60 @@ export class AICopilotService extends APIService {
       });
   }
 
-  async getCopilotSessions(workspaceSlug: string): Promise<TAICopilotSessionSummary[]> {
-    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/`)
-      .then((response) => response?.data?.sessions)
+  /**
+   * One page of the chat history, newest activity first (pinned chats above the
+   * rest). ``search`` narrows to chats whose title or any message contains it.
+   */
+  async getCopilotSessions(
+    workspaceSlug: string,
+    params: { search?: string; limit?: number; offset?: number } = {}
+  ): Promise<TAICopilotSessionsPage> {
+    const query = new URLSearchParams();
+    if (params.search?.trim()) query.set("search", params.search.trim());
+    if (typeof params.limit === "number") query.set("limit", String(params.limit));
+    if (typeof params.offset === "number") query.set("offset", String(params.offset));
+    const suffix = query.toString() ? `?${query.toString()}` : "";
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${suffix}`)
+      .then((response) => ({
+        sessions: (response?.data?.sessions ?? []) as TAICopilotSessionSummary[],
+        total: Number(response?.data?.total ?? 0),
+        hasMore: response?.data?.has_more === true,
+      }))
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Rename a past chat; an empty title reverts to the automatic one. */
+  async renameCopilotSession(
+    workspaceSlug: string,
+    sessionId: string,
+    title: string
+  ): Promise<TAICopilotSessionPayload> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`, { title })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Pin a past chat to the top of the history (or unpin it). */
+  async setCopilotSessionPinned(
+    workspaceSlug: string,
+    sessionId: string,
+    isPinned: boolean
+  ): Promise<TAICopilotSessionPayload> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`, { is_pinned: isPinned })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Delete a past chat for good (its messages go with it). */
+  async deleteCopilotSession(workspaceSlug: string, sessionId: string): Promise<void> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/`)
+      .then(() => undefined)
       .catch((error) => {
         throw error?.response?.data;
       });

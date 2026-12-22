@@ -4,7 +4,7 @@
 
 from asgiref.sync import async_to_sync
 from django.db import IntegrityError, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
@@ -1090,9 +1090,10 @@ class CopilotSessionView(BaseAPIView):
     def _session_payload(self, session) -> dict:
         return {
             "session_id": str(session.id),
-            "title": session.title,
+            "title": session.custom_title or session.title,
             "version": session.version,
             "is_archived": session.is_archived,
+            "is_pinned": session.is_pinned,
             "summary_message_count": session.summary_message_count,
             "messages": self._message_payloads(session),
             "attachments": self._attachment_payloads(session),
@@ -1216,17 +1217,62 @@ class CopilotSessionEndpoint(CopilotSessionView):
 class CopilotSessionListEndpoint(CopilotSessionView):
     """List past chats and start a new one, archiving the active session non-destructively."""
 
+    # Pinned chats sort above everything else, then newest activity first. The
+    # original order is the stable tiebreak, so chats created in the same
+    # instant still page without repeating or skipping a row.
+    HISTORY_ORDER = ("-is_pinned", "-updated_at", "-created_at")
+    DEFAULT_PAGE_SIZE = 20
+    MAX_PAGE_SIZE = 50
+
+    def _page_params(self, request):
+        """Parse ``limit`` / ``offset``; ``None`` means "the whole list" (legacy)."""
+        raw_limit = request.query_params.get("limit")
+        raw_offset = request.query_params.get("offset")
+        if raw_limit is None and raw_offset is None and request.query_params.get("page") is None:
+            return None, 0, None
+        try:
+            limit = int(raw_limit) if raw_limit is not None else self.DEFAULT_PAGE_SIZE
+            offset = int(raw_offset) if raw_offset is not None else 0
+        except (TypeError, ValueError):
+            return "init", 0, "limit and offset must be integers"
+        if limit < 1:
+            return "init", 0, "limit must be at least 1"
+        if offset < 0:
+            return "init", 0, "offset must not be negative"
+        return min(limit, self.MAX_PAGE_SIZE), offset, None
+
+    def _search_filter(self, queryset, term):
+        """Narrow to chats whose title or any message contains ``term``.
+
+        Matches case-insensitively in either the derived title or the user's own
+        title, or in the text of any message in the chat (user or assistant), so
+        searching remembers what was *said*, not just what the chat is called.
+        """
+        return queryset.filter(
+            Q(title__icontains=term) | Q(custom_title__icontains=term) | Q(messages__content__icontains=term)
+        ).distinct()
+
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def get(self, request, slug):
+        limit, offset, error = self._page_params(request)
+        if error:
+            return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+
         sessions = (
             self._scope(slug)
-            .annotate(message_count=Count("messages"))
+            .annotate(message_count=Count("messages", distinct=True))
             # An empty active session has nothing to show in history.
             .filter(message_count__gt=0)
-            .order_by("-updated_at")
         )
+        term = (request.query_params.get("search") or "").strip()
+        if term:
+            sessions = self._search_filter(sessions, term[: self.TITLE_LENGTH])
+        sessions = sessions.order_by(*self.HISTORY_ORDER)
+
+        total = sessions.count()
+        page = sessions[offset : offset + limit] if limit is not None else sessions
         items = []
-        for session in sessions:
+        for session in page:
             first_user = (
                 session.messages.filter(role=CopilotMessage.ROLE_USER, content__gt="")
                 .order_by("sequence")
@@ -1236,15 +1282,21 @@ class CopilotSessionListEndpoint(CopilotSessionView):
             items.append(
                 {
                     "id": str(session.id),
-                    "title": session.title or "Untitled",
+                    "title": session.custom_title or session.title or "Untitled",
                     "is_archived": session.is_archived,
+                    "is_pinned": session.is_pinned,
                     "version": session.version,
                     "updated_at": session.updated_at.isoformat(),
                     "message_count": session.message_count,
                     "preview": (first_user or "")[: self.TITLE_LENGTH],
                 }
             )
-        return Response({"sessions": items}, status=status.HTTP_200_OK)
+        response = {"sessions": items, "total": total}
+        if limit is not None:
+            response["limit"] = limit
+            response["offset"] = offset
+            response["has_more"] = offset + len(items) < total
+        return Response(response, status=status.HTTP_200_OK)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def post(self, request, slug):
@@ -1268,7 +1320,13 @@ class CopilotSessionListEndpoint(CopilotSessionView):
 
 
 class CopilotSessionDetailEndpoint(CopilotSessionView):
-    """One owned session: read its transcript, archive it, or reopen it (switch)."""
+    """One owned session: read it, rename/pin/archive/reopen it, or delete it.
+
+    Every mutation is partial and independent: ``PATCH {is_archived}`` switches
+    chats, ``PATCH {title}`` renames and ``PATCH {is_pinned}`` pins, in any
+    combination. ``DELETE`` removes the chat for good (messages included, and its
+    proposals are soft-deleted so the change history keeps its audit trail).
+    """
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def get(self, request, slug, session_id):
@@ -1283,36 +1341,87 @@ class CopilotSessionDetailEndpoint(CopilotSessionView):
         if session is None:
             return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        has_archived = "is_archived" in request.data
+        has_pinned = "is_pinned" in request.data
+        has_title = "title" in request.data
         is_archived = request.data.get("is_archived")
-        if not isinstance(is_archived, bool):
+        is_pinned = request.data.get("is_pinned")
+        title = request.data.get("title")
+        if has_archived and not isinstance(is_archived, bool):
             return Response({"error": "is_archived must be a boolean"}, status=status.HTTP_400_BAD_REQUEST)
+        if has_pinned and not isinstance(is_pinned, bool):
+            return Response({"error": "is_pinned must be a boolean"}, status=status.HTTP_400_BAD_REQUEST)
+        if has_title and not isinstance(title, str):
+            return Response({"error": "title must be a string"}, status=status.HTTP_400_BAD_REQUEST)
+        if not (has_archived or has_pinned or has_title):
+            return Response({"error": "Nothing to update"}, status=status.HTTP_400_BAD_REQUEST)
 
-        if is_archived:
-            if not session.is_archived:
-                session.is_archived = True
-                session.save(update_fields=["is_archived", "updated_at"])
-            return Response(self._session_payload(session), status=status.HTTP_200_OK)
+        if has_title:
+            # The user's title wins over the auto-derived one. Clearing it (or
+            # sending only spaces) reverts to the automatic title, never to
+            # "Untitled", so a renamed chat can be un-renamed.
+            session.custom_title = title.strip()[: self.TITLE_LENGTH]
+        if has_pinned:
+            session.is_pinned = is_pinned
+        if has_archived:
+            session.is_archived = is_archived
 
-        # Reopen (switch): at most one active session per workspace, so archive the
-        # current active first, then make this past chat the active one.
-        with transaction.atomic():
-            live = self._live_session(slug).select_for_update().first()
-            if live is not None and live.id != session.id:
-                live.is_archived = True
-                live.save(update_fields=["is_archived", "updated_at"])
-            if session.is_archived:
+        # Only a field the request actually changed is written, so renaming
+        # never rewrites the transcript and pinning never advances a version.
+        changed = [
+            field
+            for field, requested in (
+                ("custom_title", has_title),
+                ("is_pinned", has_pinned),
+                ("is_archived", has_archived),
+            )
+            if requested
+        ]
+        # Renaming or pinning is a change the user just made to this chat, so
+        # the history may sort by it; an untouched title is never rewritten
+        # from a stale copy the switch below read first.
+        touch_activity = has_title or has_pinned
+
+        if has_archived and not is_archived:
+            # Reopen (switch): at most one active session per workspace, so the
+            # current active must stop being active in the same transaction,
+            # *before* this one becomes it — otherwise the one-live-session
+            # constraint rejects the pair.
+            with transaction.atomic():
+                live = self._live_session(slug).select_for_update().exclude(pk=session.pk).first()
+                if live is not None:
+                    # Written as a queryset update, not a model save: Django
+                    # collapses two saves of a row in one transaction into a
+                    # single UPDATE that keeps only the last one's fields, which
+                    # would leave both sessions active and trip the
+                    # one-live-session constraint. Archiving is not activity, so
+                    # ``updated_at`` is left alone and a switch never reorders
+                    # the history.
+                    CopilotSession.objects.filter(pk=live.pk).update(is_archived=True)
                 session.is_archived = False
-                session.save(update_fields=["is_archived", "updated_at"])
+                # Reopening *is* this chat's latest activity, so it moves to the
+                # top of history; the user's own title/pin ride along.
+                session.save(update_fields=[*changed, "updated_at"])
+        else:
+            session.save(update_fields=[*changed, "updated_at"] if touch_activity else changed)
         return Response(self._session_payload(session), status=status.HTTP_200_OK)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def delete(self, request, slug, session_id):
+        """Delete a chat for good.
+
+        The session and its messages go; its feedback and plans go with it. Its
+        proposals are only *detached* (``session`` becomes null) — the change
+        history reads them long after the chat they came from is gone, so their
+        audit trail must survive the chat.
+        """
         session = self._owned_session(slug, session_id)
         if session is None:
             return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
-        if not session.is_archived:
-            session.is_archived = True
-            session.save(update_fields=["is_archived", "updated_at"])
+        # A queryset delete (not ``session.delete()``): it removes exactly this
+        # one row and lets the database cascade the messages, feedback and
+        # plans, instead of walking them one by one.
+        CopilotSession.objects.filter(pk=session.pk).delete(soft=False)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

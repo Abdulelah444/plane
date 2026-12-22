@@ -253,9 +253,16 @@ class CopilotSession(BaseModel):
         related_name="copilot_sessions",
     )
     title = models.CharField(max_length=255, blank=True)
+    # A title the *user* set in the history list. The automatic title (the first
+    # user message) keeps being derived on save, so clearing this falls back to
+    # it instead of leaving the chat "Untitled".
+    custom_title = models.CharField(max_length=255, blank=True, default="")
     # A past chat the user has closed. Archived sessions keep their messages
     # (non-destructive), appear in the history list, and can be reopened.
     is_archived = models.BooleanField(default=False)
+    # Pinned chats sort above everything else in the history list, whatever
+    # their activity.
+    is_pinned = models.BooleanField(default=False)
     version = models.PositiveIntegerField(default=0)
     # The running conversation summary: a compressed record of the earliest
     # turns, generated in the background once the transcript outgrows the
@@ -334,6 +341,11 @@ class CopilotMessage(BaseModel):
         verbose_name_plural = "Copilot Messages"
         db_table = "copilot_messages"
         ordering = ("sequence", "created_at")
+        indexes = [
+            # Chat search (``search=`` on the history list) looks a past chat's
+            # messages up by session, so that lookup gets its own index.
+            models.Index(fields=["session"], name="copilot_msg_session_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.session_id} <{self.role}: {self.content[:40]}>"
@@ -370,9 +382,14 @@ class CopilotProposal(BaseModel):
         (STATUS_EXPIRED, "Expired"),
     )
 
+    # The chat the proposal came from. Null once that chat is deleted: the
+    # proposal is the change history's audit record and must outlive the
+    # conversation it was proposed in.
     session = models.ForeignKey(
         CopilotSession,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="proposals",
     )
     # The assistant message whose card the proposal was shown on. Null until the

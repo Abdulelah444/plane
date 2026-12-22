@@ -17,15 +17,18 @@ import {
   ChevronLeftOutline,
   CloseOutline,
   CopyOutline,
+  DeleteOutline,
   EditOutline,
   HistoryOutline,
   LeftSidePaneOutline,
   MinusOutline,
   PictureInPictureOutline,
+  PinFilled,
   PinOutline,
   RefreshOutline,
   ReloadOutline,
   RightSidePaneOutline,
+  SearchOutline,
   ThumbsDownFilled,
   ThumbsDownOutline,
   ThumbsUpFilled,
@@ -248,9 +251,16 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     loadSession,
     newChat,
     listHistory,
+    loadMoreHistory,
     openSession,
+    renameSession,
+    setSessionPinned,
+    deleteSession,
     sessions,
     isLoadingHistory,
+    isLoadingMoreHistory,
+    historyHasMore,
+    historySearch,
     isLoadingSession,
     sessionLoadError,
     historyLoadError,
@@ -286,6 +296,13 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [view, setView] = useState<"chat" | "history">("chat");
   // Whether the "Files in this chat" list is open in the header.
   const [showFiles, setShowFiles] = useState(false);
+  // The history search box (the store's ``historySearch`` is what was searched).
+  const [historyQuery, setHistoryQuery] = useState("");
+  // The past chat being renamed in place, its draft, and the one awaiting a
+  // delete confirmation (deleting is permanent, so it is never one click).
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   // The assistant turn whose Copy just confirmed, cleared after a moment.
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   // The user message being edited; ``confirming`` asks before the thread tail is dropped.
@@ -542,8 +559,18 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     void listHistory(workspaceSlug);
   };
 
+  // Switching away from the history pane (back to the chat) drops its search,
+  // so reopening it shows the plain list rather than the last search.
+  const closeHistory = () => {
+    setView("chat");
+    setHistoryQuery("");
+  };
+
   const handleOpenHistory = () => {
     setView("history");
+    setHistoryQuery("");
+    setRenaming(null);
+    setConfirmingDelete(null);
     void listHistory(workspaceSlug);
   };
 
@@ -553,6 +580,60 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     setView("chat");
     await openSession(workspaceSlug, sessionId);
   };
+
+  // Searching runs on the server (title and every message), so it is debounced
+  // rather than fired on each keystroke; a cleared box re-reads the plain list.
+  useEffect(() => {
+    if (view !== "history") return;
+    const term = historyQuery.trim();
+    if (term === historySearch) return;
+    const timer = setTimeout(() => void listHistory(workspaceSlug, term), 250);
+    return () => clearTimeout(timer);
+  }, [historyQuery, historySearch, listHistory, view, workspaceSlug]);
+
+  // Put the cursor in the rename box as it opens, and select the old title so
+  // typing replaces it.
+  const renamingId = renaming?.id;
+  useEffect(() => {
+    if (renamingId) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [renamingId]);
+
+  const handleSaveRename = async () => {
+    const rename = renaming;
+    if (!rename) return;
+    setRenaming(null);
+    const title = rename.value.trim();
+    // Nothing changed (or the box was emptied back to the automatic title).
+    const current = pastChats.find((session) => session.id === rename.id)?.title ?? "";
+    if (title === current) return;
+    await renameSession(workspaceSlug, rename.id, title);
+  };
+
+  const handleDeleteChat = async (sessionId: string) => {
+    setConfirmingDelete(null);
+    setRenaming((rename) => (rename?.id === sessionId ? null : rename));
+    await deleteSession(workspaceSlug, sessionId);
+  };
+
+  // Infinite scroll: the next page loads when the end of the list is reached.
+  // Observing a sentinel (instead of the scroll listener the transcript uses)
+  // keeps this working however short the pages are.
+  const historySentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const sentinel = historySentinelRef.current;
+    if (view !== "history" || !sentinel || !historyHasMore || isLoadingMoreHistory) return;
+    const loader = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMoreHistory(workspaceSlug);
+      },
+      { root: scrollRef.current, rootMargin: "120px" }
+    );
+    loader.observe(sentinel);
+    return () => loader.disconnect();
+  }, [view, historyHasMore, isLoadingMoreHistory, loadMoreHistory, workspaceSlug, pastChats.length]);
 
   // Floating-window drag: pointer events on the header move the window, never
   // on child buttons.
@@ -699,7 +780,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setView("chat")}
+                    onClick={closeHistory}
                     className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
                     aria-label={t("copilot.panel.back_to_chat")}
                     title={t("copilot.panel.back_to_chat")}
@@ -867,31 +948,164 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4"
           >
             {view === "history" ? (
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-1.5" data-testid="copilot-history">
+                <div className="flex items-center gap-2 rounded-md border border-subtle bg-layer-1 px-2">
+                  <SearchOutline className="size-3.5 shrink-0 text-tertiary" />
+                  <input
+                    value={historyQuery}
+                    onChange={(e) => setHistoryQuery(e.target.value)}
+                    placeholder={t("copilot.panel.search_chats")}
+                    aria-label={t("copilot.panel.search_chats")}
+                    className="h-8 grow bg-transparent text-body-sm-regular text-primary outline-none placeholder:text-tertiary"
+                    data-testid="copilot-history-search"
+                  />
+                  {historyQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryQuery("")}
+                      className="grid size-5 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-2"
+                      aria-label={t("copilot.panel.clear_search")}
+                      title={t("copilot.panel.clear_search")}
+                    >
+                      <CloseOutline className="size-3.5" />
+                    </button>
+                  )}
+                </div>
                 {isLoadingHistory ? (
                   <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.loading_past_chats")}</p>
                 ) : historyLoadError ? (
                   <p className="text-body-sm-regular text-danger-primary">{historyLoadError}</p>
                 ) : pastChats.length === 0 ? (
-                  <p className="text-body-sm-regular text-tertiary">{t("copilot.panel.no_past_chats")}</p>
+                  <p className="text-body-sm-regular text-tertiary">
+                    {historySearch
+                      ? t("copilot.panel.no_chats_match", { query: historySearch })
+                      : t("copilot.panel.no_past_chats")}
+                  </p>
                 ) : (
                   pastChats.map((session) => (
-                    <button
+                    <div
                       key={session.id}
-                      type="button"
-                      onClick={() => void handleOpenPastChat(session.id)}
-                      className="flex flex-col gap-0.5 rounded-md border border-subtle bg-layer-1 px-3 py-2 text-left transition-colors hover:border-accent-strong"
+                      className="group flex flex-col gap-0.5 rounded-md border border-subtle bg-layer-1 px-2 py-2 transition-colors hover:border-accent-strong"
+                      data-testid="copilot-history-item"
                     >
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-body-sm-medium text-primary">{session.title}</span>
-                        <span className="shrink-0 text-caption-sm-regular text-tertiary">
-                          {renderFormattedDate(session.updated_at)}
-                        </span>
-                      </span>
-                      <span className="truncate text-body-sm-regular text-tertiary">{session.preview}</span>
-                    </button>
+                      {renaming?.id === session.id ? (
+                        <input
+                          ref={renameInputRef}
+                          value={renaming.value}
+                          onChange={(e) => setRenaming({ id: session.id, value: e.target.value })}
+                          onBlur={() => void handleSaveRename()}
+                          onKeyDown={(e) => {
+                            // Rename is a local text field: Enter saves, Escape
+                            // drops the edit, and neither reaches the panel's
+                            // own Esc-to-close.
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void handleSaveRename();
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setRenaming(null);
+                            }
+                          }}
+                          aria-label={t("copilot.panel.rename_chat")}
+                          className="h-6 w-full rounded-sm border border-accent-strong bg-transparent px-1 text-body-sm-medium text-primary outline-none"
+                          data-testid="copilot-history-rename-input"
+                        />
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPastChat(session.id)}
+                            className="flex min-w-0 grow items-center gap-1.5 text-left"
+                          >
+                            {session.is_pinned && (
+                              <PinFilled className="size-3 shrink-0 text-accent-primary" aria-hidden="true" />
+                            )}
+                            <span className="truncate text-body-sm-medium text-primary">{session.title}</span>
+                          </button>
+                          <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                            {renderFormattedDate(session.updated_at)}
+                          </span>
+                        </div>
+                      )}
+                      {renaming?.id === session.id ? null : (
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenPastChat(session.id)}
+                            className="min-w-0 grow truncate text-left text-body-sm-regular text-tertiary"
+                          >
+                            {session.preview}
+                          </button>
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => void setSessionPinned(workspaceSlug, session.id, !session.is_pinned)}
+                              className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-layer-2 hover:text-primary"
+                              aria-label={
+                                session.is_pinned
+                                  ? t("copilot.panel.unpin_chat", { title: session.title })
+                                  : t("copilot.panel.pin_chat", { title: session.title })
+                              }
+                              title={session.is_pinned ? t("copilot.panel.unpin") : t("copilot.panel.pin")}
+                              data-testid="copilot-history-pin"
+                            >
+                              {session.is_pinned ? <PinFilled className="size-3" /> : <PinOutline className="size-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmingDelete(null);
+                                setRenaming({ id: session.id, value: session.title });
+                              }}
+                              className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-layer-2 hover:text-primary"
+                              aria-label={t("copilot.panel.rename_chat")}
+                              title={t("copilot.panel.rename")}
+                              data-testid="copilot-history-rename"
+                            >
+                              <EditOutline className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                confirmingDelete === session.id
+                                  ? void handleDeleteChat(session.id)
+                                  : setConfirmingDelete(session.id)
+                              }
+                              className={cn(
+                                "grid h-5 place-items-center rounded-sm text-tertiary hover:bg-layer-2 hover:text-danger-primary",
+                                confirmingDelete === session.id ? "w-auto px-1 text-danger-primary" : "w-5"
+                              )}
+                              aria-label={
+                                confirmingDelete === session.id
+                                  ? t("copilot.panel.confirm_delete_chat")
+                                  : t("copilot.panel.delete_chat", { title: session.title })
+                              }
+                              title={
+                                confirmingDelete === session.id
+                                  ? t("copilot.panel.confirm_delete")
+                                  : t("copilot.panel.delete")
+                              }
+                              data-testid="copilot-history-delete"
+                            >
+                              {confirmingDelete === session.id ? (
+                                <span className="text-caption-sm-medium">{t("copilot.panel.confirm_delete")}</span>
+                              ) : (
+                                <DeleteOutline className="size-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   ))
                 )}
+                {isLoadingMoreHistory && (
+                  <p className="text-caption-sm-regular text-tertiary" aria-busy="true">
+                    {t("copilot.panel.loading_past_chats")}
+                  </p>
+                )}
+                {historyHasMore && <div ref={historySentinelRef} className="h-1" aria-hidden="true" />}
               </div>
             ) : setupRequired ? (
               <div className="flex grow flex-col items-center justify-center gap-3 py-8 text-center">

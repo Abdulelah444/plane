@@ -6,6 +6,9 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// plane imports
+import type { TAICopilotSessionSummary } from "@plane/types";
+
 // The store talks to the copilot over a service; stub it so behaviour is
 // deterministic and the persistence queue can be flushed synchronously.
 const mocks = vi.hoisted(() => ({
@@ -19,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   createCopilotSession: vi.fn(),
   getCopilotSessions: vi.fn(),
   setCopilotSessionArchived: vi.fn(),
+  renameCopilotSession: vi.fn(),
+  setCopilotSessionPinned: vi.fn(),
+  deleteCopilotSession: vi.fn(),
   getUserCopilotSettings: vi.fn(),
   updateUserCopilotSettings: vi.fn(),
   submitCopilotFeedback: vi.fn(),
@@ -36,6 +42,9 @@ vi.mock("@plane/services", () => ({
     createCopilotSession = mocks.createCopilotSession;
     getCopilotSessions = mocks.getCopilotSessions;
     setCopilotSessionArchived = mocks.setCopilotSessionArchived;
+    renameCopilotSession = mocks.renameCopilotSession;
+    setCopilotSessionPinned = mocks.setCopilotSessionPinned;
+    deleteCopilotSession = mocks.deleteCopilotSession;
     getUserCopilotSettings = mocks.getUserCopilotSettings;
     updateUserCopilotSettings = mocks.updateUserCopilotSettings;
     submitCopilotFeedback = mocks.submitCopilotFeedback;
@@ -67,7 +76,7 @@ beforeEach(() => {
   mocks.saveCopilotSession.mockResolvedValue(sessionPayload());
   mocks.getCopilotSession.mockResolvedValue(sessionPayload({ session_id: null, version: 0 }));
   mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
-  mocks.getCopilotSessions.mockResolvedValue([]);
+  mocks.getCopilotSessions.mockResolvedValue({ sessions: [], total: 0, hasMore: false });
   mocks.setCopilotSessionArchived.mockResolvedValue(sessionPayload());
   mocks.getUserCopilotSettings.mockResolvedValue({ mode: "docked", dock_side: "right" });
   mocks.updateUserCopilotSettings.mockImplementation(async (data) => ({
@@ -407,15 +416,234 @@ describe("chat history", () => {
   });
 
   it("listHistory populates the history list", async () => {
-    mocks.getCopilotSessions.mockResolvedValue([
-      { id: "a", title: "T", is_archived: true, version: 1, updated_at: "x", message_count: 2, preview: "T" },
-    ]);
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 1, hasMore: false });
     const store = new CopilotStore();
 
     await store.listHistory("ws");
 
     expect(store.sessions).toHaveLength(1);
     expect(store.sessions[0].id).toBe("a");
+  });
+});
+
+const summary = (id: string, overrides: Partial<TAICopilotSessionSummary> = {}): TAICopilotSessionSummary => ({
+  id,
+  title: id,
+  is_archived: true,
+  is_pinned: false,
+  version: 1,
+  updated_at: "2026-12-01T10:00:00Z",
+  message_count: 2,
+  preview: id,
+  ...overrides,
+});
+
+describe("chat history: search and paging", () => {
+  it("asks for one page and stores the total and whether more follow", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 41, hasMore: true });
+    const store = new CopilotStore();
+
+    await store.listHistory("ws");
+
+    expect(mocks.getCopilotSessions).toHaveBeenCalledWith("ws", {
+      search: undefined,
+      limit: CopilotStore.HISTORY_PAGE_SIZE,
+      offset: 0,
+    });
+    expect(store.historyTotal).toBe(41);
+    expect(store.historyHasMore).toBe(true);
+  });
+
+  it("passes the search term to the server and records it", async () => {
+    const store = new CopilotStore();
+
+    await store.listHistory("ws", "  deployment ");
+
+    expect(mocks.getCopilotSessions).toHaveBeenCalledWith("ws", {
+      search: "deployment",
+      limit: CopilotStore.HISTORY_PAGE_SIZE,
+      offset: 0,
+    });
+    expect(store.historySearch).toBe("deployment");
+  });
+
+  it("loadMoreHistory appends the next page without duplicates", async () => {
+    mocks.getCopilotSessions
+      .mockResolvedValueOnce({ sessions: [summary("a"), summary("b")], total: 3, hasMore: true })
+      .mockResolvedValueOnce({ sessions: [summary("b"), summary("c")], total: 3, hasMore: false });
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+
+    await store.loadMoreHistory("ws");
+
+    expect(mocks.getCopilotSessions).toHaveBeenLastCalledWith("ws", {
+      search: undefined,
+      limit: CopilotStore.HISTORY_PAGE_SIZE,
+      offset: 2,
+    });
+    expect(store.sessions.map((session) => session.id)).toEqual(["a", "b", "c"]);
+    expect(store.historyHasMore).toBe(false);
+  });
+
+  it("loadMoreHistory does nothing when there is no next page", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 1, hasMore: false });
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+    mocks.getCopilotSessions.mockClear();
+
+    await store.loadMoreHistory("ws");
+
+    expect(mocks.getCopilotSessions).not.toHaveBeenCalled();
+  });
+
+  it("keeps the search term when loading the next page", async () => {
+    mocks.getCopilotSessions
+      .mockResolvedValueOnce({ sessions: [summary("a")], total: 30, hasMore: true })
+      .mockResolvedValueOnce({ sessions: [summary("b")], total: 30, hasMore: true });
+    const store = new CopilotStore();
+    await store.listHistory("ws", "ownit");
+
+    await store.loadMoreHistory("ws");
+
+    expect(mocks.getCopilotSessions).toHaveBeenLastCalledWith("ws", {
+      search: "ownit",
+      limit: CopilotStore.HISTORY_PAGE_SIZE,
+      offset: 1,
+    });
+  });
+
+  it("a slow answer for an old search never overwrites the current one", async () => {
+    // A request still in flight when the next search starts: it only settles
+    // once the fresh search has already landed.
+    const deferred: { settle: () => void } = { settle: () => {} };
+    const gate = new Promise<void>((resolve) => {
+      deferred.settle = resolve;
+    });
+    mocks.getCopilotSessions
+      .mockImplementationOnce(async () => {
+        await gate;
+        return { sessions: [summary("stale")], total: 1, hasMore: false };
+      })
+      .mockResolvedValueOnce({ sessions: [summary("fresh")], total: 1, hasMore: false });
+    const store = new CopilotStore();
+
+    const stale = store.listHistory("ws", "old");
+    await store.listHistory("ws", "new");
+    deferred.settle();
+    await stale;
+
+    expect(store.sessions.map((session) => session.id)).toEqual(["fresh"]);
+    expect(store.isLoadingHistory).toBe(false);
+  });
+
+  it("a failed load clears the list and says so", async () => {
+    mocks.getCopilotSessions.mockRejectedValue({ error: "nope" });
+    const store = new CopilotStore();
+
+    await store.listHistory("ws");
+
+    expect(store.sessions).toEqual([]);
+    expect(store.historyLoadError).toBeTruthy();
+    expect(store.isLoadingHistory).toBe(false);
+  });
+});
+
+describe("chat history: rename, pin, delete", () => {
+  it("renameSession shows the new title and takes the server's answer", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 1, hasMore: false });
+    mocks.renameCopilotSession.mockResolvedValue(sessionPayload({ session_id: "a", title: "Shipping plan" }));
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+
+    await store.renameSession("ws", "a", "  Shipping plan  ");
+
+    expect(mocks.renameCopilotSession).toHaveBeenCalledWith("ws", "a", "  Shipping plan  ");
+    expect(store.sessions[0].title).toBe("Shipping plan");
+  });
+
+  it("renameSession restores the old title when the server refuses", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({
+      sessions: [summary("a", { title: "Old" })],
+      total: 1,
+      hasMore: false,
+    });
+    mocks.renameCopilotSession.mockRejectedValue({ error: "no" });
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+
+    await store.renameSession("ws", "a", "New");
+
+    expect(store.sessions[0].title).toBe("Old");
+  });
+
+  it("setSessionPinned pins the chat, sorts it first and re-reads the list", async () => {
+    mocks.getCopilotSessions
+      .mockResolvedValueOnce({
+        sessions: [summary("new"), summary("old", { updated_at: "2026-11-01T10:00:00Z" })],
+        total: 2,
+        hasMore: false,
+      })
+      .mockResolvedValueOnce({
+        sessions: [summary("old", { is_pinned: true }), summary("new")],
+        total: 2,
+        hasMore: false,
+      });
+    mocks.setCopilotSessionPinned.mockResolvedValue(sessionPayload({ session_id: "old" }));
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+
+    await store.setSessionPinned("ws", "old", true);
+
+    expect(mocks.setCopilotSessionPinned).toHaveBeenCalledWith("ws", "old", true);
+    expect(store.sessions[0].id).toBe("old");
+    expect(store.sessions[0].is_pinned).toBe(true);
+  });
+
+  it("deleteSession removes the chat from the list and re-reads the first page", async () => {
+    mocks.getCopilotSessions
+      .mockResolvedValueOnce({ sessions: [summary("a"), summary("b")], total: 2, hasMore: false })
+      .mockResolvedValueOnce({ sessions: [summary("a")], total: 1, hasMore: false });
+    mocks.deleteCopilotSession.mockResolvedValue(undefined);
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+
+    await store.deleteSession("ws", "b");
+
+    expect(mocks.deleteCopilotSession).toHaveBeenCalledWith("ws", "b");
+    expect(store.sessions.map((session) => session.id)).toEqual(["a"]);
+    expect(store.historyTotal).toBe(1);
+  });
+
+  it("deleteSession puts the chat back when the server refuses", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 1, hasMore: false });
+    mocks.deleteCopilotSession.mockRejectedValue({ error: "no" });
+    const store = new CopilotStore();
+    await store.listHistory("ws");
+    mocks.getCopilotSessions.mockClear();
+
+    await store.deleteSession("ws", "a");
+
+    expect(store.sessions.map((session) => session.id)).toEqual(["a"]);
+    expect(store.historyTotal).toBe(1);
+    expect(mocks.getCopilotSessions).not.toHaveBeenCalled();
+  });
+
+  it("deleting the open chat clears the panel's session", async () => {
+    mocks.getCopilotSessions.mockResolvedValue({ sessions: [summary("a")], total: 1, hasMore: false });
+    mocks.deleteCopilotSession.mockResolvedValue(undefined);
+    const store = new CopilotStore();
+    store.sessionId = "a";
+    store.sessionVersion = 4;
+    store.turns = [
+      { id: "u", role: "user", content: "hello", state: "complete", actions: [], toolResults: [], steps: [] },
+    ];
+    await store.listHistory("ws");
+
+    await store.deleteSession("ws", "a");
+
+    expect(store.sessionId).toBeNull();
+    expect(store.sessionVersion).toBe(0);
+    expect(store.turns).toHaveLength(0);
   });
 });
 
