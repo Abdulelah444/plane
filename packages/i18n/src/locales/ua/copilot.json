@@ -76,6 +76,22 @@
       "turn_into_items": "Перетворити це на робочі елементи",
       "shorten_the_answer": "Зробити коротше"
     },
+    "answer": {
+      "sources": "Джерела",
+      "change_state": "Змінити статус {name}",
+      "change_state_short": "Змінити статус",
+      "unassigned": "Без виконавця",
+      "burndown_summary": "Усього {total} · готово {completed} · залишилось {remaining}",
+      "ideal": "Ідеальний",
+      "save_as_page": "Зберегти як сторінку",
+      "insert_into_page": "Вставити у сторінку",
+      "no_page_target": "У цій відповіді немає робочих елементів",
+      "saved_as_page": "Збережено як сторінку.",
+      "page_failed": "Не вдалося зберегти сторінку.",
+      "inserted": "Вставлено в робочий елемент.",
+      "insert_failed": "Не вдалося вставити в робочий елемент.",
+      "page_fallback_title": "Відповідь Copilot"
+    },
     "actions": {
       "approved_and_applied": "Схвалено та застосовано.",
       "rejected": "Відхилено.",

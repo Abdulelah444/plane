@@ -33,12 +33,13 @@ import {
 } from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn, renderFormattedDate } from "@plane/utils";
-import type { TAICopilotToolResult, TCopilotAttachment } from "@plane/types";
+import { EIssuesStoreType, type TAICopilotToolResult, type TCopilotAttachment } from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { BUILD_LABEL } from "@/app/build-info";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
+import { useIssues } from "@/hooks/store/use-issues";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
@@ -48,7 +49,9 @@ import { mentionToContextItem, type TCopilotMention } from "./composer/mentions"
 import { CopilotLiveRegion } from "./copilot-live-region";
 import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
-import { CopilotReadResultChips } from "./copilot-result";
+import { type TCopilotAnswerWorkItem } from "./copilot-answer";
+import { CopilotAnswer, CopilotReadResultSummary } from "./copilot-answer-view";
+import { CopilotAnswerActions } from "./copilot-answer-actions";
 import { copilotSuggestions } from "./copilot-suggestions";
 import { useFloatingWindowGeometry } from "./window-geometry";
 import type { TCopilotContextChip } from "@/store/copilot-context.store";
@@ -258,6 +261,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const projectStore = useProject();
+  // The project issue store, so a card's inline state change updates the app.
+  const { issues: projectIssues } = useIssues(EIssuesStoreType.PROJECT);
   // Project identifiers in this workspace, used to linkify PROJ-12-style
   // mentions in answers. Kept to the current workspace so identifiers from other
   // workspaces never become links.
@@ -486,6 +491,15 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     } catch {
       // Clipboard blocked (insecure context or denied): leave the UI unchanged.
     }
+  };
+
+  /**
+   * Change a work item's state straight from its answer card. Uses the project
+   * issue store so every list on screen refreshes at once, not just the card.
+   */
+  const changeWorkItemState = async (item: TCopilotAnswerWorkItem, stateId: string) => {
+    if (!item.projectId) return;
+    await projectIssues.updateIssue(workspaceSlug, item.projectId, item.id, { state_id: stateId });
   };
 
   /** Drop the "Copied" confirmation a moment after it was shown. */
@@ -1002,7 +1016,6 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       </div>
 
                       {turn.role === "user" &&
-                        surfaces.messageActions &&
                         editingTurn?.turnId !== turn.id &&
                         !isStreaming &&
                         !isApplyingDecision && (
@@ -1085,91 +1098,85 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         </div>
                       )}
 
-                      {turn.role === "assistant" &&
-                        turn.state === "complete" &&
-                        turn.content.trim().length > 0 &&
-                        surfaces.messageActions && (
-                          <div className="flex items-center gap-1" data-testid="copilot-message-actions">
-                            <button
-                              type="button"
-                              aria-label={
-                                copiedTurnId === turn.id
-                                  ? t("copilot.message_actions.copied")
-                                  : t("copilot.message_actions.copy")
-                              }
-                              title={t("copilot.message_actions.copy")}
-                              className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
-                              onClick={() => void copyAnswer(turn.id, turn.content)}
-                              data-testid="copilot-copy-answer"
-                            >
-                              <CopyOutline className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={t("copilot.message_actions.regenerate")}
-                              title={t("copilot.message_actions.regenerate")}
-                              className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-                              onClick={() => void regenerate(workspaceSlug, turn.id)}
-                              disabled={isStreaming || isApplyingDecision}
-                              data-testid="copilot-regenerate"
-                            >
-                              <ReloadOutline className="size-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={
-                                turn.feedback?.rating === "up"
-                                  ? t("copilot.panel.clear_helpful_rating")
-                                  : t("copilot.panel.mark_as_helpful")
-                              }
-                              aria-pressed={turn.feedback?.rating === "up"}
-                              className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
-                              onClick={() => void rateMessage(workspaceSlug, turn.id, "up")}
-                            >
-                              {turn.feedback?.rating === "up" ? (
-                                <ThumbsUpFilled className="size-3.5 text-accent-primary" />
-                              ) : (
-                                <ThumbsUpOutline className="size-3.5" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={
-                                turn.feedback?.rating === "down"
-                                  ? t("copilot.panel.clear_not_helpful_rating")
-                                  : t("copilot.panel.mark_as_not_helpful")
-                              }
-                              aria-pressed={turn.feedback?.rating === "down"}
-                              className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
-                              onClick={() => void rateMessage(workspaceSlug, turn.id, "down")}
-                            >
-                              {turn.feedback?.rating === "down" ? (
-                                <ThumbsDownFilled className="size-3.5 text-accent-primary" />
-                              ) : (
-                                <ThumbsDownOutline className="size-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        )}
+                      {turn.role === "assistant" && turn.state === "complete" && turn.content.trim().length > 0 && (
+                        <div className="flex items-center gap-1" data-testid="copilot-message-actions">
+                          <button
+                            type="button"
+                            aria-label={
+                              copiedTurnId === turn.id
+                                ? t("copilot.message_actions.copied")
+                                : t("copilot.message_actions.copy")
+                            }
+                            title={t("copilot.message_actions.copy")}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
+                            onClick={() => void copyAnswer(turn.id, turn.content)}
+                            data-testid="copilot-copy-answer"
+                          >
+                            <CopyOutline className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t("copilot.message_actions.regenerate")}
+                            title={t("copilot.message_actions.regenerate")}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => void regenerate(workspaceSlug, turn.id)}
+                            disabled={isStreaming || isApplyingDecision}
+                            data-testid="copilot-regenerate"
+                          >
+                            <ReloadOutline className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={
+                              turn.feedback?.rating === "up"
+                                ? t("copilot.panel.clear_helpful_rating")
+                                : t("copilot.panel.mark_as_helpful")
+                            }
+                            aria-pressed={turn.feedback?.rating === "up"}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
+                            onClick={() => void rateMessage(workspaceSlug, turn.id, "up")}
+                          >
+                            {turn.feedback?.rating === "up" ? (
+                              <ThumbsUpFilled className="size-3.5 text-accent-primary" />
+                            ) : (
+                              <ThumbsUpOutline className="size-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={
+                              turn.feedback?.rating === "down"
+                                ? t("copilot.panel.clear_not_helpful_rating")
+                                : t("copilot.panel.mark_as_not_helpful")
+                            }
+                            aria-pressed={turn.feedback?.rating === "down"}
+                            className="flex size-7 items-center justify-center rounded-md text-tertiary transition-colors hover:bg-layer-2 hover:text-primary"
+                            onClick={() => void rateMessage(workspaceSlug, turn.id, "down")}
+                          >
+                            {turn.feedback?.rating === "down" ? (
+                              <ThumbsDownFilled className="size-3.5 text-accent-primary" />
+                            ) : (
+                              <ThumbsDownOutline className="size-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      )}
 
-                      {turn.role === "assistant" &&
-                        turn.state === "complete" &&
-                        surfaces.followUps &&
-                        (turn.followUps?.length ?? 0) > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5" data-testid="copilot-follow-ups">
-                            {turn.followUps?.map((followUp) => (
-                              <button
-                                key={followUp}
-                                type="button"
-                                onClick={() => void sendFollowUp(followUp)}
-                                disabled={isStreaming || isApplyingDecision}
-                                className="rounded-full border border-subtle bg-layer-1 px-2.5 py-1 text-caption-sm-regular text-secondary transition-colors hover:border-accent-strong hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                {followUp}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                      {turn.role === "assistant" && turn.state === "complete" && (turn.followUps?.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5" data-testid="copilot-follow-ups">
+                          {turn.followUps?.map((followUp) => (
+                            <button
+                              key={followUp}
+                              type="button"
+                              onClick={() => void sendFollowUp(followUp)}
+                              disabled={isStreaming || isApplyingDecision}
+                              className="rounded-full border border-subtle bg-layer-1 px-2.5 py-1 text-caption-sm-regular text-secondary transition-colors hover:border-accent-strong hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {followUp}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       {turn.role === "assistant" && turn.state === "error" && (
                         <div className="flex w-full items-center gap-2 rounded-md border border-danger-strong bg-danger-subtle/50 px-3 py-2">
@@ -1209,6 +1216,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         </div>
                       )}
 
+                      {/* The app-native answer: work-item cards, charts, Sources. */}
+                      {turn.role === "assistant" && turn.state === "complete" && (
+                        <CopilotAnswer
+                          workspaceSlug={workspaceSlug}
+                          results={turn.toolResults}
+                          surfaces={{ richResults: surfaces.richResults, sources: surfaces.sources }}
+                          onChangeWorkItemState={changeWorkItemState}
+                        />
+                      )}
+
+                      {turn.role === "assistant" && turn.state === "complete" && surfaces.insertIntoPage && (
+                        <CopilotAnswerActions
+                          workspaceSlug={workspaceSlug}
+                          content={turn.content}
+                          results={turn.toolResults}
+                        />
+                      )}
+
                       {turn.toolResults.length > 0 && (
                         <details className="w-full rounded-md border border-subtle bg-layer-1/50 px-2 py-1.5">
                           <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
@@ -1225,7 +1250,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                                     ? ` (${t("copilot.panel.pages", { count: (result as { pageCount?: number }).pageCount })})`
                                     : ""}
                                 </span>
-                                <CopilotReadResultChips
+                                <CopilotReadResultSummary
                                   workspaceSlug={workspaceSlug}
                                   tool={result.tool}
                                   result={result.result}

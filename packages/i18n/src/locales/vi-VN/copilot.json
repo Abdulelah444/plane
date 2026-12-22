@@ -76,6 +76,22 @@
       "turn_into_items": "Chuyển nội dung đó thành mục công việc",
       "shorten_the_answer": "Làm cho ngắn gọn hơn"
     },
+    "answer": {
+      "sources": "Nguồn",
+      "change_state": "Đổi trạng thái của {name}",
+      "change_state_short": "Đổi trạng thái",
+      "unassigned": "Chưa giao",
+      "burndown_summary": "Tổng {total} · xong {completed} · còn {remaining}",
+      "ideal": "Lý tưởng",
+      "save_as_page": "Lưu thành trang",
+      "insert_into_page": "Chèn vào trang",
+      "no_page_target": "Không có mục công việc nào trong câu trả lời này",
+      "saved_as_page": "Đã lưu thành trang.",
+      "page_failed": "Không thể lưu trang.",
+      "inserted": "Đã chèn vào mục công việc.",
+      "insert_failed": "Không thể chèn vào mục công việc.",
+      "page_fallback_title": "Câu trả lời của copilot"
+    },
     "actions": {
       "approved_and_applied": "Đã phê duyệt và áp dụng.",
       "rejected": "Đã từ chối.",

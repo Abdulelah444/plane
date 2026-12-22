@@ -32,6 +32,7 @@ from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_copilot import describe_action, proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
 from plane.utils import copilot_embedding
+from plane.utils.copilot_surfaces import surface_payload
 from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
 
 from .base import BaseAPIView
@@ -185,6 +186,8 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "always_show_diffs": True,
                 "memory_enabled": True,
                 "inline_edits_enabled": True,
+                # One flat switch per inline surface, all ON for a new user.
+                **surface_payload(None),
             }
         else:
             payload = {
@@ -193,6 +196,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "always_show_diffs": settings_row.always_show_diffs,
                 "memory_enabled": settings_row.memory_enabled,
                 "inline_edits_enabled": settings_row.inline_edits_enabled,
+                **surface_payload(settings_row),
             }
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -208,6 +212,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                     "always_show_diffs": settings_row.always_show_diffs,
                     "memory_enabled": settings_row.memory_enabled,
                     "inline_edits_enabled": settings_row.inline_edits_enabled,
+                    **surface_payload(settings_row),
                 },
                 status=status.HTTP_200_OK,
             )

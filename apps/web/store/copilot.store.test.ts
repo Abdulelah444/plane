@@ -604,96 +604,135 @@ describe("per-proposal edit-form state", () => {
 });
 
 describe("inline surface switches", () => {
+  const allOn = { richResults: true, sources: true, insertIntoPage: true };
+
   it("defaults every surface on before the settings load", () => {
     const store = new CopilotStore();
-    expect(store.surfaces).toEqual({ messageActions: true, followUps: true });
+    expect(store.surfaces).toEqual(allOn);
+    expect(store.surfaceOverrides).toEqual(allOn);
+  });
+
+  it("reads the app-native answer switches from the settings API", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({
+      mode: "docked",
+      dock_side: "right",
+      rich_results_enabled: false,
+      sources_workspace_enabled: false,
+      insert_into_page_enabled: false,
+    });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    // The person turned cards and charts off, and Insert into page; the admin
+    // closed Sources for the whole workspace.
+    expect(store.surfaces.richResults).toBe(false);
+    expect(store.surfaces.sources).toBe(false);
+    expect(store.surfaces.insertIntoPage).toBe(false);
+    // A missing field still means "never set", so it stays on.
+    expect(store.surfaces.richResults).toBe(false);
+    expect(store.surfaceOverrides.sources).toBe(true);
+  });
+
+  it("setSurfaceEnabled writes the app-native switch under its own settings key", async () => {
+    mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
+      mode: "docked",
+      dock_side: "right",
+      sources_enabled: data.sources_enabled,
+    }));
+    const store = new CopilotStore();
+
+    await store.setSurfaceEnabled("sources", false);
+
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ sources_enabled: false });
+    expect(store.surfaces.sources).toBe(false);
   });
 
   it("loadWindowSettings reads the effective state: workspace allow AND the person's switch", async () => {
     mocks.getUserCopilotSettings.mockResolvedValue({
       mode: "docked",
       dock_side: "right",
-      message_actions_workspace_enabled: true,
-      message_actions_enabled: false,
-      follow_ups_workspace_enabled: false,
-      follow_ups_enabled: true,
+      rich_results_workspace_enabled: true,
+      rich_results_enabled: false,
+      sources_workspace_enabled: false,
+      sources_enabled: true,
     });
     const store = new CopilotStore();
 
     await store.loadWindowSettings();
 
-    // The person turned actions off; the admin turned follow-ups off for all.
-    expect(store.surfaces).toEqual({ messageActions: false, followUps: false });
+    // The person turned cards off; the admin turned Sources off for all.
+    expect(store.surfaces).toEqual({ ...allOn, richResults: false, sources: false });
     // The admin view still sees the person's own stored switch.
-    expect(store.surfaceOverrides).toEqual({ messageActions: false, followUps: true });
+    expect(store.surfaceOverrides).toEqual({ ...allOn, richResults: false, sources: true });
   });
 
   it("a person's off wins over a workspace that allows the surface", async () => {
     mocks.getUserCopilotSettings.mockResolvedValue({
       mode: "docked",
       dock_side: "right",
-      follow_ups_workspace_enabled: true,
-      follow_ups_enabled: false,
+      insert_into_page_workspace_enabled: true,
+      insert_into_page_enabled: false,
     });
     const store = new CopilotStore();
     await store.loadWindowSettings();
-    expect(store.surfaces.followUps).toBe(false);
+    expect(store.surfaces.insertIntoPage).toBe(false);
   });
 
   it("setSurfaceEnabled persists the person's switch and reconciles the effective state", async () => {
     mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
       mode: "docked",
       dock_side: "right",
-      follow_ups_enabled: data.follow_ups_enabled,
-      follow_ups_workspace_enabled: true,
+      rich_results_enabled: data.rich_results_enabled,
+      rich_results_workspace_enabled: true,
     }));
     const store = new CopilotStore();
 
-    await store.setSurfaceEnabled("followUps", false);
+    await store.setSurfaceEnabled("richResults", false);
 
-    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ follow_ups_enabled: false });
-    expect(store.surfaces.followUps).toBe(false);
-    expect(store.surfaceOverrides.followUps).toBe(false);
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ rich_results_enabled: false });
+    expect(store.surfaces.richResults).toBe(false);
+    expect(store.surfaceOverrides.richResults).toBe(false);
   });
 
   it("setSurfaceEnabled reverts when the save fails, so it never fakes success", async () => {
     mocks.updateUserCopilotSettings.mockRejectedValueOnce({ error: "nope" });
     const store = new CopilotStore();
 
-    await store.setSurfaceEnabled("messageActions", false);
+    await store.setSurfaceEnabled("richResults", false);
 
-    expect(store.surfaces.messageActions).toBe(true);
-    expect(store.surfaceOverrides.messageActions).toBe(true);
+    expect(store.surfaces.richResults).toBe(true);
+    expect(store.surfaceOverrides.richResults).toBe(true);
   });
 
   it("setSurfaceWorkspaceEnabled persists the admin switch and closes the surface", async () => {
     mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
       mode: "docked",
       dock_side: "right",
-      message_actions_workspace_enabled: data.message_actions_workspace_enabled,
-      message_actions_enabled: true,
+      sources_workspace_enabled: data.sources_workspace_enabled,
+      sources_enabled: true,
     }));
     const store = new CopilotStore();
 
-    await store.setSurfaceWorkspaceEnabled("messageActions", false);
+    await store.setSurfaceWorkspaceEnabled("sources", false);
 
-    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ message_actions_workspace_enabled: false });
-    expect(store.surfaces.messageActions).toBe(false);
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ sources_workspace_enabled: false });
+    expect(store.surfaces.sources).toBe(false);
   });
 
   it("a workspace that allows a surface does not force a person's off back on", async () => {
     const store = new CopilotStore();
-    store.surfaceOverrides = { messageActions: true, followUps: false };
+    store.surfaceOverrides = { ...store.surfaceOverrides, insertIntoPage: false };
     mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
       mode: "docked",
       dock_side: "right",
-      follow_ups_workspace_enabled: data.follow_ups_workspace_enabled,
-      follow_ups_enabled: false,
+      insert_into_page_workspace_enabled: data.insert_into_page_workspace_enabled,
+      insert_into_page_enabled: false,
     }));
 
-    await store.setSurfaceWorkspaceEnabled("followUps", true);
+    await store.setSurfaceWorkspaceEnabled("insertIntoPage", true);
 
-    expect(store.surfaces.followUps).toBe(false);
+    expect(store.surfaces.insertIntoPage).toBe(false);
   });
 });
 

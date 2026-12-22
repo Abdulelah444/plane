@@ -124,6 +124,18 @@ class UserCopilotSettings(BaseModel):
     # off for everyone; this is the per-person override, on by default.
     # Temporary flag: card 52 folds this into the one clear settings model.
     inline_edits_enabled = models.BooleanField(default=True)
+    # The inline surfaces an answer renders in the chat: the app-native work-item
+    # card + charts (rich results), the Sources list under each answer, and the
+    # "Insert into page" / "Save as page" actions. Same shape for each surface:
+    # `*_workspace_enabled` is the admin allow switch and `*_enabled` is the
+    # person's own switch; all default ON. Temporary fields: card 52 folds them
+    # into the unified settings model.
+    rich_results_workspace_enabled = models.BooleanField(default=True)
+    rich_results_enabled = models.BooleanField(default=True)
+    sources_workspace_enabled = models.BooleanField(default=True)
+    sources_enabled = models.BooleanField(default=True)
+    insert_into_page_workspace_enabled = models.BooleanField(default=True)
+    insert_into_page_enabled = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "User Copilot Settings"

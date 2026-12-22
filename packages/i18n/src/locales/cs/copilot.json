@@ -76,6 +76,22 @@
       "turn_into_items": "Převést to na pracovní položky",
       "shorten_the_answer": "Zkrátit odpověď"
     },
+    "answer": {
+      "sources": "Zdroje",
+      "change_state": "Změnit stav položky {name}",
+      "change_state_short": "Změnit stav",
+      "unassigned": "Nepřiřazeno",
+      "burndown_summary": "Celkem {total} · hotovo {completed} · zbývá {remaining}",
+      "ideal": "Ideální",
+      "save_as_page": "Uložit jako stránku",
+      "insert_into_page": "Vložit do stránky",
+      "no_page_target": "V této odpovědi není žádná pracovní položka",
+      "saved_as_page": "Uloženo jako stránka.",
+      "page_failed": "Stránku se nepodařilo uložit.",
+      "inserted": "Vloženo do pracovní položky.",
+      "insert_failed": "Do pracovní položky se nepodařilo vložit.",
+      "page_fallback_title": "Odpověď Copilota"
+    },
     "actions": {
       "approved_and_applied": "Schváleno a použito.",
       "rejected": "Zamítnuto.",

@@ -81,11 +81,12 @@ export type TCopilotMessageState = "complete" | "streaming" | "error" | "stopped
 
 /**
  * A copilot surface that can be switched off per workspace (by an admin) and
- * per person. Everything defaults ON. ``messageActions`` is the per-message bar
- * (Copy / Regenerate / thumbs / Edit and resend); ``followUps`` is the 2–3
- * suggested prompts under each answer.
+ * per person. Everything defaults ON. ``richResults`` is the app-native answer
+ * (work-item cards with live state/assignee/priority, charts); ``sources`` is the
+ * always-visible list of entities an answer used; ``insertIntoPage`` is the
+ * "Insert into page" / "Save as page" actions.
  */
-export type TCopilotInlineSurface = "messageActions" | "followUps";
+export type TCopilotInlineSurface = "richResults" | "sources" | "insertIntoPage";
 
 /** The effective on/off state of every inline surface, keyed by surface. */
 export type TCopilotSurfaceState = Record<TCopilotInlineSurface, boolean>;
@@ -98,20 +99,20 @@ export type TCopilotSurfaceState = Record<TCopilotInlineSurface, boolean>;
  */
 export type TCopilotSurfaceSettings = {
   /** Workspace admins may switch a surface off for the whole workspace. */
-  message_actions_workspace_enabled?: boolean;
-  /** The signed-in person's own switch; off wins over the workspace. */
-  message_actions_enabled?: boolean;
-  follow_ups_workspace_enabled?: boolean;
-  follow_ups_enabled?: boolean;
+  rich_results_workspace_enabled?: boolean;
+  rich_results_enabled?: boolean;
+  sources_workspace_enabled?: boolean;
+  sources_enabled?: boolean;
+  insert_into_page_workspace_enabled?: boolean;
+  insert_into_page_enabled?: boolean;
 };
 
-/** A settings payload as the surface readers accept it (any subset of the keys). */
-type TSurfaceReadable = {
-  message_actions_workspace_enabled?: boolean;
-  message_actions_enabled?: boolean;
-  follow_ups_workspace_enabled?: boolean;
-  follow_ups_enabled?: boolean;
-};
+/**
+ * A settings payload as the surface readers accept it. It is the settings API's
+ * own type (whose surface fields are all optional), so both the full response
+ * and a single-field save payload read the same way.
+ */
+type TSurfaceReadable = TCopilotSurfaceSettings;
 
 /** Read the effective surface switches from the settings API payload.
  *
@@ -122,30 +123,34 @@ type TSurfaceReadable = {
  */
 export function readSurfaceState(settings?: TSurfaceReadable | null): TCopilotSurfaceState {
   return {
-    messageActions:
-      settings?.message_actions_workspace_enabled !== false && settings?.message_actions_enabled !== false,
-    followUps: settings?.follow_ups_workspace_enabled !== false && settings?.follow_ups_enabled !== false,
+    richResults: settings?.rich_results_workspace_enabled !== false && settings?.rich_results_enabled !== false,
+    sources: settings?.sources_workspace_enabled !== false && settings?.sources_enabled !== false,
+    insertIntoPage:
+      settings?.insert_into_page_workspace_enabled !== false && settings?.insert_into_page_enabled !== false,
   };
 }
 
 /** Read the person's own switches from the settings payload (missing means on). */
 export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Record<TCopilotInlineSurface, boolean> {
   return {
-    messageActions: settings?.message_actions_enabled !== false,
-    followUps: settings?.follow_ups_enabled !== false,
+    richResults: settings?.rich_results_enabled !== false,
+    sources: settings?.sources_enabled !== false,
+    insertIntoPage: settings?.insert_into_page_enabled !== false,
   };
 }
 
 /** The settings-API keys a person's own switch writes, per surface. */
 const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
-  messageActions: "message_actions_enabled",
-  followUps: "follow_ups_enabled",
+  richResults: "rich_results_enabled",
+  sources: "sources_enabled",
+  insertIntoPage: "insert_into_page_enabled",
 };
 
 /** The settings-API keys the workspace-admin switch writes, per surface. */
 const SURFACE_WORKSPACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
-  messageActions: "message_actions_workspace_enabled",
-  followUps: "follow_ups_workspace_enabled",
+  richResults: "rich_results_workspace_enabled",
+  sources: "sources_workspace_enabled",
+  insertIntoPage: "insert_into_page_workspace_enabled",
 };
 
 /** The most-specific item a screen-context payload names, as a short label. */
@@ -579,11 +584,12 @@ export class CopilotStore implements ICopilotStore {
     try {
       const settings = await copilotService.getUserCopilotSettings();
       runInAction(() => {
+        const surfaces = settings as TCopilotSurfaceSettings;
         this.mode = settings.mode ?? "docked";
         this.dockSide = settings.dock_side ?? "right";
         this.alwaysShowDiffs = settings.always_show_diffs ?? true;
-        this.surfaces = readSurfaceState(settings);
-        this.surfaceOverrides = readPersonalSurfaceState(settings);
+        this.surfaces = readSurfaceState(surfaces);
+        this.surfaceOverrides = readPersonalSurfaceState(surfaces);
       });
     } catch {
       // Keep the current value; defaults already stand in.
@@ -683,8 +689,8 @@ export class CopilotStore implements ICopilotStore {
         [SURFACE_SETTING_KEY[surface]]: enabled,
       } as TCopilotUserCopilotSettingsUpdate);
       runInAction(() => {
-        this.surfaces = readSurfaceState(saved);
-        this.surfaceOverrides = readPersonalSurfaceState(saved);
+        this.surfaces = readSurfaceState(saved as TCopilotSurfaceSettings);
+        this.surfaceOverrides = readPersonalSurfaceState(saved as TCopilotSurfaceSettings);
       });
     } catch {
       runInAction(() => {
@@ -707,8 +713,8 @@ export class CopilotStore implements ICopilotStore {
         [SURFACE_WORKSPACE_SETTING_KEY[surface]]: enabled,
       } as TCopilotUserCopilotSettingsUpdate);
       runInAction(() => {
-        this.surfaces = readSurfaceState(saved);
-        this.surfaceOverrides = readPersonalSurfaceState(saved);
+        this.surfaces = readSurfaceState(saved as TCopilotSurfaceSettings);
+        this.surfaceOverrides = readPersonalSurfaceState(saved as TCopilotSurfaceSettings);
       });
     } catch {
       runInAction(() => {

@@ -9,6 +9,8 @@ from rest_framework import serializers
 from plane.db.models import CopilotUserMemory, UserAIProvider, UserCopilotSettings
 from plane.license.utils.encryption import encrypt_data
 from plane.utils.ai_provider import AI_TASK_KEYS
+from plane.utils.copilot_surfaces import SURFACE_FIELDS
+
 
 from .base import BaseSerializer
 
@@ -165,7 +167,16 @@ class UserCopilotSettingsSerializer(BaseSerializer):
 
     class Meta:
         model = UserCopilotSettings
-        fields = ["mode", "dock_side", "always_show_diffs", "memory_enabled", "inline_edits_enabled"]
+        # The inline-surface switches come from the one shared list, so a new
+        # surface is saved as soon as it is registered there.
+        fields = [
+            "mode",
+            "dock_side",
+            "always_show_diffs",
+            "memory_enabled",
+            "inline_edits_enabled",
+            *SURFACE_FIELDS,
+        ]
         read_only_fields: list[str] = []
 
     def validate_mode(self, value):

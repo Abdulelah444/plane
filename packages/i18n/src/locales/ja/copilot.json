@@ -76,6 +76,22 @@
       "turn_into_items": "それを作業項目に変換する",
       "shorten_the_answer": "もっと短くする"
     },
+    "answer": {
+      "sources": "参照元",
+      "change_state": "{name} の状態を変更",
+      "change_state_short": "状態を変更",
+      "unassigned": "担当者なし",
+      "burndown_summary": "合計 {total} · 完了 {completed} · 残り {remaining}",
+      "ideal": "理想",
+      "save_as_page": "ページとして保存",
+      "insert_into_page": "ページに挿入",
+      "no_page_target": "この回答に作業項目はありません",
+      "saved_as_page": "ページとして保存しました。",
+      "page_failed": "ページを保存できませんでした。",
+      "inserted": "作業項目に挿入しました。",
+      "insert_failed": "作業項目に挿入できませんでした。",
+      "page_fallback_title": "Copilot の回答"
+    },
     "actions": {
       "approved_and_applied": "承認して適用しました。",
       "rejected": "却下しました。",

@@ -76,6 +76,22 @@
       "turn_into_items": "Ubah itu menjadi item kerja",
       "shorten_the_answer": "Buat lebih singkat"
     },
+    "answer": {
+      "sources": "Sumber",
+      "change_state": "Ubah status {name}",
+      "change_state_short": "Ubah status",
+      "unassigned": "Tanpa penanggung jawab",
+      "burndown_summary": "{total} total · {completed} selesai · {remaining} tersisa",
+      "ideal": "Ideal",
+      "save_as_page": "Simpan sebagai halaman",
+      "insert_into_page": "Sisipkan ke halaman",
+      "no_page_target": "Tidak ada item kerja dalam jawaban ini",
+      "saved_as_page": "Disimpan sebagai halaman.",
+      "page_failed": "Halaman tidak dapat disimpan.",
+      "inserted": "Disisipkan ke item kerja.",
+      "insert_failed": "Tidak dapat menyisipkan ke item kerja.",
+      "page_fallback_title": "Jawaban copilot"
+    },
     "actions": {
       "approved_and_applied": "Disetujui dan diterapkan.",
       "rejected": "Ditolak.",

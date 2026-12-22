@@ -76,6 +76,22 @@
       "turn_into_items": "Zamień to na elementy pracy",
       "shorten_the_answer": "Skróć to"
     },
+    "answer": {
+      "sources": "Źródła",
+      "change_state": "Zmień stan elementu {name}",
+      "change_state_short": "Zmień stan",
+      "unassigned": "Nieprzypisane",
+      "burndown_summary": "Razem {total} · gotowe {completed} · pozostało {remaining}",
+      "ideal": "Idealny",
+      "save_as_page": "Zapisz jako stronę",
+      "insert_into_page": "Wstaw do strony",
+      "no_page_target": "Brak elementu pracy w tej odpowiedzi",
+      "saved_as_page": "Zapisano jako stronę.",
+      "page_failed": "Nie udało się zapisać strony.",
+      "inserted": "Wstawiono do elementu pracy.",
+      "insert_failed": "Nie udało się wstawić do elementu pracy.",
+      "page_fallback_title": "Odpowiedź Copilota"
+    },
     "actions": {
       "approved_and_applied": "Zatwierdzono i zastosowano.",
       "rejected": "Odrzucono.",

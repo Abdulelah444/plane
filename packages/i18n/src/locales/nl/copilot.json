@@ -76,6 +76,22 @@
       "turn_into_items": "Daar werkitems van maken",
       "shorten_the_answer": "Korter maken"
     },
+    "answer": {
+      "sources": "Bronnen",
+      "change_state": "Status van {name} wijzigen",
+      "change_state_short": "Status wijzigen",
+      "unassigned": "Niet toegewezen",
+      "burndown_summary": "{total} totaal · {completed} klaar · {remaining} over",
+      "ideal": "Ideaal",
+      "save_as_page": "Opslaan als pagina",
+      "insert_into_page": "In pagina invoegen",
+      "no_page_target": "Geen werkitem in dit antwoord",
+      "saved_as_page": "Opgeslagen als pagina.",
+      "page_failed": "De pagina kon niet worden opgeslagen.",
+      "inserted": "Ingevoegd in het werkitem.",
+      "insert_failed": "Kon niet in het werkitem invoegen.",
+      "page_fallback_title": "Copilot-antwoord"
+    },
     "actions": {
       "approved_and_applied": "Goedgekeurd en toegepast.",
       "rejected": "Afgewezen.",

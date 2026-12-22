@@ -76,6 +76,22 @@
       "turn_into_items": "將其轉換為工作項目",
       "shorten_the_answer": "讓回答更簡短"
     },
+    "answer": {
+      "sources": "來源",
+      "change_state": "變更 {name} 的狀態",
+      "change_state_short": "變更狀態",
+      "unassigned": "未指派",
+      "burndown_summary": "共 {total} 個 · 已完成 {completed} 個 · 剩餘 {remaining} 個",
+      "ideal": "理想",
+      "save_as_page": "另存為頁面",
+      "insert_into_page": "插入到頁面",
+      "no_page_target": "此回答中沒有工作項目",
+      "saved_as_page": "已儲存為頁面。",
+      "page_failed": "無法儲存頁面。",
+      "inserted": "已插入到工作項目。",
+      "insert_failed": "無法插入到工作項目。",
+      "page_fallback_title": "Copilot 回答"
+    },
     "actions": {
       "approved_and_applied": "已核准並套用。",
       "rejected": "已拒絕。",

@@ -76,6 +76,22 @@
       "turn_into_items": "Превратить это в рабочие элементы",
       "shorten_the_answer": "Сделать короче"
     },
+    "answer": {
+      "sources": "Источники",
+      "change_state": "Изменить статус {name}",
+      "change_state_short": "Изменить статус",
+      "unassigned": "Без исполнителя",
+      "burndown_summary": "Всего {total} · готово {completed} · осталось {remaining}",
+      "ideal": "Идеальный",
+      "save_as_page": "Сохранить как страницу",
+      "insert_into_page": "Вставить в страницу",
+      "no_page_target": "В этом ответе нет задач",
+      "saved_as_page": "Сохранено как страница.",
+      "page_failed": "Не удалось сохранить страницу.",
+      "inserted": "Вставлено в задачу.",
+      "insert_failed": "Не удалось вставить в задачу.",
+      "page_fallback_title": "Ответ Copilot"
+    },
     "actions": {
       "approved_and_applied": "Одобрено и применено.",
       "rejected": "Отклонено.",

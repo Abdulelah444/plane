@@ -5,6 +5,7 @@
  */
 
 import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -67,7 +68,23 @@ vi.mock("@/hooks/store/user", () => ({
   useUserPermissions: () => ({ allowPermissions: () => true }),
 }));
 vi.mock("@/hooks/store/use-project", () => ({
-  useProject: () => ({ workspaceProjectIds: [], projectMap: {} }),
+  useProject: () => ({
+    workspaceProjectIds: [],
+    projectMap: {},
+    // The answer cards deep-link through the project store.
+    getProjectById: (id?: string | null) => (id === "p1" ? { id: "p1" } : undefined),
+    getProjectByIdentifier: () => undefined,
+  }),
+}));
+vi.mock("@/hooks/store/use-issues", () => ({
+  useIssues: () => ({
+    issueMap: {},
+    issues: { updateIssue: vi.fn() },
+  }),
+}));
+vi.mock("@/hooks/store/use-page-store", () => ({
+  EPageStoreType: { PROJECT: "PROJECT_PAGE" },
+  usePageStore: () => ({ createPage: vi.fn() }),
 }));
 vi.mock("@/hooks/store/use-router-params", () => ({ useRouterParams: () => ({ projectId: undefined }) }));
 vi.mock("@/hooks/store/use-member", () => ({
@@ -80,20 +97,31 @@ vi.mock("@/hooks/store/use-module", () => ({
   useModule: () => ({ fetchModules: vi.fn(), getProjectModuleIds: () => [], getModuleNameById: (id: string) => id }),
 }));
 vi.mock("@/hooks/store/use-project-state", () => ({
-  useProjectState: () => ({ fetchProjectStates: vi.fn(), getProjectStates: () => [] }),
+  // The answer cards resolve a work item's live state through this store.
+  useProjectState: () => ({
+    fetchProjectStates: vi.fn(),
+    getProjectStates: () => [],
+    getStateById: () => undefined,
+  }),
 }));
 vi.mock("@/app/build-info", () => ({ BUILD_LABEL: "build-test" }));
 // The markdown renderer pulls the editor stack; a text stand-in keeps the test
 // focused on the panel's own behaviour.
 vi.mock("../copilot-markdown", () => ({
-  CopilotMarkdown: ({ content }: { content: string }) => <span data-testid="copilot-answer">{content}</span>,
+  CopilotMarkdown: ({ content }: { content: string }) => <span data-testid="copilot-answer-text">{content}</span>,
 }));
 
 import { CopilotPanel } from "../copilot-panel";
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-const renderPanel = () => render(<CopilotPanel workspaceSlug="acme" />);
+// The panel's header links (and the answer cards) need a router in scope.
+const renderPanel = () =>
+  render(
+    <MemoryRouter>
+      <CopilotPanel workspaceSlug="acme" />
+    </MemoryRouter>
+  );
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -126,8 +154,8 @@ beforeEach(async () => {
   store.historyLoadError = null;
   store.isLoadingSession = false;
   store.isLoadingHistory = false;
-  store.surfaces = { messageActions: true, followUps: true };
-  store.surfaceOverrides = { messageActions: true, followUps: true };
+  store.surfaces = { richResults: true, sources: true, insertIntoPage: true };
+  store.surfaceOverrides = { richResults: true, sources: true, insertIntoPage: true };
 });
 
 describe("CopilotPanel send and stream", () => {
@@ -149,7 +177,7 @@ describe("CopilotPanel send and stream", () => {
     const data = (service.startCopilotTurn.mock.calls[0] as [string, unknown])[1] as { messages: unknown[] };
     expect(JSON.stringify(data.messages)).toContain("What is open?");
 
-    await waitFor(() => expect(screen.getByTestId("copilot-answer").textContent).toBe("Here is the answer"));
+    await waitFor(() => expect(screen.getByTestId("copilot-answer-text").textContent).toBe("Here is the answer"));
     // A settled answer keeps the activity dots out of the transcript.
     expect(store.turns[1].state).toBe("complete");
     expect(store.turns[1].steps).toHaveLength(0);
@@ -180,11 +208,19 @@ describe("CopilotPanel send and stream", () => {
     // A failed load surfaces the error instead of a silently empty chat.
     store.isLoadingSession = false;
     store.sessionLoadError = "The copilot could not load this conversation.";
-    rerender(<CopilotPanel workspaceSlug="acme" />);
+    rerender(
+      <MemoryRouter>
+        <CopilotPanel workspaceSlug="acme" />
+      </MemoryRouter>
+    );
     expect(screen.getByTestId("copilot-session-error")).toBeTruthy();
 
     store.sessionLoadError = null;
-    rerender(<CopilotPanel workspaceSlug="acme" />);
+    rerender(
+      <MemoryRouter>
+        <CopilotPanel workspaceSlug="acme" />
+      </MemoryRouter>
+    );
     expect(screen.queryByTestId("copilot-session-error")).toBeNull();
   });
 
@@ -313,7 +349,7 @@ describe("CopilotPanel message actions", () => {
     settledAnswer("second take");
     await user.click(screen.getByLabelText("Regenerate answer"));
 
-    await waitFor(() => expect(screen.getByTestId("copilot-answer").textContent).toBe("second take"));
+    await waitFor(() => expect(screen.getByTestId("copilot-answer-text").textContent).toBe("second take"));
     expect(service.startCopilotTurn).toHaveBeenCalledTimes(2);
     expect(store.turns.filter((turn) => turn.role === "user")).toHaveLength(1);
   });
@@ -329,15 +365,54 @@ describe("CopilotPanel message actions", () => {
     await waitFor(() => expect(store.turns[1].feedback?.rating).toBe("up"));
   });
 
-  it("hides the per-message bar when the person turns the surface off", async () => {
+  it("puts the app-native answer and Sources under a finished answer", async () => {
     const user = userEvent.setup();
-    settledAnswer();
-    store.surfaces = { messageActions: false, followUps: true };
+    service.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "Two items are open." });
+      handlers.onEvent({
+        type: "tool_result",
+        id: "r1",
+        tool: "search_work_items",
+        result: {
+          work_items: [{ id: "i1", identifier: "OWNIT-12", name: "Rename the plan", priority: "high" }],
+        },
+        arguments: { project_id: "p1" },
+      });
+      handlers.onEvent({ type: "done" });
+    });
     renderPanel();
     await sendMessage(user, "What is open?");
 
-    expect(screen.queryByLabelText("Copy answer")).toBeNull();
-    expect(screen.queryByLabelText("Regenerate answer")).toBeNull();
+    // The card is app-native (state/assignee/priority), and the Sources list is
+    // its own always-visible section under the answer.
+    await waitFor(() => expect(screen.getByTestId("copilot-answer")).toBeTruthy());
+    expect(screen.getByTestId("copilot-work-item-card").textContent).toContain("OWNIT-12");
+    expect(screen.getByTestId("copilot-sources").textContent).toContain("OWNIT-12");
+    expect(screen.getByTestId("copilot-save-as-page")).toBeTruthy();
+  });
+
+  it("hides the cards and Sources when the person turns those surfaces off", async () => {
+    const user = userEvent.setup();
+    service.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "Two items are open." });
+      handlers.onEvent({
+        type: "tool_result",
+        id: "r1",
+        tool: "search_work_items",
+        result: { work_items: [{ id: "i1", identifier: "OWNIT-12", name: "Rename the plan" }] },
+        arguments: { project_id: "p1" },
+      });
+      handlers.onEvent({ type: "done" });
+    });
+    store.surfaces = { ...store.surfaces, richResults: false, sources: false };
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    await waitFor(() => expect(screen.queryByTestId("copilot-answer")).toBeNull());
+    expect(screen.queryByTestId("copilot-work-item-card")).toBeNull();
+    expect(screen.queryByTestId("copilot-sources")).toBeNull();
+    // The answer text still arrives, as plain Markdown.
+    expect(screen.getByTestId("copilot-answer-text").textContent).toContain("Two items are open.");
   });
 });
 
@@ -400,15 +475,5 @@ describe("CopilotPanel follow-up suggestions", () => {
       messages: { content: string }[];
     };
     expect(data.messages.at(-1)?.content).toBe(label);
-  });
-
-  it("hides the suggestions when the surface is off", async () => {
-    const user = userEvent.setup();
-    settledAnswer();
-    store.surfaces = { messageActions: true, followUps: false };
-    renderPanel();
-    await sendMessage(user, "What is open?");
-
-    expect(screen.queryByTestId("copilot-follow-ups")).toBeNull();
   });
 });

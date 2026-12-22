@@ -76,6 +76,22 @@
       "turn_into_items": "将其转换为工作项",
       "shorten_the_answer": "让回答更简短"
     },
+    "answer": {
+      "sources": "来源",
+      "change_state": "更改 {name} 的状态",
+      "change_state_short": "更改状态",
+      "unassigned": "未分配",
+      "burndown_summary": "共 {total} 个 · 已完成 {completed} 个 · 剩余 {remaining} 个",
+      "ideal": "理想",
+      "save_as_page": "另存为页面",
+      "insert_into_page": "插入到页面",
+      "no_page_target": "此回答中没有工作项",
+      "saved_as_page": "已保存为页面。",
+      "page_failed": "无法保存页面。",
+      "inserted": "已插入到工作项。",
+      "insert_failed": "无法插入到工作项。",
+      "page_fallback_title": "Copilot 回答"
+    },
     "actions": {
       "approved_and_applied": "已批准并应用。",
       "rejected": "已拒绝。",

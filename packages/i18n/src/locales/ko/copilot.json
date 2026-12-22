@@ -76,6 +76,22 @@
       "turn_into_items": "이 내용을 작업 항목으로 전환",
       "shorten_the_answer": "더 짧게 요약"
     },
+    "answer": {
+      "sources": "출처",
+      "change_state": "{name}의 상태 변경",
+      "change_state_short": "상태 변경",
+      "unassigned": "담당자 없음",
+      "burndown_summary": "전체 {total} · 완료 {completed} · 남음 {remaining}",
+      "ideal": "이상",
+      "save_as_page": "페이지로 저장",
+      "insert_into_page": "페이지에 삽입",
+      "no_page_target": "이 답변에는 작업 항목이 없습니다",
+      "saved_as_page": "페이지로 저장했습니다.",
+      "page_failed": "페이지를 저장할 수 없습니다.",
+      "inserted": "작업 항목에 삽입했습니다.",
+      "insert_failed": "작업 항목에 삽입할 수 없습니다.",
+      "page_fallback_title": "Copilot 답변"
+    },
     "actions": {
       "approved_and_applied": "승인 후 적용했습니다.",
       "rejected": "거절했습니다.",

@@ -476,15 +476,19 @@ export type TUserCopilotSettings = {
   memory_enabled?: boolean;
   /** Whether the inline AI surfaces (``/ai``, selection menu, Continue writing) are on (defaults true). */
   inline_edits_enabled?: boolean;
-  /** Whether this workspace's admins allow the per-message action bar (defaults true).
-   * Temporary field: card 52 folds every inline surface into the unified settings model. */
-  message_actions_workspace_enabled?: boolean;
-  /** Whether the signed-in person sees the per-message action bar (defaults true). */
-  message_actions_enabled?: boolean;
-  /** Whether this workspace's admins allow follow-up suggestions (defaults true). */
-  follow_ups_workspace_enabled?: boolean;
-  /** Whether the signed-in person sees follow-up suggestions (defaults true). */
-  follow_ups_enabled?: boolean;
+  /** Whether this workspace's admins allow app-native answers: work-item cards and
+   * charts rendered from tool results instead of plain text (defaults true). */
+  rich_results_workspace_enabled?: boolean;
+  /** Whether the signed-in person sees the app-native answers (defaults true). */
+  rich_results_enabled?: boolean;
+  /** Whether this workspace's admins allow the Sources list under each answer (defaults true). */
+  sources_workspace_enabled?: boolean;
+  /** Whether the signed-in person sees the Sources list under each answer (defaults true). */
+  sources_enabled?: boolean;
+  /** Whether this workspace's admins allow "Insert into page" (defaults true). */
+  insert_into_page_workspace_enabled?: boolean;
+  /** Whether the signed-in person sees "Insert into page" (defaults true). */
+  insert_into_page_enabled?: boolean;
 };
 
 /** What the settings screen sends back when the user changes their preference. */

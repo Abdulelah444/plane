@@ -76,6 +76,22 @@
       "turn_into_items": "Transformar isso em itens de trabalho",
       "shorten_the_answer": "Deixar mais curto"
     },
+    "answer": {
+      "sources": "Fontes",
+      "change_state": "Alterar o estado de {name}",
+      "change_state_short": "Alterar estado",
+      "unassigned": "Não atribuído",
+      "burndown_summary": "{total} no total · {completed} concluídos · {remaining} restantes",
+      "ideal": "Ideal",
+      "save_as_page": "Salvar como página",
+      "insert_into_page": "Inserir na página",
+      "no_page_target": "Nenhum item de trabalho nesta resposta",
+      "saved_as_page": "Salvo como página.",
+      "page_failed": "Não foi possível salvar a página.",
+      "inserted": "Inserido no item de trabalho.",
+      "insert_failed": "Não foi possível inserir no item de trabalho.",
+      "page_fallback_title": "Resposta do copiloto"
+    },
     "actions": {
       "approved_and_applied": "Aprovado e aplicado.",
       "rejected": "Rejeitado.",

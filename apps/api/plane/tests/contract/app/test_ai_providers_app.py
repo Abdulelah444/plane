@@ -162,9 +162,7 @@ class TestUserAIProviderEndpoint:
         assert UserAIProvider.objects.filter(pk=theirs.id).exists()
 
     @pytest.mark.django_db
-    def test_models_endpoint_uses_the_stored_key_and_hides_it(
-        self, session_client, create_user, monkeypatch
-    ):
+    def test_models_endpoint_uses_the_stored_key_and_hides_it(self, session_client, create_user, monkeypatch):
         """The UI must never have to send a secret back to list models."""
         session_client.force_authenticate(user=create_user)
         created = session_client.post(reverse("user-ai-providers"), PROVIDER_PAYLOAD, format="json").data
@@ -220,9 +218,7 @@ class TestUserAIProviderEndpoint:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.django_db
-    def test_models_endpoint_cannot_probe_another_users_provider(
-        self, session_client, create_user, monkeypatch
-    ):
+    def test_models_endpoint_cannot_probe_another_users_provider(self, session_client, create_user, monkeypatch):
         from plane.db.models import User
 
         stranger = User.objects.create(email="stranger-probe@example.com", username="strangerprobe")
@@ -240,9 +236,7 @@ class TestUserAIProviderEndpoint:
         )
 
         session_client.force_authenticate(user=create_user)
-        response = session_client.post(
-            reverse("user-ai-provider-models"), {"provider_id": theirs.id}, format="json"
-        )
+        response = session_client.post(reverse("user-ai-provider-models"), {"provider_id": theirs.id}, format="json")
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         # Nothing was sent to a stranger's endpoint.
@@ -258,9 +252,7 @@ class TestUserAIProviderEndpoint:
             lambda base_url, api_key, model: {"ok": True, "error": None, "latency_ms": 42, "message": "ok"},
         )
 
-        response = session_client.post(
-            reverse("user-ai-provider-test"), {"provider_id": created["id"]}, format="json"
-        )
+        response = session_client.post(reverse("user-ai-provider-test"), {"provider_id": created["id"]}, format="json")
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["ok"] is True
@@ -356,6 +348,18 @@ class TestUserAIProviderEndpoint:
         assert "task_overrides" in response.data
 
 
+SURFACE_DEFAULTS = {
+    # Every inline surface of an answer: the admin allow switch and the person's
+    # own switch. Missing means never set, so each defaults ON for a new user.
+    "rich_results_workspace_enabled": True,
+    "rich_results_enabled": True,
+    "sources_workspace_enabled": True,
+    "sources_enabled": True,
+    "insert_into_page_workspace_enabled": True,
+    "insert_into_page_enabled": True,
+}
+
+
 @pytest.mark.contract
 class TestUserCopilotSettingsEndpoint:
     """The window-mode preference is per user, not per workspace."""
@@ -373,6 +377,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            **SURFACE_DEFAULTS,
         }
         # A read must not create a row.
         assert UserCopilotSettings.objects.filter(user=create_user).count() == 0
@@ -390,6 +395,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            **SURFACE_DEFAULTS,
         }
         assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
 
@@ -407,6 +413,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            **SURFACE_DEFAULTS,
         }
 
     @pytest.mark.django_db
@@ -434,4 +441,59 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            **SURFACE_DEFAULTS,
         }
+
+    @pytest.mark.django_db
+    def test_surface_switches_persist_per_person(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.patch(
+            reverse("user-copilot-settings"),
+            {
+                "rich_results_enabled": False,
+                "sources_enabled": False,
+                "insert_into_page_enabled": False,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["rich_results_enabled"] is False
+        assert response.data["sources_enabled"] is False
+        assert response.data["insert_into_page_enabled"] is False
+        # The workspace allow switches are untouched by a personal save.
+        assert response.data["rich_results_workspace_enabled"] is True
+        stored = UserCopilotSettings.objects.get(user=create_user)
+        assert stored.rich_results_enabled is False
+
+    @pytest.mark.django_db
+    def test_workspace_allow_switch_persists(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.patch(
+            reverse("user-copilot-settings"),
+            {"sources_workspace_enabled": False},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        # The admin close and the person's own switch are distinct fields: the
+        # person's preference stays on, the effective read on the client closes.
+        assert response.data["sources_workspace_enabled"] is False
+        assert response.data["sources_enabled"] is True
+
+    @pytest.mark.django_db
+    def test_unknown_surface_field_is_ignored(self, session_client, create_user):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.patch(
+            reverse("user-copilot-settings"),
+            {"not_a_surface_enabled": False, "mode": "floating"},
+            format="json",
+        )
+
+        # An unknown key is dropped; the valid sibling field still saves.
+        assert response.status_code == status.HTTP_200_OK
+        assert "not_a_surface_enabled" not in response.data
+        assert response.data["mode"] == "floating"

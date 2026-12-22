@@ -76,6 +76,22 @@
       "turn_into_items": "Превърни това в работни елементи",
       "shorten_the_answer": "Направи отговора по-кратък"
     },
+    "answer": {
+      "sources": "Източници",
+      "change_state": "Промяна на състоянието на {name}",
+      "change_state_short": "Промяна на състоянието",
+      "unassigned": "Без отговорник",
+      "burndown_summary": "Общо {total} · готови {completed} · остават {remaining}",
+      "ideal": "Идеално",
+      "save_as_page": "Запази като страница",
+      "insert_into_page": "Вмъкни в страница",
+      "no_page_target": "Няма работен елемент в този отговор",
+      "saved_as_page": "Запазено като страница.",
+      "page_failed": "Страницата не можа да бъде запазена.",
+      "inserted": "Вмъкнато в работния елемент.",
+      "insert_failed": "Не можа да се вмъкне в работния елемент.",
+      "page_fallback_title": "Отговор от Copilot"
+    },
     "actions": {
       "approved_and_applied": "Одобрено и приложено.",
       "rejected": "Отхвърлено.",

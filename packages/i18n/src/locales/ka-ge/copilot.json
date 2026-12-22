@@ -76,6 +76,22 @@
       "turn_into_items": "ამის სამუშაო ელემენტებად გადაქცევა",
       "shorten_the_answer": "გახადე უფრო მოკლე"
     },
+    "answer": {
+      "sources": "წყაროები",
+      "change_state": "{name}-ის სტატუსის შეცვლა",
+      "change_state_short": "სტატუსის შეცვლა",
+      "unassigned": "მიუნიჭებელი",
+      "burndown_summary": "სულ {total} · დასრულებული {completed} · დარჩენილი {remaining}",
+      "ideal": "იდეალური",
+      "save_as_page": "გვერდად შენახვა",
+      "insert_into_page": "გვერდში ჩასმა",
+      "no_page_target": "ამ პასუხში სამუშაო ერთეული არ არის",
+      "saved_as_page": "გვერდად შენახულია.",
+      "page_failed": "გვერდის შენახვა ვერ მოხერხდა.",
+      "inserted": "სამუშაო ერთეულში ჩასმულია.",
+      "insert_failed": "სამუშაო ერთეულში ჩასმა ვერ მოხერხდა.",
+      "page_fallback_title": "Copilot-ის პასუხი"
+    },
     "actions": {
       "approved_and_applied": "დადასტურდა და გამოიყენა.",
       "rejected": "უარყოფილია.",

@@ -12,6 +12,7 @@ import { cn } from "@plane/utils";
 import { useProject } from "@/hooks/store/use-project";
 import { useRouterParams } from "@/hooks/store/use-router-params";
 // components
+import { resultKeyValues } from "./copilot-answer";
 import {
   chipHref,
   readResultEntities,
@@ -19,6 +20,8 @@ import {
   summarizeActionResult,
   writeResultEntities,
 } from "./copilot-result-utils";
+// The readable value view, from the answer components module.
+import { CopilotKeyValueView } from "./copilot-answer-view";
 
 function useResolvedProjectId(projectRef?: string): string | undefined {
   const projectStore = useProject();
@@ -73,11 +76,8 @@ export const CopilotActionResultView = observer(function CopilotActionResultView
           ))}
         </ul>
       )}
-      {unknownShape && (
-        <pre className="max-h-40 overflow-auto rounded-sm bg-layer-2 p-2 text-caption-sm-regular text-secondary">
-          {JSON.stringify(result, null, 2)}
-        </pre>
-      )}
+      {/* An unrecognised shape is read field by field, never as raw JSON. */}
+      {unknownShape && <CopilotKeyValueView rows={resultKeyValues(result)} />}
     </div>
   );
 });

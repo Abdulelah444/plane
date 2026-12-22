@@ -20,7 +20,7 @@ import { cn } from "@plane/utils";
  * same). This page writes through the store so an open panel updates at once.
  */
 
-export type TCopilotMessageSurface = "messageActions" | "followUps";
+export type TCopilotMessageSurface = "richResults" | "sources" | "insertIntoPage";
 
 type Props = {
   /** The effective state of each surface (workspace allows AND the person has it on). */
@@ -94,29 +94,38 @@ export function CopilotMessageControlsSettings(props: Props) {
   return (
     <div className="flex flex-col gap-3 rounded-md border border-subtle p-4" data-testid="copilot-message-controls">
       <div className="flex flex-col gap-1">
-        <h4 className="text-body-sm-medium text-primary">Message controls</h4>
+        <h4 className="text-body-sm-medium text-primary">Answer controls</h4>
         <p className="text-caption-sm-regular text-tertiary">
-          The controls under each message and the suggested follow-ups after an answer. Both are on by default, and each
-          person can turn them off. Personal setting: it follows you between devices.
+          What the copilot puts around an answer: the app-native cards and charts, the Sources list, and Insert into
+          page. Everything is on by default, and each person can turn any of it off. Personal setting: it follows you
+          between devices.
         </p>
       </div>
 
       <div className="flex flex-col gap-3">
         <SurfaceSwitch
-          label="Message actions"
-          description="Copy, Regenerate, rate and Edit and resend under each message."
-          checked={surfaces.messageActions}
-          disabled={saving === "messageActions"}
-          testId="copilot-message-actions-switch"
-          onChange={(next) => void save("messageActions", next)}
+          label="Cards and charts"
+          description="Work items shown as cards with their live state, assignees and priority, and charts drawn from aggregate answers."
+          checked={surfaces.richResults}
+          disabled={saving === "richResults"}
+          testId="copilot-rich-results-switch"
+          onChange={(next) => void save("richResults", next)}
         />
         <SurfaceSwitch
-          label="Follow-up suggestions"
-          description="Two or three one-tap prompts under each finished answer."
-          checked={surfaces.followUps}
-          disabled={saving === "followUps"}
-          testId="copilot-follow-ups-switch"
-          onChange={(next) => void save("followUps", next)}
+          label="Sources"
+          description="A list of every work item, page or file an answer used, under the answer."
+          checked={surfaces.sources}
+          disabled={saving === "sources"}
+          testId="copilot-sources-switch"
+          onChange={(next) => void save("sources", next)}
+        />
+        <SurfaceSwitch
+          label="Insert into page"
+          description="Insert into page and Save as page on any answer."
+          checked={surfaces.insertIntoPage}
+          disabled={saving === "insertIntoPage"}
+          testId="copilot-insert-into-page-switch"
+          onChange={(next) => void save("insertIntoPage", next)}
         />
       </div>
 
@@ -137,18 +146,25 @@ export function CopilotMessageControlsSettings(props: Props) {
                 Switch a surface off for everyone in this workspace. A person who turned it off stays off.
               </p>
               <SurfaceSwitch
-                label="Allow message actions in this workspace"
-                description="The per-message bar is available to every member."
-                checked={personal.messageActions}
-                testId="copilot-workspace-message-actions-switch"
-                onChange={(next) => void onToggleWorkspace("messageActions", next)}
+                label="Allow cards and charts in this workspace"
+                description="App-native work-item cards and charts are available to every member."
+                checked={personal.richResults}
+                testId="copilot-workspace-rich-results-switch"
+                onChange={(next) => void onToggleWorkspace("richResults", next)}
               />
               <SurfaceSwitch
-                label="Allow follow-up suggestions in this workspace"
-                description="Answers can offer one-tap follow-ups to every member."
-                checked={personal.followUps}
-                testId="copilot-workspace-follow-ups-switch"
-                onChange={(next) => void onToggleWorkspace("followUps", next)}
+                label="Allow Sources in this workspace"
+                description="Answers can list the entities they used to every member."
+                checked={personal.sources}
+                testId="copilot-workspace-sources-switch"
+                onChange={(next) => void onToggleWorkspace("sources", next)}
+              />
+              <SurfaceSwitch
+                label="Allow Insert into page in this workspace"
+                description="Insert into page and Save as page are available to every member."
+                checked={personal.insertIntoPage}
+                testId="copilot-workspace-insert-into-page-switch"
+                onChange={(next) => void onToggleWorkspace("insertIntoPage", next)}
               />
             </div>
           )}

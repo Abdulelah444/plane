@@ -76,6 +76,22 @@
       "turn_into_items": "Daraus Arbeitselemente machen",
       "shorten_the_answer": "Kürzer fassen"
     },
+    "answer": {
+      "sources": "Quellen",
+      "change_state": "Status von {name} ändern",
+      "change_state_short": "Status ändern",
+      "unassigned": "Nicht zugewiesen",
+      "burndown_summary": "{total} gesamt · {completed} erledigt · {remaining} offen",
+      "ideal": "Ideal",
+      "save_as_page": "Als Seite speichern",
+      "insert_into_page": "In Seite einfügen",
+      "no_page_target": "Kein Arbeitselement in dieser Antwort",
+      "saved_as_page": "Als Seite gespeichert.",
+      "page_failed": "Die Seite konnte nicht gespeichert werden.",
+      "inserted": "In das Arbeitselement eingefügt.",
+      "insert_failed": "Konnte nicht in das Arbeitselement eingefügt werden.",
+      "page_fallback_title": "Copilot-Antwort"
+    },
     "actions": {
       "approved_and_applied": "Genehmigt und angewendet.",
       "rejected": "Abgelehnt.",

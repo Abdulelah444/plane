@@ -76,6 +76,22 @@
       "turn_into_items": "Turn that into work items",
       "shorten_the_answer": "Make that shorter"
     },
+    "answer": {
+      "sources": "Sources",
+      "change_state": "Change the state of {name}",
+      "change_state_short": "Change state",
+      "unassigned": "Unassigned",
+      "burndown_summary": "{total} total · {completed} done · {remaining} left",
+      "ideal": "Ideal",
+      "save_as_page": "Save as page",
+      "insert_into_page": "Insert into page",
+      "no_page_target": "No work item in this answer",
+      "saved_as_page": "Saved as a page.",
+      "page_failed": "Could not save the page.",
+      "inserted": "Inserted into the work item.",
+      "insert_failed": "Could not insert into the work item.",
+      "page_fallback_title": "Copilot answer"
+    },
     "actions": {
       "approved_and_applied": "Approved and applied.",
       "rejected": "Rejected.",

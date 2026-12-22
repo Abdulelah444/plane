@@ -76,6 +76,22 @@
       "turn_into_items": "Transformă asta în elemente de lucru",
       "shorten_the_answer": "Fă răspunsul mai scurt"
     },
+    "answer": {
+      "sources": "Surse",
+      "change_state": "Schimbă starea pentru {name}",
+      "change_state_short": "Schimbă starea",
+      "unassigned": "Neatribuit",
+      "burndown_summary": "{total} în total · {completed} finalizate · {remaining} rămase",
+      "ideal": "Ideal",
+      "save_as_page": "Salvează ca pagină",
+      "insert_into_page": "Inserează în pagină",
+      "no_page_target": "Niciun element de lucru în acest răspuns",
+      "saved_as_page": "Salvat ca pagină.",
+      "page_failed": "Pagina nu a putut fi salvată.",
+      "inserted": "Inserat în elementul de lucru.",
+      "insert_failed": "Nu s-a putut insera în elementul de lucru.",
+      "page_fallback_title": "Răspuns Copilot"
+    },
     "actions": {
       "approved_and_applied": "Aprobat și aplicat.",
       "rejected": "Respins.",

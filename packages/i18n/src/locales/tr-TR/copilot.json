@@ -76,6 +76,22 @@
       "turn_into_items": "Bunu iş öğelerine dönüştür",
       "shorten_the_answer": "Daha kısa yap"
     },
+    "answer": {
+      "sources": "Kaynaklar",
+      "change_state": "{name} durumunu değiştir",
+      "change_state_short": "Durumu değiştir",
+      "unassigned": "Atanmamış",
+      "burndown_summary": "Toplam {total} · tamamlanan {completed} · kalan {remaining}",
+      "ideal": "İdeal",
+      "save_as_page": "Sayfa olarak kaydet",
+      "insert_into_page": "Sayfaya ekle",
+      "no_page_target": "Bu yanıtta iş öğesi yok",
+      "saved_as_page": "Sayfa olarak kaydedildi.",
+      "page_failed": "Sayfa kaydedilemedi.",
+      "inserted": "İş öğesine eklendi.",
+      "insert_failed": "İş öğesine eklenemedi.",
+      "page_fallback_title": "Copilot yanıtı"
+    },
     "actions": {
       "approved_and_applied": "Onaylandı ve uygulandı.",
       "rejected": "Reddedildi.",
