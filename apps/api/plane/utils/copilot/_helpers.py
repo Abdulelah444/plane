@@ -59,6 +59,8 @@ def _resolve_project(user, slug: str, project_ref: str) -> Optional[Project]:
     """
     if not project_ref:
         return None
+    if not isinstance(project_ref, (str, int)):
+        return None
     projects = _accessible_projects(user, slug)
     try:
         project = projects.filter(pk=project_ref).first()
@@ -406,9 +408,7 @@ def _can_write_project(user, slug: str, project_id: str) -> bool:
     from plane.db.models import ProjectMember as _ProjectMember
 
     role = (
-        _ProjectMember.objects.filter(
-            member=user, workspace__slug=slug, project_id=project_id, is_active=True
-        )
+        _ProjectMember.objects.filter(member=user, workspace__slug=slug, project_id=project_id, is_active=True)
         .values_list("role", flat=True)
         .first()
     )
@@ -416,9 +416,7 @@ def _can_write_project(user, slug: str, project_id: str) -> bool:
         return False
     if role in (20, 15):  # ADMIN, MEMBER
         return True
-    return WorkspaceMember.objects.filter(
-        member=user, workspace__slug=slug, role=20, is_active=True
-    ).exists()
+    return WorkspaceMember.objects.filter(member=user, workspace__slug=slug, role=20, is_active=True).exists()
 
 
 def _notification_link(slug: str, entity_name, entity_identifier, project_id, data=None) -> str:
@@ -546,11 +544,7 @@ def _webhook_card(args: dict, prefix: str = "Create webhook") -> str:
     written to the chat.
     """
     url = (args.get("url") or "").strip()
-    events = [
-        name
-        for name in ("project", "issue", "module", "cycle", "issue_comment")
-        if args.get(name) is True
-    ]
+    events = [name for name in ("project", "issue", "module", "cycle", "issue_comment") if args.get(name) is True]
     if not events:
         events = ["no events selected"]
     return f"{prefix} → {url or '(no url)'} — events: {', '.join(events)}"
@@ -752,6 +746,18 @@ def _resolve_scope(user, slug: str, project_ref: str, scope) -> Optional[dict]:
     project = _resolve_project(user, slug, project_ref)
     if project is None:
         return None
+    return _resolve_scope_in_project(user, slug, project, scope)
+
+
+def _resolve_scope_in_project(user, slug: str, project, scope) -> Optional[dict]:
+    """``_resolve_scope`` for a project already resolved by the caller.
+
+    The cross-project move resolves its source project through the acting
+    user's membership in that project, which an unresolvable ``project_id``
+    reference cannot express; this is the same engine applied to that project.
+    """
+    if not isinstance(scope, dict) or project is None:
+        return None
 
     view_ref = scope.get("view_id") or scope.get("view")
     if view_ref:
@@ -762,9 +768,7 @@ def _resolve_scope(user, slug: str, project_ref: str, scope) -> Optional[dict]:
     else:
         filters = _scope_filters(scope)
 
-    queryset = Issue.issue_objects.select_related("project").filter(
-        workspace__slug=slug, project_id=project.id
-    )
+    queryset = Issue.issue_objects.select_related("project").filter(workspace__slug=slug, project_id=project.id)
     queryset = apply_issue_filters(queryset, filters)
 
     entries = [
@@ -831,7 +835,7 @@ def scope_schema() -> dict:
         "type": "object",
         "description": (
             "Instead of listing identifiers, target every matching work item. "
-            "Either a saved view by id or name ({\"view_id\": \"...\"}), or filters: "
+            'Either a saved view by id or name ({"view_id": "..."}), or filters: '
             "module_ids, state_ids, state_group, priority, label_ids, assignee_ids, "
             "cycle_ids, created_by_ids (arrays) or a query string."
         ),
@@ -972,9 +976,7 @@ def _resolve_member_ids(project_id, refs) -> tuple[list, list]:
     if not refs:
         return [], []
 
-    members = list(
-        ProjectMember.objects.filter(project_id=project_id, is_active=True).select_related("member")
-    )
+    members = list(ProjectMember.objects.filter(project_id=project_id, is_active=True).select_related("member"))
     by_id = {}
     by_email = {}
     by_name = {}
@@ -1143,7 +1145,29 @@ _UPDATE_FIELDS = {
         "estimate_point",
     ),
     "update_module": ("name", "description", "status", "lead_id", "member_ids", "start_date", "target_date"),
-    "update_project": ("name", "description", "network"),
+    "update_project": (
+        "name",
+        "identifier",
+        "description",
+        "network",
+        "timezone",
+        "estimate_id",
+        "module_view",
+        "cycle_view",
+        "issue_views_view",
+        "page_view",
+        "intake_view",
+        "is_time_tracking_enabled",
+        "default_state_id",
+        "default_assignee_id",
+        "project_lead_id",
+        "emoji",
+        "icon_prop",
+    ),
+    # A cross-project move changes no field on the item; it changes the project
+    # (and therefore the identifier) and renumbers the item. It counts as a
+    # change whenever it names work items to move.
+    "move_work_items_to_project": ("identifiers", "scope"),
 }
 
 
@@ -1155,6 +1179,32 @@ def _change_fields(tool: str, args: dict) -> list[str]:
     same as an omitted one.
     """
     fields = _UPDATE_FIELDS[tool]
-    if tool == "update_project":
+    if tool in ("update_project", "move_work_items_to_project"):
         return [field for field in fields if args.get(field) is not None]
     return [field for field in fields if args.get(field)]
+
+
+def _serializer_problems(errors) -> list[str]:
+    """Flatten a DRF serializer's ``errors`` into ``"field: code"`` lines.
+
+    The app's project serializer reports its refusals as stable codes
+    (``PROJECT_IDENTIFIER_ALREADY_EXIST``, ``PROJECT_NAME_CANNOT_CONTAIN_SPECIAL_CHARACTERS``,
+    …) that the web app translates. A tool surfaces them verbatim, prefixed by
+    the field they belong to, so the model (and the person reading the chat) see
+    the same message the project settings screen would show.
+    """
+    problems: list[str] = []
+
+    def walk(node, field: str) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, key if field in ("", "non_field_errors") else f"{field}.{key}")
+        elif isinstance(node, (list, tuple)):
+            for value in node:
+                walk(value, field)
+        else:
+            text = str(node)
+            problems.append(f"{field}: {text}" if field else text)
+
+    walk(errors, "")
+    return problems

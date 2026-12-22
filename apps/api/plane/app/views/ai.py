@@ -433,6 +433,7 @@ COPILOT_TOOL_CATALOGUE = {
     "remove_module_link": {"label": "Remove a link from a module", "kind": "write"},
     "remove_work_items_from_module": {"label": "Remove work items from modules", "kind": "write"},
     "move_work_items": {"label": "Move work items between modules", "kind": "write"},
+    "move_work_items_to_project": {"label": "Move work items between projects", "kind": "write"},
     "restore_module": {"label": "Restore archived modules", "kind": "write"},
     "archive_module": {"label": "Archive modules (reversible)", "kind": "destructive"},
     "delete_module": {"label": "Delete modules", "kind": "destructive"},
@@ -502,7 +503,7 @@ COPILOT_TOOL_CATALOGUE = {
     "snooze_notification": {"label": "Snooze notifications", "kind": "write"},
     # Projects (workspace admins only)
     "create_project": {"label": "Create projects", "kind": "write"},
-    "update_project": {"label": "Edit projects", "kind": "write"},
+    "update_project": {"label": "Edit projects (name, identifier, settings, switches)", "kind": "write"},
     "restore_project": {"label": "Restore archived projects", "kind": "write"},
     "archive_project": {"label": "Archive projects (reversible)", "kind": "destructive"},
     "add_project_members": {"label": "Add members to projects", "kind": "write"},
@@ -511,6 +512,8 @@ COPILOT_TOOL_CATALOGUE = {
     "change_project_member_role": {"label": "Change a member's project role", "kind": "write"},
     # Exports
     "export_work_items": {"label": "Export work items (csv, xlsx, json)", "kind": "write"},
+    "list_exports": {"label": "List exports and their status", "kind": "read"},
+    "get_export": {"label": "Read one export's status and reason", "kind": "read"},
     # Webhooks (workspace admins only)
     "list_webhooks": {"label": "List webhooks", "kind": "read"},
     "list_webhook_deliveries": {"label": "View a webhook's recent deliveries", "kind": "read"},

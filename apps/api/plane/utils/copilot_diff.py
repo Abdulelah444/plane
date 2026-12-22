@@ -315,6 +315,172 @@ def _rule_preview(user, slug: str, tool: str, args: dict) -> dict:
     return {"tool": tool, "count": preview.get("count", 0), "rule_preview": preview}
 
 
+#: The project settings the card shows, in reading order, with how to render
+#: each value. Pointer fields resolve to the row's name in the project.
+_PROJECT_DIFF_FIELDS = (
+    ("name", "name"),
+    ("identifier", "identifier"),
+    ("description", "description"),
+    ("network", "network"),
+    ("timezone", "timezone"),
+    ("estimate_id", "estimate"),
+    ("module_view", "modules"),
+    ("cycle_view", "cycles"),
+    ("issue_views_view", "views"),
+    ("page_view", "pages"),
+    ("intake_view", "intake"),
+    ("is_time_tracking_enabled", "time tracking"),
+    ("default_state_id", "default state"),
+    ("default_assignee_id", "default assignee"),
+    ("project_lead_id", "project lead"),
+    ("emoji", "emoji"),
+    ("icon_prop", "icon"),
+)
+
+
+def _user_name(user_id) -> str:
+    from plane.db.models import User
+
+    if not user_id:
+        return ""
+    user = User.objects.filter(pk=user_id).first()
+    if user is None:
+        return str(user_id)
+    return user.display_name or user.email or str(user_id)
+
+
+def _project_value(project, field: str, value) -> str:
+    """A project setting rendered as the person sees it on the settings screen."""
+    from plane.db.models import Estimate, State
+
+    if value in (None, ""):
+        return ""
+    if field == "network":
+        return {0: "secret", 2: "public"}.get(value, str(value))
+    if field in (
+        "module_view",
+        "cycle_view",
+        "issue_views_view",
+        "page_view",
+        "intake_view",
+        "is_time_tracking_enabled",
+    ):
+        return "on" if value else "off"
+    if field == "default_state_id":
+        state = State.objects.filter(pk=value).first()
+        return state.name if state is not None else str(value)
+    if field == "estimate_id":
+        if value in ("none", "__none__", 0):
+            return ""
+        estimate = Estimate.objects.filter(pk=value).first()
+        return estimate.name if estimate is not None else str(value)
+    if field in ("default_assignee_id", "project_lead_id"):
+        return _user_name(value)
+    if field == "emoji":
+        return str(value)
+    if field == "icon_prop":
+        if isinstance(value, dict):
+            return str(value.get("name") or value.get("id") or "icon")
+        return str(value)
+    if field == "description":
+        return str(value)
+    return str(value)
+
+
+def _project_preview(user, slug: str, args: dict) -> dict:
+    """The before/after rows for an ``update_project`` proposal.
+
+    Only fields the tool can change and that actually differ are listed, so the
+    card never claims a change that will not happen. An identifier change also
+    gets a row naming how many work items it renumbers, because that is the
+    consequence a person approving it most needs to see.
+    """
+    from plane.db.models import Issue, Project
+
+    ref = args.get("project_id") or ""
+    project = Project.objects.filter(pk=ref, workspace__slug=slug).first() if ref else None
+    if project is None:
+        project = Project.objects.filter(identifier__iexact=str(ref), workspace__slug=slug).first()
+    if project is None:
+        return {}
+
+    rows: list[dict] = []
+    for field, label in _PROJECT_DIFF_FIELDS:
+        if field not in args:
+            continue
+        before_value = getattr(project, field)
+        after_value = args.get(field)
+        if field == "identifier":
+            after_value = str(after_value).strip().upper()
+        before = _project_value(project, field, before_value)
+        after = _project_value(project, field, after_value)
+        if before == after:
+            continue
+        rows.append({"field": label, "before": before, "after": after})
+
+    if any(row["field"] == "identifier" for row in rows):
+        renamed = Issue.objects.filter(project_id=project.id).count()
+        rows.append(
+            {
+                "field": "work item identifiers",
+                "before": f"{project.identifier}-<number>",
+                "after": f"{str(args.get('identifier')).strip().upper()}-<number>",
+            }
+        )
+        rows.append(
+            {
+                "field": "work items renumbered",
+                "before": "",
+                "after": str(renamed),
+            }
+        )
+    if not rows:
+        return {}
+    return {"tool": "update_project", "items": [{"identifier": project.name, "fields": rows}], "count": 1}
+
+
+def _move_preview(user, slug: str, args: dict) -> dict:
+    """The old → new identifier row for every item a cross-project move touches.
+
+    Exactly what the move would do, computed by the move's own planner: each row
+    shows the identifier now and after the move, and the links that cannot carry
+    across (assignees who are not members of the target, labels/cycle/module the
+    target does not have, a parent that stays behind).
+    """
+    from plane.utils.copilot import transfer
+
+    source = _project_for(args.get("project_id"), slug)
+    from plane.utils.copilot._helpers import _resolve_project
+
+    target = _resolve_project(user, slug, args.get("target_project_id") or "")
+    if source is None or target is None:
+        return {}
+    resolved = transfer.resolve_targets(user, slug, source, args)
+    if resolved is None or not resolved["entries"]:
+        return {}
+    rows = transfer.preview(source, target, resolved["entries"])
+    items = [
+        {
+            "identifier": row["from"],
+            "fields": [
+                {"field": "identifier", "before": row["from"], "after": row["to"]},
+                *([{"field": "dropped", "before": "", "after": "; ".join(row["warnings"])}] if row["warnings"] else []),
+            ],
+        }
+        for row in rows
+    ]
+    return {"tool": "move_work_items_to_project", "items": items, "count": len(rows)}
+
+
+def _project_for(ref, slug: str):
+    from plane.db.models import Project
+
+    if not ref:
+        return None
+    project = Project.objects.filter(pk=ref, workspace__slug=slug).first() if str(ref) else None
+    return project or Project.objects.filter(identifier__iexact=str(ref), workspace__slug=slug).first()
+
+
 def _workspace_or_none(slug: str):
     from plane.db.models import Workspace
 
@@ -429,6 +595,12 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
 
     if tool in _TEMPLATE_TOOLS:
         return _template_preview(user, slug, tool, args)
+
+    if tool == "update_project":
+        return _project_preview(user, slug, args)
+
+    if tool == "move_work_items_to_project":
+        return _move_preview(user, slug, args)
 
     if tool not in _UPDATE_DIFF_FIELDS:
         return {}

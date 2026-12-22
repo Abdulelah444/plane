@@ -119,6 +119,56 @@ class TestInversePlans:
 
 
 @pytest.mark.unit
+class TestProjectAndMoveInverses:
+    def test_update_project_undo_restores_every_setting(self):
+        before = {
+            "project_id": "p-1",
+            "items": [{"id": "p-1", "fields": {"identifier": "SRC", "timezone": "UTC", "module_view": False}}],
+        }
+        plan = _tool("update_project").inverse({"project_id": "p-1", "identifier": "NEW"}, before, {"updated": True})
+        assert plan["undoable"] is True
+        assert plan["steps"] == [{"op": "set_projects", "items": before["items"]}]
+
+    def test_move_to_project_undo_moves_every_item_back(self):
+        before = {
+            "project_id": "p-1",
+            "target_project_id": "p-2",
+            "items": [
+                {"id": "i-1", "project_id": "p-1", "sequence_id": 4, "state_id": "s-1"},
+                {"id": "i-2", "project_id": "p-1", "sequence_id": 5, "state_id": "s-1"},
+            ],
+        }
+        plan = _tool("move_work_items_to_project").inverse(
+            {}, before, {"moved": [{"id": "i-1"}, {"id": "i-2"}], "count": 2}
+        )
+        assert plan["undoable"] is True
+        assert plan["steps"] == [{"op": "move_items_to_project", "items": before["items"]}]
+
+    def test_a_failed_move_is_not_undoable(self):
+        plan = _tool("move_work_items_to_project").inverse({}, {"items": [{"id": "i-1"}]}, {"error": "nope"})
+        assert plan["undoable"] is False
+
+    def test_move_to_project_has_a_snapshot_and_an_inverse(self):
+        tool = _tool("move_work_items_to_project")
+        assert tool.snapshot is not None
+        assert tool.undoable is True
+
+
+@pytest.mark.unit
+class TestMoveAfterSnapshotArgs:
+    def test_only_the_move_carries_the_resolved_items(self):
+        from plane.utils.ai_copilot import after_snapshot_args as _after_args
+
+        args = {"project_id": "p-1", "target_project_id": "p-2", "identifiers": ["i-1"]}
+        result = {"resolved": [{"id": "i-1", "identifier": "SRC-1"}], "moved": [{"id": "i-1"}]}
+        assert _after_args("move_work_items_to_project", args, result)["_moved_entries"] == [
+            {"id": "i-1", "identifier": "SRC-1"}
+        ]
+        assert _after_args("update_project", args, result) == args
+        assert "_moved_entries" not in _after_args("move_work_items_to_project", args, {"error": "x"})
+
+
+@pytest.mark.unit
 class TestDiffSnapshots:
     def test_no_change_yields_no_conflict(self):
         after = {"project_id": "p-1", "items": [{"id": "i-1", "fields": {"priority": "high"}}]}

@@ -15,6 +15,7 @@ from plane.utils.copilot._helpers import (
     _UPDATE_FIELDS,
     _active_workspace_member_ids,
     _bulk_targets,
+    _can_write_project,
     _change_fields,
     _is_project_admin,
     _issue_identifier,
@@ -30,6 +31,7 @@ from django.db import transaction
 from plane.app.serializers import IssueCreateSerializer
 from plane.utils.copilot.bulk import bulk_apply
 from crum import set_current_user
+
 
 def _execute_create_module(user, slug, args, project, project_id):
     from rest_framework import serializers
@@ -79,9 +81,7 @@ def _execute_create_module(user, slug, args, project, project_id):
             "name": item_name[:255],
             "description_html": item.get("description_html") or "<p></p>",
             "priority": (
-                item.get("priority")
-                if item.get("priority") in ("urgent", "high", "medium", "low", "none")
-                else "none"
+                item.get("priority") if item.get("priority") in ("urgent", "high", "medium", "low", "none") else "none"
             ),
             "assignee_ids": [],
             "label_ids": [],
@@ -242,7 +242,6 @@ def _execute_add_module_link(user, slug, args, project, project_id):
     from django.core.exceptions import ValidationError
     from django.core.validators import URLValidator
 
-
     module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
     if module is None:
         return {"error": "Module not found or access denied"}
@@ -276,7 +275,6 @@ def _execute_add_module_link(user, slug, args, project, project_id):
 
 
 def _execute_remove_module_link(user, slug, args, project, project_id):
-
     module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
     if module is None:
         return {"error": "Module not found or access denied"}
@@ -319,9 +317,7 @@ def _execute_remove_work_items_from_module(user, slug, args, project, project_id
         nonlocal removed_count
         # ``SoftDeletionQuerySet.delete`` returns the affected row count (an int),
         # not Django's ``(total, per-model)`` tuple.
-        removed_count += ModuleIssue.objects.filter(
-            module=module, issue=issue, deleted_at__isnull=True
-        ).delete()
+        removed_count += ModuleIssue.objects.filter(module=module, issue=issue, deleted_at__isnull=True).delete()
 
     set_current_user(user)
     try:
@@ -383,9 +379,7 @@ def _execute_move_work_items(user, slug, args, project, project_id):
                     project_id=project_id,
                     workspace_id=project.workspace_id,
                 )
-                moved += ModuleIssue.objects.filter(
-                    module=source, issue_id=issue_id, deleted_at__isnull=True
-                ).delete()
+                moved += ModuleIssue.objects.filter(module=source, issue_id=issue_id, deleted_at__isnull=True).delete()
     finally:
         set_current_user(None)
 
@@ -395,6 +389,89 @@ def _execute_move_work_items(user, slug, args, project, project_id):
         "target_module_id": str(target.id),
         "missing": missing,
     }
+
+
+def _execute_move_work_items_to_project(user, slug, args, project, project_id):
+    """Move work items into another project: new project, new sequence, links resolved.
+
+    The acting user must be an active member of *both* projects — the source is
+    the calling project, the target is resolved from the caller's own
+    membership — and only effective project members (not guests) may move their
+    project's items. The move itself is documented in
+    :mod:`plane.utils.copilot.transfer`.
+    """
+    from plane.utils.copilot import transfer
+
+    if not _can_write_project(user, slug, project_id):
+        return {"error": "Only project admins or members can move work items between projects"}
+    target_project = _resolve_project(user, slug, args.get("target_project_id") or "")
+    if target_project is None:
+        return {"error": "Target project not found or access denied — you must be a member of it"}
+    if str(target_project.id) == str(project_id):
+        return {"error": "The source and target projects are the same"}
+    if target_project.archived_at:
+        return {"error": "The target project is archived; restore it before moving work items into it"}
+    if not _can_write_project(user, slug, str(target_project.id)):
+        return {"error": "You need write access to the target project to move work items into it"}
+
+    resolved = transfer.resolve_targets(user, slug, project, args)
+    if resolved is None:
+        return {"error": "The scope (saved view or filters) could not be resolved"}
+    if not resolved["ids"]:
+        return {"error": "None of the work items were found in this project"}
+    claimed = {str(raw) for raw in (args.get("identifiers") or [])}
+    missing = [ref for ref in claimed if transfer._find_issue(project, ref) is None]  # noqa: SLF001
+
+    planned = transfer.preview(project, target_project, resolved["entries"])
+    try:
+        set_current_user(user)
+        try:
+            outcome = transfer.move_issues(project, target_project, resolved["ids"])
+        finally:
+            set_current_user(None)
+    except transfer.MoveError as error:
+        return {"error": str(error)}
+
+    result = {
+        "moved": outcome["moved"],
+        "count": len(outcome["moved"]),
+        # The items as they were before the move, so the post-move snapshot (and
+        # so the undo diff) can still find them now that they left the source.
+        "resolved": [{"id": row.get("id"), "identifier": row.get("from")} for row in outcome["moved"]],
+        "project_id": str(target_project.id),
+        "target_project": {"id": str(target_project.id), "identifier": target_project.identifier},
+        "dropped": {key: value for key, value in outcome["dropped"].items() if value},
+        "message": (
+            f"Moved {len(outcome['moved'])} work item(s) from {project.identifier} to {target_project.identifier}."
+        ),
+    }
+    warnings = [warning for row in planned for warning in row["warnings"]]
+    if warnings:
+        result["warnings"] = sorted(set(warnings))
+        result["message"] += " " + " ".join(result["warnings"])
+    if missing:
+        result["missing"] = missing
+    return result
+
+
+def _describe_move_work_items_to_project(user, slug, args):
+    target = _resolve_project(user, slug, args.get("target_project_id") or "")
+    source = _resolve_project(user, slug, args.get("project_id") or "")
+    resolved = None
+    if source is not None:
+        from plane.utils.copilot import transfer
+
+        resolved = transfer.resolve_targets(user, slug, source, args)
+    count = resolved["count"] if resolved is not None else 0
+    source_label = source.identifier if source is not None else (args.get("project_id") or "…")
+    target_label = target.identifier if target is not None else (args.get("target_project_id") or "…")
+    return f"Move {count} work item(s) from {source_label} to {target_label} (identifiers renumber in the target)"
+
+
+def _validate_move_work_items_to_project(user, slug, args):
+    if not args.get("identifiers") and not args.get("scope"):
+        return "Nothing to move: name the work items (identifiers) or a scope."
+    return None
 
 
 def _execute_restore_module(user, slug, args, project, project_id):
@@ -441,6 +518,7 @@ def _execute_delete_module(user, slug, args, project, project_id):
     finally:
         set_current_user(None)
     return {"id": module_id, "name": name, "deleted": True}
+
 
 # ------------------------------------------------------------------
 # Saved views
@@ -578,9 +656,9 @@ def _validate_update_module(user, slug, args):
 
 TOOLS = [
     Tool(
-        name='create_module',
+        name="create_module",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -625,14 +703,14 @@ TOOLS = [
                     "required": ["project_id", "name"],
                 },
             },
-            },
+        },
         execute=_execute_create_module,
         describe=_describe_create_module,
     ),
     Tool(
-        name='create_modules',
+        name="create_modules",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -684,15 +762,15 @@ TOOLS = [
                     "required": ["project_id", "items"],
                 },
             },
-            },
+        },
         execute=_execute_create_modules,
         describe=_describe_create_modules,
-        editable_fields=frozenset(('items',)),
+        editable_fields=frozenset(("items",)),
     ),
     Tool(
-        name='update_module',
+        name="update_module",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -727,15 +805,15 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_update_module,
         describe=_describe_update_module,
         validate=_validate_update_module,
     ),
     Tool(
-        name='add_module_link',
+        name="add_module_link",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -752,14 +830,14 @@ TOOLS = [
                     "required": ["project_id", "module_id", "url"],
                 },
             },
-            },
+        },
         execute=_execute_add_module_link,
         describe=_describe_add_module_link,
     ),
     Tool(
-        name='remove_module_link',
+        name="remove_module_link",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -776,14 +854,14 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_remove_module_link,
         describe=_describe_remove_module_link,
     ),
     Tool(
-        name='remove_work_items_from_module',
+        name="remove_work_items_from_module",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -805,14 +883,14 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_remove_work_items_from_module,
         describe=_describe_remove_work_items_from_module,
     ),
     Tool(
-        name='move_work_items',
+        name="move_work_items",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -836,15 +914,58 @@ TOOLS = [
                     "required": ["project_id", "source_module_id", "target_module_id"],
                 },
             },
-            },
+        },
         execute=_execute_move_work_items,
         describe=_describe_move_work_items,
-        editable_fields=frozenset(('target_module_id',)),
+        editable_fields=frozenset(("target_module_id",)),
     ),
     Tool(
-        name='restore_module',
+        name="move_work_items_to_project",
         tier="mutating",
-        area='modules',
+        area="modules",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "move_work_items_to_project",
+                "description": (
+                    "Propose moving work items from this project into another project. Each item gets "
+                    "the target project's next number, so its identifier changes (PROJ-12 → NEWP-5). The "
+                    "approval card lists every old → new identifier. Assignees who are not members of the "
+                    "target are removed, and labels, the cycle or the module carry over only when the "
+                    "target has one with the same name; the parent item and the estimate are cleared. The "
+                    "move is atomic, and it can be undone. You must be a member of both projects. Name the "
+                    "items with `identifiers` or a `scope` (a saved view or matching filters)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string", "description": "The source project (UUID or identifier)"},
+                        "target_project_id": {
+                            "type": "string",
+                            "description": "The target project (UUID or identifier)",
+                        },
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": (
+                                "Work items of the source project: UUIDs, PROJ-12 identifiers or bare numbers"
+                            ),
+                        },
+                        "scope": scope_schema(),
+                    },
+                    "required": ["project_id", "target_project_id"],
+                },
+            },
+        },
+        execute=_execute_move_work_items_to_project,
+        describe=_describe_move_work_items_to_project,
+        validate=_validate_move_work_items_to_project,
+        editable_fields=frozenset(("target_project_id",)),
+    ),
+    Tool(
+        name="restore_module",
+        tier="mutating",
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -859,14 +980,14 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_restore_module,
         describe=_describe_restore_module,
     ),
     Tool(
-        name='archive_module',
+        name="archive_module",
         tier="destructive",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -884,14 +1005,14 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_archive_module,
         describe=_describe_archive_module,
     ),
     Tool(
-        name='delete_module',
+        name="delete_module",
         tier="destructive",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -909,14 +1030,14 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_delete_module,
         describe=_describe_delete_module,
     ),
     Tool(
-        name='add_work_items_to_module',
+        name="add_work_items_to_module",
         tier="mutating",
-        area='modules',
+        area="modules",
         schema={
             "type": "function",
             "function": {
@@ -937,7 +1058,7 @@ TOOLS = [
                     "required": ["project_id", "module_id"],
                 },
             },
-            },
+        },
         execute=_execute_add_work_items_to_module,
         describe=_describe_add_work_items_to_module,
     ),

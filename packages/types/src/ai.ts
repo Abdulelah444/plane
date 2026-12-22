@@ -294,7 +294,15 @@ export type TCopilotRulePreview = {
 
 /** A server-computed readable preview of an ``update_work_item(s)`` proposal. */
 export type TCopilotPreviewDiff = {
-  tool: "update_work_item" | "update_work_items" | "create_agent_rule" | "update_agent_rule";
+  tool:
+    | "update_work_item"
+    | "update_work_items"
+    | "create_agent_rule"
+    | "update_agent_rule"
+    /** Project settings: name, identifier, timezone, estimate, switches, defaults. */
+    | "update_project"
+    /** A cross-project move: each item's old → new identifier and what is dropped. */
+    | "move_work_items_to_project";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
   items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
   count: number;

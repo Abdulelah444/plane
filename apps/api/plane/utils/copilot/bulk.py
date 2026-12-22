@@ -26,7 +26,8 @@ from typing import Callable, Optional
 
 from django.db import transaction
 
-from plane.utils.copilot._helpers import _scope_ids
+from plane.utils.copilot._helpers import _resolve_project, _scope_ids
+
 
 # ---------------------------------------------------------------------------
 # Atomicity
@@ -87,10 +88,7 @@ def bulk_apply(
                     raise BulkRollback(identify(item), _exception_reason(exc)) from exc
     except BulkRollback as failed:
         return {
-            "error": (
-                f"Bulk {what} rolled back — “{failed.identifier}” failed: {failed.reason}. "
-                "Nothing was changed."
-            ),
+            "error": (f"Bulk {what} rolled back — “{failed.identifier}” failed: {failed.reason}. Nothing was changed."),
             "rolled_back": True,
         }
     return None
@@ -101,8 +99,13 @@ def bulk_apply(
 # ---------------------------------------------------------------------------
 
 
-def _scope_lookup(args: dict):
-    """``(scope, project_ref)`` from a bulk write's arguments, or ``(None, None)``."""
+def _scope_lookup(user, slug: str, args: dict):
+    """``(scope, project_ref)`` from a bulk write's arguments, or ``(None, None)``.
+
+    When the caller's own membership resolves the project — the only way a scope
+    can legitimately name it — the resolved UUID is used, so the scope engine is
+    never handed an identifier or a reference the user cannot reach.
+    """
     if not isinstance(args, dict):
         return None, None
     scope = args.get("scope")
@@ -111,7 +114,8 @@ def _scope_lookup(args: dict):
     project_ref = str(args.get("project_id") or "").strip()
     if not project_ref:
         return None, None
-    return scope, project_ref
+    project = _resolve_project(user, slug, project_ref)
+    return scope, str(project.id) if project is not None else project_ref
 
 
 def scope_snapshot(user, slug: str, args: dict) -> Optional[dict]:
@@ -120,7 +124,7 @@ def scope_snapshot(user, slug: str, args: dict) -> Optional[dict]:
     Only a write that names a ``scope`` (a saved view or a filter dict) has a
     snapshot; explicit-identifier writes have a fixed target and cannot drift.
     """
-    scope, project_ref = _scope_lookup(args)
+    scope, project_ref = _scope_lookup(user, slug, args)
     if scope is None:
         return None
     error, ids = _scope_ids(user, slug, project_ref, scope)
@@ -140,7 +144,7 @@ def scope_drift(user, slug: str, args: dict, snapshot: Optional[dict]) -> Option
     """
     if not isinstance(snapshot, dict) or "count" not in snapshot:
         return None
-    scope, project_ref = _scope_lookup(args)
+    scope, project_ref = _scope_lookup(user, slug, args)
     if scope is None:
         return None
     error, ids = _scope_ids(user, slug, project_ref, scope)

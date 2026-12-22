@@ -668,6 +668,20 @@ _CARD_STATUS_BY_PROPOSAL_STATUS = {
 }
 
 
+def after_snapshot_args(tool: str, args: dict, result: dict) -> dict:
+    """The arguments the post-write snapshot is captured with.
+
+    A cross-project move resolves its items against the source project, which no
+    longer holds them once they moved; the result carries the resolved items so
+    the ``after`` snapshot can still find them (and undo can diff them).
+    """
+    if tool == "move_work_items_to_project" and isinstance(result, dict) and isinstance(args, dict):
+        moved = [row for row in (result.get("resolved") or []) if isinstance(row, dict) and row.get("id")]
+        if moved:
+            return {**args, "_moved_entries": moved}
+    return args
+
+
 def proposal_card_status(status: Optional[str]) -> str:
     """Map a ``CopilotProposal`` status to the card status the panel renders."""
     if status is None:
@@ -2497,7 +2511,7 @@ def decide_proposal(
             )
             return {"status": "failed", "error": result["error"], "result": result, "tool": tool, "arguments": args}
         proposal.status = CopilotProposal.STATUS_APPLIED
-        proposal.after_snapshot = capture(user, workspace.slug, tool, args)
+        proposal.after_snapshot = capture(user, workspace.slug, tool, after_snapshot_args(tool, args, result))
         proposal.undo_plan = build_plan(tool, args, before, result)
         proposal.save(update_fields=update_fields + ["after_snapshot", "undo_plan"])
         log_copilot_action(
@@ -2793,7 +2807,9 @@ def redo_proposal(user, workspace, proposal_id: str) -> dict:
             return {"status": "failed", "error": result["error"], "result": result}
 
         proposal.before_snapshot = before
-        proposal.after_snapshot = capture(user, workspace.slug, proposal.tool, args)
+        proposal.after_snapshot = capture(
+            user, workspace.slug, proposal.tool, after_snapshot_args(proposal.tool, args, result)
+        )
         proposal.undo_plan = build_plan(proposal.tool, args, before, result)
         proposal.result = result
         proposal.undone_at = None

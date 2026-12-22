@@ -1686,7 +1686,15 @@ class TestProposalPrecheck:
         ) is not None
         assert ai_copilot._proposal_problem(
             _FakeUser(), "ws", "update_project", {"project_id": "p"}
-        ) == "Nothing to change: name at least one field to update (name, description, network)."
+        ) == (
+            "Nothing to change: name at least one field to update "
+            "(name, identifier, description, network, timezone, estimate_id, module_view, cycle_view, "
+            "issue_views_view, page_view, intake_view, is_time_tracking_enabled, default_state_id, "
+            "default_assignee_id, project_lead_id, emoji, icon_prop)."
+        )
+        assert ai_copilot._proposal_problem(
+            _FakeUser(), "ws", "move_work_items_to_project", {"project_id": "p", "target_project_id": "q"}
+        ) == "Nothing to move: name the work items (identifiers) or a scope."
         # A real change passes the pre-check.
         assert ai_copilot._proposal_problem(
             _FakeUser(), "ws", "update_work_items", {**base, "priority": "high"}

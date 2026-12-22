@@ -498,6 +498,17 @@ function DiffFieldList(props: { fields: TCopilotDiffField[] }) {
 const BULK_DIFF_ITEM_CAP = 10;
 
 /**
+ * Tools whose preview is about one thing, so the card shows that thing's
+ * before/after rows directly: a single work item, a project's settings, or a
+ * move of one item into another project.
+ */
+const SINGLE_ITEM_DIFF_TOOLS = new Set<TCopilotPreviewDiff["tool"]>([
+  "update_work_item",
+  "update_project",
+  "move_work_items_to_project",
+]);
+
+/**
  * The readable diff for an ``update_work_item(s)`` proposal. A single item shows
  * one field list; a bulk update shows per-item rows, collapsing past ten and
  * summarising the rest as a count per field ("priority: 14 items medium → high").
@@ -528,7 +539,9 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
     );
   }
 
-  if (diff.tool === "update_work_item") {
+  // A single-field change (one work item, a project's settings, a cross-project
+  // move of one item) shows just its before/after rows.
+  if (SINGLE_ITEM_DIFF_TOOLS.has(diff.tool)) {
     const item = diff.items[0];
     if (!item) return null;
     return <DiffFieldList fields={item.fields} />;

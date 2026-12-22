@@ -336,14 +336,87 @@ def _snap_page_archivable(user, slug, args, project, project_id):
     }
 
 
+#: Everything ``update_project`` can change. Undo restores all of it (an
+#: identifier change restores every work item's identifier with it, because the
+#: identifier is the project's).
+_PROJECT_FIELDS = (
+    "name",
+    "identifier",
+    "description",
+    "network",
+    "timezone",
+    "estimate_id",
+    "module_view",
+    "cycle_view",
+    "issue_views_view",
+    "page_view",
+    "intake_view",
+    "is_time_tracking_enabled",
+    "default_state_id",
+    "default_assignee_id",
+    "project_lead_id",
+    "emoji",
+    "icon_prop",
+)
+
+
 def _snap_project_update(user, slug, args, project, project_id):
-    project = _resolve_workspace_project(user, slug, args.get("project_id") or "")
+    project = _resolve_workspace_project(user, slug, args.get("project_id") or "") or _resolve_project(
+        user, slug, args.get("project_id") or ""
+    )
     if project is None:
         return {}
     return {
         "project_id": str(project.id),
-        "items": [{"id": str(project.id), "fields": _fields_of(project, ("name", "description", "network"))}],
+        "items": [{"id": str(project.id), "fields": _fields_of(project, _PROJECT_FIELDS)}],
     }
+
+
+def _snap_move_to_project(user, slug, args, project, project_id):
+    """The state a cross-project move has to be able to put back.
+
+    For each item: its project, sequence and identifier, its workflow state and
+    estimate, and every link the move may change (assignees, labels, cycle,
+    module, parent). ``after`` is captured the same way post-move, so the undo
+    endpoint notices an edit made to a moved item in the meantime. An item that
+    no longer exists is kept as a marker rather than skipped, so the two
+    snapshots always describe the same items (a vanished item reads as a change,
+    not a shorter list).
+    """
+    from plane.db.models import Issue
+    from plane.utils.copilot import transfer
+
+    target = _resolve_project(user, slug, args.get("target_project_id") or "")
+    if project is None or target is None:
+        return {}
+    # ``after`` is captured once the items live in the target, where resolving
+    # them against the source project no longer finds them; the pre-move
+    # resolution is reused in that case so the diff stays about the same items.
+    moved = [entry for entry in (args.get("_moved_entries") or []) if isinstance(entry, dict)]
+    resolved = transfer.resolve_targets(user, slug, project, args)
+    entries = (moved or None) if moved else (resolved["entries"] if resolved else [])
+    items = []
+    for entry in entries:
+        issue = Issue.objects.select_related("project").filter(pk=entry.get("id")).first()
+        if issue is None:
+            items.append({"id": str(entry.get("id")), "missing": True})
+            continue
+        items.append(
+            {
+                "id": str(issue.id),
+                "identifier": _issue_identifier(issue),
+                "project_id": str(issue.project_id),
+                "sequence_id": issue.sequence_id,
+                "state_id": str(issue.state_id) if issue.state_id else None,
+                "estimate_point_id": str(issue.estimate_point_id) if issue.estimate_point_id else None,
+                "parent_id": str(issue.parent_id) if issue.parent_id else None,
+                "assignee_ids": transfer.assignee_ids(issue),
+                "label_names": transfer.label_names(issue),
+                "cycle_name": transfer.cycle_name(issue),
+                "module_name": transfer.module_name(issue),
+            }
+        )
+    return {"project_id": project_id, "target_project_id": str(target.id), "items": items}
 
 
 def _snap_project_archivable(user, slug, args, project, project_id):
@@ -1084,6 +1157,18 @@ def _inv_project_members(args, before, result):
     )
 
 
+def _inv_move_to_project(args, before, result):
+    if result.get("error") or not result.get("moved"):
+        return _not_undoable("Nothing was moved, so there is nothing to undo.")
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The move could not be undone.")
+    return _plan(
+        [{"op": "move_items_to_project", "items": items}],
+        f"Move {len(items)} work item(s) back to their original project and identifiers",
+    )
+
+
 def _inv_create_project(args, before, result):
     if result.get("error") or not result.get("id"):
         return _not_undoable("The project was not created.")
@@ -1690,6 +1775,104 @@ def _apply_set_projects(user, step):
             project.save()
 
 
+def _apply_move_items_to_project(user, step):
+    """Put moved work items back: original project, identifier and links.
+
+    Each item is restored inside its own savepoint so one item that can no
+    longer be restored (its original project was deleted, say) does not stop the
+    others; the links are re-pointed at the original project's rows, by name.
+    """
+    from plane.db.models import (
+        Cycle,
+        CycleIssue,
+        Issue,
+        IssueAssignee,
+        IssueLabel,
+        IssueSequence,
+        Label,
+        Module,
+        ModuleIssue,
+        Project,
+    )
+
+    with _acting(user):
+        for item in step.get("items") or []:
+            issue = Issue.objects.filter(pk=item.get("id")).first()
+            project = Project.objects.filter(pk=item.get("project_id")).first()
+            if issue is None or project is None:
+                continue
+            with transaction.atomic():
+                issue.project = project
+                issue.workspace_id = project.workspace_id
+                issue.sequence_id = item.get("sequence_id") or issue.sequence_id
+                issue.state_id = item.get("state_id")
+                issue.estimate_point_id = item.get("estimate_point_id")
+                issue.parent_id = item.get("parent_id")
+                issue.save()
+                IssueSequence.objects.get_or_create(
+                    issue=issue,
+                    project=project,
+                    defaults={"sequence": issue.sequence_id, "workspace_id": project.workspace_id},
+                )
+                if item.get("sequence_id"):
+                    IssueSequence.objects.filter(issue=issue).update(sequence=item["sequence_id"])
+
+                IssueAssignee.objects.filter(issue=issue).delete()
+                if item.get("assignee_ids"):
+                    IssueAssignee.objects.bulk_create(
+                        [
+                            IssueAssignee(
+                                assignee_id=assignee,
+                                issue=issue,
+                                project_id=project.id,
+                                workspace_id=project.workspace_id,
+                            )
+                            for assignee in item["assignee_ids"]
+                        ],
+                        ignore_conflicts=True,
+                    )
+
+                IssueLabel.objects.filter(issue=issue).delete()
+                labels = list(
+                    Label.objects.filter(
+                        project=project, name__in=item.get("label_names") or [], deleted_at__isnull=True
+                    )
+                )
+                if labels:
+                    IssueLabel.objects.bulk_create(
+                        [
+                            IssueLabel(
+                                label_id=label.id,
+                                issue=issue,
+                                project_id=project.id,
+                                workspace_id=project.workspace_id,
+                            )
+                            for label in labels
+                        ],
+                        ignore_conflicts=True,
+                    )
+
+                CycleIssue.objects.filter(issue=issue).delete()
+                if item.get("cycle_name"):
+                    cycle = Cycle.objects.filter(
+                        project=project, name__iexact=item["cycle_name"], deleted_at__isnull=True
+                    ).first()
+                    if cycle is not None:
+                        CycleIssue.objects.create(
+                            cycle=cycle, issue=issue, project_id=project.id, workspace_id=project.workspace_id
+                        )
+
+                ModuleIssue.objects.filter(issue=issue).delete()
+                if item.get("module_name"):
+                    module = Module.objects.filter(
+                        project=project, name__iexact=item["module_name"], deleted_at__isnull=True
+                    ).first()
+                    if module is not None:
+                        ModuleIssue.objects.create(
+                            module=module, issue=issue, project_id=project.id, workspace_id=project.workspace_id
+                        )
+
+
 def _apply_set_project_members(user, step):
     from plane.db.models import ProjectMember
 
@@ -2010,6 +2193,7 @@ _OPS = {
     "remove_items_from_module": _apply_remove_items_from_module,
     "add_items_to_module": _apply_add_items_to_module,
     "move_items": _apply_move_items,
+    "move_items_to_project": _apply_move_items_to_project,
     "delete_cycles": _apply_delete_cycles,
     "restore_cycles": _apply_restore_cycles,
     "archive_cycles": _apply_archive_cycles,
@@ -2131,6 +2315,7 @@ SNAPSHOT: dict[str, Callable] = {
     "remove_work_items_from_module": _snap_module_membership,
     "add_work_items_to_module": _snap_module_membership,
     "move_work_items": _snap_move_work_items,
+    "move_work_items_to_project": _snap_move_to_project,
     "restore_module": partial(_snap_module_archivable, include_archived=True),
     "archive_module": _snap_module_archivable,
     "create_cycle": _snap_create,
@@ -2222,6 +2407,7 @@ INVERSE: dict[str, Callable] = {
     "remove_work_items_from_module": _inv_remove_items_from_module,
     "add_work_items_to_module": _inv_add_items_to_module,
     "move_work_items": _inv_move_work_items,
+    "move_work_items_to_project": _inv_move_to_project,
     "restore_module": _inv_archive_modules,
     "archive_module": _inv_restore_modules,
     "create_cycle": _inv_create_cycle,

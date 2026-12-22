@@ -368,6 +368,9 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "delete_work_item",
             "archive_work_items",
             "delete_work_items",
+            # Moving items into another project is a work-item write that also
+            # touches two projects; it is switched off with work-item writes.
+            "move_work_items_to_project",
         }
     ),
     "comment": frozenset(
