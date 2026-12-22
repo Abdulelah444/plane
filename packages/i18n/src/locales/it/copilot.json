@@ -63,7 +63,8 @@
       "remove_from_context": "Rimuovi {name} dal contesto del Copilot",
       "what_copilot_sees": "Cosa vede il Copilot",
       "snapshot_from": "istantanea di {time}",
-      "earlier_messages_summarised": "Messaggi precedenti riepilogati"
+      "earlier_messages_summarised": "Messaggi precedenti riepilogati",
+      "agent_suggestions": "Suggerimenti degli agenti"
     },
     "message_actions": {
       "copy": "Copia risposta",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Apri il Copilot",
       "open_with_attention": "Apri il Copilot, {label}",
-      "one_approval_waiting": "1 approvazione in attesa"
+      "one_approval_waiting": "1 approvazione in attesa",
+      "suggestions_waiting": "{count, plural, one{# suggerimento in attesa} other{# suggerimenti in attesa}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# approvazione in attesa.} other{# approvazioni in attesa.}}",
@@ -327,6 +329,59 @@
       "assignee": "Assegnatario",
       "module": "Modulo",
       "state": "Stato"
+    },
+    "inbox": {
+      "title": "Suggerimenti degli agenti",
+      "subtitle": "Modifiche proposte dai tuoi agenti. Esamina ciascuna, poi approva per applicarla.",
+      "empty": "Ancora nessun suggerimento. Quando uno dei tuoi agenti ha qualcosa da proporre, compare qui per l’approvazione.",
+      "empty_done": "Niente è stato ancora deciso.",
+      "loading": "Caricamento dei suggerimenti…",
+      "open_tab": "Da esaminare",
+      "done_tab": "Decisi",
+      "rule_label": "Agente",
+      "fired_by_event": "Attivato da: {summary}",
+      "fired_by_schedule": "Attivato dalla pianificazione: {summary}",
+      "ran_at": "Eseguito {time}",
+      "proposed_by": "Proposto da {name}",
+      "affected_one": "{count, plural, one{# modifica} other{# modifiche}}",
+      "expires_in": "Scade tra {label}",
+      "expired": "Scaduto",
+      "approve": "Approva",
+      "reject": "Rifiuta",
+      "snooze": "Posticipa di 1 ora",
+      "unsnooze": "Ripristina",
+      "snoozed_until": "Posticipato fino a {time}",
+      "pause_rule": "Metti in pausa questo agente",
+      "paused_rule": "{name} è in pausa.",
+      "waiting_for_admin": "In attesa dell’approvazione di un admin",
+      "approved_and_applied": "Approvato e applicato.",
+      "rejected": "Rifiutato.",
+      "failed": "Impossibile applicare: {error}",
+      "snoozed": "Posticipato di un’ora.",
+      "undone_hint": "Hai cambiato idea? Apri le modifiche del Copilot per annullarlo.",
+      "view_history": "Apri la cronologia delle modifiche",
+      "rejection_note": "Perché no? (facoltativo)",
+      "confirm_reject": "Conferma rifiuto",
+      "technical_details": "Dettagli tecnici",
+      "show_diff": "Mostra dettagli",
+      "status_applied": "Applicato",
+      "status_rejected": "Rifiutato",
+      "status_failed": "Non riuscito",
+      "status_expired": "Scaduto",
+      "status_skipped": "Ignorato",
+      "error_load": "Impossibile caricare i suggerimenti.",
+      "error_decide": "L’operazione non è andata a buon fine. Riprova.",
+      "badge": "{count, plural, one{# suggerimento} other{# suggerimenti}}",
+      "clear": "Deseleziona",
+      "cancel": "Annulla",
+      "apply": "{count, plural, one{# decisione da applicare} other{# decisioni da applicare}}",
+      "refresh": "Aggiorna"
+    },
+    "home": {
+      "title": "Suggerimenti degli agenti",
+      "see_all": "Vedi tutti",
+      "empty": "Niente in attesa. I tuoi agenti pubblicheranno qui quando avranno qualcosa da proporre.",
+      "waiting_for_admin": "In attesa di un admin"
     }
   }
 }

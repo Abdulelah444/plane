@@ -12,6 +12,7 @@ from .ai import (
     CopilotPlan,
     CopilotProposal,
     CopilotSession,
+    CopilotSuggestionState,
     CopilotTurn,
     CopilotUsage,
     CopilotUserMemory,

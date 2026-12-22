@@ -63,7 +63,8 @@
       "remove_from_context": "Hapus {name} dari konteks copilot",
       "what_copilot_sees": "Apa yang dilihat copilot",
       "snapshot_from": "cuplikan dari {time}",
-      "earlier_messages_summarised": "Pesan sebelumnya diringkas"
+      "earlier_messages_summarised": "Pesan sebelumnya diringkas",
+      "agent_suggestions": "Saran agen"
     },
     "message_actions": {
       "copy": "Salin jawaban",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Buka copilot",
       "open_with_attention": "Buka copilot, {label}",
-      "one_approval_waiting": "1 persetujuan menunggu"
+      "one_approval_waiting": "1 persetujuan menunggu",
+      "suggestions_waiting": "{count, plural, one{# saran menunggu} other{# saran menunggu}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# persetujuan menunggu.} other{# persetujuan menunggu.}}",
@@ -327,6 +329,59 @@
       "assignee": "Penerima tugas",
       "module": "Modul",
       "state": "Status"
+    },
+    "inbox": {
+      "title": "Saran agen",
+      "subtitle": "Perubahan yang diusulkan agen Anda. Tinjau masing-masing, lalu setujui untuk menerapkannya.",
+      "empty": "Belum ada saran. Saat salah satu agen Anda punya usulan, saran akan muncul di sini untuk Anda setujui.",
+      "empty_done": "Belum ada yang diputuskan.",
+      "loading": "Memuat saran…",
+      "open_tab": "Untuk ditinjau",
+      "done_tab": "Diputuskan",
+      "rule_label": "Agen",
+      "fired_by_event": "Dipicu oleh: {summary}",
+      "fired_by_schedule": "Dipicu sesuai jadwal: {summary}",
+      "ran_at": "Dijalankan {time}",
+      "proposed_by": "Diusulkan oleh {name}",
+      "affected_one": "{count, plural, one{# perubahan} other{# perubahan}}",
+      "expires_in": "Kedaluwarsa dalam {label}",
+      "expired": "Kedaluwarsa",
+      "approve": "Setujui",
+      "reject": "Tolak",
+      "snooze": "Tunda 1 jam",
+      "unsnooze": "Tampilkan lagi",
+      "snoozed_until": "Ditunda hingga {time}",
+      "pause_rule": "Jeda agen ini",
+      "paused_rule": "{name} dijeda.",
+      "waiting_for_admin": "Menunggu persetujuan admin",
+      "approved_and_applied": "Disetujui dan diterapkan.",
+      "rejected": "Ditolak.",
+      "failed": "Tidak dapat diterapkan: {error}",
+      "snoozed": "Ditunda selama satu jam.",
+      "undone_hint": "Berubah pikiran? Buka perubahan Copilot untuk membatalkannya.",
+      "view_history": "Buka riwayat perubahan",
+      "rejection_note": "Mengapa tidak? (opsional)",
+      "confirm_reject": "Konfirmasi penolakan",
+      "technical_details": "Detail teknis",
+      "show_diff": "Tampilkan detail",
+      "status_applied": "Diterapkan",
+      "status_rejected": "Ditolak",
+      "status_failed": "Gagal",
+      "status_expired": "Kedaluwarsa",
+      "status_skipped": "Dilewati",
+      "error_load": "Saran tidak dapat dimuat.",
+      "error_decide": "Tidak berhasil. Coba lagi.",
+      "badge": "{count, plural, one{# saran} other{# saran}}",
+      "clear": "Bersihkan",
+      "cancel": "Batal",
+      "apply": "{count, plural, one{# keputusan untuk diterapkan} other{# keputusan untuk diterapkan}}",
+      "refresh": "Muat ulang"
+    },
+    "home": {
+      "title": "Saran agen",
+      "see_all": "Lihat semua",
+      "empty": "Tidak ada yang menunggu. Agen Anda akan memposting di sini saat ada yang diusulkan.",
+      "waiting_for_admin": "Menunggu admin"
     }
   }
 }

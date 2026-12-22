@@ -21,16 +21,18 @@ scheduler land in the next card, and this card's stored caps (``enabled``,
 ``daily_token_budget``, ``max_runs_per_hour``) are what that loop enforces.
 """
 
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import CopilotAgentRuleSerializer, CopilotAgentRunSerializer
-from plane.db.models import CopilotAgentRule, CopilotAgentRun, Workspace
+from plane.db.models import CopilotAgentRule, CopilotAgentRun, CopilotProposal, User, Workspace
 from plane.utils.copilot_agent_runner import AGENTS_ENABLED_KEY, agents_enabled
 from plane.utils.copilot_agent_rules import (
     APPROVAL_POLICIES,
     approval_policy,
+    can_approve_agent_suggestions,
     can_edit_rule,
     can_manage_kind,
     check_rule_can_run,
@@ -281,6 +283,260 @@ class CopilotAgentRuleRunsEndpoint(BaseAPIView):
                 "page": page,
                 "page_size": page_size,
                 "has_more": start + len(runs) < total,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+def _suggestion_row(proposal, user, workspace) -> dict:
+    """Respond with one suggestion row after an action (the row updates in place)."""
+    from plane.app.serializers import CopilotSuggestionSerializer
+    from plane.utils.copilot_suggestions import can_decide_suggestion, snoozed_map
+
+    context = {
+        "request": None,
+        "workspace": workspace,
+        "can_decide": can_decide_suggestion(user, workspace, proposal),
+        "snoozed": snoozed_map(user, [proposal]),
+    }
+    return CopilotSuggestionSerializer(proposal, context=context).data
+
+
+class CopilotSuggestionsEndpoint(BaseAPIView):
+    """The suggestion inbox: the writes proactive agents proposed, and their count.
+
+    ``GET`` lists the caller's suggestions, newest first, paged. ``status=open``
+    (the default) shows the live, undecided ones; ``status=done`` the ones a
+    person (or the clock) resolved; ``status=all`` both. Filters: ``rule`` (one
+    agent), ``tool`` and ``project``. Each row is a proposal card with its rule,
+    why it fired and its diff (see ``CopilotSuggestionSerializer``).
+
+    ``GET ?count=1`` answers just the badge number, cheap enough to poll from
+    the launcher. The response always includes ``permissions``, so a member
+    under "admins only" is shown "waiting for an admin" instead of an Approve
+    button the API would refuse.
+    """
+
+    DEFAULT_PAGE_SIZE = 20
+    MAX_PAGE_SIZE = 100
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        from plane.utils.copilot_suggestions import (
+            SUGGESTION_DONE_STATUSES,
+            SUGGESTION_OPEN_STATUSES,
+            inbox_permissions,
+            pending_suggestion_counts,
+            snoozed_map,
+            visible_suggestions,
+        )
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        permissions = inbox_permissions(request.user, workspace)
+        if request.query_params.get("count") in ("1", "true"):
+            return Response(
+                {"count": pending_suggestion_counts(request.user, workspace), "permissions": permissions},
+                status=status.HTTP_200_OK,
+            )
+
+        try:
+            page = max(1, int(request.query_params.get("page", 1)))
+            page_size = min(
+                self.MAX_PAGE_SIZE, max(1, int(request.query_params.get("page_size", self.DEFAULT_PAGE_SIZE)))
+            )
+        except (TypeError, ValueError):
+            return Response({"error": "page and page_size must be whole numbers"}, status=status.HTTP_400_BAD_REQUEST)
+
+        queryset = visible_suggestions(request.user, workspace)
+        view = request.query_params.get("status") or "open"
+        if view == "open":
+            # An open suggestion that has passed its window is expired in fact,
+            # not just late: it is shown as done so nobody tries to approve it.
+            queryset = queryset.exclude(expires_at__lte=timezone.now()).filter(status__in=SUGGESTION_OPEN_STATUSES)
+        elif view == "done":
+            queryset = queryset.filter(status__in=SUGGESTION_DONE_STATUSES)
+        # ``all`` keeps the whole history.
+
+        rule_id = request.query_params.get("rule")
+        if rule_id:
+            queryset = queryset.filter(rule_id=rule_id)
+        tool = request.query_params.get("tool")
+        if tool:
+            queryset = queryset.filter(tool=tool)
+        project_id = request.query_params.get("project")
+        if project_id:
+            queryset = queryset.filter(rule__project_id=project_id)
+
+        queryset = queryset.select_related("rule", "run", "user", "workspace")
+        total = queryset.count()
+        start = (page - 1) * page_size
+        rows = list(queryset.order_by("-created_at")[start : start + page_size])
+
+        context = {
+            "request": request,
+            "workspace": workspace,
+            "can_decide": permissions["can_approve"],
+            "snoozed": snoozed_map(request.user, rows),
+        }
+        from plane.app.serializers import CopilotSuggestionSerializer
+
+        return Response(
+            {
+                "suggestions": CopilotSuggestionSerializer(rows, many=True, context=context).data,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "has_more": start + len(rows) < total,
+                "permissions": permissions,
+                "count": pending_suggestion_counts(request.user, workspace),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CopilotSuggestionDecideEndpoint(BaseAPIView):
+    """Approve, reject or snooze one agent suggestion from the inbox.
+
+    The suggestion is a pending proposal; a decision goes through the same
+    ``decide_proposal`` the chat's resume endpoint uses (card 14), so it is
+    locked, idempotent, expiry-checked and undoable exactly like a card approved
+    in the panel — the change then appears in the change history (card 26) with
+    Undo (card 22). What differs is the gate in front: approving carries out an
+    agent's write, so only a user the workspace's ``agent_approval_policy``
+    allows may do it (admins always; members only under "admins and members"),
+    and the write runs as that user with their own permissions.
+
+    Two actions change nothing on the proposal: ``snooze`` (put the card away
+    for this caller only — its decisions are per-person) and ``unsnooze``.
+    ``pause_rule`` is a shortcut for the "Pause this rule" button: it switches
+    the rule off and records that a person did it.
+    """
+
+    SNOOZE_ACTIONS = ("snooze", "unsnooze", "pause_rule")
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, proposal_id):
+        from plane.utils.ai_copilot import decide_proposal, disabled_tools_for
+        from plane.utils.copilot_suggestions import (
+            can_decide_suggestion,
+            snooze_suggestion,
+            unsnooze_suggestion,
+        )
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        proposal = (
+            CopilotProposal.objects.filter(pk=proposal_id, workspace=workspace, source="rule", rule__isnull=False)
+            .select_related("rule", "run", "user", "workspace")
+            .first()
+        )
+        if proposal is None:
+            return Response({"error": "Suggestion not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        action = request.data.get("action")
+        if action not in ("approve", "reject", *self.SNOOZE_ACTIONS):
+            return Response(
+                {"error": f"action must be one of: approve, reject, {', '.join(self.SNOOZE_ACTIONS)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Snooze is per person and changes nothing: anyone who can see the row
+        # may put it away, even when they cannot decide it.
+        if action in ("snooze", "unsnooze"):
+            if action == "unsnooze":
+                unsnooze_suggestion(request.user, proposal)
+            else:
+                minutes = request.data.get("minutes")
+                if minutes is not None and not isinstance(minutes, int):
+                    return Response({"error": "minutes must be a whole number"}, status=status.HTTP_400_BAD_REQUEST)
+                snooze_suggestion(request.user, proposal, minutes)
+            return Response(
+                {"suggestion": _suggestion_row(proposal, request.user, workspace)}, status=status.HTTP_200_OK
+            )
+
+        if not can_decide_suggestion(request.user, workspace, proposal):
+            if proposal.status != CopilotProposal.STATUS_PENDING:
+                message = "This suggestion has already been decided."
+            elif not can_approve_agent_suggestions(request.user, workspace):
+                message = "Only a workspace admin can approve agent suggestions."
+            else:
+                message = "You cannot decide this suggestion."
+            return Response({"error": message, "code": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
+
+        if action == "pause_rule":
+            rule = proposal.rule
+            if rule is not None and rule.enabled:
+                if not can_edit_rule(request.user, workspace, rule):
+                    return Response(
+                        {"error": "Only an admin can pause a workspace rule."}, status=status.HTTP_403_FORBIDDEN
+                    )
+                rule.enabled = False
+                rule.paused_code = CopilotAgentRule.PAUSE_DISABLED
+                rule.paused_reason = "Paused from the suggestion inbox."
+                rule.next_run_at = None
+                rule.save(update_fields=["enabled", "paused_code", "paused_reason", "next_run_at", "updated_at"])
+            return Response(
+                {"suggestion": _suggestion_row(proposal, request.user, workspace), "rule_paused": True},
+                status=status.HTTP_200_OK,
+            )
+
+        # Approve executes the write as this user; reject records the ruling and
+        # never executes. Both go through the shared, locked, idempotent path.
+        outcome: dict = {"id": str(proposal.id)}
+        if action == "approve":
+            outcome["approved"] = True
+            edits = request.data.get("arguments")
+            if isinstance(edits, dict):
+                outcome["arguments"] = edits
+        else:
+            outcome["rejected"] = True
+            note = request.data.get("note")
+            if isinstance(note, str) and note.strip():
+                outcome["note"] = note.strip()[:1000]
+
+        result = decide_proposal(request.user, workspace, str(proposal.id), outcome, disabled_tools_for(workspace))
+        proposal.refresh_from_db()
+        return Response(
+            {
+                "suggestion": _suggestion_row(proposal, request.user, workspace),
+                "decision": {
+                    "status": result.get("status"),
+                    "error": result.get("error"),
+                    "undoable": result.get("undoable") is True,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CopilotAgentApproversEndpoint(BaseAPIView):
+    """Who may approve this rule's suggestions, as a plain list for the UI.
+
+    "Waiting for an admin" is only useful if you can see who the admins are, and
+    a rule owner choosing a delivery option wants to know who will be nudged.
+    Reading is open to every member; the list is names, not permissions.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        from plane.utils.copilot_suggestions import suggestion_recipients
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        ids = suggestion_recipients(workspace, None)
+        from plane.app.serializers.user import UserLiteSerializer
+
+        users = User.objects.filter(pk__in=ids, is_active=True).order_by("first_name", "email")
+        return Response(
+            {
+                "approvers": UserLiteSerializer(users, many=True).data,
+                "can_approve": can_approve_agent_suggestions(request.user, workspace),
             },
             status=status.HTTP_200_OK,
         )

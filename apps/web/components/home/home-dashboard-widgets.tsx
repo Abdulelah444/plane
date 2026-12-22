@@ -17,6 +17,7 @@ import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { StickiesWidget } from "../stickies/widget";
 import { AISummaryWidget } from "./widgets/ai-summary";
+import { AgentSuggestionsWidget } from "./widgets/agent-suggestions";
 import { HomeLoader, NoProjectsEmptyState, OverviewStatsWidget, RecentActivityWidget } from "./widgets";
 import { DashboardQuickLinks } from "./widgets/links";
 import { ManageWidgetsModal } from "./widgets/manage";
@@ -111,6 +112,11 @@ export const HOME_WIDGETS_LIST: {
     component: NotificationsWidget,
     fullWidth: false,
     title: "home.notifications.title",
+  },
+  agent_suggestions: {
+    component: AgentSuggestionsWidget,
+    fullWidth: false,
+    title: "copilot.home.title",
   },
 };
 

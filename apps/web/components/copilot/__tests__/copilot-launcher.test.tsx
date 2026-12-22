@@ -18,6 +18,8 @@ const store = vi.hoisted(() => ({
   isStreaming: false,
   isApplyingDecision: false,
   needsAttention: false,
+  pendingSuggestionCount: 0,
+  loadSuggestionCount: vi.fn(),
   // The launcher is an inline entry point; everything starts on.
   surfaces: { inlineEntries: true },
 }));
@@ -35,6 +37,8 @@ describe("CopilotLauncher", () => {
     store.isStreaming = false;
     store.isApplyingDecision = false;
     store.needsAttention = false;
+    store.pendingSuggestionCount = 0;
+    store.loadSuggestionCount.mockReset();
     store.surfaces.inlineEntries = true;
   });
 
@@ -77,6 +81,17 @@ describe("CopilotLauncher", () => {
     renderLauncher();
 
     expect(screen.getByTestId("copilot-launcher").getAttribute("aria-label")).toBe("Open copilot, 1 approval waiting");
+  });
+
+  it("counts open agent suggestions in the badge and reads them out", () => {
+    store.pendingSuggestionCount = 3;
+    render(<CopilotLauncher onOpen={vi.fn()} onCaptureTextSelection={vi.fn()} workspaceSlug="acme" />);
+
+    expect(screen.getByTestId("copilot-launcher-badge").textContent).toBe("3");
+    expect(screen.getByTestId("copilot-launcher").getAttribute("aria-label")).toBe(
+      "Open copilot, 3 suggestions waiting"
+    );
+    expect(store.loadSuggestionCount).toHaveBeenCalledWith("acme");
   });
 
   it("reads a plain 'Open copilot' label when nothing needs attention", () => {

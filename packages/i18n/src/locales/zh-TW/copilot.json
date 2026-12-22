@@ -63,7 +63,8 @@
       "remove_from_context": "從 Copilot 上下文中移除 {name}",
       "what_copilot_sees": "Copilot 所見內容",
       "snapshot_from": "快照產生於 {time}",
-      "earlier_messages_summarised": "較早的訊息已摘要"
+      "earlier_messages_summarised": "較早的訊息已摘要",
+      "agent_suggestions": "代理程式建議"
     },
     "message_actions": {
       "copy": "複製回答",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "開啟 Copilot",
       "open_with_attention": "開啟 Copilot，{label}",
-      "one_approval_waiting": "1 項核准待處理"
+      "one_approval_waiting": "1 項核准待處理",
+      "suggestions_waiting": "{count, plural, one{# 項建議待處理} other{# 項建議待處理}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# 項核准待處理。} other{# 項核准待處理。}}",
@@ -327,6 +329,59 @@
       "assignee": "負責人",
       "module": "模組",
       "state": "狀態"
+    },
+    "inbox": {
+      "title": "代理程式建議",
+      "subtitle": "您的代理程式提出的變更。請逐一檢視，然後核准以執行變更。",
+      "empty": "尚無建議。當您的代理程式有建議時，會顯示在這裡供您核准。",
+      "empty_done": "尚未做出任何決定。",
+      "loading": "正在載入建議…",
+      "open_tab": "待審核",
+      "done_tab": "已決定",
+      "rule_label": "代理程式",
+      "fired_by_event": "觸發方式：{summary}",
+      "fired_by_schedule": "依排程觸發：{summary}",
+      "ran_at": "執行於 {time}",
+      "proposed_by": "提出者：{name}",
+      "affected_one": "{count, plural, one{# 項變更} other{# 項變更}}",
+      "expires_in": "{label} 後到期",
+      "expired": "已到期",
+      "approve": "核准",
+      "reject": "拒絕",
+      "snooze": "延後 1 小時",
+      "unsnooze": "重新顯示",
+      "snoozed_until": "已延後至 {time}",
+      "pause_rule": "暫停此代理程式",
+      "paused_rule": "{name} 已暫停。",
+      "waiting_for_admin": "等待管理員核准",
+      "approved_and_applied": "已核准並套用。",
+      "rejected": "已拒絕。",
+      "failed": "無法套用：{error}",
+      "snoozed": "已延後一小時。",
+      "undone_hint": "改變主意了？開啟 Copilot 變更即可復原。",
+      "view_history": "開啟變更歷程記錄",
+      "rejection_note": "原因（選填）",
+      "confirm_reject": "確認拒絕",
+      "technical_details": "技術詳細資料",
+      "show_diff": "顯示詳細資料",
+      "status_applied": "已套用",
+      "status_rejected": "已拒絕",
+      "status_failed": "失敗",
+      "status_expired": "已到期",
+      "status_skipped": "已略過",
+      "error_load": "無法載入建議。",
+      "error_decide": "操作未成功，請再試一次。",
+      "badge": "{count, plural, one{# 項建議} other{# 項建議}}",
+      "clear": "清除",
+      "cancel": "取消",
+      "apply": "{count, plural, one{套用 # 項決定} other{套用 # 項決定}}",
+      "refresh": "重新整理"
+    },
+    "home": {
+      "title": "代理程式建議",
+      "see_all": "全部檢視",
+      "empty": "沒有待處理項目。您的代理程式有建議時會發佈在這裡。",
+      "waiting_for_admin": "等待管理員"
     }
   }
 }

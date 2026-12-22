@@ -19,6 +19,8 @@ import { nudgeAwayFromPrimaryButtons, useLauncherGeometry, type TCopilotLauncher
 type Props = {
   /** Opens the panel; called only on a click (never after a drag). */
   onOpen: () => void;
+  /** The workspace whose agent suggestions the badge counts (optional). */
+  workspaceSlug?: string;
   /** Captures any selected text before the panel opens. */
   onCaptureTextSelection: () => void;
   /** The panel focuses this button when it closes, so keyboard focus returns to the launcher. */
@@ -34,11 +36,18 @@ type Props = {
  * Hidden while the panel is open (except on a phone, where the panel covers it).
  */
 export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
-  const { onOpen, onCaptureTextSelection, launcherRef } = props;
+  const { onOpen, onCaptureTextSelection, launcherRef, workspaceSlug } = props;
   const { t } = useTranslation();
-  const { isOpen, isStreaming, isApplyingDecision, needsAttention } = useCopilot();
+  const { isOpen, isStreaming, isApplyingDecision, needsAttention, pendingSuggestionCount, loadSuggestionCount } =
+    useCopilot();
   const enabled = useCopilotInlineEnabled();
   const { point, setPoint } = useLauncherGeometry();
+
+  // Agent suggestions arrive while the panel is closed, so the badge asks the
+  // server for the open count when the page loads (and again per workspace).
+  useEffect(() => {
+    if (workspaceSlug) void loadSuggestionCount(workspaceSlug);
+  }, [workspaceSlug, loadSuggestionCount]);
 
   // Where the launcher is actually drawn. A stored point of (0,0) on first run
   // means "unset", which snaps to the bottom-right on mount.
@@ -156,8 +165,16 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // The launcher stays mounted (it fades to opacity-0 while the panel is open)
   // so its position persists and it fades back in on close.
   const working = isStreaming || isApplyingDecision;
-  // The badge is drawn as a "1", but a screen reader needs the fuller label.
-  const attentionLabel = needsAttention && !working ? t("copilot.launcher.one_approval_waiting") : null;
+  // The badge counts agent suggestions when there are any, otherwise it is the
+  // chat's single "approval waiting" attention dot. A screen reader always gets
+  // the fuller label.
+  const badgeCount = pendingSuggestionCount > 0 ? pendingSuggestionCount : needsAttention ? 1 : 0;
+  const attentionLabel =
+    badgeCount === 0 || working
+      ? null
+      : pendingSuggestionCount > 0
+        ? t("copilot.launcher.suggestions_waiting", { count: pendingSuggestionCount })
+        : t("copilot.launcher.one_approval_waiting");
 
   return (
     <button
@@ -176,6 +193,9 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       onClick={handleClick}
       className={cn(
         "copilot-launcher shadow-lg fixed z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
+        // Faded out while the panel is open, never unmounted: the panel shows
+        // in-flight turns in the DOM and a hidden launcher must not leave a
+        // stray focus target behind.
         isOpen ? "pointer-events-none opacity-0" : "opacity-100",
         "touch-none select-none"
       )}
@@ -192,13 +212,13 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         )}
       </span>
       {t("copilot.panel.label")}
-      {needsAttention && !working && (
+      {badgeCount > 0 && !working && (
         <span
           aria-hidden
           data-testid="copilot-launcher-badge"
-          className="grid size-4 place-items-center rounded-full bg-danger-primary text-caption-xs-regular text-white"
+          className="grid min-w-4 place-items-center rounded-full bg-danger-primary px-1 text-caption-xs-regular text-white"
         >
-          1
+          {badgeCount}
         </span>
       )}
     </button>

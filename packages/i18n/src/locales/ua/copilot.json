@@ -63,7 +63,8 @@
       "remove_from_context": "Прибрати {name} з контексту Copilot",
       "what_copilot_sees": "Що бачить Copilot",
       "snapshot_from": "знімок від {time}",
-      "earlier_messages_summarised": "Ранішні повідомлення зведено"
+      "earlier_messages_summarised": "Ранішні повідомлення зведено",
+      "agent_suggestions": "Пропозиції агентів"
     },
     "message_actions": {
       "copy": "Копіювати відповідь",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Відкрити Copilot",
       "open_with_attention": "Відкрити Copilot, {label}",
-      "one_approval_waiting": "1 схвалення в очікуванні"
+      "one_approval_waiting": "1 схвалення в очікуванні",
+      "suggestions_waiting": "{count, plural, one{# пропозиція очікує} few{# пропозиції очікують} many{# пропозицій очікує} other{# пропозиції очікують}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# схвалення в очікуванні.} few{# схвалення в очікуванні.} many{# схвалень в очікуванні.} other{# схвалення в очікуванні.}}",
@@ -327,6 +329,59 @@
       "assignee": "Виконавець",
       "module": "Модуль",
       "state": "Статус"
+    },
+    "inbox": {
+      "title": "Пропозиції агентів",
+      "subtitle": "Зміни, запропоновані вашими агентами. Перегляньте кожну та схваліть, щоб виконати її.",
+      "empty": "Поки немає пропозицій. Коли в одного з ваших агентів з’явиться пропозиція, вона з’явиться тут для схвалення.",
+      "empty_done": "Поки нічого не вирішено.",
+      "loading": "Завантаження пропозицій…",
+      "open_tab": "На розгляді",
+      "done_tab": "Вирішені",
+      "rule_label": "Агент",
+      "fired_by_event": "Запущено подією: {summary}",
+      "fired_by_schedule": "Запущено за розкладом: {summary}",
+      "ran_at": "Виконано {time}",
+      "proposed_by": "Запропоновано: {name}",
+      "affected_one": "{count, plural, one{# зміна} few{# зміни} many{# змін} other{# зміни}}",
+      "expires_in": "Спливає через {label}",
+      "expired": "Прострочено",
+      "approve": "Схвалити",
+      "reject": "Відхилити",
+      "snooze": "Відкласти на 1 годину",
+      "unsnooze": "Показати знову",
+      "snoozed_until": "Відкладено до {time}",
+      "pause_rule": "Призупинити цього агента",
+      "paused_rule": "{name} призупинено.",
+      "waiting_for_admin": "Очікує схвалення адміністратора",
+      "approved_and_applied": "Схвалено й застосовано.",
+      "rejected": "Відхилено.",
+      "failed": "Не вдалося застосувати: {error}",
+      "snoozed": "Відкладено на годину.",
+      "undone_hint": "Передумали? Відкрийте зміни Copilot, щоб скасувати її.",
+      "view_history": "Відкрити історію змін",
+      "rejection_note": "Чому ні? (необов’язково)",
+      "confirm_reject": "Підтвердити відхилення",
+      "technical_details": "Технічні подробиці",
+      "show_diff": "Показати подробиці",
+      "status_applied": "Застосовано",
+      "status_rejected": "Відхилено",
+      "status_failed": "Помилка",
+      "status_expired": "Прострочено",
+      "status_skipped": "Пропущено",
+      "error_load": "Не вдалося завантажити пропозиції.",
+      "error_decide": "Не вдалося виконати. Спробуйте ще раз.",
+      "badge": "{count, plural, one{# пропозиція} few{# пропозиції} many{# пропозицій} other{# пропозиції}}",
+      "clear": "Очистити",
+      "cancel": "Скасувати",
+      "apply": "{count, plural, one{# рішення застосувати} few{# рішення застосувати} many{# рішень застосувати} other{# рішення застосувати}}",
+      "refresh": "Оновити"
+    },
+    "home": {
+      "title": "Пропозиції агентів",
+      "see_all": "Показати все",
+      "empty": "Нічого не очікує. Ваші агенти напишуть тут, коли матимуть що запропонувати.",
+      "waiting_for_admin": "Очікує адміністратора"
     }
   }
 }

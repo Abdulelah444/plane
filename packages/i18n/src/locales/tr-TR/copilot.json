@@ -63,7 +63,8 @@
       "remove_from_context": "{name} öğesini Copilot bağlamından kaldır",
       "what_copilot_sees": "Copilot ne görüyor",
       "snapshot_from": "{time} anlık görüntüsü",
-      "earlier_messages_summarised": "Önceki mesajlar özetlendi"
+      "earlier_messages_summarised": "Önceki mesajlar özetlendi",
+      "agent_suggestions": "Ajan önerileri"
     },
     "message_actions": {
       "copy": "Yanıtı kopyala",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Copilot'u aç",
       "open_with_attention": "Copilot'u aç, {label}",
-      "one_approval_waiting": "1 onay bekliyor"
+      "one_approval_waiting": "1 onay bekliyor",
+      "suggestions_waiting": "{count, plural, one{# öneri bekliyor} other{# öneri bekliyor}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# onay bekliyor.} other{# onay bekliyor.}}",
@@ -327,6 +329,59 @@
       "assignee": "Atanan",
       "module": "Modül",
       "state": "Durum"
+    },
+    "inbox": {
+      "title": "Ajan önerileri",
+      "subtitle": "Ajanlarınızın önerdiği değişiklikler. Her birini inceleyin, ardından uygulamak için onaylayın.",
+      "empty": "Henüz öneri yok. Ajanlarınızdan biri bir şey önerdiğinde, onaylamanız için burada görünür.",
+      "empty_done": "Henüz bir karar verilmedi.",
+      "loading": "Öneriler yükleniyor…",
+      "open_tab": "İncelenecek",
+      "done_tab": "Karara bağlanan",
+      "rule_label": "Ajan",
+      "fired_by_event": "Tetikleyen: {summary}",
+      "fired_by_schedule": "Zamanlamayla tetiklendi: {summary}",
+      "ran_at": "{time} çalıştı",
+      "proposed_by": "Öneren: {name}",
+      "affected_one": "{count, plural, one{# değişiklik} other{# değişiklik}}",
+      "expires_in": "{label} içinde sona erer",
+      "expired": "Süresi doldu",
+      "approve": "Onayla",
+      "reject": "Reddet",
+      "snooze": "1 saat ertele",
+      "unsnooze": "Yeniden göster",
+      "snoozed_until": "{time} saatine kadar ertelendi",
+      "pause_rule": "Bu ajanı duraklat",
+      "paused_rule": "{name} duraklatıldı.",
+      "waiting_for_admin": "Bir yöneticinin onayı bekleniyor",
+      "approved_and_applied": "Onaylandı ve uygulandı.",
+      "rejected": "Reddedildi.",
+      "failed": "Uygulanamadı: {error}",
+      "snoozed": "Bir saat ertelendi.",
+      "undone_hint": "Fikrinizi mi değiştirdiniz? Geri almak için Copilot değişikliklerini açın.",
+      "view_history": "Değişiklik geçmişini aç",
+      "rejection_note": "Neden olmasın? (isteğe bağlı)",
+      "confirm_reject": "Reddi onayla",
+      "technical_details": "Teknik ayrıntılar",
+      "show_diff": "Ayrıntıları göster",
+      "status_applied": "Uygulandı",
+      "status_rejected": "Reddedildi",
+      "status_failed": "Başarısız",
+      "status_expired": "Süresi doldu",
+      "status_skipped": "Atlandı",
+      "error_load": "Öneriler yüklenemedi.",
+      "error_decide": "İşlem tamamlanmadı. Tekrar deneyin.",
+      "badge": "{count, plural, one{# öneri} other{# öneri}}",
+      "clear": "Temizle",
+      "cancel": "İptal",
+      "apply": "{count, plural, one{# kararı uygula} other{# kararı uygula}}",
+      "refresh": "Yenile"
+    },
+    "home": {
+      "title": "Ajan önerileri",
+      "see_all": "Tümünü gör",
+      "empty": "Bekleyen yok. Ajanlarınız önerecek bir şey bulduğunda buraya yazacak.",
+      "waiting_for_admin": "Bir yönetici bekleniyor"
     }
   }
 }

@@ -63,7 +63,8 @@
       "remove_from_context": "Elimină {name} din contextul copilotului",
       "what_copilot_sees": "Ce vede copilotul",
       "snapshot_from": "instantaneu din {time}",
-      "earlier_messages_summarised": "Mesajele anterioare rezumate"
+      "earlier_messages_summarised": "Mesajele anterioare rezumate",
+      "agent_suggestions": "Sugestiile agenților"
     },
     "message_actions": {
       "copy": "Copiază răspunsul",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Deschide copilotul",
       "open_with_attention": "Deschide copilotul, {label}",
-      "one_approval_waiting": "1 aprobare în așteptare"
+      "one_approval_waiting": "1 aprobare în așteptare",
+      "suggestions_waiting": "{count, plural, one{# sugestie în așteptare} other{# sugestii în așteptare}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# aprobare în așteptare.} few{# aprobări în așteptare.} other{# de aprobări în așteptare.}}",
@@ -327,6 +329,59 @@
       "assignee": "Responsabil",
       "module": "Modul",
       "state": "Stare"
+    },
+    "inbox": {
+      "title": "Sugestiile agenților",
+      "subtitle": "Modificări propuse de agenții dvs. Examinați fiecare sugestie, apoi aprobați-o pentru a o aplica.",
+      "empty": "Încă nu există sugestii. Când unul dintre agenții dvs. are ceva de propus, apare aici pentru aprobare.",
+      "empty_done": "Nimic decis încă.",
+      "loading": "Se încarcă sugestiile…",
+      "open_tab": "De examinat",
+      "done_tab": "Decise",
+      "rule_label": "Agent",
+      "fired_by_event": "Declanșat de: {summary}",
+      "fired_by_schedule": "Declanșat conform programării: {summary}",
+      "ran_at": "Rulat {time}",
+      "proposed_by": "Propus de {name}",
+      "affected_one": "{count, plural, one{# modificare} other{# modificări}}",
+      "expires_in": "Expiră în {label}",
+      "expired": "Expirată",
+      "approve": "Aprobă",
+      "reject": "Respinge",
+      "snooze": "Amână 1 oră",
+      "unsnooze": "Arată din nou",
+      "snoozed_until": "Amânată până la {time}",
+      "pause_rule": "Suspendă acest agent",
+      "paused_rule": "{name} este suspendat.",
+      "waiting_for_admin": "Se așteaptă aprobarea unui administrator",
+      "approved_and_applied": "Aprobată și aplicată.",
+      "rejected": "Respinsă.",
+      "failed": "Nu s-a putut aplica: {error}",
+      "snoozed": "Amânată o oră.",
+      "undone_hint": "V-ați răzgândit? Deschideți modificările Copilot pentru a o anula.",
+      "view_history": "Deschide istoricul modificărilor",
+      "rejection_note": "De ce nu? (opțional)",
+      "confirm_reject": "Confirmă respingerea",
+      "technical_details": "Detalii tehnice",
+      "show_diff": "Arată detaliile",
+      "status_applied": "Aplicată",
+      "status_rejected": "Respinsă",
+      "status_failed": "Eșuată",
+      "status_expired": "Expirată",
+      "status_skipped": "Omisă",
+      "error_load": "Sugestiile nu au putut fi încărcate.",
+      "error_decide": "Nu s-a finalizat. Încercați din nou.",
+      "badge": "{count, plural, one{# sugestie} other{# sugestii}}",
+      "clear": "Șterge",
+      "cancel": "Anulează",
+      "apply": "{count, plural, one{# decizie de aplicat} other{# decizii de aplicat}}",
+      "refresh": "Reîmprospătează"
+    },
+    "home": {
+      "title": "Sugestiile agenților",
+      "see_all": "Vezi tot",
+      "empty": "Nimic în așteptare. Agenții dvs. vor publica aici când au ceva de propus.",
+      "waiting_for_admin": "Se așteaptă un administrator"
     }
   }
 }

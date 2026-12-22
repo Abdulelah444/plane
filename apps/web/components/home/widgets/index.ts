@@ -14,3 +14,4 @@ export * from "./ai-summary";
 export * from "./new-in-project";
 export * from "./notifications";
 export * from "./pinned-items";
+export * from "./agent-suggestions";

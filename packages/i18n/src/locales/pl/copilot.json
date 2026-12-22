@@ -63,7 +63,8 @@
       "remove_from_context": "Usuń {name} z kontekstu Copilota",
       "what_copilot_sees": "Co widzi Copilot",
       "snapshot_from": "migawka z {time}",
-      "earlier_messages_summarised": "Wcześniejsze wiadomości podsumowane"
+      "earlier_messages_summarised": "Wcześniejsze wiadomości podsumowane",
+      "agent_suggestions": "Sugestie agentów"
     },
     "message_actions": {
       "copy": "Kopiuj odpowiedź",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Otwórz Copilot",
       "open_with_attention": "Otwórz Copilot, {label}",
-      "one_approval_waiting": "1 zatwierdzenie oczekuje"
+      "one_approval_waiting": "1 zatwierdzenie oczekuje",
+      "suggestions_waiting": "{count, plural, one{# sugestia oczekuje} few{# sugestie oczekują} many{# sugestii oczekuje} other{# sugestii oczekuje}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# zatwierdzenie oczekuje.} few{# zatwierdzenia oczekują.} many{# zatwierdzeń oczekuje.} other{# zatwierdzenia oczekuje.}}",
@@ -327,6 +329,59 @@
       "assignee": "Przypisany",
       "module": "Moduł",
       "state": "Stan"
+    },
+    "inbox": {
+      "title": "Sugestie agentów",
+      "subtitle": "Zmiany zaproponowane przez Twoje agenty. Przejrzyj każdą i zatwierdź, aby ją zastosować.",
+      "empty": "Brak sugestii. Gdy któryś z Twoich agentów będzie miał propozycję, pojawi się tutaj do zatwierdzenia.",
+      "empty_done": "Nic jeszcze nie rozstrzygnięto.",
+      "loading": "Ładowanie sugestii…",
+      "open_tab": "Do przejrzenia",
+      "done_tab": "Rozstrzygnięte",
+      "rule_label": "Agent",
+      "fired_by_event": "Wywołane przez: {summary}",
+      "fired_by_schedule": "Wywołane harmonogramem: {summary}",
+      "ran_at": "Uruchomiono {time}",
+      "proposed_by": "Zaproponowane przez {name}",
+      "affected_one": "{count, plural, one{# zmiana} few{# zmiany} many{# zmian} other{# zmiany}}",
+      "expires_in": "Wygasa za {label}",
+      "expired": "Wygasło",
+      "approve": "Zatwierdź",
+      "reject": "Odrzuć",
+      "snooze": "Odłóż na 1 godzinę",
+      "unsnooze": "Pokaż ponownie",
+      "snoozed_until": "Odłożone do {time}",
+      "pause_rule": "Wstrzymaj tego agenta",
+      "paused_rule": "{name} jest wstrzymany.",
+      "waiting_for_admin": "Oczekuje na zatwierdzenie przez administratora",
+      "approved_and_applied": "Zatwierdzono i zastosowano.",
+      "rejected": "Odrzucono.",
+      "failed": "Nie udało się zastosować: {error}",
+      "snoozed": "Odłożono na godzinę.",
+      "undone_hint": "Zmieniłeś zdanie? Otwórz zmiany Copilota, aby to cofnąć.",
+      "view_history": "Otwórz historię zmian",
+      "rejection_note": "Dlaczego nie? (opcjonalnie)",
+      "confirm_reject": "Potwierdź odrzucenie",
+      "technical_details": "Szczegóły techniczne",
+      "show_diff": "Pokaż szczegóły",
+      "status_applied": "Zastosowano",
+      "status_rejected": "Odrzucono",
+      "status_failed": "Niepowodzenie",
+      "status_expired": "Wygasło",
+      "status_skipped": "Pominięto",
+      "error_load": "Nie udało się wczytać sugestii.",
+      "error_decide": "Nie powiodło się. Spróbuj ponownie.",
+      "badge": "{count, plural, one{# sugestia} few{# sugestie} many{# sugestii} other{# sugestii}}",
+      "clear": "Wyczyść",
+      "cancel": "Anuluj",
+      "apply": "{count, plural, one{# decyzja do zastosowania} few{# decyzje do zastosowania} many{# decyzji do zastosowania} other{# decyzji do zastosowania}}",
+      "refresh": "Odśwież"
+    },
+    "home": {
+      "title": "Sugestie agentów",
+      "see_all": "Zobacz wszystko",
+      "empty": "Nic nie czeka. Twoje agenty napiszą tutaj, gdy będą miały propozycję.",
+      "waiting_for_admin": "Oczekuje na administratora"
     }
   }
 }

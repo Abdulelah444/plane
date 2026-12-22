@@ -20,6 +20,10 @@ import type {
   TAICopilotSessionSummary,
   TAICopilotSessionsPage,
   TAICopilotStreamEvent,
+  TAICopilotSuggestionCount,
+  TAICopilotSuggestionDecision,
+  TAICopilotSuggestionInbox,
+  TAICopilotSuggestionPermissions,
   TAICopilotUndoResult,
   TAIProvider,
   TAIProviderInput,
@@ -466,6 +470,63 @@ export class AICopilotService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
+      });
+  }
+
+  // Proactive agents' suggestion inbox -------------------------------------
+
+  /**
+   * The agent suggestions this caller may see. ``status`` is ``open`` (the
+   * default), ``done`` or ``all``; the response also carries the caller's
+   * permissions and the open count.
+   */
+  async getCopilotSuggestions(
+    workspaceSlug: string,
+    params: {
+      status?: "open" | "done" | "all";
+      rule?: string;
+      tool?: string;
+      project?: string;
+      page?: number;
+      page_size?: number;
+    } = {}
+  ): Promise<TAICopilotSuggestionInbox> {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== "") search.set(key, String(value));
+    }
+    const query = search.toString();
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/suggestions/${query ? `?${query}` : ""}`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The suggestions could not be loaded." };
+      });
+  }
+
+  /** Just the open count and the caller's permissions (the launcher badge). */
+  async getCopilotSuggestionCount(
+    workspaceSlug: string
+  ): Promise<{ count: TAICopilotSuggestionCount; permissions: TAICopilotSuggestionPermissions }> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/suggestions/?count=1`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The suggestions could not be loaded." };
+      });
+  }
+
+  /**
+   * Decide one suggestion: approve (executes it as this user), reject, snooze,
+   * unsnooze, or pause the rule that produced it.
+   */
+  async decideCopilotSuggestion(
+    workspaceSlug: string,
+    proposalId: string,
+    body: { action: "approve" | "reject" | "snooze" | "unsnooze" | "pause_rule"; minutes?: number; note?: string }
+  ): Promise<TAICopilotSuggestionDecision> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/suggestions/${proposalId}/decide/`, body)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The suggestion could not be decided." };
       });
   }
 

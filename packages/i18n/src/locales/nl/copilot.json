@@ -63,7 +63,8 @@
       "remove_from_context": "{name} uit de Copilot-context verwijderen",
       "what_copilot_sees": "Wat de Copilot ziet",
       "snapshot_from": "momentopname van {time}",
-      "earlier_messages_summarised": "Eerdere berichten samengevat"
+      "earlier_messages_summarised": "Eerdere berichten samengevat",
+      "agent_suggestions": "Suggesties van agents"
     },
     "message_actions": {
       "copy": "Antwoord kopiëren",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Copilot openen",
       "open_with_attention": "Copilot openen, {label}",
-      "one_approval_waiting": "1 goedkeuring wacht"
+      "one_approval_waiting": "1 goedkeuring wacht",
+      "suggestions_waiting": "{count, plural, one{# suggestie wacht} other{# suggesties wachten}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# goedkeuring wacht.} other{# goedkeuringen wachten.}}",
@@ -327,6 +329,59 @@
       "assignee": "Toegewezen aan",
       "module": "Module",
       "state": "Status"
+    },
+    "inbox": {
+      "title": "Suggesties van agents",
+      "subtitle": "Wijzigingen die je agents hebben voorgesteld. Bekijk elke suggestie en keur hem goed om hem uit te voeren.",
+      "empty": "Nog geen suggesties. Als een van je agents iets voorstelt, verschijnt het hier zodat je het kunt goedkeuren.",
+      "empty_done": "Nog niets besloten.",
+      "loading": "Suggesties laden…",
+      "open_tab": "Te bekijken",
+      "done_tab": "Besloten",
+      "rule_label": "Agent",
+      "fired_by_event": "Geactiveerd door: {summary}",
+      "fired_by_schedule": "Geactiveerd volgens planning: {summary}",
+      "ran_at": "Uitgevoerd {time}",
+      "proposed_by": "Voorgesteld door {name}",
+      "affected_one": "{count, plural, one{# wijziging} other{# wijzigingen}}",
+      "expires_in": "Verloopt over {label}",
+      "expired": "Verlopen",
+      "approve": "Goedkeuren",
+      "reject": "Afwijzen",
+      "snooze": "1 uur uitstellen",
+      "unsnooze": "Weer tonen",
+      "snoozed_until": "Uitgesteld tot {time}",
+      "pause_rule": "Deze agent pauzeren",
+      "paused_rule": "{name} is gepauzeerd.",
+      "waiting_for_admin": "Wacht op goedkeuring door een beheerder",
+      "approved_and_applied": "Goedgekeurd en toegepast.",
+      "rejected": "Afgewezen.",
+      "failed": "Kon niet worden toegepast: {error}",
+      "snoozed": "Een uur uitgesteld.",
+      "undone_hint": "Van gedachten veranderd? Open de Copilot-wijzigingen om het ongedaan te maken.",
+      "view_history": "Wijzigingsgeschiedenis openen",
+      "rejection_note": "Waarom niet? (optioneel)",
+      "confirm_reject": "Afwijzing bevestigen",
+      "technical_details": "Technische details",
+      "show_diff": "Details tonen",
+      "status_applied": "Toegepast",
+      "status_rejected": "Afgewezen",
+      "status_failed": "Mislukt",
+      "status_expired": "Verlopen",
+      "status_skipped": "Overgeslagen",
+      "error_load": "De suggesties konden niet worden geladen.",
+      "error_decide": "Dat is niet gelukt. Probeer het opnieuw.",
+      "badge": "{count, plural, one{# suggestie} other{# suggesties}}",
+      "clear": "Wissen",
+      "cancel": "Annuleren",
+      "apply": "{count, plural, one{# beslissing toepassen} other{# beslissingen toepassen}}",
+      "refresh": "Vernieuwen"
+    },
+    "home": {
+      "title": "Suggesties van agents",
+      "see_all": "Alles bekijken",
+      "empty": "Niets in afwachting. Je agents plaatsen hier iets zodra ze een voorstel hebben.",
+      "waiting_for_admin": "Wacht op een beheerder"
     }
   }
 }

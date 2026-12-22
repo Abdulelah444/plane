@@ -336,8 +336,15 @@ export interface ICopilotStore {
   minimised: boolean;
   /** True while the user's window-mode preference is still loading. */
   isLoadingWindowSettings: boolean;
-  /** A pending approval card is waiting or a turn finished while minimised. */
+  /** A pending approval card is waiting, a turn finished while minimised, or
+   * this person has open agent suggestions in the inbox (the launcher badge). */
   needsAttention: boolean;
+  /** How many agent suggestions are open for this person (the inbox badge). */
+  pendingSuggestionCount: number;
+  /** Refresh the badge from the server; safe to call whenever the panel opens. */
+  loadSuggestionCount: (workspaceSlug: string) => Promise<void>;
+  /** Set the badge from a count the inbox already fetched (no extra request). */
+  setSuggestionCount: (count: number) => void;
   /** The docked panel's width in px. Device-local, persisted to localStorage. */
   dockedWidth: number;
   /** True when the panel should focus its input on the next open (set by
@@ -460,6 +467,8 @@ export class CopilotStore implements ICopilotStore {
   editForms: Record<string, TCopilotEditFormState> = {};
   /** A turn finished while the panel was minimised; cleared on open. */
   _finishedWhileMinimised = false;
+  /** Open agent suggestions, from the last badge refresh. */
+  pendingSuggestionCount = 0;
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
@@ -502,6 +511,7 @@ export class CopilotStore implements ICopilotStore {
       focusInputOnOpen: observable,
       editForms: observable,
       _finishedWhileMinimised: observable,
+      pendingSuggestionCount: observable,
       needsAttention: computed,
       toggle: action,
       focus: action,
@@ -537,6 +547,8 @@ export class CopilotStore implements ICopilotStore {
       minimise: action,
       restore: action,
       clearAttention: action,
+      loadSuggestionCount: action,
+      setSuggestionCount: action,
       clearFocusRequest: action,
       setDockedWidth: action,
       setEditFormExpanded: action,
@@ -548,9 +560,16 @@ export class CopilotStore implements ICopilotStore {
     this.startExpiryTimer();
   }
 
-  /** A proposal is waiting for a decision, or a turn finished while minimised. */
+  /**
+   * Whether the launcher should show its badge: a chat card is waiting for a
+   * decision, a turn finished while minimised, or an agent has posted a
+   * suggestion to the inbox. Agent suggestions live on the server (they arrive
+   * while the panel is closed), so ``loadSuggestionCount`` refreshes them; the
+   * launcher also refreshes on mount, which is the page load.
+   */
   get needsAttention(): boolean {
     if (this._finishedWhileMinimised) return true;
+    if (this.pendingSuggestionCount > 0) return true;
     return this.turns.some((turn) => turn.actions.some((card) => card.status === "waiting"));
   }
 
@@ -615,6 +634,29 @@ export class CopilotStore implements ICopilotStore {
   /** Clear the "finished while minimised" attention flag (e.g. on open). */
   clearAttention = () => {
     this._finishedWhileMinimised = false;
+  };
+
+  /**
+   * Refresh the inbox badge from the server. Agent suggestions arrive while the
+   * panel is closed, so the launcher asks for the open count when it mounts and
+   * whenever the inbox decides something. A failed refresh keeps the last count
+   * rather than flashing the badge away.
+   */
+  loadSuggestionCount = async (workspaceSlug: string) => {
+    if (!workspaceSlug) return;
+    try {
+      const data = await copilotService.getCopilotSuggestionCount(workspaceSlug);
+      runInAction(() => {
+        this.pendingSuggestionCount = data?.count?.total ?? 0;
+      });
+    } catch {
+      // Best-effort: the badge is a hint, never a blocker for the chat.
+    }
+  };
+
+  /** Set the badge from a response the inbox already fetched (no extra request). */
+  setSuggestionCount = (count: number) => {
+    this.pendingSuggestionCount = Math.max(0, count);
   };
 
   /** Clear the one-shot focus-input request after the panel has honoured it. */

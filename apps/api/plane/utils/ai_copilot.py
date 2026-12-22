@@ -27,6 +27,7 @@ from typing import Generator, Optional
 from uuid import uuid4
 
 from django.db import connections, transaction
+from django.db.models import Q
 from django.utils import timezone
 from openai import OpenAI
 
@@ -2226,6 +2227,33 @@ def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
     return {"content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"}
 
 
+def resolve_decidable_proposal(user, workspace, proposal_id, *, lock: bool = True):
+    """The proposal ``user`` may decide: their own chat card, or an agent's suggestion.
+
+    A chat card is decided only by the person it belongs to (its author, or the
+    reviewer it was assigned to), exactly as before. An agent's suggestion is
+    different: it is *authored* by the rule owner — the run acted as them — and
+    is carried out by whoever the workspace's approval policy allows (see
+    ``plane.utils.copilot_suggestions.can_decide_suggestion``), so it is found
+    by id and then gated on that policy rather than on authorship.
+
+    Returns the row (locked when ``lock`` is set), or ``None``.
+    """
+    from plane.db.models import CopilotProposal
+    from plane.utils.copilot_suggestions import can_decide_suggestion
+
+    queryset = CopilotProposal.objects.filter(pk=proposal_id, workspace=workspace)
+    if lock:
+        queryset = queryset.select_for_update()
+    proposal = queryset.filter(Q(user=user) | Q(assignee=user)).first()
+    if proposal is not None:
+        return proposal
+    suggestion = queryset.filter(rule__isnull=False).first()
+    if suggestion is not None and can_decide_suggestion(user, workspace, suggestion):
+        return suggestion
+    return None
+
+
 def decide_proposal(
     user, workspace, proposal_id: str, outcome: dict, disabled_tools: Optional[set[str]] = None
 ) -> dict:
@@ -2249,9 +2277,7 @@ def decide_proposal(
 
     disabled_tools = disabled_tools or set()
     with transaction.atomic():
-        proposal = (
-            CopilotProposal.objects.select_for_update().filter(pk=proposal_id, user=user, workspace=workspace).first()
-        )
+        proposal = resolve_decidable_proposal(user, workspace, proposal_id)
         if proposal is None:
             outcome["result"] = {"error": "Unknown proposal"}
             return {"status": "failed", "error": "Unknown proposal", "tool": None, "arguments": {}}

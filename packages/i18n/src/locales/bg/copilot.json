@@ -63,7 +63,8 @@
       "remove_from_context": "Премахни {name} от контекста на Copilot",
       "what_copilot_sees": "Какво вижда Copilot",
       "snapshot_from": "снимка от {time}",
-      "earlier_messages_summarised": "По-ранните съобщения са обобщени"
+      "earlier_messages_summarised": "По-ранните съобщения са обобщени",
+      "agent_suggestions": "Предложения от агенти"
     },
     "message_actions": {
       "copy": "Копиране на отговора",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Отвори Copilot",
       "open_with_attention": "Отвори Copilot, {label}",
-      "one_approval_waiting": "1 одобрение в очакване"
+      "one_approval_waiting": "1 одобрение в очакване",
+      "suggestions_waiting": "{count, plural, one{# предложение чака} other{# предложения чакат}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# одобрение в очакване.} other{# одобрения в очакване.}}",
@@ -327,6 +329,59 @@
       "assignee": "Изпълнител",
       "module": "Модул",
       "state": "Състояние"
+    },
+    "inbox": {
+      "title": "Предложения от агенти",
+      "subtitle": "Промени, предложени от вашите агенти. Прегледайте всяко и го одобрете, за да го изпълните.",
+      "empty": "Все още няма предложения. Когато някой от вашите агенти има какво да предложи, той ще се появи тук за одобрение.",
+      "empty_done": "Все още нищо не е решено.",
+      "loading": "Зареждане на предложения…",
+      "open_tab": "За преглед",
+      "done_tab": "Решени",
+      "rule_label": "Агент",
+      "fired_by_event": "Задействано от: {summary}",
+      "fired_by_schedule": "Задействано по график: {summary}",
+      "ran_at": "Изпълнено {time}",
+      "proposed_by": "Предложено от {name}",
+      "affected_one": "{count, plural, one{# промяна} other{# промени}}",
+      "expires_in": "Изтича след {label}",
+      "expired": "Изтекло",
+      "approve": "Одобри",
+      "reject": "Отхвърли",
+      "snooze": "Отложи с 1 час",
+      "unsnooze": "Покажи отново",
+      "snoozed_until": "Отложено до {time}",
+      "pause_rule": "Пауза на този агент",
+      "paused_rule": "{name} е на пауза.",
+      "waiting_for_admin": "Чака одобрение от администратор",
+      "approved_and_applied": "Одобрено и приложено.",
+      "rejected": "Отхвърлено.",
+      "failed": "Не може да се приложи: {error}",
+      "snoozed": "Отложено с един час.",
+      "undone_hint": "Променихте мнението си? Отворете промените на Copilot, за да я отмените.",
+      "view_history": "Отвори историята на промените",
+      "rejection_note": "Защо не? (по избор)",
+      "confirm_reject": "Потвърди отхвърлянето",
+      "technical_details": "Технически подробности",
+      "show_diff": "Покажи подробности",
+      "status_applied": "Приложено",
+      "status_rejected": "Отхвърлено",
+      "status_failed": "Неуспешно",
+      "status_expired": "Изтекло",
+      "status_skipped": "Пропуснато",
+      "error_load": "Предложенията не можаха да се заредят.",
+      "error_decide": "Операцията не се осъществи. Опитайте отново.",
+      "badge": "{count, plural, one{# предложение} other{# предложения}}",
+      "clear": "Изчисти",
+      "cancel": "Отказ",
+      "apply": "{count, plural, one{# решение за прилагане} other{# решения за прилагане}}",
+      "refresh": "Опресни"
+    },
+    "home": {
+      "title": "Предложения от агенти",
+      "see_all": "Виж всички",
+      "empty": "Нищо не чака. Вашите агенти ще публикуват тук, когато имат предложение.",
+      "waiting_for_admin": "Чака администратор"
     }
   }
 }

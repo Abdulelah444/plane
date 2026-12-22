@@ -63,7 +63,8 @@
       "remove_from_context": "Remove {name} from the copilot context",
       "what_copilot_sees": "What the copilot sees",
       "snapshot_from": "snapshot from {time}",
-      "earlier_messages_summarised": "Earlier messages summarized"
+      "earlier_messages_summarised": "Earlier messages summarized",
+      "agent_suggestions": "Agent suggestions"
     },
     "message_actions": {
       "copy": "Copy answer",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Open copilot",
       "open_with_attention": "Open copilot, {label}",
-      "one_approval_waiting": "1 approval waiting"
+      "one_approval_waiting": "1 approval waiting",
+      "suggestions_waiting": "{count, plural, one{# suggestion waiting} other{# suggestions waiting}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# approval waiting.} other{# approvals waiting.}}",
@@ -324,6 +326,59 @@
       "draft_reply_action": "Draft reply",
       "suggest_attributes": "Suggest labels, assignee, priority and module",
       "applied": "Applied"
+    },
+    "inbox": {
+      "title": "Agent suggestions",
+      "subtitle": "Changes your agents proposed. Review each one, then approve it to carry it out.",
+      "empty": "No suggestions yet. When one of your agents has something to propose, it appears here for you to approve.",
+      "empty_done": "Nothing decided yet.",
+      "loading": "Loading suggestions…",
+      "open_tab": "To review",
+      "done_tab": "Decided",
+      "rule_label": "Agent",
+      "fired_by_event": "Fired by: {summary}",
+      "fired_by_schedule": "Fired on schedule: {summary}",
+      "ran_at": "Ran {time}",
+      "proposed_by": "Proposed by {name}",
+      "affected_one": "{count, plural, one{# change} other{# changes}}",
+      "expires_in": "Expires in {label}",
+      "expired": "Expired",
+      "approve": "Approve",
+      "reject": "Reject",
+      "snooze": "Snooze 1 hour",
+      "unsnooze": "Bring back",
+      "snoozed_until": "Snoozed until {time}",
+      "pause_rule": "Pause this agent",
+      "paused_rule": "{name} is paused.",
+      "waiting_for_admin": "Waiting for an admin to approve",
+      "approved_and_applied": "Approved and applied.",
+      "rejected": "Rejected.",
+      "failed": "Could not apply: {error}",
+      "snoozed": "Snoozed for an hour.",
+      "undone_hint": "Changed your mind? Open Copilot changes to undo it.",
+      "view_history": "Open change history",
+      "rejection_note": "Why not? (optional)",
+      "confirm_reject": "Confirm reject",
+      "technical_details": "Technical details",
+      "show_diff": "Show details",
+      "status_applied": "Applied",
+      "status_rejected": "Rejected",
+      "status_failed": "Failed",
+      "status_expired": "Expired",
+      "status_skipped": "Skipped",
+      "error_load": "The suggestions could not be loaded.",
+      "error_decide": "That did not go through. Try again.",
+      "badge": "{count, plural, one{# suggestion} other{# suggestions}}",
+      "clear": "Clear",
+      "cancel": "Cancel",
+      "apply": "{count, plural, one{Apply # decision} other{Apply # decisions}}",
+      "refresh": "Refresh"
+    },
+    "home": {
+      "title": "Agent suggestions",
+      "see_all": "See all",
+      "empty": "Nothing waiting. Your agents will post here when they have something to propose.",
+      "waiting_for_admin": "Waiting for an admin"
     }
   }
 }

@@ -502,6 +502,45 @@ class CopilotProposal(BaseModel):
         return f"{self.workspace_id} <{self.tool}:{self.status}> by {self.user_id}"
 
 
+class CopilotSuggestionState(BaseModel):
+    """One person's own view state for an agent suggestion (the inbox snooze).
+
+    The suggestion itself is the proposal; whether it is still open is the
+    proposal's status, shared by everyone who may decide it. Some things are
+    personal, though: a reviewer who is not ready to decide puts the card away
+    for an hour, and that must not hide it from an admin who could. So a snooze
+    is a row per (proposal, user) rather than a field on the proposal, mirroring
+    how the proposal's ``assignee`` is the *reviewer* and not the author.
+    """
+
+    proposal = models.ForeignKey(
+        CopilotProposal,
+        on_delete=models.CASCADE,
+        related_name="suggestion_states",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_suggestion_states",
+    )
+    # When the snooze expires. A past value (or no row) means "not snoozed".
+    snoozed_until = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Suggestion State"
+        verbose_name_plural = "Copilot Suggestion States"
+        db_table = "copilot_suggestion_states"
+        constraints = [
+            models.UniqueConstraint(fields=["proposal", "user"], name="uniq_copilot_suggestion_state_per_user"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "snoozed_until"], name="cosu_user_snooze_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.proposal_id} snoozed by {self.user_id} until {self.snoozed_until}"
+
+
 class CopilotTurn(BaseModel):
     """One copilot assistant turn run as a background job.
 

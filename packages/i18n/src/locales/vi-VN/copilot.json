@@ -63,7 +63,8 @@
       "remove_from_context": "Xóa {name} khỏi ngữ cảnh Copilot",
       "what_copilot_sees": "Copilot thấy gì",
       "snapshot_from": "ảnh chụp từ {time}",
-      "earlier_messages_summarised": "Các tin nhắn trước đã được tóm tắt"
+      "earlier_messages_summarised": "Các tin nhắn trước đã được tóm tắt",
+      "agent_suggestions": "Đề xuất của tác nhân"
     },
     "message_actions": {
       "copy": "Sao chép câu trả lời",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Mở Copilot",
       "open_with_attention": "Mở Copilot, {label}",
-      "one_approval_waiting": "1 phê duyệt đang chờ"
+      "one_approval_waiting": "1 phê duyệt đang chờ",
+      "suggestions_waiting": "{count, plural, one{# đề xuất đang chờ} other{# đề xuất đang chờ}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# phê duyệt đang chờ.} other{# phê duyệt đang chờ.}}",
@@ -327,6 +329,59 @@
       "assignee": "Người phụ trách",
       "module": "Mô-đun",
       "state": "Trạng thái"
+    },
+    "inbox": {
+      "title": "Đề xuất của tác nhân",
+      "subtitle": "Các thay đổi do tác nhân của bạn đề xuất. Hãy xem từng đề xuất rồi phê duyệt để thực hiện.",
+      "empty": "Chưa có đề xuất nào. Khi một tác nhân của bạn có điều gì muốn đề xuất, nó sẽ hiện ở đây để bạn phê duyệt.",
+      "empty_done": "Chưa có quyết định nào.",
+      "loading": "Đang tải đề xuất…",
+      "open_tab": "Cần xem xét",
+      "done_tab": "Đã quyết định",
+      "rule_label": "Tác nhân",
+      "fired_by_event": "Kích hoạt bởi: {summary}",
+      "fired_by_schedule": "Kích hoạt theo lịch: {summary}",
+      "ran_at": "Đã chạy {time}",
+      "proposed_by": "Được đề xuất bởi {name}",
+      "affected_one": "{count, plural, one{# thay đổi} other{# thay đổi}}",
+      "expires_in": "Hết hạn sau {label}",
+      "expired": "Đã hết hạn",
+      "approve": "Phê duyệt",
+      "reject": "Từ chối",
+      "snooze": "Tạm ẩn 1 giờ",
+      "unsnooze": "Hiện lại",
+      "snoozed_until": "Tạm ẩn đến {time}",
+      "pause_rule": "Tạm dừng tác nhân này",
+      "paused_rule": "{name} đã tạm dừng.",
+      "waiting_for_admin": "Đang chờ quản trị viên phê duyệt",
+      "approved_and_applied": "Đã phê duyệt và áp dụng.",
+      "rejected": "Đã từ chối.",
+      "failed": "Không thể áp dụng: {error}",
+      "snoozed": "Đã tạm ẩn trong một giờ.",
+      "undone_hint": "Đổi ý rồi? Mở thay đổi Copilot để hoàn tác.",
+      "view_history": "Mở lịch sử thay đổi",
+      "rejection_note": "Vì sao không? (không bắt buộc)",
+      "confirm_reject": "Xác nhận từ chối",
+      "technical_details": "Chi tiết kỹ thuật",
+      "show_diff": "Hiện chi tiết",
+      "status_applied": "Đã áp dụng",
+      "status_rejected": "Đã từ chối",
+      "status_failed": "Thất bại",
+      "status_expired": "Đã hết hạn",
+      "status_skipped": "Đã bỏ qua",
+      "error_load": "Không thể tải đề xuất.",
+      "error_decide": "Thao tác chưa hoàn tất. Hãy thử lại.",
+      "badge": "{count, plural, one{# đề xuất} other{# đề xuất}}",
+      "clear": "Xóa",
+      "cancel": "Hủy",
+      "apply": "{count, plural, one{# quyết định để áp dụng} other{# quyết định để áp dụng}}",
+      "refresh": "Làm mới"
+    },
+    "home": {
+      "title": "Đề xuất của tác nhân",
+      "see_all": "Xem tất cả",
+      "empty": "Không có gì đang chờ. Tác nhân của bạn sẽ đăng ở đây khi có đề xuất.",
+      "waiting_for_admin": "Đang chờ quản trị viên"
     }
   }
 }

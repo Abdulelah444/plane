@@ -758,6 +758,12 @@ def run_agent(
         error=(outcome["error"] or "")[:2000],
         finished_at=timezone.now(),
     )
+    # A run that left suggestions tells the people who can act on them, after
+    # this transaction commits (notification / email per the rule's delivery).
+    if outcome["proposals"]:
+        from plane.utils.copilot_suggestions import queue_delivery
+
+        queue_delivery(str(run.pk))
     return RunOutcome(
         run=_reload(run),
         status=outcome["status"],

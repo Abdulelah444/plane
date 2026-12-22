@@ -9,6 +9,7 @@ from rest_framework import serializers
 from plane.db.models import (
     CopilotAgentRule,
     CopilotAgentRun,
+    CopilotProposal,
     CopilotUserMemory,
     UserAIProvider,
     UserCopilotSettings,
@@ -415,6 +416,113 @@ class CopilotAgentRunSerializer(BaseSerializer):
 
 # A sentinel so an explicitly cached ``None`` block is not recomputed.
 _UNSET = object()
+
+
+class CopilotSuggestionSerializer(BaseSerializer):
+    """One agent suggestion in the inbox: a proposal card with its provenance.
+
+    The row carries everything the inbox renders without a second request: the
+    tool and a human description, the server-computed before/after diff (card
+    23), the rule that fired and *why* (the run's trigger — an event or a
+    schedule), who wrote it, when it expires and how many items it touches. The
+    reviewer's own snooze comes from the view's batched map, so a page of rows
+    costs one query rather than one per row.
+    """
+
+    description = serializers.SerializerMethodField()
+    rule = serializers.SerializerMethodField()
+    trigger = serializers.SerializerMethodField()
+    author = serializers.SerializerMethodField()
+    preview_diff = serializers.SerializerMethodField()
+    affected_count = serializers.SerializerMethodField()
+    snoozed_until = serializers.SerializerMethodField()
+    can_decide = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CopilotProposal
+        fields = [
+            "id",
+            "tool",
+            "arguments",
+            "edited_arguments",
+            "editable_fields",
+            "status",
+            "description",
+            "rule",
+            "trigger",
+            "author",
+            "preview_diff",
+            "affected_count",
+            "plan_id",
+            "created_at",
+            "expires_at",
+            "decided_at",
+            "snoozed_until",
+            "can_decide",
+        ]
+
+    def _args(self, obj) -> dict:
+        return obj.edited_arguments or obj.arguments or {}
+
+    def get_description(self, obj) -> str:
+        from plane.utils.ai_copilot import describe_action
+
+        try:
+            return describe_action(obj.user, obj.workspace.slug, obj.tool, self._args(obj))
+        except Exception:  # noqa: BLE001 - a broken describer must not break the inbox
+            return obj.tool.replace("_", " ")
+
+    def get_rule(self, obj):
+        rule = obj.rule
+        if rule is None:
+            return None
+        return {"id": str(rule.id), "name": rule.name, "kind": rule.kind, "enabled": rule.enabled}
+
+    def get_trigger(self, obj):
+        """Why the run fired: the stored trigger summary plus its shape."""
+        run = obj.run
+        if run is None:
+            return None
+        payload = run.trigger_payload if isinstance(run.trigger_payload, dict) else {}
+        return {
+            "type": payload.get("trigger") or ("event" if payload.get("events") else "schedule"),
+            "summary": run.trigger_summary,
+            "events": payload.get("events") or [],
+            "cron": payload.get("cron"),
+            "timezone": payload.get("timezone"),
+            "run_id": str(run.id),
+            "run_status": run.status,
+            "ran_at": run.created_at.isoformat() if run.created_at else None,
+        }
+
+    def get_author(self, obj):
+        from plane.app.serializers.user import UserLiteSerializer
+
+        return UserLiteSerializer(obj.user).data if obj.user_id else None
+
+    def get_preview_diff(self, obj):
+        diff = obj.preview_diff if isinstance(obj.preview_diff, dict) else {}
+        return diff or None
+
+    def get_affected_count(self, obj) -> int:
+        diff = obj.preview_diff if isinstance(obj.preview_diff, dict) else {}
+        if isinstance(diff.get("count"), int):
+            return diff["count"]
+        return 1
+
+    def get_snoozed_until(self, obj):
+        return (self.context.get("snoozed") or {}).get(str(obj.id))
+
+    def get_can_decide(self, obj) -> bool:
+        return bool(self.context.get("can_decide"))
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["id"] = str(instance.id)
+        data["plan_id"] = str(instance.plan_id) if instance.plan_id else None
+        if not data.get("edited_arguments"):
+            data["edited_arguments"] = None
+        return data
 
 
 class ProjectAISectionSerializer(serializers.Serializer):

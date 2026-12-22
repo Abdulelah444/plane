@@ -63,7 +63,8 @@
       "remove_from_context": "Odebrat {name} z kontextu Copilota",
       "what_copilot_sees": "Co Copilot vidí",
       "snapshot_from": "snímek z {time}",
-      "earlier_messages_summarised": "Dřívější zprávy shrnuty"
+      "earlier_messages_summarised": "Dřívější zprávy shrnuty",
+      "agent_suggestions": "Návrhy agentů"
     },
     "message_actions": {
       "copy": "Kopírovat odpověď",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Otevřít Copilot",
       "open_with_attention": "Otevřít Copilot, {label}",
-      "one_approval_waiting": "1 schválení čeká"
+      "one_approval_waiting": "1 schválení čeká",
+      "suggestions_waiting": "{count, plural, one{# návrh čeká} few{# návrhy čekají} many{# návrhu čeká} other{# návrhů čeká}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# schválení čeká.} few{# schválení čekají.} many{# schválení čeká.} other{# schválení čeká.}}",
@@ -327,6 +329,59 @@
       "assignee": "Řešitel",
       "module": "Modul",
       "state": "Stav"
+    },
+    "inbox": {
+      "title": "Návrhy agentů",
+      "subtitle": "Změny navržené vašimi agenty. Každou zkontrolujte a schválením ji proveďte.",
+      "empty": "Zatím žádné návrhy. Když bude mít některý z vašich agentů co navrhnout, objeví se zde ke schválení.",
+      "empty_done": "Zatím nic nerozhodnuto.",
+      "loading": "Načítání návrhů…",
+      "open_tab": "Ke kontrole",
+      "done_tab": "Rozhodnuté",
+      "rule_label": "Agent",
+      "fired_by_event": "Spuštěno událostí: {summary}",
+      "fired_by_schedule": "Spuštěno plánem: {summary}",
+      "ran_at": "Spuštěno {time}",
+      "proposed_by": "Navrhuje {name}",
+      "affected_one": "{count, plural, one{# změna} few{# změny} many{# změny} other{# změn}}",
+      "expires_in": "Vyprší za {label}",
+      "expired": "Vypršelo",
+      "approve": "Schválit",
+      "reject": "Zamítnout",
+      "snooze": "Odložit o 1 hodinu",
+      "unsnooze": "Zobrazit znovu",
+      "snoozed_until": "Odloženo do {time}",
+      "pause_rule": "Pozastavit tohoto agenta",
+      "paused_rule": "{name} je pozastaven.",
+      "waiting_for_admin": "Čeká na schválení administrátorem",
+      "approved_and_applied": "Schváleno a provedeno.",
+      "rejected": "Zamítnuto.",
+      "failed": "Nepodařilo se provést: {error}",
+      "snoozed": "Odloženo o hodinu.",
+      "undone_hint": "Změnili jste názor? Otevřete změny Copilota a vratte to zpět.",
+      "view_history": "Otevřít historii změn",
+      "rejection_note": "Proč ne? (nepovinné)",
+      "confirm_reject": "Potvrdit zamítnutí",
+      "technical_details": "Technické podrobnosti",
+      "show_diff": "Zobrazit podrobnosti",
+      "status_applied": "Provedeno",
+      "status_rejected": "Zamítnuto",
+      "status_failed": "Selhalo",
+      "status_expired": "Vypršelo",
+      "status_skipped": "Přeskočeno",
+      "error_load": "Návrhy se nepodařilo načíst.",
+      "error_decide": "Neprošlo to. Zkuste to znovu.",
+      "badge": "{count, plural, one{# návrh} few{# návrhy} many{# návrhu} other{# návrhů}}",
+      "clear": "Vymazat",
+      "cancel": "Zrušit",
+      "apply": "{count, plural, one{# rozhodnutí k provedení} few{# rozhodnutí k provedení} many{# rozhodnutí k provedení} other{# rozhodnutí k provedení}}",
+      "refresh": "Obnovit"
+    },
+    "home": {
+      "title": "Návrhy agentů",
+      "see_all": "Zobrazit vše",
+      "empty": "Nic nečeká. Vaši agenti sem napíší, až budou mít co navrhnout.",
+      "waiting_for_admin": "Čeká na administrátora"
     }
   }
 }

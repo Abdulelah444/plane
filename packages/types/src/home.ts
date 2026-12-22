@@ -24,7 +24,8 @@ export type THomeWidgetKeys =
   | "new_in_project"
   | "pinned_items"
   | "resume"
-  | "notifications";
+  | "notifications"
+  | "agent_suggestions";
 
 export type THomeWidgetProps = {
   workspaceSlug: string;

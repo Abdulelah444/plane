@@ -421,6 +421,7 @@ class WorkspaceHomePreference(BaseModel):
         QUICK_TUTORIAL = "quick_tutorial", "Quick Tutorial"
         PINNED_ITEMS = "pinned_items", "Pinned Items"
         NOTIFICATIONS = "notifications", "Notifications"
+        AGENT_SUGGESTIONS = "agent_suggestions", "Agent suggestions"
 
     workspace = models.ForeignKey(
         "db.Workspace",

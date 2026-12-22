@@ -63,7 +63,8 @@
       "remove_from_context": "Убрать {name} из контекста Copilot",
       "what_copilot_sees": "Что видит Copilot",
       "snapshot_from": "снимок от {time}",
-      "earlier_messages_summarised": "Более ранние сообщения сжаты"
+      "earlier_messages_summarised": "Более ранние сообщения сжаты",
+      "agent_suggestions": "Предложения агентов"
     },
     "message_actions": {
       "copy": "Копировать ответ",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Открыть Copilot",
       "open_with_attention": "Открыть Copilot, {label}",
-      "one_approval_waiting": "1 одобрение в ожидании"
+      "one_approval_waiting": "1 одобрение в ожидании",
+      "suggestions_waiting": "{count, plural, one{# предложение ожидает} few{# предложения ожидают} many{# предложений ожидает} other{# предложения ожидают}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# одобрение в ожидании.} few{# одобрения в ожидании.} many{# одобрений в ожидании.} other{# одобрения в ожидании.}}",
@@ -327,6 +329,59 @@
       "assignee": "Исполнитель",
       "module": "Модуль",
       "state": "Статус"
+    },
+    "inbox": {
+      "title": "Предложения агентов",
+      "subtitle": "Изменения, предложенные вашими агентами. Просмотрите каждое и одобрите, чтобы выполнить его.",
+      "empty": "Пока нет предложений. Когда у одного из ваших агентов будет что предложить, это появится здесь для одобрения.",
+      "empty_done": "Пока ничего не решено.",
+      "loading": "Загрузка предложений…",
+      "open_tab": "На рассмотрении",
+      "done_tab": "Решённые",
+      "rule_label": "Агент",
+      "fired_by_event": "Запущено событием: {summary}",
+      "fired_by_schedule": "Запущено по расписанию: {summary}",
+      "ran_at": "Выполнено {time}",
+      "proposed_by": "Предложено: {name}",
+      "affected_one": "{count, plural, one{# изменение} few{# изменения} many{# изменений} other{# изменения}}",
+      "expires_in": "Истекает через {label}",
+      "expired": "Истекло",
+      "approve": "Одобрить",
+      "reject": "Отклонить",
+      "snooze": "Отложить на 1 час",
+      "unsnooze": "Показать снова",
+      "snoozed_until": "Отложено до {time}",
+      "pause_rule": "Приостановить этого агента",
+      "paused_rule": "{name} приостановлен.",
+      "waiting_for_admin": "Ожидает одобрения администратора",
+      "approved_and_applied": "Одобрено и применено.",
+      "rejected": "Отклонено.",
+      "failed": "Не удалось применить: {error}",
+      "snoozed": "Отложено на час.",
+      "undone_hint": "Передумали? Откройте изменения Copilot, чтобы отменить его.",
+      "view_history": "Открыть историю изменений",
+      "rejection_note": "Почему нет? (необязательно)",
+      "confirm_reject": "Подтвердить отклонение",
+      "technical_details": "Технические детали",
+      "show_diff": "Показать детали",
+      "status_applied": "Применено",
+      "status_rejected": "Отклонено",
+      "status_failed": "Ошибка",
+      "status_expired": "Истекло",
+      "status_skipped": "Пропущено",
+      "error_load": "Не удалось загрузить предложения.",
+      "error_decide": "Не удалось выполнить. Повторите попытку.",
+      "badge": "{count, plural, one{# предложение} few{# предложения} many{# предложений} other{# предложения}}",
+      "clear": "Очистить",
+      "cancel": "Отмена",
+      "apply": "{count, plural, one{# решение применить} few{# решения применить} many{# решений применить} other{# решения применить}}",
+      "refresh": "Обновить"
+    },
+    "home": {
+      "title": "Предложения агентов",
+      "see_all": "Показать все",
+      "empty": "Ничего не ожидает. Ваши агенты напишут здесь, когда им будет что предложить.",
+      "waiting_for_admin": "Ожидает администратора"
     }
   }
 }

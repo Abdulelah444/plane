@@ -5,6 +5,7 @@
 from django.urls import path
 
 from plane.app.views import (
+    CopilotAgentApproversEndpoint,
     CopilotAgentRuleDetailEndpoint,
     CopilotAgentRuleRunsEndpoint,
     CopilotAgentRulesEndpoint,
@@ -20,6 +21,8 @@ from plane.app.views import (
     CopilotProposalUndoEndpoint,
     CopilotResumeEndpoint,
     CopilotStreamEndpoint,
+    CopilotSuggestionDecideEndpoint,
+    CopilotSuggestionsEndpoint,
     CopilotTurnCancelEndpoint,
     CopilotTurnEventsEndpoint,
     CopilotUserMemoryClearEndpoint,
@@ -264,5 +267,26 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/agents/<uuid:rule_id>/runs/",
         CopilotAgentRuleRunsEndpoint.as_view(),
         name="copilot-agent-runs",
+    ),
+    # The people who may approve agents' suggestions (admins always, members
+    # under the workspace policy) — the inbox's "waiting for an admin" list.
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/approvers/",
+        CopilotAgentApproversEndpoint.as_view(),
+        name="copilot-agent-approvers",
+    ),
+    # The suggestion inbox: the writes agents proposed, and their open count.
+    # ``suggestions/<id>/decide/`` runs one decision through the same resume
+    # path a chat card uses (approve, reject) plus the inbox's own snooze and
+    # "pause this rule".
+    path(
+        "workspaces/<str:slug>/ai/copilot/suggestions/",
+        CopilotSuggestionsEndpoint.as_view(),
+        name="copilot-suggestions",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/suggestions/<uuid:proposal_id>/decide/",
+        CopilotSuggestionDecideEndpoint.as_view(),
+        name="copilot-suggestion-decide",
     ),
 ]

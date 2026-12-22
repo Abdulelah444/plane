@@ -63,7 +63,8 @@
       "remove_from_context": "{name} aus dem Copilot-Kontext entfernen",
       "what_copilot_sees": "Was der Copilot sieht",
       "snapshot_from": "Snapshot von {time}",
-      "earlier_messages_summarised": "Frühere Nachrichten zusammengefasst"
+      "earlier_messages_summarised": "Frühere Nachrichten zusammengefasst",
+      "agent_suggestions": "Vorschläge der Agenten"
     },
     "message_actions": {
       "copy": "Antwort kopieren",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Copilot öffnen",
       "open_with_attention": "Copilot öffnen, {label}",
-      "one_approval_waiting": "1 Genehmigung wartet"
+      "one_approval_waiting": "1 Genehmigung wartet",
+      "suggestions_waiting": "{count, plural, one{# Vorschlag wartet} other{# Vorschläge warten}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{# Genehmigung wartet.} other{# Genehmigungen warten.}}",
@@ -327,6 +329,59 @@
       "assignee": "Zugewiesene Person",
       "module": "Modul",
       "state": "Status"
+    },
+    "inbox": {
+      "title": "Vorschläge der Agenten",
+      "subtitle": "Von Ihren Agenten vorgeschlagene Änderungen. Prüfen Sie jeden Vorschlag und genehmigen Sie ihn, um ihn auszuführen.",
+      "empty": "Noch keine Vorschläge. Wenn einer Ihrer Agenten etwas vorschlägt, erscheint es hier zur Genehmigung.",
+      "empty_done": "Noch nichts entschieden.",
+      "loading": "Vorschläge werden geladen…",
+      "open_tab": "Zu prüfen",
+      "done_tab": "Entschieden",
+      "rule_label": "Agent",
+      "fired_by_event": "Ausgelöst durch: {summary}",
+      "fired_by_schedule": "Geplant ausgelöst: {summary}",
+      "ran_at": "Gelaufen {time}",
+      "proposed_by": "Vorgeschlagen von {name}",
+      "affected_one": "{count, plural, one{# Änderung} other{# Änderungen}}",
+      "expires_in": "Läuft ab in {label}",
+      "expired": "Abgelaufen",
+      "approve": "Genehmigen",
+      "reject": "Ablehnen",
+      "snooze": "1 Stunde zurückstellen",
+      "unsnooze": "Wieder einblenden",
+      "snoozed_until": "Zurückgestellt bis {time}",
+      "pause_rule": "Diesen Agenten pausieren",
+      "paused_rule": "{name} ist pausiert.",
+      "waiting_for_admin": "Wartet auf die Genehmigung durch einen Admin",
+      "approved_and_applied": "Genehmigt und angewendet.",
+      "rejected": "Abgelehnt.",
+      "failed": "Konnte nicht angewendet werden: {error}",
+      "snoozed": "Für eine Stunde zurückgestellt.",
+      "undone_hint": "Meinung geändert? Öffnen Sie die Copilot-Änderungen, um es rückgängig zu machen.",
+      "view_history": "Änderungsverlauf öffnen",
+      "rejection_note": "Warum nicht? (optional)",
+      "confirm_reject": "Ablehnung bestätigen",
+      "technical_details": "Technische Details",
+      "show_diff": "Details anzeigen",
+      "status_applied": "Angewendet",
+      "status_rejected": "Abgelehnt",
+      "status_failed": "Fehlgeschlagen",
+      "status_expired": "Abgelaufen",
+      "status_skipped": "Übersprungen",
+      "error_load": "Die Vorschläge konnten nicht geladen werden.",
+      "error_decide": "Das hat nicht geklappt. Versuchen Sie es erneut.",
+      "badge": "{count, plural, one{# Vorschlag} other{# Vorschläge}}",
+      "clear": "Zurücksetzen",
+      "cancel": "Abbrechen",
+      "apply": "{count, plural, one{# Entscheidung anwenden} other{# Entscheidungen anwenden}}",
+      "refresh": "Aktualisieren"
+    },
+    "home": {
+      "title": "Vorschläge der Agenten",
+      "see_all": "Alle anzeigen",
+      "empty": "Nichts offen. Ihre Agenten posten hier, sobald sie etwas vorschlagen.",
+      "waiting_for_admin": "Wartet auf einen Admin"
     }
   }
 }

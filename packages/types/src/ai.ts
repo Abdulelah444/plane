@@ -395,6 +395,80 @@ export type TAICopilotChangeHistoryFilters = {
   page_size?: number;
 };
 
+/** Why an agent ran: an event batch or a schedule, and the run that fired it. */
+export type TAICopilotSuggestionTrigger = {
+  type: "event" | "schedule" | string;
+  /** The plain sentence the run recorded, e.g. "work_item.created PR-1 Billing". */
+  summary: string;
+  events: { type?: string; summary?: string }[];
+  cron?: string | null;
+  timezone?: string | null;
+  run_id: string;
+  run_status: string;
+  ran_at: string | null;
+};
+
+/**
+ * One agent suggestion in the inbox: a proposal card with its provenance.
+ * ``id`` is the server proposal id the decide endpoint locks on.
+ */
+export type TAICopilotSuggestion = {
+  id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  edited_arguments: Record<string, unknown> | null;
+  editable_fields: string[];
+  status: string;
+  /** The human-readable "what it will do" line, resolved server-side. */
+  description: string;
+  rule: { id: string; name: string; kind: string; enabled: boolean } | null;
+  trigger: TAICopilotSuggestionTrigger | null;
+  author: { id: string; email?: string; display_name?: string } | null;
+  preview_diff: TCopilotPreviewDiff | null;
+  affected_count: number;
+  plan_id: string | null;
+  created_at: string;
+  expires_at: string;
+  decided_at: string | null;
+  /** This caller's own snooze, if they put the card away. */
+  snoozed_until: string | null;
+  /** Whether this caller may approve or reject it (the workspace policy). */
+  can_decide: boolean;
+};
+
+/** What the inbox may offer a caller, so the UI never shows a dead control. */
+export type TAICopilotSuggestionPermissions = {
+  can_approve: boolean;
+  approval_policy: "admins_only" | "admins_and_members" | string;
+  is_admin: boolean;
+};
+
+/** The open-suggestion counts for the inbox badge. */
+export type TAICopilotSuggestionCount = {
+  total: number;
+  /** How many of ``total`` this caller may approve (the rest need an admin). */
+  actionable: number;
+  can_approve: boolean;
+};
+
+/** The suggestion inbox's paginated payload. */
+export type TAICopilotSuggestionInbox = {
+  suggestions: TAICopilotSuggestion[];
+  total: number;
+  page: number;
+  page_size: number;
+  has_more: boolean;
+  permissions: TAICopilotSuggestionPermissions;
+  count: TAICopilotSuggestionCount;
+};
+
+/** One decision on a suggestion, as the server reports it. */
+export type TAICopilotSuggestionDecision = {
+  suggestion: TAICopilotSuggestion;
+  decision?: { status: string; error?: string | null; undoable?: boolean };
+  rule_paused?: boolean;
+};
+
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }
   | {

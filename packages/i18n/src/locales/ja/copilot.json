@@ -63,7 +63,8 @@
       "remove_from_context": "{name} を Copilot のコンテキストから削除",
       "what_copilot_sees": "Copilot が見ている情報",
       "snapshot_from": "{time} 時点のスナップショット",
-      "earlier_messages_summarised": "以前のメッセージは要約済み"
+      "earlier_messages_summarised": "以前のメッセージは要約済み",
+      "agent_suggestions": "エージェントの提案"
     },
     "message_actions": {
       "copy": "回答をコピー",
@@ -158,7 +159,8 @@
     "launcher": {
       "open": "Copilot を開く",
       "open_with_attention": "Copilot を開く（{label}）",
-      "one_approval_waiting": "1件の承認が待機中"
+      "one_approval_waiting": "1件の承認が待機中",
+      "suggestions_waiting": "{count, plural, one{# 件の提案} other{# 件の提案}}"
     },
     "live_region": {
       "approvals_waiting": "{count, plural, one{承認#件が待機中です。} other{承認#件が待機中です。}}",
@@ -327,6 +329,59 @@
       "assignee": "担当者",
       "module": "モジュール",
       "state": "ステータス"
+    },
+    "inbox": {
+      "title": "エージェントの提案",
+      "subtitle": "エージェントが提案した変更です。それぞれを確認し、適用する場合は承認してください。",
+      "empty": "提案はまだありません。エージェントが提案するとここに表示され、承認できます。",
+      "empty_done": "まだ何も決定されていません。",
+      "loading": "提案を読み込んでいます…",
+      "open_tab": "確認待ち",
+      "done_tab": "決定済み",
+      "rule_label": "エージェント",
+      "fired_by_event": "トリガー: {summary}",
+      "fired_by_schedule": "スケジュールで起動: {summary}",
+      "ran_at": "実行: {time}",
+      "proposed_by": "提案者: {name}",
+      "affected_one": "{count, plural, one{# 件の変更} other{# 件の変更}}",
+      "expires_in": "{label}後に期限切れ",
+      "expired": "期限切れ",
+      "approve": "承認",
+      "reject": "却下",
+      "snooze": "1時間延期",
+      "unsnooze": "再表示",
+      "snoozed_until": "{time}まで延期",
+      "pause_rule": "このエージェントを一時停止",
+      "paused_rule": "{name} は一時停止中です。",
+      "waiting_for_admin": "管理者の承認待ち",
+      "approved_and_applied": "承認され、適用されました。",
+      "rejected": "却下しました。",
+      "failed": "適用できませんでした: {error}",
+      "snoozed": "1時間延期しました。",
+      "undone_hint": "気が変わりましたか？Copilot の変更を開いて元に戻せます。",
+      "view_history": "変更履歴を開く",
+      "rejection_note": "理由（任意）",
+      "confirm_reject": "却下を確定",
+      "technical_details": "技術的な詳細",
+      "show_diff": "詳細を表示",
+      "status_applied": "適用済み",
+      "status_rejected": "却下",
+      "status_failed": "失敗",
+      "status_expired": "期限切れ",
+      "status_skipped": "スキップ",
+      "error_load": "提案を読み込めませんでした。",
+      "error_decide": "処理が完了しませんでした。もう一度お試しください。",
+      "badge": "{count, plural, one{# 件の提案} other{# 件の提案}}",
+      "clear": "クリア",
+      "cancel": "キャンセル",
+      "apply": "{count, plural, one{# 件の決定を適用} other{# 件の決定を適用}}",
+      "refresh": "更新"
+    },
+    "home": {
+      "title": "エージェントの提案",
+      "see_all": "すべて表示",
+      "empty": "待機中のものはありません。エージェントが提案するとここに投稿されます。",
+      "waiting_for_admin": "管理者待ち"
     }
   }
 }

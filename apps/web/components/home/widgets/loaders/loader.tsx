@@ -26,6 +26,7 @@ export enum EWidgetKeys {
   PINNED_ITEMS = "pinned_items",
   RESUME = "resume",
   NOTIFICATIONS = "notifications",
+  AGENT_SUGGESTIONS = "agent_suggestions",
 }
 
 export function WidgetLoader(props: Props) {
@@ -40,6 +41,7 @@ export function WidgetLoader(props: Props) {
     [EWidgetKeys.PINNED_ITEMS]: <RecentActivityWidgetLoader />,
     [EWidgetKeys.RESUME]: <RecentActivityWidgetLoader />,
     [EWidgetKeys.NOTIFICATIONS]: <RecentActivityWidgetLoader />,
+    [EWidgetKeys.AGENT_SUGGESTIONS]: <RecentActivityWidgetLoader />,
   };
 
   return loaders[widgetKey];

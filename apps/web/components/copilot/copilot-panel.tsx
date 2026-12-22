@@ -20,6 +20,7 @@ import {
   DeleteOutline,
   EditOutline,
   HistoryOutline,
+  InboxOutline,
   LeftSidePaneOutline,
   MinusOutline,
   PictureInPictureOutline,
@@ -36,7 +37,13 @@ import {
 } from "@makeplane/propel/icons";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn, renderFormattedDate } from "@plane/utils";
-import { EIssuesStoreType, type TAICopilotToolResult, type TCopilotAttachment } from "@plane/types";
+import { AICopilotService } from "@plane/services";
+import {
+  EIssuesStoreType,
+  type TAICopilotSuggestionInbox,
+  type TAICopilotToolResult,
+  type TCopilotAttachment,
+} from "@plane/types";
 // hooks
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { BUILD_LABEL } from "@/app/build-info";
@@ -52,6 +59,7 @@ import { mentionToContextItem, type TCopilotMention } from "./composer/mentions"
 import { CopilotLiveRegion } from "./copilot-live-region";
 import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
+import { CopilotSuggestionInbox } from "./copilot-suggestion-inbox";
 import { type TCopilotAnswerWorkItem } from "./copilot-answer";
 import { CopilotAnswer, CopilotReadResultSummary } from "./copilot-answer-view";
 import { CopilotAnswerActions } from "./copilot-answer-actions";
@@ -111,6 +119,9 @@ function collapseToolResults(results: TAICopilotToolResult[]): TAICopilotToolRes
 }
 
 const MOBILE_BREAKPOINT = 820;
+
+// The inbox's own service; the chat itself goes through the copilot store.
+const suggestionService = new AICopilotService();
 
 /** A compact human size, e.g. "1.2 KB". */
 function formatBytes(bytes: number): string {
@@ -268,6 +279,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     workspaceSlug: loadedFor,
     sessionAttachments,
     summaryMessageCount,
+    pendingSuggestionCount,
+    setSuggestionCount,
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const projectStore = useProject();
@@ -292,8 +305,13 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [composerEnabled, setComposerEnabled] = useCopilotComposerEnabled();
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  // Which pane the panel shows: the live chat or the past-chats history list.
-  const [view, setView] = useState<"chat" | "history">("chat");
+  // Which pane the panel shows: the live chat, the past-chats history list, or
+  // the agent suggestions inbox.
+  const [view, setView] = useState<"chat" | "history" | "suggestions">("chat");
+  // The suggestions inbox's last page, and its own loading/error state.
+  const [suggestionInbox, setSuggestionInbox] = useState<TAICopilotSuggestionInbox | undefined>(undefined);
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
+  const [suggestionError, setSuggestionError] = useState<string | null>(null);
   // Whether the "Files in this chat" list is open in the header.
   const [showFiles, setShowFiles] = useState(false);
   // The history search box (the store's ``historySearch`` is what was searched).
@@ -365,6 +383,21 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   useEffect(() => {
     setTranslator(t);
   }, [setTranslator, t]);
+
+  // The home page's agent-suggestion widget opens the panel's inbox directly
+  // (its rows are one click into the same list), without a chat round-trip.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const open = () => {
+      setView("suggestions");
+      void fetchSuggestions();
+    };
+    window.addEventListener("plane:copilot-open-suggestions", open);
+    return () => window.removeEventListener("plane:copilot-open-suggestions", open);
+    // ``openSuggestions`` is re-created per render; the listener itself never
+    // needs the newest closure because it only flips the view.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Persisted history is per-workspace; load it when the panel opens for a
   // workspace it has not yet loaded (and reload if the workspace changes).
@@ -566,6 +599,34 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     setHistoryQuery("");
   };
 
+  // The suggestions inbox: agent runs post here while the panel is closed, so
+  // opening it always asks the server for the current list and badge count.
+  const openSuggestions = () => {
+    setView("suggestions");
+    void fetchSuggestions();
+  };
+
+  const closeSuggestions = () => setView("chat");
+
+  /**
+   * Load the inbox (and keep the launcher/inbox badge in step). Logged-out
+   * races land on the stale list rather than an error, so a closed panel never
+   * surfaces a toast.
+   */
+  const fetchSuggestions = async () => {
+    setIsLoadingSuggestions(true);
+    try {
+      const data = await suggestionService.getCopilotSuggestions(workspaceSlug, { status: "all", page_size: 50 });
+      setSuggestionInbox(data);
+      setSuggestionError(null);
+      setSuggestionCount(data?.count?.total ?? 0);
+    } catch {
+      setSuggestionError(t("copilot.inbox.error_load"));
+    } finally {
+      setIsLoadingSuggestions(false);
+    }
+  };
+
   const handleOpenHistory = () => {
     setView("history");
     setHistoryQuery("");
@@ -731,6 +792,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
         launcherRef={launcherRef}
         onOpen={() => toggle(true)}
         onCaptureTextSelection={() => contextStore.captureTextSelection()}
+        workspaceSlug={workspaceSlug}
       />
 
       {isOpen && (
@@ -775,7 +837,42 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               !isMobile && mode === "floating" && "cursor-move select-none"
             )}
           >
-            {view === "history" ? (
+            {view === "suggestions" ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeSuggestions}
+                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    aria-label={t("copilot.panel.back_to_chat")}
+                    title={t("copilot.panel.back_to_chat")}
+                  >
+                    <ChevronLeftOutline className="size-4" />
+                  </button>
+                  <span className="text-body-sm-medium text-primary">{t("copilot.inbox.title")}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={minimise}
+                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    aria-label={t("copilot.panel.minimize_copilot")}
+                    title={t("copilot.panel.minimize")}
+                  >
+                    <MinusOutline className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggle(false)}
+                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    aria-label={t("copilot.panel.close_copilot")}
+                    title={t("copilot.panel.close")}
+                  >
+                    <CloseOutline className="size-4" />
+                  </button>
+                </div>
+              </>
+            ) : view === "history" ? (
               <>
                 <div className="flex items-center gap-2">
                   <button
@@ -817,6 +914,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
                 </div>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={openSuggestions}
+                    className="relative grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    aria-label={t("copilot.panel.agent_suggestions")}
+                    title={t("copilot.panel.agent_suggestions")}
+                    data-testid="copilot-suggestions-toggle"
+                  >
+                    <InboxOutline className="size-4" />
+                    {pendingSuggestionCount > 0 && (
+                      <span
+                        className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-danger-primary px-0.5 text-[8px] font-medium text-white"
+                        data-testid="copilot-suggestions-badge"
+                      >
+                        {pendingSuggestionCount}
+                      </span>
+                    )}
+                  </button>
                   <button
                     type="button"
                     onClick={handleOpenHistory}
@@ -947,7 +1062,21 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             onScroll={handleScroll}
             className="flex min-h-0 grow flex-col gap-4 overflow-y-auto px-4 py-4"
           >
-            {view === "history" ? (
+            {view === "suggestions" ? (
+              <CopilotSuggestionInbox
+                workspaceSlug={workspaceSlug}
+                data={suggestionInbox}
+                isLoading={isLoadingSuggestions}
+                error={suggestionError}
+                refresh={() => void fetchSuggestions()}
+                onBackToChat={closeSuggestions}
+                onResume={() => {
+                  // The approval ran through the shared resume path; the inbox
+                  // refreshes and the change is in the history screen behind it.
+                  void fetchSuggestions();
+                }}
+              />
+            ) : view === "history" ? (
               <div className="flex flex-col gap-1.5" data-testid="copilot-history">
                 <div className="flex items-center gap-2 rounded-md border border-subtle bg-layer-1 px-2">
                   <SearchOutline className="size-3.5 shrink-0 text-tertiary" />
