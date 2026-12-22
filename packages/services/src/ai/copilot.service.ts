@@ -28,10 +28,18 @@ import type {
   TAIProvider,
   TAIProviderInput,
   TAISectionGenerationResult,
+  TCopilotAgentRule,
+  TCopilotAgentRulesPayload,
+  TCopilotAgentRunNow,
   TCopilotAttachment,
+  TCopilotEffectiveAgentSettings,
+  TCopilotMyAgentsSettings,
   TCopilotUserMemory,
+  TProjectAgentSettings,
   TProjectAISettings,
   TSearchByMeaningSettings,
+  TWorkspaceAgentSettings,
+  TWorkspaceAgentSettingsUpdate,
   TWorkspaceAISettings,
   TWorkspaceAISettingsUpdate,
   TUserCopilotSettings,
@@ -217,6 +225,138 @@ export class AICopilotService extends APIService {
     data: TWorkspaceAISettingsUpdate
   ): Promise<TWorkspaceAISettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/ai/settings/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Proactive agents — settings (card 52) -------------------------------
+
+  async listCopilotAgentRules(workspaceSlug: string): Promise<TCopilotAgentRulesPayload> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async createCopilotAgentRule(workspaceSlug: string, data: Record<string, unknown>): Promise<TCopilotAgentRule> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Edit a rule. ``pause: true|false`` is the card's Pause/Resume action. */
+  async updateCopilotAgentRule(
+    workspaceSlug: string,
+    ruleId: string,
+    data: Record<string, unknown>
+  ): Promise<TCopilotAgentRule> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/${ruleId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteCopilotAgentRule(workspaceSlug: string, ruleId: string): Promise<void> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/${ruleId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** "Run now": what the agent would suggest, as the caller, saving nothing. */
+  async runCopilotAgentNow(workspaceSlug: string, ruleId: string): Promise<TCopilotAgentRunNow> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/${ruleId}/`, {})
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "Could not run this agent." };
+      });
+  }
+
+  async getWorkspaceAgentSettings(workspaceSlug: string): Promise<TWorkspaceAgentSettings> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/settings/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateWorkspaceAgentSettings(
+    workspaceSlug: string,
+    data: TWorkspaceAgentSettingsUpdate
+  ): Promise<TWorkspaceAgentSettings> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/settings/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** The shipped agents this caller may add, and whether each runs here. */
+  async getCopilotBuiltinAgents(workspaceSlug: string, projectId?: string): Promise<TCopilotEffectiveAgentSettings> {
+    const query = projectId ? `?project=${projectId}` : "";
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/builtins/${query}`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Switch a built-in on: for the caller (personal) or the whole workspace. */
+  async addCopilotBuiltinAgent(
+    workspaceSlug: string,
+    data: { builtin_key: string; kind?: "personal" | "workspace"; project_id?: string | null }
+  ): Promise<TCopilotAgentRule> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/builtins/add/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** A project admin's own switches: which agents run in this project. */
+  async getProjectAgentSettings(workspaceSlug: string, projectId: string): Promise<TProjectAgentSettings> {
+    return this.get(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/agents/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateProjectAgentSettings(
+    workspaceSlug: string,
+    projectId: string,
+    data: { enabled?: boolean; disabled?: string[] }
+  ): Promise<TProjectAgentSettings> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/agents/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** "My agents": the caller's own on/off switch, digest time and channel. */
+  async getMyAgentsSettings(workspaceSlug: string): Promise<TCopilotMyAgentsSettings> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/mine/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateMyAgentsSettings(
+    workspaceSlug: string,
+    data: Partial<Pick<TCopilotMyAgentsSettings, "suggest_only_agents" | "digest_time" | "digest_delivery">> & {
+      agents_enabled?: boolean;
+    }
+  ): Promise<TCopilotMyAgentsSettings> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/mine/`, data)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

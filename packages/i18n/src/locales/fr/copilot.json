@@ -135,6 +135,7 @@
       "edit": "Modifier",
       "hide": "Masquer",
       "details": "Détails",
+      "dry_run": "Essai à blanc",
       "these_items_leave_views": "Ces éléments quittent les vues actives",
       "from": "De {source}",
       "file_attached_to_each_item": "Le fichier sera joint à chaque élément",

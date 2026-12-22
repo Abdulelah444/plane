@@ -135,6 +135,7 @@
       "edit": "编辑",
       "hide": "隐藏",
       "details": "详细信息",
+      "dry_run": "试运行",
       "these_items_leave_views": "这些工作项将退出当前视图",
       "from": "来自 {source}",
       "file_attached_to_each_item": "该文件将附加到每个工作项",

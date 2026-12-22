@@ -24,6 +24,11 @@ from __future__ import annotations
 from plane.utils.copilot._helpers import _issue_identifier, _resolve_issue, _resolve_scope
 from plane.utils.copilot_text import markdown_of_html
 
+#: The proactive-agent tools whose preview is a dry run rather than a field
+#: diff. Creating or changing a rule from chat shows what it would have done;
+#: the trigger arguments (not a saved rule) are all the preview needs.
+_RULE_TOOLS = frozenset({"create_agent_rule", "update_agent_rule"})
+
 #: Fields each update tool can change, in the order the card should show them.
 #: Maps to ``_UPDATE_FIELDS``; ``description_html`` is treated as a text diff and
 #: ``estimate_point`` resolves through the estimate-point name.
@@ -270,6 +275,52 @@ def _changed_fields(tool: str, args: dict) -> dict:
     return changed
 
 
+def _rule_preview(user, slug: str, tool: str, args: dict) -> dict:
+    """The dry-run preview for a rule being created or edited from chat.
+
+    ``create_agent_rule`` carries its trigger in ``trigger_type`` /
+    ``trigger_config``. ``update_agent_rule`` may only change one of them, so the
+    missing half is read from the saved rule. A rule whose trigger this preview
+    cannot read (a paused, deleted or foreign rule) gets no preview rather than a
+    misleading one.
+    """
+    from plane.utils.copilot_agent_dry_run import dry_run
+
+    trigger_type = args.get("trigger_type")
+    trigger_config = args.get("trigger_config")
+    project = None
+
+    if tool == "update_agent_rule":
+        from plane.utils.copilot_agent_rules import visible_rules
+
+        rule = visible_rules(user, _workspace_or_none(slug)).filter(pk=args.get("rule_id") or "").first()
+        if rule is None:
+            return {}
+        trigger_type = trigger_type or rule.trigger_type
+        trigger_config = trigger_config if trigger_config is not None else rule.trigger_config
+        project = rule.project
+    elif args.get("project_id"):
+        from plane.db.models import Project
+
+        try:
+            project = Project.objects.filter(pk=args["project_id"], workspace__slug=slug).first()
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            project = None
+
+    if trigger_type not in ("schedule", "event"):
+        return {}
+    preview = dry_run(trigger_type, trigger_config, project=project)
+    # ``count`` is what the card's "N items" badge reads generically; the
+    # summary and provenance rows are what the rule card renders.
+    return {"tool": tool, "count": preview.get("count", 0), "rule_preview": preview}
+
+
+def _workspace_or_none(slug: str):
+    from plane.db.models import Workspace
+
+    return Workspace.objects.filter(slug=slug).first()
+
+
 def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     """Compute a readable before/after preview for an update proposal.
 
@@ -279,7 +330,14 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     ``{identifier, fields}`` rows ordered by the field order above, and ``count``
     is the total number of affected items (which for a bulk scope may exceed
     ``len(items)``; the card collapses past ``BULK_DIFF_ITEM_CAP``).
+
+    A rule being created or edited from chat gets its own preview: the dry run
+    ("this would have fired 4 times last week") computed from the trigger alone,
+    before the rule exists. See :mod:`plane.utils.copilot_agent_dry_run`.
     """
+    if tool in _RULE_TOOLS:
+        return _rule_preview(user, slug, tool, args)
+
     if tool not in _UPDATE_DIFF_FIELDS:
         return {}
 

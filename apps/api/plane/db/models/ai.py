@@ -993,6 +993,12 @@ class CopilotAgentRule(BaseModel):
     # can never re-fire the same minute. Null for event rules, and for a
     # schedule rule until its first due time has been computed.
     next_run_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # How far a *recurring look* has already been reported: a cycle report
+    # only reports cycles that ended after this instant, so the same closing is
+    # never mailed twice and a first run looks back a bounded window instead of
+    # reporting every cycle ever closed. Null until the first run. Blank
+    # (unused) for every rule that fires on a schedule or an event.
+    last_checked_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Copilot Agent Rule"

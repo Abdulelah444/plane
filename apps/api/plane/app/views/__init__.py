@@ -297,13 +297,17 @@ from .ai_copilot import (
 )
 
 from .ai_agents import (
+    CopilotAgentAddBuiltinEndpoint,
     CopilotAgentApproversEndpoint,
+    CopilotAgentBuiltinsEndpoint,
     CopilotAgentRuleDetailEndpoint,
     CopilotAgentRuleRunsEndpoint,
     CopilotAgentRulesEndpoint,
     CopilotAgentSettingsEndpoint,
     CopilotSuggestionDecideEndpoint,
     CopilotSuggestionsEndpoint,
+    CopilotUserAgentsSettingsEndpoint,
+    ProjectAgentSettingsEndpoint,
 )
 
 from .vault import (

@@ -135,6 +135,7 @@
       "edit": "Editează",
       "hide": "Ascunde",
       "details": "Detalii",
+      "dry_run": "Simulare",
       "these_items_leave_views": "Aceste elemente ies din vizualizările active",
       "from": "Din {source}",
       "file_attached_to_each_item": "Fișierul va fi atașat fiecărui element",

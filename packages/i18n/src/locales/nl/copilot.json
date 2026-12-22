@@ -135,6 +135,7 @@
       "edit": "Bewerken",
       "hide": "Verbergen",
       "details": "Details",
+      "dry_run": "Proefrun",
       "these_items_leave_views": "Deze items verdwijnen uit de actieve weergaven",
       "from": "Van {source}",
       "file_attached_to_each_item": "Het bestand wordt aan elk item toegevoegd",

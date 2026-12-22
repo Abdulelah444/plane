@@ -135,6 +135,7 @@
       "edit": "Upravit",
       "hide": "Skrýt",
       "details": "Podrobnosti",
+      "dry_run": "Zkušební běh",
       "these_items_leave_views": "Tyto položky zmizí z aktivních zobrazení",
       "from": "Z {source}",
       "file_attached_to_each_item": "Soubor bude připojen ke každé položce",

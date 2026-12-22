@@ -1936,6 +1936,12 @@ _OPS = {
 
 #: Write tools that cannot be undone, with the one-line reason shown on the card.
 NOT_UNDOABLE: dict[str, str] = {
+    "create_agent_rule": (
+        "An agent rule is configuration, not content; pause or edit it instead of undoing its creation."
+    ),
+    "update_agent_rule": "An agent rule edit is configuration; change it again instead of undoing.",
+    "pause_agent_rule": "Pausing or resuming an agent is its own switch; resume it to reverse a pause.",
+    "delete_agent_rule": "Deleted agent rules and their run history cannot be restored.",
     "delete_work_item": "Work items are deleted permanently and cannot be restored.",
     "delete_work_items": "Work items are deleted permanently and cannot be restored.",
     "delete_work_item_comment": "Comments are deleted permanently and cannot be restored.",

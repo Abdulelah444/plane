@@ -135,6 +135,7 @@
       "edit": "Bearbeiten",
       "hide": "Ausblenden",
       "details": "Details",
+      "dry_run": "Testlauf",
       "these_items_leave_views": "Diese Elemente werden aus den aktiven Ansichten entfernt",
       "from": "Von {source}",
       "file_attached_to_each_item": "Die Datei wird an jedes Element angehängt",

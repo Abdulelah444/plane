@@ -533,6 +533,11 @@ COPILOT_TOOL_CATALOGUE = {
     # Personal memory
     "remember": {"label": "Remember something about you", "kind": "write"},
     "forget": {"label": "Forget something it remembered about you", "kind": "write"},
+    # Proactive agents: managing a rule from chat
+    "create_agent_rule": {"label": "Create a proactive agent from words", "kind": "write"},
+    "update_agent_rule": {"label": "Change a proactive agent", "kind": "write"},
+    "pause_agent_rule": {"label": "Pause or resume a proactive agent", "kind": "write"},
+    "delete_agent_rule": {"label": "Delete a proactive agent", "kind": "destructive"},
 }
 
 

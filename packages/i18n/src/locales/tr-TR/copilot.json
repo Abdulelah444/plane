@@ -135,6 +135,7 @@
       "edit": "Düzenle",
       "hide": "Gizle",
       "details": "Ayrıntılar",
+      "dry_run": "Deneme çalıştırması",
       "these_items_leave_views": "Bu öğeler etkin görünümlerden çıkar",
       "from": "Kaynak: {source}",
       "file_attached_to_each_item": "Dosya her öğeye eklenecek",

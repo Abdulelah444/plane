@@ -257,6 +257,17 @@ REGISTRY: dict[str, Entity] = {
             "A workspace webhook subscription.",
         ),
         Entity(
+            "agent_rule",
+            "Agent rule",
+            "workspace",
+            "agent_rules",
+            False,
+            ("kind", "query"),
+            ("id", "name", "kind", "trigger", "instruction", "allowed_tools", "delivery", "enabled"),
+            ("agent", "rule"),
+            "A proactive agent rule the acting user may manage: when it runs and what it may propose.",
+        ),
+        Entity(
             "vault_file",
             "Vault file",
             "project",
@@ -441,6 +452,9 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
         }
     ),
     "memory": frozenset({"remember", "forget"}),
+    "agent_rule": frozenset(
+        {"create_agent_rule", "update_agent_rule", "pause_agent_rule", "delete_agent_rule"}
+    ),
     "export": frozenset({"export_work_items"}),
     "webhook": frozenset({"create_webhook", "update_webhook", "delete_webhook", "enable_webhook", "disable_webhook"}),
     "vault_file": frozenset({"vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"}),

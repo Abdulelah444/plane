@@ -135,6 +135,7 @@
       "edit": "編集",
       "hide": "隠す",
       "details": "詳細",
+      "dry_run": "ドライラン",
       "these_items_leave_views": "これらの項目はアクティブなビューから外れます",
       "from": "{source} から",
       "file_attached_to_each_item": "このファイルは各項目に添付されます",

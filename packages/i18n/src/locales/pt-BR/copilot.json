@@ -135,6 +135,7 @@
       "edit": "Editar",
       "hide": "Ocultar",
       "details": "Detalhes",
+      "dry_run": "Simulação",
       "these_items_leave_views": "Estes itens saem das visualizações ativas",
       "from": "De {source}",
       "file_attached_to_each_item": "O arquivo será anexado a cada item",

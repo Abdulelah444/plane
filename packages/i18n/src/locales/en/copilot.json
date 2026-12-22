@@ -135,6 +135,7 @@
       "edit": "Edit",
       "hide": "Hide",
       "details": "Details",
+      "dry_run": "Dry run",
       "these_items_leave_views": "These items leave the active views",
       "from": "From {source}",
       "file_attached_to_each_item": "The file will be attached to each item",

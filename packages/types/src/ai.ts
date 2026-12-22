@@ -274,12 +274,32 @@ export type TCopilotDiffField = {
   is_text?: boolean;
 };
 
+/**
+ * The dry run a proactive-agent proposal carries: how often the rule would have
+ * fired in the recent past, computed from its trigger before it exists. A
+ * schedule is counted from its cron; an event rule from the events that happened.
+ * ``known`` is false when the trigger could not be read, and the card then shows
+ * ``summary`` alone rather than a fabricated zero.
+ */
+export type TCopilotRulePreview = {
+  source: "schedule" | "event";
+  count: number;
+  known: boolean;
+  window_days?: number;
+  /** The plain sentence the card shows ("This would have fired 4 times …"). */
+  summary: string;
+  /** Per-event counts, for an event rule. */
+  per_event?: Array<{ event: string; label: string; count: number }>;
+};
+
 /** A server-computed readable preview of an ``update_work_item(s)`` proposal. */
 export type TCopilotPreviewDiff = {
-  tool: "update_work_item" | "update_work_items";
+  tool: "update_work_item" | "update_work_items" | "create_agent_rule" | "update_agent_rule";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
   items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
   count: number;
+  /** Present on a rule proposal: the dry run the card shows in plain words. */
+  rule_preview?: TCopilotRulePreview;
 };
 
 /** One step of a grouped plan: a write with its own items and diff. */
@@ -668,4 +688,164 @@ export type TVaultSort = "name" | "date_added" | "date_changed" | "size" | "type
 export type TVaultUploadTicket = {
   upload_data: Record<string, unknown>;
   asset_id: string;
+};
+
+// ---------------------------------------------------------------------------
+// Proactive agents — settings (card 52)
+// ---------------------------------------------------------------------------
+
+/** One agent rule as the settings screens edit it. */
+export type TCopilotAgentRule = {
+  id: string;
+  workspace: string;
+  project: { id: string; name: string; identifier: string } | null;
+  owner: { id: string; email?: string; display_name?: string } | null;
+  kind: "workspace" | "personal";
+  /** The shipped agent this rule came from, or an empty string for a written one. */
+  builtin_key: string;
+  name: string;
+  instruction: string;
+  trigger_type: "event" | "schedule";
+  trigger_config: { events?: string[]; cron?: string; timezone?: string; filters?: Record<string, unknown> };
+  allowed_tools: string[];
+  enabled: boolean;
+  /** Plain sentence for the UI when the rule cannot run right now. */
+  paused_reason: string;
+  paused_code: "" | "no_provider" | "budget" | "rate_limit" | "disabled" | "setting";
+  daily_token_budget: number | null;
+  max_runs_per_hour: number;
+  delivery: "inbox" | "notification" | "email";
+  next_run_at: string | null;
+  can_run: boolean;
+  run_blocked_reason: string;
+  last_run: TCopilotAgentRun | null;
+  /** "Every Monday at 09:00 (UTC)" — the trigger in the owner's words. */
+  trigger_summary: string;
+  /** The provider a background run will spend (the owner's personal one). */
+  provider: string;
+  /** Tokens this rule's runs used today. */
+  tokens_today: number;
+  created_at: string;
+  updated_at: string;
+};
+
+/** One execution of an agent rule. */
+export type TCopilotAgentRun = {
+  id: string;
+  rule_id: string;
+  rule_name: string;
+  trigger_summary: string;
+  status: "queued" | "running" | "done" | "failed" | "skipped_budget" | "paused";
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens: number;
+  proposals_created: number;
+  trace_id: string;
+  error: string;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+};
+
+/** The rules list, plus what this caller may do with them. */
+export type TCopilotAgentRulesPayload = {
+  rules: TCopilotAgentRule[];
+  permissions: {
+    can_create_workspace: boolean;
+    can_create_personal: boolean;
+    members_can_create_rules: boolean;
+  };
+};
+
+/** One shipped agent in the catalogue. */
+export type TCopilotBuiltinAgent = {
+  key: string;
+  label: string;
+  /** The one-line plain explanation shown next to it. */
+  description: string;
+  /** Whether the workspace (and, for a project screen, the project) offers it. */
+  enabled: boolean;
+  workspace_enabled?: boolean;
+  project_enabled?: boolean;
+  preferences?: string[];
+};
+
+/** What is actually true for one person, after every level is applied. */
+export type TCopilotEffectiveAgentSettings = {
+  workspace: {
+    agents_enabled: boolean;
+    approval_policy: "admins_only" | "admins_and_members" | string;
+    members_can_approve: boolean;
+    members_can_create_rules: boolean;
+    is_admin: boolean;
+    is_member: boolean;
+  };
+  project: { project_id: string | null; agents_enabled: boolean };
+  personal: { suggest_only_agents: boolean; user_token_budget: number | null };
+  agents: TCopilotBuiltinAgent[];
+  permissions: {
+    can_approve: boolean;
+    can_create_workspace: boolean;
+    can_create_personal: boolean;
+    can_manage_workspace_agents: boolean;
+    can_manage_project_agents: boolean;
+  };
+};
+
+/** The workspace "AI settings → Agents" payload (admin). */
+export type TWorkspaceAgentSettings = {
+  agent_approval_policy: "admins_only" | "admins_and_members" | string;
+  policies: string[];
+  /** The master switch (and the kill switch). */
+  agents_enabled: boolean;
+  members_can_create_rules: boolean;
+  builtins: TCopilotBuiltinAgent[];
+  effective?: TCopilotEffectiveAgentSettings;
+};
+
+/** What the workspace agents screen may change. */
+export type TWorkspaceAgentSettingsUpdate = {
+  agents_enabled?: boolean;
+  agent_approval_policy?: string;
+  members_can_create_rules?: boolean;
+  /** The full list of built-in keys the workspace offers. */
+  builtins?: string[];
+};
+
+/** A project's own agent switches (project admin). */
+export type TProjectAgentSettings = {
+  enabled: boolean;
+  disabled: string[];
+  effective: TCopilotEffectiveAgentSettings;
+  /** Intake triage / duplicate guard thresholds this project sets (card 50). */
+  thresholds?: TProjectAgentThresholds;
+};
+
+/** The thresholds intake triage and the duplicate guard read. */
+export type TProjectAgentThresholds = {
+  /** 0..1: how similar two items must be before the guard calls it a duplicate. */
+  similarity_cutoff: number;
+  /** Which fields intake triage proposes. */
+  triage_fields: string[];
+  defaults: { similarity_cutoff: number; triage_fields: string[] };
+  triage_field_choices: string[];
+};
+
+/** "My agents": one person's own switches. */
+export type TCopilotMyAgentsSettings = {
+  suggest_only_agents: boolean;
+  /** ``HH:MM``, or blank to follow the rule's own schedule. */
+  digest_time: string;
+  digest_delivery: "inbox" | "notification" | "email" | string;
+  workspace_agents_enabled?: boolean;
+};
+
+/** What "Run now" answers: what the agent would suggest, with nothing saved. */
+export type TCopilotAgentRunNow = {
+  status: TCopilotAgentRun["status"];
+  report: string;
+  suggestions: TAICopilotSuggestion[];
+  blocked_reason: string;
+  run: TCopilotAgentRun | null;
+  rule: TCopilotAgentRule;
 };

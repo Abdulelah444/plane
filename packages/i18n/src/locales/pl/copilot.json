@@ -135,6 +135,7 @@
       "edit": "Edytuj",
       "hide": "Ukryj",
       "details": "Szczegóły",
+      "dry_run": "Przebieg próbny",
       "these_items_leave_views": "Te elementy znikną z aktywnych widoków",
       "from": "Z {source}",
       "file_attached_to_each_item": "Plik zostanie dołączony do każdego elementu",

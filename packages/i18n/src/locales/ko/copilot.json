@@ -135,6 +135,7 @@
       "edit": "편집",
       "hide": "숨기기",
       "details": "세부 정보",
+      "dry_run": "모의 실행",
       "these_items_leave_views": "이 항목들은 활성 보기에서 제외됩니다",
       "from": "{source}에서",
       "file_attached_to_each_item": "각 항목에 파일이 첨부됩니다",

@@ -42,6 +42,7 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "create_webhook",
   "update_webhook",
   "delete_webhook",
+  "delete_agent_rule",
 ]);
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 const MODULE_STATUSES = ["backlog", "planned", "in-progress", "paused", "completed", "cancelled"] as const;
@@ -503,7 +504,29 @@ const BULK_DIFF_ITEM_CAP = 10;
  */
 function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
   const { diff } = props;
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
+
+  // A rule proposal previews a dry run, not a field diff: the trigger's own
+  // count, in the sentence the server computed.
+  if (diff.rule_preview) {
+    const preview = diff.rule_preview;
+    return (
+      <div className="mt-1 rounded-sm bg-layer-2 px-2 py-1">
+        <div className="flex items-center gap-1 text-caption-sm-regular text-secondary">
+          <span className="font-medium">{t("copilot.actions.dry_run")}</span>
+          <span>{preview.summary}</span>
+        </div>
+        <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-caption-sm-regular text-tertiary">
+          {(preview.per_event ?? []).map((row) => (
+            <li key={row.event}>
+              {row.label}: {row.count}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
 
   if (diff.tool === "update_work_item") {
     const item = diff.items[0];

@@ -135,6 +135,7 @@
       "edit": "編輯",
       "hide": "隱藏",
       "details": "詳細資訊",
+      "dry_run": "試執行",
       "these_items_leave_views": "這些工作項目將退出目前的檢視",
       "from": "來自 {source}",
       "file_attached_to_each_item": "該檔案將附加到每個工作項目",

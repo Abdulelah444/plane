@@ -31,13 +31,34 @@ from plane.db.models import CopilotAgentRule, CopilotAgentRun, CopilotProposal, 
 from plane.utils.copilot_agent_runner import AGENTS_ENABLED_KEY, agents_enabled
 from plane.utils.copilot_agent_rules import (
     APPROVAL_POLICIES,
+    MEMBERS_RULES_KEY,
     approval_policy,
     can_approve_agent_suggestions,
+    can_create_personal_rules,
     can_edit_rule,
     can_manage_kind,
     check_rule_can_run,
+    effective_copilot_settings,
+    is_workspace_admin,
+    is_workspace_member,
+    members_may_create_personal_rules,
+    pause_rule,
     project_is_allowed,
+    resume_rule,
+    user_agents_settings,
     visible_rules,
+)
+from plane.utils.copilot_builtin_agents import (
+    BUILTIN_AGENTS,
+    BUILTIN_AVAILABILITY_KEY,
+    DIGEST_DELIVERY_KEY,
+    DIGEST_TIME_KEY,
+    PROJECT_AGENTS_KEY,
+    builtin_seed,
+    disabled_builtins,
+    project_agent_settings,
+    project_agents_enabled,
+    project_disabled_builtins,
 )
 from plane.utils.exception_logger import log_exception
 
@@ -121,10 +142,12 @@ class CopilotAgentRulesEndpoint(BaseAPIView):
             {
                 "rules": serializer.data,
                 # What this caller may do, so the UI never offers a control the
-                # API would refuse.
+                # API would refuse. ``can_create_personal`` is false when an
+                # admin switched members' personal rules off (admins keep it).
                 "permissions": {
                     "can_create_workspace": can_manage_kind(request.user, workspace, CopilotAgentRule.KIND_WORKSPACE),
-                    "can_create_personal": can_manage_kind(request.user, workspace, CopilotAgentRule.KIND_PERSONAL),
+                    "can_create_personal": can_create_personal_rules(request.user, workspace),
+                    "members_can_create_rules": members_may_create_personal_rules(workspace),
                 },
             },
             status=status.HTTP_200_OK,
@@ -140,15 +163,17 @@ class CopilotAgentRulesEndpoint(BaseAPIView):
         if kind not in (CopilotAgentRule.KIND_WORKSPACE, CopilotAgentRule.KIND_PERSONAL):
             return Response({"error": "kind must be 'workspace' or 'personal'"}, status=status.HTTP_400_BAD_REQUEST)
         if not can_manage_kind(request.user, workspace, kind):
-            return Response(
-                {
-                    "error": "Only workspace admins can create workspace rules."
+            if kind == CopilotAgentRule.KIND_PERSONAL and not agents_enabled(workspace):
+                message = "Proactive agents are switched off for this workspace."
+            elif kind == CopilotAgentRule.KIND_PERSONAL and not members_may_create_personal_rules(workspace):
+                message = "A workspace admin has switched off personal agents for members."
+            else:
+                message = (
+                    "Only workspace admins can create workspace rules."
                     if kind == CopilotAgentRule.KIND_WORKSPACE
-                    else "You cannot create a rule in this workspace.",
-                    "code": "forbidden",
-                },
-                status=status.HTTP_403_FORBIDDEN,
-            )
+                    else "You cannot create a rule in this workspace."
+                )
+            return Response({"error": message, "code": "forbidden"}, status=status.HTTP_403_FORBIDDEN)
 
         serializer = CopilotAgentRuleSerializer(data=request.data, context={"request": request, "workspace": workspace})
         if not serializer.is_valid():
@@ -208,8 +233,35 @@ class CopilotAgentRuleDetailEndpoint(BaseAPIView):
 
         # The kind, owner and workspace are fixed for a rule's life: moving a
         # personal rule into the shared list (or the reverse) would silently
-        # change who can see it. Delete and create instead.
-        payload = {key: value for key, value in request.data.items() if key not in ("kind", "owner", "workspace")}
+        # change who can see it. Delete and create instead. ``pause`` is the
+        # card's one Pause/Resume action, so the reason and the switch change
+        # together; ``enabled`` stays a plain field for API clients.
+        payload = {
+            key: value
+            for key, value in request.data.items()
+            if key not in ("kind", "owner", "workspace", "pause")
+        }
+        pause = request.data.get("pause")
+        if pause is not None and not isinstance(pause, bool):
+            return Response({"error": "pause must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Raising a project's own switch is a project admin's call; narrowing an
+        # existing rule is its owner's (or a workspace admin's).
+        if "project_id" in payload and rule.kind == CopilotAgentRule.KIND_PERSONAL:
+            from plane.utils.copilot_agent_rules import is_project_admin
+
+            target = payload.get("project_id")
+            project = rule.project if target is None else None
+            if target is not None:
+                from plane.db.models import Project
+
+                project = Project.objects.filter(pk=target, workspace=workspace).first()
+            if project is not None and not is_project_admin(request.user, workspace, project):
+                return Response(
+                    {"project_id": "Only a project admin can turn an agent on for this project."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         serializer = CopilotAgentRuleSerializer(
             rule, data=payload, partial=True, context={"request": request, "workspace": workspace}
         )
@@ -225,13 +277,88 @@ class CopilotAgentRuleDetailEndpoint(BaseAPIView):
 
         serializer.save()
         _refresh_next_run(rule)
-        # Re-checking the rule's pause: switching it on clears a stale pause, and
-        # the response reflects the live reason so the card is never out of date.
-        from plane.utils.copilot_agent_rules import apply_pause
+        if pause is True:
+            pause_rule(rule, "Paused by hand.")
+        elif pause is False:
+            resume_rule(rule, request.user)
+        else:
+            # Re-checking the rule's pause: an edit clears a stale pause, and the
+            # response reflects the live reason so the card is never out of date.
+            from plane.utils.copilot_agent_rules import apply_pause
 
-        apply_pause(rule, check_rule_can_run(rule))
+            apply_pause(rule, check_rule_can_run(rule))
         context = {"request": request, "workspace": workspace, **_run_context([rule])}
         return Response(CopilotAgentRuleSerializer(rule, context=context).data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug, rule_id):
+        """Run the agent once as a test ("Run now"): what would it suggest?
+
+        Nothing the test proposes is kept, so nobody has to approve it and the
+        inbox never sees it. The run itself is recorded, so the card's history
+        shows the test. A rule the workspace or the project has switched off
+        reports why it cannot run instead of pretending to.
+        """
+        return self._run_now(request, slug, rule_id)
+
+    def _run_now(self, request, slug, rule_id):
+        """Preview what a rule would suggest right now, without saving anything.
+
+        "Run now" is a test button: it runs the agent as the *caller* — their
+        provider, their budget, their permissions — so testing someone else's
+        rule never spends their tokens or carries anything out as them. Whatever
+        the run proposes is deleted before the response goes out, and the run
+        itself is recorded so the card's history shows the test, so the inbox and
+        the change history never see it. A rule that cannot run reports why.
+        """
+        from plane.utils.copilot_agent_runner import run_agent
+
+        workspace, rule, error = self._rule(request, slug, rule_id)
+        if error:
+            return error
+        if not is_workspace_member(request.user, workspace):
+            return Response({"error": "You cannot run this agent."}, status=status.HTTP_403_FORBIDDEN)
+
+        block = check_rule_can_run(rule, user=request.user)
+        if block is not None and block.kind != "manual":
+            # A manual Pause only stops the background loop; a test is still
+            # useful to check the instruction before switching it on.
+            return Response(
+                {"error": block.message, "code": "blocked", "blocked_code": block.code},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        outcome = run_agent(rule, events=[], trigger_payload={"trigger": "run_now"}, actor=request.user)
+        preview = []
+        if outcome.run is not None:
+            from django.db import transaction
+
+            from plane.app.serializers import CopilotSuggestionSerializer
+
+            preview = CopilotSuggestionSerializer(
+                list(CopilotProposal.objects.filter(run=outcome.run)),
+                many=True,
+                context={"request": None, "workspace": workspace, "can_decide": False, "snoozed": {}},
+            ).data
+            # The test is a preview: its proposals are deleted *after* the run's
+            # own transaction commits (deleting inside it would be rolled back
+            # with the atomic block), so the inbox and the change history never
+            # see them and nobody has to approve a test.
+            transaction.on_commit(
+                lambda run_id=outcome.run.pk: CopilotProposal.objects.filter(run_id=run_id).delete()
+            )
+        context = {"request": request, "workspace": workspace, **_run_context([rule])}
+        return Response(
+            {
+                "status": outcome.status,
+                "report": outcome.text,
+                "suggestions": preview,
+                "blocked_reason": outcome.block.message if outcome.block else "",
+                "run": CopilotAgentRunSerializer(outcome.run).data if outcome.run else None,
+                "rule": CopilotAgentRuleSerializer(rule, context=context).data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
     def delete(self, request, slug, rule_id):
@@ -556,10 +683,23 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
     """
 
     def _payload(self, workspace):
+        off = set(disabled_builtins(workspace))
         return {
             "agent_approval_policy": approval_policy(workspace),
             "policies": list(APPROVAL_POLICIES),
             "agents_enabled": agents_enabled(workspace),
+            "members_can_create_rules": members_may_create_personal_rules(workspace),
+            # Which shipped agents an admin offers in this workspace, with the
+            # one-line plain explanation the settings screen shows next to each.
+            "builtins": [
+                {
+                    "key": entry.key,
+                    "label": entry.label,
+                    "description": entry.description,
+                    "enabled": entry.key not in off,
+                }
+                for entry in BUILTIN_AGENTS.values()
+            ],
         }
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -567,7 +707,24 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
         workspace = _workspace(slug)
         if workspace is None:
             return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
-        return Response(self._payload(workspace), status=status.HTTP_200_OK)
+        project = None
+        project_id = request.query_params.get("project")
+        if project_id:
+            from plane.db.models import Project
+
+            project = Project.objects.filter(pk=project_id, workspace=workspace).first()
+            if project is None:
+                return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        payload = self._payload(workspace)
+        from plane.utils.copilot_agent_rules import is_project_admin
+
+        payload["effective"] = effective_copilot_settings(
+            request.user,
+            workspace,
+            project,
+            can_manage_project_agents=is_project_admin(request.user, workspace, project),
+        )
+        return Response(payload, status=status.HTTP_200_OK)
 
     @allow_permission([ROLE.ADMIN], level="WORKSPACE")
     def patch(self, request, slug):
@@ -591,9 +748,30 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
             if not isinstance(enabled, bool):
                 return Response({"error": "agents_enabled must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
             updates[AGENTS_ENABLED_KEY] = enabled
+        if "members_can_create_rules" in request.data:
+            allowed = request.data.get("members_can_create_rules")
+            if not isinstance(allowed, bool):
+                return Response(
+                    {"error": "members_can_create_rules must be true or false"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates[MEMBERS_RULES_KEY] = allowed
+        if "builtins" in request.data:
+            # The full list of built-ins the workspace offers. Unknown keys are
+            # refused rather than silently stored, so a typo cannot hide an
+            # agent for everyone.
+            offered = request.data.get("builtins")
+            if not isinstance(offered, list) or not all(isinstance(key, str) for key in offered):
+                return Response({"error": "builtins must be a list of keys"}, status=status.HTTP_400_BAD_REQUEST)
+            unknown = [key for key in offered if key not in BUILTIN_AGENTS]
+            if unknown:
+                return Response(
+                    {"error": f"Unknown built-in(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates[BUILTIN_AVAILABILITY_KEY] = sorted(set(BUILTIN_AGENTS) - set(offered))
         if not updates:
             return Response(
-                {"error": "Send agent_approval_policy or agents_enabled."}, status=status.HTTP_400_BAD_REQUEST
+                {"error": "Send agent_approval_policy, agents_enabled, members_can_create_rules or builtins."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
@@ -605,4 +783,314 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
             log_exception(exc)
             return Response({"error": "The setting could not be saved."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+        # A kill switch is only kept if it is a switch: the stored value is what
+        # every rule's next trigger reads, so an admin flipping it off pauses
+        # every rule's next run without touching a single row.
         return Response(self._payload(workspace), status=status.HTTP_200_OK)
+
+
+class CopilotAgentBuiltinsEndpoint(BaseAPIView):
+    """The shipped agents this caller may add, and whether they can run here.
+
+    Reading is open to every member: the personal "My agents" screen lists the
+    catalogue so a person can switch a suggest-only agent on for themselves.
+    The workspace listing and the project switch decide what is *available*; the
+    person's own switch decides what is *on* for them.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        from plane.db.models import Project
+        from plane.utils.copilot_agent_rules import is_project_admin
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        project = None
+        project_id = request.query_params.get("project")
+        if project_id:
+            project = Project.objects.filter(pk=project_id, workspace=workspace).first()
+            if project is None:
+                return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        effective = effective_copilot_settings(
+            request.user,
+            workspace,
+            project,
+            can_manage_project_agents=is_project_admin(request.user, workspace, project),
+        )
+        return Response(effective, status=status.HTTP_200_OK)
+
+
+class CopilotAgentAddBuiltinEndpoint(BaseAPIView):
+    """Add a shipped agent to the caller (a personal rule) or the workspace.
+
+    A built-in is seeded into a normal rule row, so it can then be tuned and
+    deleted like any other. Only an admin may add one to the workspace; anyone
+    who may create personal rules may switch one on for themselves.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        from plane.db.models import Project
+        from plane.utils.copilot_agent_rules import can_create_personal_rules, is_project_admin
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        key = request.data.get("builtin_key")
+        if key not in BUILTIN_AGENTS:
+            return Response({"error": "Unknown built-in agent"}, status=status.HTTP_400_BAD_REQUEST)
+        kind = request.data.get("kind") or CopilotAgentRule.KIND_PERSONAL
+        if kind == CopilotAgentRule.KIND_WORKSPACE:
+            if not is_workspace_admin(request.user, workspace):
+                return Response(
+                    {"error": "Only workspace admins can turn an agent on for the workspace."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif not can_create_personal_rules(request.user, workspace):
+            return Response({"error": "You cannot turn this agent on here."}, status=status.HTTP_403_FORBIDDEN)
+
+        project = None
+        project_id = request.data.get("project_id")
+        if project_id:
+            project = Project.objects.filter(pk=project_id, workspace=workspace).first()
+            if project is None:
+                return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+            from plane.utils.copilot_agent_rules import is_project_admin
+
+            if not is_project_admin(request.user, workspace, project):
+                return Response(
+                    {"project_id": "Only a project admin can turn an agent on for this project."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        if not project_is_allowed(request.user, workspace, project):
+            return Response(
+                {"project_id": "You cannot turn on an agent for a project you cannot access."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # One live rule per (workspace, owner, built-in): adding it twice opens
+        # the existing one instead of making a second that fires at the same time.
+        existing = CopilotAgentRule.objects.filter(
+            workspace=workspace,
+            owner=request.user,
+            builtin_key=key,
+            kind=kind,
+            deleted_at__isnull=True,
+        ).first()
+        if existing is not None:
+            context = {"request": request, "workspace": workspace, **_run_context([existing])}
+            return Response(
+                CopilotAgentRuleSerializer(existing, context=context).data, status=status.HTTP_200_OK
+            )
+
+        options = {name: request.data.get(name) for name in ("stale_days", "digest_page") if request.data.get(name)}
+        seed = builtin_seed(key, project=project, options=options)
+        rule = CopilotAgentRule.objects.create(
+            workspace=workspace,
+            owner=request.user,
+            kind=kind,
+            project=project,
+            **seed,
+        )
+        _refresh_next_run(rule)
+        context = {"request": request, "workspace": workspace, **_run_context([rule])}
+        return Response(
+            CopilotAgentRuleSerializer(rule, context=context).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class CopilotUserAgentsSettingsEndpoint(BaseAPIView):
+    """My agents: the caller's own switches, which never reach anyone else.
+
+    The on/off switch, the digest time and the delivery channel live on
+    ``UserCopilotSettings``, so they follow the person between devices. Reading
+    and writing are always the caller's own row: there is no route that lets one
+    person change another's.
+    """
+
+    def _payload(self, request, workspace):
+
+        payload = user_agents_settings(request.user)
+        # The caller's own preference, plus whether this workspace allows agents
+        # at all — so "on for me" never reads as "running" when an admin has
+        # switched agents off for everyone.
+        payload["workspace_agents_enabled"] = agents_enabled(workspace) if workspace is not None else True
+        return payload
+
+    # Personal, so not gated on a workspace role: there is no shared data to
+    # protect, and the row is always the caller's own. An unknown slug simply
+    # reports "no workspace to allow agents for".
+    def get(self, request, slug):
+        return Response(self._payload(request, _workspace(slug)), status=status.HTTP_200_OK)
+
+    def patch(self, request, slug):
+        from plane.app.serializers import UserCopilotSettingsSerializer
+        from plane.db.models import UserCopilotSettings
+
+        # Never creating a row for someone who only read the screen: the row is
+        # written the first time they actually change a switch.
+        row, _ = UserCopilotSettings.objects.get_or_create(user=request.user)
+        payload = {
+            key: request.data[key] for key in ("agents_enabled", DIGEST_TIME_KEY, DIGEST_DELIVERY_KEY) if key in request.data
+        }
+        if not payload:
+            return Response(
+                {"error": "Send agents_enabled, digest_time or digest_delivery."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        serializer = UserCopilotSettingsSerializer(row, data=payload, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(self._payload(request, _workspace(slug)), status=status.HTTP_200_OK)
+
+
+class ProjectAgentSettingsEndpoint(BaseAPIView):
+    """A project admin's switches for agents in one project.
+
+    A project can only *narrow* what the workspace allows: it turns agents on or
+    off for its own project and switches individual built-ins off there. Turning
+    them on in a project never opens what the workspace closed, because the
+    resolver checks the workspace level first.
+
+    Reading is open to project members (the project settings screen and the
+    "My agents" screen both need it); writing is a project admin's call, and a
+    workspace admin counts as one.
+    """
+
+    def _project(self, workspace, project_id):
+        from plane.db.models import Project
+
+        return Project.objects.filter(pk=project_id, workspace=workspace).first()
+
+    def _payload(self, request, workspace, project):
+        from plane.utils.copilot_agent_rules import is_project_admin
+
+        return effective_copilot_settings(
+            request.user,
+            workspace,
+            project,
+            can_manage_project_agents=is_project_admin(request.user, workspace, project),
+        )
+
+    def _thresholds(self, project):
+        """The triage/duplicate-guard thresholds a project sets for itself."""
+        from plane.utils.copilot_agent_triage import (
+            DEFAULT_SIMILARITY_CUTOFF,
+            DEFAULT_TRIAGE_FIELDS,
+            TRIAGE_FIELD_CHOICES,
+            similarity_cutoff,
+            triage_fields,
+        )
+
+        return {
+            "similarity_cutoff": similarity_cutoff(project),
+            "triage_fields": triage_fields(project),
+            "defaults": {
+                "similarity_cutoff": DEFAULT_SIMILARITY_CUTOFF,
+                "triage_fields": list(DEFAULT_TRIAGE_FIELDS),
+            },
+            "triage_field_choices": list(TRIAGE_FIELD_CHOICES),
+        }
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug, project_id):
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        project = self._project(workspace, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            {
+                "effective": self._payload(request, workspace, project),
+                **project_agent_settings(project),
+                "enabled": project_agents_enabled(project),
+                "disabled": project_disabled_builtins(project),
+                "thresholds": self._thresholds(project),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def patch(self, request, slug, project_id):
+        from plane.utils.copilot_agent_rules import is_project_admin
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        project = self._project(workspace, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        if not is_project_admin(request.user, workspace, project):
+            return Response(
+                {"error": "Only a project admin can change this project's agents."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        updates: dict = {}
+        if "enabled" in request.data:
+            enabled = request.data.get("enabled")
+            if not isinstance(enabled, bool):
+                return Response({"error": "enabled must be true or false"}, status=status.HTTP_400_BAD_REQUEST)
+            updates["enabled"] = enabled
+        if "disabled" in request.data:
+            disabled = request.data.get("disabled")
+            if not isinstance(disabled, list) or not all(isinstance(key, str) for key in disabled):
+                return Response({"error": "disabled must be a list of keys"}, status=status.HTTP_400_BAD_REQUEST)
+            unknown = [key for key in disabled if key not in BUILTIN_AGENTS]
+            if unknown:
+                return Response(
+                    {"error": f"Unknown built-in(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates["disabled"] = sorted(set(disabled))
+        if "similarity_cutoff" in request.data:
+            from plane.utils.copilot_agent_triage import MAX_SIMILARITY_CUTOFF, MIN_SIMILARITY_CUTOFF
+
+            raw = request.data.get("similarity_cutoff")
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                return Response(
+                    {"error": "similarity_cutoff must be a number between 0 and 1"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not (MIN_SIMILARITY_CUTOFF <= float(raw) <= MAX_SIMILARITY_CUTOFF):
+                return Response(
+                    {"error": "similarity_cutoff must be between 0 and 1"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates["similarity_cutoff"] = round(float(raw), 4)
+        if "triage_fields" in request.data:
+            from plane.utils.copilot_agent_triage import TRIAGE_FIELD_CHOICES
+
+            fields = request.data.get("triage_fields")
+            if not isinstance(fields, list) or not all(isinstance(field, str) for field in fields):
+                return Response(
+                    {"error": "triage_fields must be a list of field names"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            unknown = [field for field in fields if field not in TRIAGE_FIELD_CHOICES]
+            if unknown:
+                return Response(
+                    {"error": f"Unknown field(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates["triage_fields"] = sorted(set(fields))
+        if not updates:
+            return Response(
+                {"error": "Send enabled, disabled, similarity_cutoff or triage_fields."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        settings = {**(project.ai_settings or {})}
+        settings[PROJECT_AGENTS_KEY] = {**project_agent_settings(project), **updates}
+        project.ai_settings = settings
+        project.save(update_fields=["ai_settings", "updated_at"])
+        return Response(
+            {
+                "effective": self._payload(request, workspace, project),
+                "enabled": project_agents_enabled(project),
+                "disabled": project_disabled_builtins(project),
+                "thresholds": self._thresholds(project),
+            },
+            status=status.HTTP_200_OK,
+        )

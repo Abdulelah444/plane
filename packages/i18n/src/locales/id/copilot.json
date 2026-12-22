@@ -135,6 +135,7 @@
       "edit": "Edit",
       "hide": "Sembunyikan",
       "details": "Detail",
+      "dry_run": "Uji coba",
       "these_items_leave_views": "Item-item ini keluar dari tampilan aktif",
       "from": "Dari: {source}",
       "file_attached_to_each_item": "Berkas akan dilampirkan ke setiap item",

@@ -135,6 +135,7 @@
       "edit": "Chỉnh sửa",
       "hide": "Ẩn",
       "details": "Chi tiết",
+      "dry_run": "Chạy thử",
       "these_items_leave_views": "Các mục này sẽ rời khỏi các chế độ xem đang hoạt động",
       "from": "Nguồn: {source}",
       "file_attached_to_each_item": "Tệp sẽ được đính kèm vào từng mục",

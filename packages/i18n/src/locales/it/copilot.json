@@ -135,6 +135,7 @@
       "edit": "Modifica",
       "hide": "Nascondi",
       "details": "Dettagli",
+      "dry_run": "Prova",
       "these_items_leave_views": "Questi elementi escono dalle visualizzazioni attive",
       "from": "Da {source}",
       "file_attached_to_each_item": "Il file verrà allegato a ogni elemento",

@@ -12,6 +12,7 @@ area once at startup.
 """
 
 from plane.utils.copilot.tools import (  # noqa: F401
+    agents,
     analytics,
     comments,
     cycles,
@@ -33,6 +34,7 @@ from plane.utils.copilot.tools import (  # noqa: F401
 )
 
 __all__ = [
+    "agents",
     "analytics",
     "comments",
     "cycles",
