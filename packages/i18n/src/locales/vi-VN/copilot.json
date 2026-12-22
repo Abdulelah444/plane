@@ -54,6 +54,28 @@
       "snapshot_from": "ảnh chụp từ {time}",
       "earlier_messages_summarised": "Các tin nhắn trước đã được tóm tắt"
     },
+    "message_actions": {
+      "copy": "Sao chép câu trả lời",
+      "copied": "Đã sao chép",
+      "regenerate": "Tạo lại câu trả lời",
+      "edit": "Chỉnh sửa",
+      "edit_and_resend": "Chỉnh sửa và gửi lại",
+      "resend": "Gửi lại",
+      "cancel": "Hủy",
+      "truncate_warning": "Gửi sẽ xóa mọi tin nhắn phía sau và trả lời lại.",
+      "delete_and_resend": "Xóa và gửi lại"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Mọi thay đổi đã được áp dụng chưa và còn lại gì?",
+      "undo_or_change": "Hoàn tác hoặc điều chỉnh thay đổi đó",
+      "dig_into_items": "Hiển thị các chi tiết chính của những gì bạn tìm thấy",
+      "narrow_the_search": "Thu hẹp theo mức độ ưu tiên",
+      "answer_the_question": "Trả lời câu hỏi của bạn: vâng, hãy tiếp tục",
+      "act_on_this": "Chúng ta nên làm gì tiếp theo với {name}?",
+      "what_next": "Bước tiếp theo cho {name} là gì?",
+      "turn_into_items": "Chuyển nội dung đó thành mục công việc",
+      "shorten_the_answer": "Làm cho ngắn gọn hơn"
+    },
     "actions": {
       "approved_and_applied": "Đã phê duyệt và áp dụng.",
       "rejected": "Đã từ chối.",

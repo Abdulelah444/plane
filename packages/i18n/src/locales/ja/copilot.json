@@ -54,6 +54,28 @@
       "snapshot_from": "{time} 時点のスナップショット",
       "earlier_messages_summarised": "以前のメッセージは要約済み"
     },
+    "message_actions": {
+      "copy": "回答をコピー",
+      "copied": "コピーしました",
+      "regenerate": "回答を再生成",
+      "edit": "編集",
+      "edit_and_resend": "編集して再送信",
+      "resend": "再送信",
+      "cancel": "キャンセル",
+      "truncate_warning": "送信すると、この後のメッセージはすべて削除され、もう一度回答します。",
+      "delete_and_resend": "削除して再送信"
+    },
+    "follow_ups": {
+      "did_everything_apply": "すべての変更が適用されましたか、残りは何ですか？",
+      "undo_or_change": "この変更を取り消すか調整する",
+      "dig_into_items": "見つかった内容の要点を表示する",
+      "narrow_the_search": "優先度で絞り込む",
+      "answer_the_question": "質問に回答する：はい、進めてください",
+      "act_on_this": "{name} で次に何をすべきですか？",
+      "what_next": "{name} の次のステップは何ですか？",
+      "turn_into_items": "それを作業項目に変換する",
+      "shorten_the_answer": "もっと短くする"
+    },
     "actions": {
       "approved_and_applied": "承認して適用しました。",
       "rejected": "却下しました。",

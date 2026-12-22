@@ -54,6 +54,28 @@
       "snapshot_from": "instantaneu din {time}",
       "earlier_messages_summarised": "Mesajele anterioare rezumate"
     },
+    "message_actions": {
+      "copy": "Copiază răspunsul",
+      "copied": "Copiat",
+      "regenerate": "Regenerează răspunsul",
+      "edit": "Editează",
+      "edit_and_resend": "Editează și retrimite",
+      "resend": "Retrimite",
+      "cancel": "Anulează",
+      "truncate_warning": "Trimiterea elimină toate mesajele care urmează și răspunde din nou.",
+      "delete_and_resend": "Șterge și retrimite"
+    },
+    "follow_ups": {
+      "did_everything_apply": "S-au aplicat toate modificările și ce a mai rămas?",
+      "undo_or_change": "Anulează acea modificare sau ajusteaz-o",
+      "dig_into_items": "Arată detaliile esențiale ale celor găsite",
+      "narrow_the_search": "Restrânge după prioritate",
+      "answer_the_question": "Răspunde la întrebarea ta: da, continuă",
+      "act_on_this": "Ce ar trebui să facem în continuare la {name}?",
+      "what_next": "Care este pasul următor pentru {name}?",
+      "turn_into_items": "Transformă asta în elemente de lucru",
+      "shorten_the_answer": "Fă răspunsul mai scurt"
+    },
     "actions": {
       "approved_and_applied": "Aprobat și aplicat.",
       "rejected": "Respins.",

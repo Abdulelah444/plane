@@ -56,7 +56,10 @@ const sessionPayload = (overrides: Partial<{ session_id: string | null; title: s
 });
 
 beforeEach(() => {
+  // ``resetAllMocks`` keeps queued one-shot implementations, so a test that
+  // never consumed its ``mockImplementationOnce`` would leak into the next one.
   vi.resetAllMocks();
+  vi.clearAllMocks();
   mocks.startCopilotTurn.mockResolvedValue({ turn_id: "t1" });
   mocks.streamCopilotTurnEvents.mockResolvedValue(undefined);
   mocks.cancelCopilotTurn.mockResolvedValue(undefined);
@@ -597,5 +600,285 @@ describe("per-proposal edit-form state", () => {
     store.reset();
 
     expect(Object.keys(store.editForms)).toHaveLength(0);
+  });
+});
+
+describe("inline surface switches", () => {
+  it("defaults every surface on before the settings load", () => {
+    const store = new CopilotStore();
+    expect(store.surfaces).toEqual({ messageActions: true, followUps: true });
+  });
+
+  it("loadWindowSettings reads the effective state: workspace allow AND the person's switch", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({
+      mode: "docked",
+      dock_side: "right",
+      message_actions_workspace_enabled: true,
+      message_actions_enabled: false,
+      follow_ups_workspace_enabled: false,
+      follow_ups_enabled: true,
+    });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    // The person turned actions off; the admin turned follow-ups off for all.
+    expect(store.surfaces).toEqual({ messageActions: false, followUps: false });
+    // The admin view still sees the person's own stored switch.
+    expect(store.surfaceOverrides).toEqual({ messageActions: false, followUps: true });
+  });
+
+  it("a person's off wins over a workspace that allows the surface", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({
+      mode: "docked",
+      dock_side: "right",
+      follow_ups_workspace_enabled: true,
+      follow_ups_enabled: false,
+    });
+    const store = new CopilotStore();
+    await store.loadWindowSettings();
+    expect(store.surfaces.followUps).toBe(false);
+  });
+
+  it("setSurfaceEnabled persists the person's switch and reconciles the effective state", async () => {
+    mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
+      mode: "docked",
+      dock_side: "right",
+      follow_ups_enabled: data.follow_ups_enabled,
+      follow_ups_workspace_enabled: true,
+    }));
+    const store = new CopilotStore();
+
+    await store.setSurfaceEnabled("followUps", false);
+
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ follow_ups_enabled: false });
+    expect(store.surfaces.followUps).toBe(false);
+    expect(store.surfaceOverrides.followUps).toBe(false);
+  });
+
+  it("setSurfaceEnabled reverts when the save fails, so it never fakes success", async () => {
+    mocks.updateUserCopilotSettings.mockRejectedValueOnce({ error: "nope" });
+    const store = new CopilotStore();
+
+    await store.setSurfaceEnabled("messageActions", false);
+
+    expect(store.surfaces.messageActions).toBe(true);
+    expect(store.surfaceOverrides.messageActions).toBe(true);
+  });
+
+  it("setSurfaceWorkspaceEnabled persists the admin switch and closes the surface", async () => {
+    mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
+      mode: "docked",
+      dock_side: "right",
+      message_actions_workspace_enabled: data.message_actions_workspace_enabled,
+      message_actions_enabled: true,
+    }));
+    const store = new CopilotStore();
+
+    await store.setSurfaceWorkspaceEnabled("messageActions", false);
+
+    expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ message_actions_workspace_enabled: false });
+    expect(store.surfaces.messageActions).toBe(false);
+  });
+
+  it("a workspace that allows a surface does not force a person's off back on", async () => {
+    const store = new CopilotStore();
+    store.surfaceOverrides = { messageActions: true, followUps: false };
+    mocks.updateUserCopilotSettings.mockImplementationOnce(async (data) => ({
+      mode: "docked",
+      dock_side: "right",
+      follow_ups_workspace_enabled: data.follow_ups_workspace_enabled,
+      follow_ups_enabled: false,
+    }));
+
+    await store.setSurfaceWorkspaceEnabled("followUps", true);
+
+    expect(store.surfaces.followUps).toBe(false);
+  });
+});
+
+/** A turn built by a test, complete enough for the store's history reads. */
+const turn = (id: string, role: "user" | "assistant", content: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  role,
+  content,
+  state: "complete" as const,
+  actions: [],
+  toolResults: [],
+  steps: [],
+  ...extra,
+});
+
+describe("regenerate", () => {
+  it("reruns the answer in place with the conversation before it", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      turn("u1", "user", "first question"),
+      turn("a1", "assistant", "first answer"),
+      turn("u2", "user", "second question"),
+      turn("a2", "assistant", "second answer", { feedback: { rating: "up" } }),
+    ];
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "a better answer" });
+      handlers.onEvent({ type: "done" });
+    });
+
+    // The payload as it is sent, captured before the transcript settles.
+    const sent: { messages: { content: string }[] }[] = [];
+    mocks.startCopilotTurn.mockImplementationOnce(async (_slug: string, data: unknown) => {
+      sent.push(JSON.parse(JSON.stringify(data)) as { messages: { content: string }[] });
+      return { turn_id: "t1" };
+    });
+
+    await store.regenerate("ws", "a2");
+
+    // The answer is replaced in place: same turn, new content, transcript intact.
+    expect(store.turns).toHaveLength(4);
+    expect(store.turns[3].id).toBe("a2");
+    expect(store.turns[3].content).toBe("a better answer");
+    // A fresh answer loses the old rating: it was not rated.
+    expect(store.turns[3].feedback).toBeUndefined();
+    // The model sees the conversation up to the regenerated question only: the
+    // replaced answer is not fed back as if it were history.
+    expect(sent[0]?.messages.map((message) => message.content)).toEqual(["first question", "first answer"]);
+  });
+
+  it("replays the screen context the question was asked with", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      turn("u0", "user", "hello"),
+      turn("a0", "assistant", "hi"),
+      turn("u1", "user", "what is open?"),
+      turn("a1", "assistant", "three items"),
+    ];
+
+    await store.regenerate("ws", "a1");
+
+    const data = (mocks.startCopilotTurn.mock.calls.at(-1) as [string, unknown])[1] as { context?: unknown };
+    expect("context" in data).toBe(true);
+  });
+
+  it("ignores an answer that has not settled", async () => {
+    const store = new CopilotStore();
+    store.turns = [turn("u1", "user", "hello"), { ...turn("a1", "assistant", ""), state: "streaming" }];
+
+    await store.regenerate("ws", "a1");
+
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe("edit and resend", () => {
+  it("rewrites the message and truncates everything after it", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      turn("u1", "user", "hello"),
+      turn("a1", "assistant", "hi there"),
+      turn("u2", "user", "second"),
+      turn("a2", "assistant", "second answer"),
+    ];
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "hi after editing" });
+      handlers.onEvent({ type: "done" });
+    });
+
+    await store.editAndResend("ws", "u1", "hello, edited");
+
+    expect(store.turns).toHaveLength(2);
+    expect(store.turns[0].id).toBe("u1");
+    expect(store.turns[0].content).toBe("hello, edited");
+    expect(store.turns[1].content).toBe("hi after editing");
+    // Nothing from the dropped tail reaches the model.
+    const data = (mocks.startCopilotTurn.mock.calls.at(-1) as [string, unknown])[1] as { messages: unknown[] };
+    expect(JSON.stringify(data.messages)).not.toContain("second");
+    expect(JSON.stringify(data.messages)).toContain("hello, edited");
+  });
+
+  it("keeps the history before the edited message", async () => {
+    const store = new CopilotStore();
+    store.turns = [
+      turn("u1", "user", "first"),
+      turn("a1", "assistant", "first answer"),
+      turn("u2", "user", "second"),
+      turn("a2", "assistant", "second answer"),
+    ];
+
+    await store.editAndResend("ws", "u2", "second, edited");
+
+    const data = (mocks.startCopilotTurn.mock.calls.at(-1) as [string, unknown])[1] as {
+      messages: { content: string }[];
+    };
+    expect(data.messages.map((message) => message.content)).toEqual(["first", "first answer", "second, edited"]);
+  });
+
+  it("does nothing for an empty edit or a message that is not the user's", async () => {
+    const store = new CopilotStore();
+    store.turns = [turn("u1", "user", "hello"), turn("a1", "assistant", "hi")];
+
+    await store.editAndResend("ws", "u1", "   ");
+    await store.editAndResend("ws", "a1", "hi there");
+
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+    expect(store.turns[0].content).toBe("hello");
+  });
+});
+
+describe("follow-up suggestions", () => {
+  it("attaches two or three follow-ups when an answer settles", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "Done." });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+
+    const followUps = store.turns[1].followUps ?? [];
+    expect(followUps.length).toBeGreaterThanOrEqual(2);
+    expect(followUps.length).toBeLessThanOrEqual(3);
+  });
+
+  it("offers none on a stopped turn", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "partial" });
+      handlers.onEvent({ type: "stopped" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+
+    expect(store.turns[1].followUps).toBeUndefined();
+  });
+
+  it("a new question retires the previous answer's follow-ups", async () => {
+    // Fresh per settle, so a dropped implementation from an earlier test can
+    // never leave this turn streaming (which would retire the wrong answer).
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "an answer" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "first");
+    expect(store.turns[1].followUps?.length).toBeGreaterThan(0);
+    await store.send("ws", "second");
+
+    expect(store.turns[1].followUps).toBeUndefined();
+    expect(store.turns[3].followUps?.length).toBeGreaterThan(0);
+  });
+
+  it("uses the translator the panel registers", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "Done." });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+    store.setTranslator((key) => `translated:${key}`);
+
+    await store.send("ws", "hello");
+
+    expect(
+      store.turns[1].followUps?.every((suggestion) => suggestion.startsWith("translated:copilot.follow_ups."))
+    ).toBe(true);
   });
 });

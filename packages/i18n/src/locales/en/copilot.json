@@ -54,6 +54,28 @@
       "snapshot_from": "snapshot from {time}",
       "earlier_messages_summarised": "Earlier messages summarized"
     },
+    "message_actions": {
+      "copy": "Copy answer",
+      "copied": "Copied",
+      "regenerate": "Regenerate answer",
+      "edit": "Edit",
+      "edit_and_resend": "Edit and resend",
+      "resend": "Resend",
+      "cancel": "Cancel",
+      "truncate_warning": "Sending this removes every message after it and answers again.",
+      "delete_and_resend": "Delete and resend"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Did every change apply, and what is left?",
+      "undo_or_change": "Undo that change or adjust it",
+      "dig_into_items": "Show the key details of what you found",
+      "narrow_the_search": "Narrow that down by priority",
+      "answer_the_question": "Answer your question: yes, go ahead",
+      "act_on_this": "What should we do next on {name}?",
+      "what_next": "What is the next step on {name}?",
+      "turn_into_items": "Turn that into work items",
+      "shorten_the_answer": "Make that shorter"
+    },
     "actions": {
       "approved_and_applied": "Approved and applied.",
       "rejected": "Rejected.",

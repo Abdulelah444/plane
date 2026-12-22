@@ -109,6 +109,12 @@ beforeEach(async () => {
   };
   service.saveCopilotSession.mockResolvedValue(emptySession);
   service.getCopilotSession.mockResolvedValue(emptySession);
+  service.submitCopilotFeedback.mockImplementation(async (_slug, data) => ({
+    id: "f1",
+    message_id: data.message_id,
+    rating: data.rating,
+    session_id: data.session_id ?? "s1",
+  }));
   store.isOpen = true;
   store.minimised = false;
   store.turns = [];
@@ -120,6 +126,8 @@ beforeEach(async () => {
   store.historyLoadError = null;
   store.isLoadingSession = false;
   store.isLoadingHistory = false;
+  store.surfaces = { messageActions: true, followUps: true };
+  store.surfaceOverrides = { messageActions: true, followUps: true };
 });
 
 describe("CopilotPanel send and stream", () => {
@@ -252,5 +260,155 @@ describe("CopilotPanel send and stream", () => {
       context?: { screen?: { type: string }[] };
     };
     expect(data.context?.screen?.map((item) => item.type)).toContain("work_item");
+  });
+});
+
+const settledAnswer = (text = "Here is the answer") => {
+  service.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+    handlers.onEvent({ type: "text_delta", text });
+    handlers.onEvent({ type: "done" });
+  });
+};
+
+const sendMessage = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
+  await user.type(screen.getByPlaceholderText("Ask the copilot, paste text, or drop a file…"), text);
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(store.turns.at(-1)?.state).toBe("complete"));
+};
+
+describe("CopilotPanel message actions", () => {
+  it("offers Copy, Regenerate and both thumbs under a finished answer", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    expect(screen.getByLabelText("Copy answer")).toBeTruthy();
+    expect(screen.getByLabelText("Regenerate answer")).toBeTruthy();
+    expect(screen.getByLabelText("Mark as helpful")).toBeTruthy();
+    expect(screen.getByLabelText("Mark as not helpful")).toBeTruthy();
+  });
+
+  it("copies the answer to the clipboard and confirms it", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    settledAnswer("copy me");
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    await user.click(screen.getByLabelText("Copy answer"));
+
+    expect(writeText).toHaveBeenCalledWith("copy me");
+    await waitFor(() => expect(screen.getByLabelText("Copied")).toBeTruthy());
+  });
+
+  it("Regenerate reruns the answer in place", async () => {
+    const user = userEvent.setup();
+    settledAnswer("first take");
+    renderPanel();
+    await sendMessage(user, "What is open?");
+    expect(service.startCopilotTurn).toHaveBeenCalledTimes(1);
+
+    settledAnswer("second take");
+    await user.click(screen.getByLabelText("Regenerate answer"));
+
+    await waitFor(() => expect(screen.getByTestId("copilot-answer").textContent).toBe("second take"));
+    expect(service.startCopilotTurn).toHaveBeenCalledTimes(2);
+    expect(store.turns.filter((turn) => turn.role === "user")).toHaveLength(1);
+  });
+
+  it("thumbs rate the answer", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    await user.click(screen.getByLabelText("Mark as helpful"));
+
+    await waitFor(() => expect(store.turns[1].feedback?.rating).toBe("up"));
+  });
+
+  it("hides the per-message bar when the person turns the surface off", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    store.surfaces = { messageActions: false, followUps: true };
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    expect(screen.queryByLabelText("Copy answer")).toBeNull();
+    expect(screen.queryByLabelText("Regenerate answer")).toBeNull();
+  });
+});
+
+describe("CopilotPanel edit and resend", () => {
+  it("asks before it drops the messages after the edited one", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    renderPanel();
+    await sendMessage(user, "hello");
+
+    await user.click(screen.getByLabelText("Edit and resend"));
+    const editor = screen.getByLabelText("Edit and resend") as HTMLTextAreaElement;
+    await user.clear(editor);
+    await user.type(editor, "hello, edited");
+    await user.click(screen.getByTestId("copilot-edit-resend"));
+
+    // Nothing is dropped yet: the confirmation is a separate step.
+    expect(screen.getByText("Sending this removes every message after it and answers again.")).toBeTruthy();
+    expect(service.startCopilotTurn).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId("copilot-edit-confirm"));
+
+    await waitFor(() => expect(service.startCopilotTurn).toHaveBeenCalledTimes(2));
+    expect(store.turns[0].content).toBe("hello, edited");
+    expect(store.turns).toHaveLength(2);
+  });
+
+  it("Cancel keeps the thread as it was", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    renderPanel();
+    await sendMessage(user, "hello");
+
+    await user.click(screen.getByLabelText("Edit and resend"));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByTestId("copilot-edit-form")).toBeNull();
+    expect(store.turns[0].content).toBe("hello");
+    expect(service.startCopilotTurn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("CopilotPanel follow-up suggestions", () => {
+  it("shows the suggestions under a finished answer and sends one on tap", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    const followUps = screen.getByTestId("copilot-follow-ups");
+    expect(followUps).toBeTruthy();
+    const first = followUps.querySelector("button") as HTMLButtonElement;
+    const label = first.textContent ?? "";
+    expect(label.length).toBeGreaterThan(0);
+
+    await user.click(first);
+
+    await waitFor(() => expect(service.startCopilotTurn).toHaveBeenCalledTimes(2));
+    const data = (service.startCopilotTurn.mock.calls.at(-1) as [string, unknown])[1] as {
+      messages: { content: string }[];
+    };
+    expect(data.messages.at(-1)?.content).toBe(label);
+  });
+
+  it("hides the suggestions when the surface is off", async () => {
+    const user = userEvent.setup();
+    settledAnswer();
+    store.surfaces = { messageActions: true, followUps: false };
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    expect(screen.queryByTestId("copilot-follow-ups")).toBeNull();
   });
 });

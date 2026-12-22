@@ -54,6 +54,28 @@
       "snapshot_from": "快照生成于 {time}",
       "earlier_messages_summarised": "更早的消息已总结"
     },
+    "message_actions": {
+      "copy": "复制回答",
+      "copied": "已复制",
+      "regenerate": "重新生成回答",
+      "edit": "编辑",
+      "edit_and_resend": "编辑并重新发送",
+      "resend": "重新发送",
+      "cancel": "取消",
+      "truncate_warning": "发送后会移除其后的所有消息并重新回答。",
+      "delete_and_resend": "删除并重新发送"
+    },
+    "follow_ups": {
+      "did_everything_apply": "所有更改是否都已应用，还剩下什么？",
+      "undo_or_change": "撤销该更改或进行调整",
+      "dig_into_items": "显示所找到内容的关键细节",
+      "narrow_the_search": "按优先级缩小范围",
+      "answer_the_question": "回答您的问题：是，继续",
+      "act_on_this": "我们接下来应该对 {name} 做什么？",
+      "what_next": "{name} 的下一步是什么？",
+      "turn_into_items": "将其转换为工作项",
+      "shorten_the_answer": "让回答更简短"
+    },
     "actions": {
       "approved_and_applied": "已批准并应用。",
       "rejected": "已拒绝。",

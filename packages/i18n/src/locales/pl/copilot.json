@@ -54,6 +54,28 @@
       "snapshot_from": "migawka z {time}",
       "earlier_messages_summarised": "Wcześniejsze wiadomości podsumowane"
     },
+    "message_actions": {
+      "copy": "Kopiuj odpowiedź",
+      "copied": "Skopiowano",
+      "regenerate": "Wygeneruj odpowiedź ponownie",
+      "edit": "Edytuj",
+      "edit_and_resend": "Edytuj i wyślij ponownie",
+      "resend": "Wyślij ponownie",
+      "cancel": "Anuluj",
+      "truncate_warning": "Wysłanie usunie wszystkie kolejne wiadomości i odpowie ponownie.",
+      "delete_and_resend": "Usuń i wyślij ponownie"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Czy wszystkie zmiany zostały zastosowane i co zostało?",
+      "undo_or_change": "Cofnij tę zmianę lub ją popraw",
+      "dig_into_items": "Pokaż najważniejsze szczegóły znalezionych elementów",
+      "narrow_the_search": "Zawęź według priorytetu",
+      "answer_the_question": "Odpowiedz na swoje pytanie: tak, kontynuuj",
+      "act_on_this": "Co powinniśmy teraz zrobić z {name}?",
+      "what_next": "Jaki jest następny krok dla {name}?",
+      "turn_into_items": "Zamień to na elementy pracy",
+      "shorten_the_answer": "Skróć to"
+    },
     "actions": {
       "approved_and_applied": "Zatwierdzono i zastosowano.",
       "rejected": "Odrzucono.",

@@ -54,6 +54,28 @@
       "snapshot_from": "snímek z {time}",
       "earlier_messages_summarised": "Dřívější zprávy shrnuty"
     },
+    "message_actions": {
+      "copy": "Kopírovat odpověď",
+      "copied": "Zkopírováno",
+      "regenerate": "Vygenerovat odpověď znovu",
+      "edit": "Upravit",
+      "edit_and_resend": "Upravit a odeslat znovu",
+      "resend": "Odeslat znovu",
+      "cancel": "Zrušit",
+      "truncate_warning": "Odesláním se odstraní všechny zprávy za touto zprávou a odpověď se vygeneruje znovu.",
+      "delete_and_resend": "Smazat a odeslat znovu"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Projevily se všechny změny a co zbývá?",
+      "undo_or_change": "Vrátit tuto změnu nebo ji upravit",
+      "dig_into_items": "Ukaž klíčové podrobnosti toho, co jsi našel",
+      "narrow_the_search": "Zúžit výsledky podle priority",
+      "answer_the_question": "Odpověz na svou otázku: ano, pokračuj",
+      "act_on_this": "Co dál uděláme s {name}?",
+      "what_next": "Jaký je další krok u {name}?",
+      "turn_into_items": "Převést to na pracovní položky",
+      "shorten_the_answer": "Zkrátit odpověď"
+    },
     "actions": {
       "approved_and_applied": "Schváleno a použito.",
       "rejected": "Zamítnuto.",

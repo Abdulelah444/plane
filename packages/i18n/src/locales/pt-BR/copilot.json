@@ -54,6 +54,28 @@
       "snapshot_from": "captura de {time}",
       "earlier_messages_summarised": "Mensagens anteriores resumidas"
     },
+    "message_actions": {
+      "copy": "Copiar resposta",
+      "copied": "Copiado",
+      "regenerate": "Gerar resposta novamente",
+      "edit": "Editar",
+      "edit_and_resend": "Editar e reenviar",
+      "resend": "Reenviar",
+      "cancel": "Cancelar",
+      "truncate_warning": "Enviar remove todas as mensagens seguintes e responde novamente.",
+      "delete_and_resend": "Excluir e reenviar"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Todas as alterações foram aplicadas e o que falta?",
+      "undo_or_change": "Desfazer essa alteração ou ajustá-la",
+      "dig_into_items": "Mostrar os detalhes principais do que você encontrou",
+      "narrow_the_search": "Restringir por prioridade",
+      "answer_the_question": "Responder à sua pergunta: sim, pode continuar",
+      "act_on_this": "O que devemos fazer em seguida em {name}?",
+      "what_next": "Qual é o próximo passo em {name}?",
+      "turn_into_items": "Transformar isso em itens de trabalho",
+      "shorten_the_answer": "Deixar mais curto"
+    },
     "actions": {
       "approved_and_applied": "Aprovado e aplicado.",
       "rejected": "Rejeitado.",

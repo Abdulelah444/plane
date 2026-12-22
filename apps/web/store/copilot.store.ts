@@ -24,7 +24,9 @@ import type {
   TCopilotPlan,
   TCopilotSessionAttachment,
   TCopilotWindowMode,
+  TUserCopilotSettingsUpdate as TCopilotUserCopilotSettingsUpdate,
 } from "@plane/types";
+import { copilotFollowUps, type TCopilotSuggestionInput } from "@/components/copilot/copilot-follow-ups";
 
 const copilotService = new AICopilotService();
 
@@ -76,6 +78,75 @@ function readDockedWidth(): number {
 }
 
 export type TCopilotMessageState = "complete" | "streaming" | "error" | "stopped";
+
+/**
+ * A copilot surface that can be switched off per workspace (by an admin) and
+ * per person. Everything defaults ON. ``messageActions`` is the per-message bar
+ * (Copy / Regenerate / thumbs / Edit and resend); ``followUps`` is the 2–3
+ * suggested prompts under each answer.
+ */
+export type TCopilotInlineSurface = "messageActions" | "followUps";
+
+/** The effective on/off state of every inline surface, keyed by surface. */
+export type TCopilotSurfaceState = Record<TCopilotInlineSurface, boolean>;
+
+/** The temporary settings-model fields card 52 replaces (read from the settings API today).
+ *
+ * Optional and loosely typed on purpose: the effective read accepts both the
+ * full settings response and the update payload, without either type needing an
+ * index signature.
+ */
+export type TCopilotSurfaceSettings = {
+  /** Workspace admins may switch a surface off for the whole workspace. */
+  message_actions_workspace_enabled?: boolean;
+  /** The signed-in person's own switch; off wins over the workspace. */
+  message_actions_enabled?: boolean;
+  follow_ups_workspace_enabled?: boolean;
+  follow_ups_enabled?: boolean;
+};
+
+/** A settings payload as the surface readers accept it (any subset of the keys). */
+type TSurfaceReadable = {
+  message_actions_workspace_enabled?: boolean;
+  message_actions_enabled?: boolean;
+  follow_ups_workspace_enabled?: boolean;
+  follow_ups_enabled?: boolean;
+};
+
+/** Read the effective surface switches from the settings API payload.
+ *
+ * A surface is on only when the workspace admin allows it *and* the person has
+ * not turned it off; a missing field means never set, so it defaults ON (the
+ * default for new users). Card 52 folds these keys into the unified settings
+ * model; the effective read then stays the same.
+ */
+export function readSurfaceState(settings?: TSurfaceReadable | null): TCopilotSurfaceState {
+  return {
+    messageActions:
+      settings?.message_actions_workspace_enabled !== false && settings?.message_actions_enabled !== false,
+    followUps: settings?.follow_ups_workspace_enabled !== false && settings?.follow_ups_enabled !== false,
+  };
+}
+
+/** Read the person's own switches from the settings payload (missing means on). */
+export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Record<TCopilotInlineSurface, boolean> {
+  return {
+    messageActions: settings?.message_actions_enabled !== false,
+    followUps: settings?.follow_ups_enabled !== false,
+  };
+}
+
+/** The settings-API keys a person's own switch writes, per surface. */
+const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
+  messageActions: "message_actions_enabled",
+  followUps: "follow_ups_enabled",
+};
+
+/** The settings-API keys the workspace-admin switch writes, per surface. */
+const SURFACE_WORKSPACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
+  messageActions: "message_actions_workspace_enabled",
+  followUps: "follow_ups_workspace_enabled",
+};
 
 /** The most-specific item a screen-context payload names, as a short label. */
 export const copilotScreenLabel = (context?: Record<string, unknown>): string | undefined => {
@@ -150,10 +221,44 @@ export type TCopilotTurn = TAICopilotMessage & {
   traceId?: string;
   /** The user's thumbs rating on this assistant message, restored on reload. */
   feedback?: TAICopilotMessageFeedback;
+  /** The 2–3 one-tap follow-up prompts offered under a settled answer. */
+  followUps?: string[];
 };
 
 /** How long a proposed card stays actionable before it expires. */
 export const CARD_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+/** A turn id unique within this page load. Two turns sent in the same
+ * millisecond (a fast Regenerate or Resend) must still have distinct ids, or
+ * the transcript cannot tell them apart. */
+let turnSequence = 0;
+const nextTurnId = (role: "user" | "assistant") => {
+  turnSequence += 1;
+  return `${role}-${Date.now()}-${turnSequence}`;
+};
+
+/**
+ * The store's default English copy for the follow-up chips. The panel registers
+ * the live ``t`` (``setTranslator``) so chips follow the user's language; tests
+ * and any code path that settles a turn before the panel mounts still get
+ * readable labels instead of raw keys.
+ */
+const DEFAULT_FOLLOW_UP_COPY: Record<string, (params?: Record<string, unknown>) => string> = {
+  "copilot.follow_ups.did_everything_apply": () => "Did every change apply, and what is left?",
+  "copilot.follow_ups.undo_or_change": () => "Undo that change or adjust it",
+  "copilot.follow_ups.dig_into_items": () => "Show the key details of what you found",
+  "copilot.follow_ups.narrow_the_search": () => "Narrow that down by priority",
+  "copilot.follow_ups.answer_the_question": () => "Answer your question: yes, go ahead",
+  "copilot.follow_ups.act_on_this": (params) => `What should we do next on ${String(params?.name ?? "this")}?`,
+  "copilot.follow_ups.what_next": (params) => `What is the next step on ${String(params?.name ?? "this")}?`,
+  "copilot.follow_ups.turn_into_items": () => "Turn that into work items",
+  "copilot.follow_ups.shorten_the_answer": () => "Make that shorter",
+};
+
+function defaultTranslator(key: string, params?: Record<string, unknown>): string {
+  const format = DEFAULT_FOLLOW_UP_COPY[key];
+  return format ? format(params) : key;
+}
 
 export interface ICopilotStore {
   isOpen: boolean;
@@ -189,6 +294,11 @@ export interface ICopilotStore {
   dockSide: TCopilotDockSide;
   /** Whether approval cards show before/after diffs by default. Server-backed. */
   alwaysShowDiffs: boolean;
+  /** The effective on/off state of every inline surface (workspace allows AND
+   * the person has not turned it off). Server-backed, on by default. */
+  surfaces: TCopilotSurfaceState;
+  /** The person's own switches as stored, so the admin view shows what it changes. */
+  surfaceOverrides: Record<TCopilotInlineSurface, boolean>;
   /** True while the panel is collapsed to the launcher (conversation kept). */
   minimised: boolean;
   /** True while the user's window-mode preference is still loading. */
@@ -220,6 +330,8 @@ export interface ICopilotStore {
   retry: (workspaceSlug: string, turnId: string) => Promise<void>;
   /** Continue a turn that ran out of steps, replaying the conversation. */
   continueTurn: (workspaceSlug: string, turnId: string) => Promise<void>;
+  /** Register the live translator so follow-up chips follow the user's language. */
+  setTranslator: (translate?: (key: string, params?: Record<string, unknown>) => string) => void;
   approve: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => Promise<void>;
   reject: (workspaceSlug: string, actionId: string, note?: string) => Promise<void>;
   /** Mark a proposed write as passed over, so the model hears "skipped". */
@@ -232,6 +344,16 @@ export interface ICopilotStore {
   redo: (workspaceSlug: string, actionId: string) => Promise<void>;
   /** Rate an assistant message up or down; sending the same rating clears it. */
   rateMessage: (workspaceSlug: string, turnId: string, rating: "up" | "down") => Promise<void>;
+  /** Re-run a finished assistant answer in place, with the same context and the
+   * conversation as it stood before the answer. */
+  regenerate: (workspaceSlug: string, turnId: string) => Promise<void>;
+  /** Edit a sent user message and resend it: everything after that message is
+   * dropped (the confirmation happens in the panel), then the turn reruns. */
+  editAndResend: (workspaceSlug: string, turnId: string, content: string) => Promise<void>;
+  /** Persist the signed-in person's own on/off switch for an inline surface. */
+  setSurfaceEnabled: (surface: TCopilotInlineSurface, enabled: boolean) => Promise<void>;
+  /** Persist the workspace-admin allow switch for an inline surface (admins only). */
+  setSurfaceWorkspaceEnabled: (surface: TCopilotInlineSurface, enabled: boolean) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
   /** Load the chat history list for the workspace. */
@@ -282,6 +404,9 @@ export class CopilotStore implements ICopilotStore {
   mode: TCopilotWindowMode = "docked";
   dockSide: TCopilotDockSide = "right";
   alwaysShowDiffs = true;
+  surfaces: TCopilotSurfaceState = readSurfaceState();
+  /** The person's own switches when the settings last loaded, for the admin view. */
+  surfaceOverrides: Record<TCopilotInlineSurface, boolean> = readPersonalSurfaceState();
   minimised = false;
   isLoadingWindowSettings = false;
   dockedWidth = readDockedWidth();
@@ -297,13 +422,15 @@ export class CopilotStore implements ICopilotStore {
   private activeTurnId: string | null = null;
   /** The workspace the in-flight turn belongs to. */
   private activeTurnSlug: string | null = null;
+  /** The live translator the follow-up chips use; English by default. */
+  private translate: (key: string, params?: Record<string, unknown>) => string = defaultTranslator;
 
   constructor() {
     makeObservable(this, {
       isOpen: observable,
       isStreaming: observable,
       isApplyingDecision: observable,
-      turns: observable,
+      turns: observable.ref,
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
@@ -318,6 +445,8 @@ export class CopilotStore implements ICopilotStore {
       mode: observable,
       dockSide: observable,
       alwaysShowDiffs: observable,
+      surfaces: observable.ref,
+      surfaceOverrides: observable.ref,
       minimised: observable,
       isLoadingWindowSettings: observable,
       dockedWidth: observable,
@@ -340,6 +469,10 @@ export class CopilotStore implements ICopilotStore {
       undo: action,
       redo: action,
       rateMessage: action,
+      regenerate: action,
+      editAndResend: action,
+      setSurfaceEnabled: action,
+      setSurfaceWorkspaceEnabled: action,
       loadSession: action,
       newChat: action,
       listHistory: action,
@@ -449,6 +582,8 @@ export class CopilotStore implements ICopilotStore {
         this.mode = settings.mode ?? "docked";
         this.dockSide = settings.dock_side ?? "right";
         this.alwaysShowDiffs = settings.always_show_diffs ?? true;
+        this.surfaces = readSurfaceState(settings);
+        this.surfaceOverrides = readPersonalSurfaceState(settings);
       });
     } catch {
       // Keep the current value; defaults already stand in.
@@ -530,6 +665,59 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
+  /**
+   * Persist the person's own switch for an inline surface. Optimistic: the
+   * surface flips at once (and the panel stops/restarts showing it), then the
+   * server's effective state reconciles it. A failure reverts so a switch that
+   * could not be saved never pretends it was.
+   */
+  setSurfaceEnabled = async (surface: TCopilotInlineSurface, enabled: boolean) => {
+    const previous = this.surfaces;
+    const previousOverrides = this.surfaceOverrides;
+    runInAction(() => {
+      this.surfaces = { ...previous, [surface]: enabled };
+      this.surfaceOverrides = { ...previousOverrides, [surface]: enabled };
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({
+        [SURFACE_SETTING_KEY[surface]]: enabled,
+      } as TCopilotUserCopilotSettingsUpdate);
+      runInAction(() => {
+        this.surfaces = readSurfaceState(saved);
+        this.surfaceOverrides = readPersonalSurfaceState(saved);
+      });
+    } catch {
+      runInAction(() => {
+        this.surfaces = previous;
+        this.surfaceOverrides = previousOverrides;
+      });
+    }
+  };
+
+  /** Persist the workspace-admin allow switch for an inline surface (admins only). */
+  setSurfaceWorkspaceEnabled = async (surface: TCopilotInlineSurface, enabled: boolean) => {
+    const previous = this.surfaces;
+    const previousOverrides = this.surfaceOverrides;
+    runInAction(() => {
+      // The admin switch only closes the surface: a person's own off stays off.
+      this.surfaces = { ...previous, [surface]: enabled ? this.surfaces[surface] : false };
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({
+        [SURFACE_WORKSPACE_SETTING_KEY[surface]]: enabled,
+      } as TCopilotUserCopilotSettingsUpdate);
+      runInAction(() => {
+        this.surfaces = readSurfaceState(saved);
+        this.surfaceOverrides = readPersonalSurfaceState(saved);
+      });
+    } catch {
+      runInAction(() => {
+        this.surfaces = previous;
+        this.surfaceOverrides = previousOverrides;
+      });
+    }
+  };
+
   reset = () => {
     this.abortController?.abort();
     this.abortController = null;
@@ -575,6 +763,24 @@ export class CopilotStore implements ICopilotStore {
       .filter((message) => message.content.trim().length > 0);
 
   /**
+   * The conversation up to (and excluding) a given turn. Used by Regenerate and
+   * Edit and resend so the model sees history as it stood *before* the answer
+   * being replaced, never the answer itself or anything after it.
+   */
+  private historyUpTo = (turn: TCopilotTurn): TAICopilotMessage[] => {
+    const list = this.turns as unknown as { id: string; role: "user" | "assistant"; content: string }[];
+    const out: TAICopilotMessage[] = [];
+    for (const entry of list) {
+      // Everything before the turn being replaced, never the turn itself.
+      if (entry.id === turn.id) return out;
+      if (entry.content.trim().length > 0) out.push({ role: entry.role, content: entry.content });
+    }
+    // The turn is no longer in the transcript: replay nothing rather than the
+    // whole conversation, which would feed the very answer being replaced.
+    return [];
+  };
+
+  /**
    * Read-tool results from completed turns, replayed so a follow-up question
    * about an item already read does not re-fetch it. The server compacts and
    * trims this to the token budget.
@@ -583,6 +789,24 @@ export class CopilotStore implements ICopilotStore {
     this.turns
       .filter((turn) => turn.role === "assistant" && turn.state === "complete")
       .flatMap((turn) => turn.toolResults.map((entry) => ({ tool: entry.tool, result: entry.result })));
+
+  /** The translation function the follow-up chips use (registered by the panel). */
+  setTranslator = (translate?: (key: string, params?: Record<string, unknown>) => string) => {
+    if (!translate) return;
+    // Not observable state: it is a function the store only reads at settle
+    // time, and an action so the panel may register it from a React effect.
+    runInAction(() => {
+      this.translate = translate;
+    });
+  };
+
+  /** What a settled turn did, as the input the follow-up rules read. */
+  private followUpInput = (turn: TCopilotTurn): TCopilotSuggestionInput => ({
+    content: turn.content,
+    toolResults: turn.toolResults,
+    proposedTools: turn.actions.map((card) => card.tool).filter((tool) => Boolean(tool)),
+    contextLabel: turn.contextLabel,
+  });
 
   /** Compact activity lines shown while a turn works; no blank chat. */
   pushStep = (turn: TCopilotTurn, text: string) => {
@@ -674,6 +898,10 @@ export class CopilotStore implements ICopilotStore {
       turn.state = e.stopped ? "stopped" : "complete";
       if (e.stopped) turn.stopped = true;
       turn.steps = [];
+      // A settled answer offers its follow-ups; a stopped or failed one does not,
+      // and Resend/Regenerate clear them while the rerun streams.
+      turn.followUps =
+        turn.state === "complete" ? copilotFollowUps(this.translate, this.followUpInput(turn)) : undefined;
     } else if (e.type === "stopped") {
       turn.stopped = true;
       turn.state = "stopped";
@@ -691,7 +919,7 @@ export class CopilotStore implements ICopilotStore {
     if (this.isStreaming || (!message && attachments.length === 0)) return;
 
     const userTurn: TCopilotTurn = {
-      id: `user-${Date.now()}`,
+      id: nextTurnId("user"),
       role: "user",
       content: message,
       state: "complete",
@@ -703,8 +931,14 @@ export class CopilotStore implements ICopilotStore {
     const history = [...this.history(), { role: "user" as const, content: message }];
     const read_memory = this.readMemory();
 
+    // A new question retires the previous answer's follow-up chips, so only the
+    // newest answer ever offers them.
+    for (const previous of this.turns) {
+      if (previous.role === "assistant" && previous.followUps) previous.followUps = undefined;
+    }
+
     const assistantTurn: TCopilotTurn = {
-      id: `assistant-${Date.now()}`,
+      id: nextTurnId("assistant"),
       role: "assistant",
       content: "",
       state: "streaming",
@@ -1151,6 +1385,80 @@ export class CopilotStore implements ICopilotStore {
         turn.feedback = current ? { rating: current } : undefined;
       });
     }
+  };
+
+  /**
+   * Re-run a finished assistant answer in place, with the same context. The
+   * turn is cleared back to streaming and the conversation replayed as it stood
+   * *before* this answer was sent, so a Regenerate never feeds the previous
+   * answer back to the model as if it were history.
+   */
+  regenerate = async (workspaceSlug: string, turnId: string) => {
+    if (this.isStreaming || this.isApplyingDecision) return;
+    const turn = this.findTurn(turnId);
+    if (!turn || turn.role !== "assistant" || turn.state !== "complete") return;
+
+    const userTurn = this.precedingUserTurn(turnId);
+    if (!userTurn) return;
+
+    runInAction(() => {
+      turn.state = "streaming";
+      turn.error = undefined;
+      turn.content = "";
+      turn.actions = [];
+      turn.toolResults = [];
+      turn.steps = [];
+      turn.feedback = undefined;
+      turn.followUps = undefined;
+      turn.startedAt = Date.now();
+    });
+    this.lastContext = readContext(workspaceSlug) ?? this.lastContext;
+
+    const read_memory = this.readMemory();
+    await this.streamAssistantTurn(workspaceSlug, turn, this.historyUpTo(userTurn), read_memory, this.lastContext);
+  };
+
+  /**
+   * Edit a user message and resend it. The edited message and everything after
+   * it are dropped, then the turn reruns with the same context the edit now
+   * carries: the panel asks for confirmation before calling this, so the
+   * truncation is never silent.
+   */
+  editAndResend = async (workspaceSlug: string, turnId: string, content: string) => {
+    if (this.isStreaming || this.isApplyingDecision) return;
+    const message = content.trim();
+    if (!message) return;
+    const userTurn = this.findTurn(turnId);
+    if (!userTurn || userTurn.role !== "user") return;
+
+    const index = this.turns.findIndex((turn) => turn.id === turnId);
+    if (index < 0) return;
+
+    // The model must see the edited text, not the message it replaces: the
+    // conversation before the edited turn, then the edited message itself.
+    const history: TAICopilotMessage[] = this.historyUpTo(userTurn);
+    history.push({ role: "user", content: message });
+
+    const assistantTurn: TCopilotTurn = {
+      id: nextTurnId("assistant"),
+      role: "assistant",
+      content: "",
+      state: "streaming",
+      actions: [],
+      toolResults: [],
+      steps: [],
+      startedAt: Date.now(),
+    };
+
+    runInAction(() => {
+      // The edit rewrites history: the tail after it is gone by design.
+      userTurn.content = message;
+      this.turns = [...this.turns.slice(0, index), userTurn, assistantTurn];
+    });
+    this.persist(workspaceSlug);
+
+    const read_memory = this.readMemory();
+    await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, this.lastContext);
   };
 
   /**

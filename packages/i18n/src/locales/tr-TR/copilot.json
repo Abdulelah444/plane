@@ -54,6 +54,28 @@
       "snapshot_from": "{time} anlık görüntüsü",
       "earlier_messages_summarised": "Önceki mesajlar özetlendi"
     },
+    "message_actions": {
+      "copy": "Yanıtı kopyala",
+      "copied": "Kopyalandı",
+      "regenerate": "Yanıtı yeniden oluştur",
+      "edit": "Düzenle",
+      "edit_and_resend": "Düzenle ve yeniden gönder",
+      "resend": "Yeniden gönder",
+      "cancel": "İptal",
+      "truncate_warning": "Göndermek, bu mesajdan sonraki tüm mesajları kaldırır ve yeniden yanıtlar.",
+      "delete_and_resend": "Sil ve yeniden gönder"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Tüm değişiklikler uygulandı mı ve geriye ne kaldı?",
+      "undo_or_change": "Bu değişikliği geri al veya ayarla",
+      "dig_into_items": "Bulduklarının önemli ayrıntılarını göster",
+      "narrow_the_search": "Önceliğe göre daralt",
+      "answer_the_question": "Sorunuzu yanıtla: evet, devam et",
+      "act_on_this": "{name} için bundan sonra ne yapmalıyız?",
+      "what_next": "{name} için sonraki adım nedir?",
+      "turn_into_items": "Bunu iş öğelerine dönüştür",
+      "shorten_the_answer": "Daha kısa yap"
+    },
     "actions": {
       "approved_and_applied": "Onaylandı ve uygulandı.",
       "rejected": "Reddedildi.",

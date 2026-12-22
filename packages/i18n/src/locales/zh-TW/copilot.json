@@ -54,6 +54,28 @@
       "snapshot_from": "快照產生於 {time}",
       "earlier_messages_summarised": "較早的訊息已摘要"
     },
+    "message_actions": {
+      "copy": "複製回答",
+      "copied": "已複製",
+      "regenerate": "重新產生回答",
+      "edit": "編輯",
+      "edit_and_resend": "編輯並重新傳送",
+      "resend": "重新傳送",
+      "cancel": "取消",
+      "truncate_warning": "傳送後會移除其後的所有訊息並重新回答。",
+      "delete_and_resend": "刪除並重新傳送"
+    },
+    "follow_ups": {
+      "did_everything_apply": "所有變更是否都已套用，還剩下什麼？",
+      "undo_or_change": "復原該變更或進行調整",
+      "dig_into_items": "顯示所找到內容的關鍵細節",
+      "narrow_the_search": "依優先順序縮小範圍",
+      "answer_the_question": "回答您的問題：是，繼續",
+      "act_on_this": "我們接下來應該對 {name} 做什麼？",
+      "what_next": "{name} 的下一步是什麼？",
+      "turn_into_items": "將其轉換為工作項目",
+      "shorten_the_answer": "讓回答更簡短"
+    },
     "actions": {
       "approved_and_applied": "已核准並套用。",
       "rejected": "已拒絕。",

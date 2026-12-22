@@ -14,12 +14,17 @@ import { ComboboxField } from "@makeplane/propel/components/combobox-field";
 import { useFilter } from "@makeplane/propel/components/combobox";
 import { InputField } from "@makeplane/propel/components/input-field";
 import { setToast } from "@plane/blocks/toast";
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { AICopilotService } from "@plane/services";
 import type { TAIProvider, TAIProviderInput, TAIProviderKind, TAIProviderTask } from "@plane/types";
 import { cn } from "@plane/utils";
 // components
 import { ProfileSettingsHeading } from "@/components/settings/profile/heading";
+import { useCopilot } from "@/hooks/store/use-copilot";
+import { useUserPermissions } from "@/hooks/store/user";
+import { useWorkspace } from "@/hooks/store/use-workspace";
 import { CopilotMemorySettings } from "./copilot-memory";
+import { CopilotMessageControlsSettings } from "./copilot-message-controls";
 import { CopilotWindowModeSettings } from "./copilot-window-mode";
 
 const copilotService = new AICopilotService();
@@ -434,6 +439,41 @@ function ProviderForm(props: {
   );
 }
 
+/**
+ * The per-person message-control switches, plus the workspace-admin allow
+ * switches. Reads and writes through the Copilot store so an open panel picks
+ * the change up at once (the store also refreshes the effective state from the
+ * settings API after every save).
+ */
+const CopilotMessageControlsSection = observer(function CopilotMessageControlsSection() {
+  const { surfaces, surfaceOverrides, loadWindowSettings, setSurfaceEnabled, setSurfaceWorkspaceEnabled } =
+    useCopilot();
+  const { currentWorkspace } = useWorkspace();
+  const { allowPermissions } = useUserPermissions();
+  const workspaceSlug = currentWorkspace?.slug;
+  const isWorkspaceAdmin = allowPermissions(
+    [EUserPermissions.ADMIN],
+    EUserPermissionsLevel.WORKSPACE,
+    workspaceSlug ?? ""
+  );
+
+  // The settings API is the source of truth; read it when the section mounts.
+  useEffect(() => {
+    void loadWindowSettings();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <CopilotMessageControlsSettings
+      surfaces={surfaces}
+      personal={surfaceOverrides}
+      isWorkspaceAdmin={isWorkspaceAdmin}
+      onTogglePersonal={setSurfaceEnabled}
+      onToggleWorkspace={setSurfaceWorkspaceEnabled}
+    />
+  );
+});
+
 export const AIProvidersProfileSettings = observer(function AIProvidersProfileSettings() {
   const { data, mutate, isLoading } = useSWR(AI_PROVIDERS_KEY, () => copilotService.listProviders());
   const [isCreating, setIsCreating] = useState(false);
@@ -562,6 +602,7 @@ export const AIProvidersProfileSettings = observer(function AIProvidersProfileSe
       </div>
 
       <CopilotWindowModeSettings />
+      <CopilotMessageControlsSection />
       <CopilotMemorySettings />
     </div>
   );

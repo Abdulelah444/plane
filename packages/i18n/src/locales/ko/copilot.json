@@ -54,6 +54,28 @@
       "snapshot_from": "{time} 시점 스냅샷",
       "earlier_messages_summarised": "이전 메시지가 요약됨"
     },
+    "message_actions": {
+      "copy": "답변 복사",
+      "copied": "복사됨",
+      "regenerate": "답변 다시 생성",
+      "edit": "편집",
+      "edit_and_resend": "편집 후 다시 보내기",
+      "resend": "다시 보내기",
+      "cancel": "취소",
+      "truncate_warning": "보내면 이 메시지 이후의 모든 메시지가 삭제되고 다시 답변합니다.",
+      "delete_and_resend": "삭제 후 다시 보내기"
+    },
+    "follow_ups": {
+      "did_everything_apply": "모든 변경이 적용되었나요? 남은 일은 무엇인가요?",
+      "undo_or_change": "해당 변경 취소 또는 조정",
+      "dig_into_items": "찾은 내용의 핵심 세부 정보 보기",
+      "narrow_the_search": "우선순위로 좁히기",
+      "answer_the_question": "질문에 답하기: 예, 계속 진행하세요",
+      "act_on_this": "{name}에서 다음에 무엇을 해야 할까요?",
+      "what_next": "{name}의 다음 단계는 무엇인가요?",
+      "turn_into_items": "이 내용을 작업 항목으로 전환",
+      "shorten_the_answer": "더 짧게 요약"
+    },
     "actions": {
       "approved_and_applied": "승인 후 적용했습니다.",
       "rejected": "거절했습니다.",

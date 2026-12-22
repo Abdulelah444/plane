@@ -54,6 +54,28 @@
       "snapshot_from": "momentopname van {time}",
       "earlier_messages_summarised": "Eerdere berichten samengevat"
     },
+    "message_actions": {
+      "copy": "Antwoord kopiëren",
+      "copied": "Gekopieerd",
+      "regenerate": "Antwoord opnieuw genereren",
+      "edit": "Bewerken",
+      "edit_and_resend": "Bewerken en opnieuw verzenden",
+      "resend": "Opnieuw verzenden",
+      "cancel": "Annuleren",
+      "truncate_warning": "Verzenden verwijdert alle berichten daarna en geeft opnieuw antwoord.",
+      "delete_and_resend": "Verwijderen en opnieuw verzenden"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Zijn alle wijzigingen toegepast, en wat blijft er over?",
+      "undo_or_change": "Die wijziging ongedaan maken of aanpassen",
+      "dig_into_items": "De belangrijkste details tonen van wat je hebt gevonden",
+      "narrow_the_search": "Verfijnen op prioriteit",
+      "answer_the_question": "Je vraag beantwoorden: ja, ga je gang",
+      "act_on_this": "Wat moeten we nu doen aan {name}?",
+      "what_next": "Wat is de volgende stap voor {name}?",
+      "turn_into_items": "Daar werkitems van maken",
+      "shorten_the_answer": "Korter maken"
+    },
     "actions": {
       "approved_and_applied": "Goedgekeurd en toegepast.",
       "rejected": "Afgewezen.",

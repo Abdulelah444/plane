@@ -54,6 +54,28 @@
       "snapshot_from": "cuplikan dari {time}",
       "earlier_messages_summarised": "Pesan sebelumnya diringkas"
     },
+    "message_actions": {
+      "copy": "Salin jawaban",
+      "copied": "Disalin",
+      "regenerate": "Buat ulang jawaban",
+      "edit": "Edit",
+      "edit_and_resend": "Edit dan kirim ulang",
+      "resend": "Kirim ulang",
+      "cancel": "Batal",
+      "truncate_warning": "Mengirim akan menghapus semua pesan setelah ini dan menjawab ulang.",
+      "delete_and_resend": "Hapus dan kirim ulang"
+    },
+    "follow_ups": {
+      "did_everything_apply": "Apakah semua perubahan diterapkan, dan apa yang tersisa?",
+      "undo_or_change": "Batalkan perubahan itu atau sesuaikan",
+      "dig_into_items": "Tampilkan detail penting dari yang Anda temukan",
+      "narrow_the_search": "Persempit berdasarkan prioritas",
+      "answer_the_question": "Jawab pertanyaan Anda: ya, lanjutkan",
+      "act_on_this": "Apa yang harus kita lakukan selanjutnya pada {name}?",
+      "what_next": "Apa langkah berikutnya untuk {name}?",
+      "turn_into_items": "Ubah itu menjadi item kerja",
+      "shorten_the_answer": "Buat lebih singkat"
+    },
     "actions": {
       "approved_and_applied": "Disetujui dan diterapkan.",
       "rejected": "Ditolak.",
