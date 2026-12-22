@@ -265,6 +265,7 @@ from .ai import (
     CopilotFeedbackSubmitEndpoint,
     CopilotSessionDetailEndpoint,
     CopilotSessionEndpoint,
+    CopilotSessionExportEndpoint,
     CopilotSessionListEndpoint,
     ProjectAISettingsEndpoint,
     UserAIProviderEndpoint,

@@ -43,6 +43,7 @@ from plane.app.views import (
     UserCopilotSettingsEndpoint,
     CopilotSessionDetailEndpoint,
     CopilotSessionEndpoint,
+    CopilotSessionExportEndpoint,
     CopilotSessionListEndpoint,
     WorkspaceAISettingsEndpoint,
     WorkspaceSearchByMeaningDownloadEndpoint,
@@ -184,6 +185,12 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/sessions/<uuid:session_id>/",
         CopilotSessionDetailEndpoint.as_view(),
         name="copilot-session-detail",
+    ),
+    # One chat as a plain, pasteable Markdown transcript (download / copy).
+    path(
+        "workspaces/<str:slug>/ai/copilot/sessions/<uuid:session_id>/export/",
+        CopilotSessionExportEndpoint.as_view(),
+        name="copilot-session-export",
     ),
     # Copilot conversation
     path(

@@ -64,7 +64,13 @@
       "what_copilot_sees": "Copilot이 보는 항목",
       "snapshot_from": "{time} 시점 스냅샷",
       "earlier_messages_summarised": "이전 메시지가 요약됨",
-      "agent_suggestions": "에이전트 제안"
+      "agent_suggestions": "에이전트 제안",
+      "copy_chat": "채팅 복사",
+      "copy_chat_named": "채팅 {title} 복사",
+      "export_chat": "채팅을 Markdown으로 내보내기",
+      "export_chat_named": "채팅 {title}을(를) Markdown으로 내보내기",
+      "chat_copied": "복사됨",
+      "chat_downloaded": "다운로드됨"
     },
     "message_actions": {
       "copy": "답변 복사",

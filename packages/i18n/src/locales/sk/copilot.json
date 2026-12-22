@@ -64,7 +64,13 @@
       "what_copilot_sees": "Čo vidí Copilot",
       "snapshot_from": "snímka z {time}",
       "earlier_messages_summarised": "Skoršie správy zhrnuté",
-      "agent_suggestions": "Návrhy agentov"
+      "agent_suggestions": "Návrhy agentov",
+      "copy_chat": "Kopírovať chat",
+      "copy_chat_named": "Kopírovať chat {title}",
+      "export_chat": "Exportovať chat ako Markdown",
+      "export_chat_named": "Exportovať chat {title} ako Markdown",
+      "chat_copied": "Skopírované",
+      "chat_downloaded": "Stiahnuté"
     },
     "message_actions": {
       "copy": "Kopírovať odpoveď",

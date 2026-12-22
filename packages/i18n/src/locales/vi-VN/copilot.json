@@ -64,7 +64,13 @@
       "what_copilot_sees": "Copilot thấy gì",
       "snapshot_from": "ảnh chụp từ {time}",
       "earlier_messages_summarised": "Các tin nhắn trước đã được tóm tắt",
-      "agent_suggestions": "Đề xuất của tác nhân"
+      "agent_suggestions": "Đề xuất của tác nhân",
+      "copy_chat": "Sao chép cuộc trò chuyện",
+      "copy_chat_named": "Sao chép cuộc trò chuyện {title}",
+      "export_chat": "Xuất cuộc trò chuyện dưới dạng Markdown",
+      "export_chat_named": "Xuất cuộc trò chuyện {title} dưới dạng Markdown",
+      "chat_copied": "Đã sao chép",
+      "chat_downloaded": "Đã tải xuống"
     },
     "message_actions": {
       "copy": "Sao chép câu trả lời",

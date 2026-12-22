@@ -4,6 +4,7 @@
 
 from asgiref.sync import async_to_sync
 from django.db import IntegrityError, transaction
+from django.http import HttpResponse
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import status
@@ -33,6 +34,7 @@ from plane.utils.ai_copilot import describe_action, proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
 from plane.utils import copilot_embedding
 from plane.utils.copilot_surfaces import surface_payload
+from plane.utils.copilot_transcript import format_session_transcript
 from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
 
 from .base import BaseAPIView
@@ -1448,6 +1450,32 @@ class CopilotSessionDetailEndpoint(CopilotSessionView):
         # plans, instead of walking them one by one.
         CopilotSession.objects.filter(pk=session.pk).delete(soft=False)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CopilotSessionExportEndpoint(CopilotSessionView):
+    """One owned chat as a plain, pasteable Markdown transcript.
+
+    The whole conversation: every message, each tool call with its approval
+    decision and the result the write returned, the read-tool lookups behind an
+    answer, failed turns and trace ids. The panel copies it to the clipboard
+    (or downloads it as ``.md``) so a user can hand a broken chat to another
+    assistant, or to the people who maintain the copilot, without retyping it.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug, session_id):
+        session = self._owned_session(slug, session_id)
+        if session is None:
+            return Response({"error": "Session not found"}, status=status.HTTP_404_NOT_FOUND)
+        messages = list(session.messages.order_by("sequence", "created_at"))
+        transcript = format_session_transcript(session, messages, proposals=self._proposal_map(session))
+        filename = f"copilot-chat-{session.id}.md"
+        response = HttpResponse(transcript, content_type="text/markdown; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        # The transcript is the user's own conversation: never cached anywhere
+        # between the server and the browser.
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class CopilotFeedbackSubmitEndpoint(BaseAPIView):

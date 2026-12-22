@@ -18,6 +18,7 @@ import {
   CloseOutline,
   CopyOutline,
   DeleteOutline,
+  DownloadOutline,
   EditOutline,
   HistoryOutline,
   InboxOutline,
@@ -52,6 +53,8 @@ import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useIssues } from "@/hooks/store/use-issues";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
+import { downloadText } from "@/components/issues/description/export-document";
+
 import { CopilotActions } from "./copilot-actions";
 import { CopilotComposer } from "./composer/copilot-composer";
 import { useCopilotComposerEnabled } from "./composer/composer-setting";
@@ -122,6 +125,9 @@ const MOBILE_BREAKPOINT = 820;
 
 // The inbox's own service; the chat itself goes through the copilot store.
 const suggestionService = new AICopilotService();
+// The export reads the server's saved transcript directly (a plain download),
+// rather than anything the panel has painted.
+const chatExportService = new AICopilotService();
 
 /** A compact human size, e.g. "1.2 KB". */
 function formatBytes(bytes: number): string {
@@ -279,6 +285,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     suggestedPrompt,
     workspaceSlug: loadedFor,
     sessionAttachments,
+    // The saved identity of the chat on screen, for "Copy chat".
+    sessionId: currentChatId,
     summaryMessageCount,
     pendingSuggestionCount,
     setSuggestionCount,
@@ -324,6 +332,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   // The assistant turn whose Copy just confirmed, cleared after a moment.
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  // The whole chat's export: which chat is being fetched, and the one whose
+  // "Copied" / "Downloaded" confirmation is showing (cleared after a moment).
+  const [exportingChatId, setExportingChatId] = useState<string | null>(null);
+  const [exportedChat, setExportedChat] = useState<{ id: string; how: "copied" | "downloaded" } | null>(null);
   // The user message being edited; ``confirming`` asks before the thread tail is dropped.
   const [editingTurn, setEditingTurn] = useState<{
     turnId: string;
@@ -545,6 +557,48 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   };
 
   /**
+   * Copy a whole chat to the clipboard so it can be pasted into another
+   * assistant. The transcript comes from the server (messages, tool calls,
+   * approval decisions, results, failures), not the painted turns. When the
+   * clipboard is unavailable (insecure context or denied), the same Markdown is
+   * downloaded instead, so the export never silently does nothing.
+   */
+  const copyChat = async (chatId: string) => {
+    if (exportingChatId) return;
+    setExportingChatId(chatId);
+    try {
+      const transcript = await chatExportService.exportCopilotSession(workspaceSlug, chatId);
+      try {
+        await navigator.clipboard.writeText(transcript);
+        setExportedChat({ id: chatId, how: "copied" });
+      } catch {
+        downloadText({ filename: `copilot-chat-${chatId}.md`, text: transcript, mime: "text/markdown" });
+        setExportedChat({ id: chatId, how: "downloaded" });
+      }
+    } catch {
+      // The chat could not be read (deleted elsewhere, or the network dropped):
+      // leave the UI unchanged rather than confirming something that did not happen.
+    } finally {
+      setExportingChatId(null);
+    }
+  };
+
+  /** Download a whole chat as a `.md` file, for attaching to a bug report. */
+  const exportChat = async (chatId: string) => {
+    if (exportingChatId) return;
+    setExportingChatId(chatId);
+    try {
+      const transcript = await chatExportService.exportCopilotSession(workspaceSlug, chatId);
+      downloadText({ filename: `copilot-chat-${chatId}.md`, text: transcript, mime: "text/markdown" });
+      setExportedChat({ id: chatId, how: "downloaded" });
+    } catch {
+      // Same as Copy: no confirmation for something that did not happen.
+    } finally {
+      setExportingChatId(null);
+    }
+  };
+
+  /**
    * Change a work item's state straight from its answer card. Uses the project
    * issue store so every list on screen refreshes at once, not just the card.
    */
@@ -559,6 +613,13 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     const timer = setTimeout(() => setCopiedTurnId(null), 1500);
     return () => clearTimeout(timer);
   }, [copiedTurnId]);
+
+  /** Drop the chat export confirmation a moment after it was shown. */
+  useEffect(() => {
+    if (!exportedChat) return;
+    const timer = setTimeout(() => setExportedChat(null), 2000);
+    return () => clearTimeout(timer);
+  }, [exportedChat]);
 
   /** Everything after this user message will go; the panel asks first. */
   const confirmEdit = () => {
@@ -942,6 +1003,43 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   >
                     <HistoryOutline className="size-4" />
                   </button>
+                  {/* Copy the whole conversation as Markdown (falls back to a
+                      download when the clipboard is blocked). Hidden until the
+                      chat has been saved, since there is nothing to export before. */}
+                  {currentChatId && (
+                    <button
+                      type="button"
+                      onClick={() => void copyChat(currentChatId)}
+                      disabled={exportingChatId === currentChatId}
+                      className={cn(
+                        "grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1 disabled:opacity-50",
+                        exportedChat?.id === currentChatId && "text-accent-primary"
+                      )}
+                      // The label confirms the export in place (and is the
+                      // button's accessible name), then falls back to "Copy chat".
+                      aria-label={
+                        exportedChat?.id === currentChatId
+                          ? t(
+                              exportedChat.how === "copied"
+                                ? "copilot.panel.chat_copied"
+                                : "copilot.panel.chat_downloaded"
+                            )
+                          : t("copilot.panel.copy_chat")
+                      }
+                      title={
+                        exportedChat?.id === currentChatId
+                          ? t(
+                              exportedChat.how === "copied"
+                                ? "copilot.panel.chat_copied"
+                                : "copilot.panel.chat_downloaded"
+                            )
+                          : t("copilot.panel.copy_chat")
+                      }
+                      data-testid="copilot-copy-chat"
+                    >
+                      <CopyOutline className="size-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setShowFiles((value) => !value)}
@@ -1181,6 +1279,45 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                               data-testid="copilot-history-pin"
                             >
                               {session.is_pinned ? <PinFilled className="size-3" /> : <PinOutline className="size-3" />}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmingDelete(null);
+                                void copyChat(session.id);
+                              }}
+                              disabled={exportingChatId === session.id}
+                              className={cn(
+                                "grid size-5 place-items-center rounded-sm text-tertiary hover:bg-layer-2 hover:text-primary disabled:opacity-50",
+                                exportedChat?.id === session.id && "text-accent-primary"
+                              )}
+                              aria-label={t("copilot.panel.copy_chat_named", { title: session.title })}
+                              title={
+                                exportedChat?.id === session.id
+                                  ? t(
+                                      exportedChat.how === "copied"
+                                        ? "copilot.panel.chat_copied"
+                                        : "copilot.panel.chat_downloaded"
+                                    )
+                                  : t("copilot.panel.copy_chat")
+                              }
+                              data-testid="copilot-history-copy"
+                            >
+                              <CopyOutline className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmingDelete(null);
+                                void exportChat(session.id);
+                              }}
+                              disabled={exportingChatId === session.id}
+                              className="grid size-5 place-items-center rounded-sm text-tertiary hover:bg-layer-2 hover:text-primary disabled:opacity-50"
+                              aria-label={t("copilot.panel.export_chat_named", { title: session.title })}
+                              title={t("copilot.panel.export_chat")}
+                              data-testid="copilot-history-export"
+                            >
+                              <DownloadOutline className="size-3" />
                             </button>
                             <button
                               type="button"

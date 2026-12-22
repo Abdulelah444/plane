@@ -152,6 +152,9 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     # The turn loop aggregates usage across rounds and emits it on the ``done``
     # event; default to zero so a cancelled or prefix-failed turn still records.
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "calls": 0}
+    # What the model itself was given this turn. Stored on the message so an
+    # exported chat can show why the answer came out the way it did.
+    turn_meta = _turn_meta(context, summary)
 
     try:
         for event in generator:
@@ -160,7 +163,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             if cancelled():
                 append_event(redis, turn_id, {"type": "stopped"})
                 append_event(redis, turn_id, {"type": "done", "proposed": cards, "stopped": True})
-                _persist(turn, "".join(text_parts), cards, tool_results, usage=usage)
+                _persist(turn, "".join(text_parts), cards, tool_results, usage=usage, turn_meta=turn_meta)
                 _set_status(turn, CopilotTurn.STATUS_STOPPED)
                 record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
                 return
@@ -192,7 +195,16 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 if event_trace_id:
                     trace_id = str(event_trace_id)
 
-        _persist(turn, "".join(text_parts), cards, tool_results, error=error, usage=usage, trace_id=trace_id)
+        _persist(
+            turn,
+            "".join(text_parts),
+            cards,
+            tool_results,
+            error=error,
+            usage=usage,
+            trace_id=trace_id,
+            turn_meta=turn_meta,
+        )
         _set_status(
             turn,
             CopilotTurn.STATUS_ERROR if error and not saw_terminal else CopilotTurn.STATUS_DONE,
@@ -216,6 +228,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                     tool_results,
                     error=f"The copilot stopped unexpectedly ({detail})",
                     usage=usage,
+                    turn_meta=turn_meta,
                 )
                 _set_status(turn, CopilotTurn.STATUS_ERROR)
         except Exception:  # noqa: BLE001 - never mask the original failure
@@ -243,6 +256,7 @@ def _persist(
     error: str = "",
     usage: Optional[dict] = None,
     trace_id: str = "",
+    turn_meta: Optional[dict] = None,
 ) -> None:
     """Persist the assistant message this turn produced, once per turn.
 
@@ -252,7 +266,9 @@ def _persist(
     ``usage`` is the turn loop's summed token usage, written onto the message so
     the transcript itself answers "what did this answer cost". ``trace_id`` is
     the turn's W3C trace id (empty when tracing is off), kept on both the
-    message and the turn so the transcript links back to Langfuse.
+    message and the turn so the transcript links back to Langfuse. ``turn_meta``
+    is what the model was given (the conversation summary and the screen
+    context), kept only for the chat export.
     """
     session = _session_for(turn)
     if session is None:
@@ -271,6 +287,7 @@ def _persist(
         completion_tokens=int(usage.get("completion_tokens") or 0),
         cached_tokens=int(usage.get("cached_tokens") or 0),
         trace_id=trace_id or "",
+        turn_meta=turn_meta or {},
     )
     # Keep only the latest message reference on the turn row, and track the
     # session so a later cancel/reload can find the conversation.
@@ -282,6 +299,20 @@ def _persist(
         cached_tokens=int(usage.get("cached_tokens") or 0),
         trace_id=trace_id or "",
     )
+
+
+def _turn_meta(context, summary: str) -> dict:
+    """What the model was given for this turn: its running summary and the screen.
+
+    Bounded so a huge screen payload cannot bloat the message row; the export
+    truncates again anyway, this only caps what is stored.
+    """
+    meta: dict = {}
+    if summary:
+        meta["summary"] = summary[:8000]
+    if isinstance(context, dict) and context.get("screen"):
+        meta["screen"] = context["screen"]
+    return meta
 
 
 def _set_status(turn, status: str, *, error: str = "") -> None:

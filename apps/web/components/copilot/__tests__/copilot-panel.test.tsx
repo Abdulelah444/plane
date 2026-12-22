@@ -28,6 +28,7 @@ const service = vi.hoisted(() => ({
   getUserCopilotSettings: vi.fn(),
   updateUserCopilotSettings: vi.fn(),
   submitCopilotFeedback: vi.fn(),
+  exportCopilotSession: vi.fn(),
 }));
 
 vi.mock("@plane/services", async (importOriginal) => {
@@ -48,6 +49,7 @@ vi.mock("@plane/services", async (importOriginal) => {
       getUserCopilotSettings = service.getUserCopilotSettings;
       updateUserCopilotSettings = service.updateUserCopilotSettings;
       submitCopilotFeedback = service.submitCopilotFeedback;
+      exportCopilotSession = service.exportCopilotSession;
     },
   };
 });
@@ -137,6 +139,7 @@ beforeEach(async () => {
   };
   service.saveCopilotSession.mockResolvedValue(emptySession);
   service.getCopilotSession.mockResolvedValue(emptySession);
+  service.exportCopilotSession.mockResolvedValue("# Copilot chat: test\n\n## 👤 User\n\nhi\n");
   service.submitCopilotFeedback.mockImplementation(async (_slug, data) => ({
     id: "f1",
     message_id: data.message_id,
@@ -431,6 +434,57 @@ describe("CopilotPanel message actions", () => {
     expect(screen.queryByTestId("copilot-sources")).toBeNull();
     // The answer text still arrives, as plain Markdown.
     expect(screen.getByTestId("copilot-answer-text").textContent).toContain("Two items are open.");
+  });
+});
+
+describe("CopilotPanel chat export", () => {
+  it("copies the whole saved chat to the clipboard and confirms it", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    store.sessionId = "s1";
+    settledAnswer("an answer");
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    await user.click(screen.getByTestId("copilot-copy-chat"));
+
+    // The transcript comes from the server's saved chat, not the painted turns.
+    expect(service.exportCopilotSession).toHaveBeenCalledWith("acme", "s1");
+    expect(service.exportCopilotSession).toHaveBeenCalledWith("acme", "s1");
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("## 👤 User")));
+    await waitFor(() => expect(screen.getByLabelText("Copied")).toBeTruthy());
+  });
+
+  it("downloads the transcript when the clipboard is blocked", async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+      configurable: true,
+    });
+    const createObjectURL = vi.fn().mockReturnValue("blob:transcript");
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    store.sessionId = "s1";
+    settledAnswer("an answer");
+    renderPanel();
+    await sendMessage(user, "What is open?");
+
+    await user.click(screen.getByTestId("copilot-copy-chat"));
+
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(createObjectURL).toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByLabelText("Downloaded")).toBeTruthy());
+    click.mockRestore();
+  });
+
+  it("offers no Copy chat before the chat has been saved", async () => {
+    store.sessionId = null;
+    renderPanel();
+    await flush();
+
+    expect(screen.queryByTestId("copilot-copy-chat")).toBeNull();
   });
 });
 

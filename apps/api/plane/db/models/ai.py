@@ -364,6 +364,10 @@ class CopilotMessage(BaseModel):
     # round-tripped through the snapshot so feedback and the trace can key on a
     # message even though ``_apply_snapshot`` replaces every row each save.
     client_id = models.CharField(max_length=255, blank=True, default="")
+    # What the model itself was given for this turn (``{summary, screen}``),
+    # written by the background turn task. The panel never sends or renders it;
+    # it exists so an exported chat shows why the answer came out as it did.
+    turn_meta = models.JSONField(default=dict, blank=True)
 
     class Meta:
         verbose_name = "Copilot Message"

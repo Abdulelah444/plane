@@ -64,7 +64,13 @@
       "what_copilot_sees": "რას ხედავს კოპილოტი",
       "snapshot_from": "{time}-ის სურათი",
       "earlier_messages_summarised": "წინა შეტყობინებები შეჯამებულია",
-      "agent_suggestions": "აგენტების შემოთავაზებები"
+      "agent_suggestions": "აგენტების შემოთავაზებები",
+      "copy_chat": "ჩატის კოპირება",
+      "copy_chat_named": "ჩატის კოპირება {title}",
+      "export_chat": "ჩატის ექსპორტი Markdown-ად",
+      "export_chat_named": "ჩატის {title} ექსპორტი Markdown-ად",
+      "chat_copied": "დაკოპირებულია",
+      "chat_downloaded": "ჩამოტვირთულია"
     },
     "message_actions": {
       "copy": "პასუხის კოპირება",

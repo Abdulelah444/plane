@@ -64,7 +64,13 @@
       "what_copilot_sees": "Що бачить Copilot",
       "snapshot_from": "знімок від {time}",
       "earlier_messages_summarised": "Ранішні повідомлення зведено",
-      "agent_suggestions": "Пропозиції агентів"
+      "agent_suggestions": "Пропозиції агентів",
+      "copy_chat": "Копіювати чат",
+      "copy_chat_named": "Копіювати чат {title}",
+      "export_chat": "Експортувати чат як Markdown",
+      "export_chat_named": "Експортувати чат {title} як Markdown",
+      "chat_copied": "Скопійовано",
+      "chat_downloaded": "Завантажено"
     },
     "message_actions": {
       "copy": "Копіювати відповідь",

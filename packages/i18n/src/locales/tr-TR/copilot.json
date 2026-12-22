@@ -64,7 +64,13 @@
       "what_copilot_sees": "Copilot ne görüyor",
       "snapshot_from": "{time} anlık görüntüsü",
       "earlier_messages_summarised": "Önceki mesajlar özetlendi",
-      "agent_suggestions": "Ajan önerileri"
+      "agent_suggestions": "Ajan önerileri",
+      "copy_chat": "Sohbeti kopyala",
+      "copy_chat_named": "{title} sohbetini kopyala",
+      "export_chat": "Sohbeti Markdown olarak dışa aktar",
+      "export_chat_named": "{title} sohbetini Markdown olarak dışa aktar",
+      "chat_copied": "Kopyalandı",
+      "chat_downloaded": "İndirildi"
     },
     "message_actions": {
       "copy": "Yanıtı kopyala",

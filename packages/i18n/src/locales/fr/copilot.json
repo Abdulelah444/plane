@@ -64,7 +64,13 @@
       "what_copilot_sees": "Ce que voit le Copilot",
       "snapshot_from": "instantané de {time}",
       "earlier_messages_summarised": "Messages précédents résumés",
-      "agent_suggestions": "Suggestions des agents"
+      "agent_suggestions": "Suggestions des agents",
+      "copy_chat": "Copier le chat",
+      "copy_chat_named": "Copier le chat {title}",
+      "export_chat": "Exporter le chat en Markdown",
+      "export_chat_named": "Exporter le chat {title} en Markdown",
+      "chat_copied": "Copié",
+      "chat_downloaded": "Téléchargé"
     },
     "message_actions": {
       "copy": "Copier la réponse",

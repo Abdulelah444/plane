@@ -64,7 +64,13 @@
       "what_copilot_sees": "Apa yang dilihat copilot",
       "snapshot_from": "cuplikan dari {time}",
       "earlier_messages_summarised": "Pesan sebelumnya diringkas",
-      "agent_suggestions": "Saran agen"
+      "agent_suggestions": "Saran agen",
+      "copy_chat": "Salin obrolan",
+      "copy_chat_named": "Salin obrolan {title}",
+      "export_chat": "Ekspor obrolan sebagai Markdown",
+      "export_chat_named": "Ekspor obrolan {title} sebagai Markdown",
+      "chat_copied": "Disalin",
+      "chat_downloaded": "Diunduh"
     },
     "message_actions": {
       "copy": "Salin jawaban",

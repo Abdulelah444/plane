@@ -64,7 +64,13 @@
       "what_copilot_sees": "Copilot 所見內容",
       "snapshot_from": "快照產生於 {time}",
       "earlier_messages_summarised": "較早的訊息已摘要",
-      "agent_suggestions": "代理程式建議"
+      "agent_suggestions": "代理程式建議",
+      "copy_chat": "複製對話",
+      "copy_chat_named": "複製對話 {title}",
+      "export_chat": "將對話匯出為 Markdown",
+      "export_chat_named": "將對話 {title} 匯出為 Markdown",
+      "chat_copied": "已複製",
+      "chat_downloaded": "已下載"
     },
     "message_actions": {
       "copy": "複製回答",

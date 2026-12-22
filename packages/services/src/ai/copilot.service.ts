@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+// third party
+import type { AxiosRequestConfig } from "axios";
 // plane imports
 import { API_BASE_URL } from "@plane/constants";
 import type {
@@ -575,6 +577,22 @@ export class AICopilotService extends APIService {
   async createCopilotSession(workspaceSlug: string): Promise<TAICopilotSessionPayload> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/`)
       .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
+   * One chat as one plain, pasteable Markdown transcript (messages, tool calls,
+   * approval decisions, tool results, failures), for copying into another
+   * assistant. The server answers a download, so the body is read as text.
+   */
+  async exportCopilotSession(workspaceSlug: string, sessionId: string): Promise<string> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/sessions/${sessionId}/export/`, {}, {
+      responseType: "text",
+      transformResponse: [(data: unknown) => data],
+    } as AxiosRequestConfig)
+      .then((response) => String(response?.data ?? ""))
       .catch((error) => {
         throw error?.response?.data;
       });

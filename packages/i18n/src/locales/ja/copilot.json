@@ -64,7 +64,13 @@
       "what_copilot_sees": "Copilot が見ている情報",
       "snapshot_from": "{time} 時点のスナップショット",
       "earlier_messages_summarised": "以前のメッセージは要約済み",
-      "agent_suggestions": "エージェントの提案"
+      "agent_suggestions": "エージェントの提案",
+      "copy_chat": "チャットをコピー",
+      "copy_chat_named": "チャット「{title}」をコピー",
+      "export_chat": "チャットを Markdown でエクスポート",
+      "export_chat_named": "チャット「{title}」を Markdown でエクスポート",
+      "chat_copied": "コピーしました",
+      "chat_downloaded": "ダウンロードしました"
     },
     "message_actions": {
       "copy": "回答をコピー",

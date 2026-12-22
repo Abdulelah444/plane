@@ -64,7 +64,13 @@
       "what_copilot_sees": "Ce vede copilotul",
       "snapshot_from": "instantaneu din {time}",
       "earlier_messages_summarised": "Mesajele anterioare rezumate",
-      "agent_suggestions": "Sugestiile agenților"
+      "agent_suggestions": "Sugestiile agenților",
+      "copy_chat": "Copiază conversația",
+      "copy_chat_named": "Copiază conversația {title}",
+      "export_chat": "Exportă conversația ca Markdown",
+      "export_chat_named": "Exportă conversația {title} ca Markdown",
+      "chat_copied": "Copiat",
+      "chat_downloaded": "Descărcat"
     },
     "message_actions": {
       "copy": "Copiază răspunsul",
