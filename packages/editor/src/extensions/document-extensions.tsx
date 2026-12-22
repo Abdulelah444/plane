@@ -28,7 +28,12 @@ const extensionRegistry: TDocumentEditorAdditionalExtensionsRegistry[] = [
   {
     isEnabled: (disabledExtensions) => !disabledExtensions.includes("slash-commands"),
     getExtension: ({ disabledExtensions, flaggedExtensions, aiHandler }) =>
-      SlashCommands({ disabledExtensions, flaggedExtensions, onPickTemplate: aiHandler?.onPickTemplate }),
+      SlashCommands({
+        disabledExtensions,
+        flaggedExtensions,
+        onPickTemplate: aiHandler?.onPickTemplate,
+        onInlineEdit: aiHandler?.onInlineEdit,
+      }),
   },
 ];
 

@@ -474,6 +474,8 @@ export type TUserCopilotSettings = {
   always_show_diffs?: boolean;
   /** Whether the copilot may store and read the user's personal memory (defaults true). */
   memory_enabled?: boolean;
+  /** Whether the inline AI surfaces (``/ai``, selection menu, Continue writing) are on (defaults true). */
+  inline_edits_enabled?: boolean;
 };
 
 /** What the settings screen sends back when the user changes their preference. */

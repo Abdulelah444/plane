@@ -52,6 +52,13 @@ export type TAIHandler = {
    */
   onPickTemplate?: () => Promise<string | null>;
   /**
+   * The ``/ai`` slash command and the selection bubble menu. The host app owns
+   * the streaming request; the editor hands it the task, the selection and the
+   * surrounding document, and receives the streamed draft back. Returns the
+   * final HTML (or null to cancel) so the editor can insert it.
+   */
+  onInlineEdit?: (params: TInlineEditParams) => Promise<string | null>;
+  /**
    * Handlers for the template-section node (regenerate/clear/placeholder).
    * The editor renders the node; the app owns the pipeline and the DB lookup.
    */
@@ -68,4 +75,20 @@ export type TSectionRegenerateParams = {
   heading: string;
   prompt: string;
   currentBody: string;
+};
+
+/** The inline-edit request the host app resolves to a streamed draft. */
+export type TInlineEditParams = {
+  /** One of the inline-edit tasks: improve, shorten, lengthen, fix, tone, translate, summarise, continue, custom. */
+  task: string;
+  /** The user's own prompt, for the ``custom`` (``/ai``) task. */
+  prompt?: string;
+  /** The selected text, when the edit targets a selection. */
+  selection?: string;
+  /** The surrounding document text, sent as fenced context. */
+  document?: string;
+  /** The target tone, for the ``tone`` task. */
+  tone?: string;
+  /** The target language, for the ``translate`` task. */
+  language?: string;
 };

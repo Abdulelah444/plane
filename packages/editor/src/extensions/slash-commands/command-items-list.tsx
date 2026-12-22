@@ -5,6 +5,7 @@
  */
 
 import {
+  AiStar1Outline,
   ChatOutline,
   CodeOutline,
   DocumentationOutline,
@@ -63,6 +64,7 @@ export const getSlashCommandFilteredSections =
       disabledExtensions,
       flaggedExtensions,
       onPickTemplate,
+      onInlineEdit,
     } = args;
     // Data blocks are insertable by hand, not only through a template.
     const dataBlockCommands: { kind: TDataBlockType; title: string; description: string; searchTerms: string[] }[] = [
@@ -125,6 +127,25 @@ export const getSlashCommandFilteredSections =
                   icon: <DocumentationOutline className="size-3.5" />,
                   command: async ({ editor, range }: CommandProps) => {
                     const html = await onPickTemplate();
+                    if (html && range) {
+                      editor.chain().focus().deleteRange(range).insertContentAt(range.from, html).run();
+                    }
+                  },
+                },
+              ] as ISlashCommandItem[])
+            : []),
+          ...(onInlineEdit
+            ? ([
+                {
+                  commandKey: "ai" as const,
+                  key: "ai",
+                  title: "Ask AI",
+                  description: "Write with AI: describe what you want, then accept or discard the draft.",
+                  searchTerms: ["ai", "copilot", "write", "generate", "draft", "assistant"],
+                  icon: <AiStar1Outline className="size-3.5" />,
+                  command: async ({ editor, range }: CommandProps) => {
+                    const document = editor.getText();
+                    const html = await onInlineEdit({ task: "custom", document });
                     if (html && range) {
                       editor.chain().focus().deleteRange(range).insertContentAt(range.from, html).run();
                     }

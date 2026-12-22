@@ -10,7 +10,7 @@ export type IEditorPropsExtended = unknown;
 
 export type ICollaborativeDocumentEditorPropsExtended = unknown;
 
-export type TExtendedEditorCommands = "template";
+export type TExtendedEditorCommands = "template" | "ai";
 
 export type TExtendedCommandExtraProps = unknown;
 

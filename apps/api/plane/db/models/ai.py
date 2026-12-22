@@ -119,6 +119,11 @@ class UserCopilotSettings(BaseModel):
     # preferences, learned over conversations). On by default; a user can turn
     # it off to stop the copilot from remembering (and to hide the memory UI).
     memory_enabled = models.BooleanField(default=True)
+    # Whether the inline AI surfaces (``/ai`` slash command, selection menu,
+    # "Continue writing") are on for this user. Workspace admins can switch them
+    # off for everyone; this is the per-person override, on by default.
+    # Temporary flag: card 52 folds this into the one clear settings model.
+    inline_edits_enabled = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "User Copilot Settings"

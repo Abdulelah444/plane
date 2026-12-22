@@ -127,6 +127,8 @@ export type TExtensionProps = Pick<IEditorProps, "disabledExtensions" | "flagged
   additionalOptions?: TSlashCommandAdditionalOption[];
   /** ``/template`` handler — the host app's template picker resolving to section HTML. */
   onPickTemplate?: TAIHandler["onPickTemplate"];
+  /** ``/ai`` handler — the host app's streaming inline-edit request. */
+  onInlineEdit?: TAIHandler["onInlineEdit"];
 };
 
 export function SlashCommands(props: TExtensionProps) {

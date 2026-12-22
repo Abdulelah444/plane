@@ -494,6 +494,64 @@ export class AICopilotService extends APIService {
     }
   }
 
+  /**
+   * Stream one tool-free inline edit for the editor (``/ai`` slash command,
+   * selection menu, "Continue writing"). The server streams ``text_delta``
+   * events then a terminal ``done``/``error``, matching the turn loop's shapes.
+   */
+  async streamInlineEdit(
+    workspaceSlug: string,
+    data: {
+      task: string;
+      prompt?: string;
+      selection?: string;
+      document?: string;
+      tone?: string;
+      language?: string;
+    },
+    handlers: {
+      onEvent: (event: TAICopilotStreamEvent) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<void> {
+    const response = await fetch(`${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/inline-edit/`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal: handlers.signal,
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw payload?.error ? payload : { error: "The inline edit could not start." };
+    }
+
+    if (!response.body) throw { error: "Streaming is not supported by this browser." };
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (true) {
+      // Sequential by nature: each chunk must be decoded before the next read.
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      for (const chunk of chunks) {
+        const line = chunk.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          handlers.onEvent(JSON.parse(line.slice(5).trim()) as TAICopilotStreamEvent);
+        } catch {
+          // A malformed event should not kill the stream.
+        }
+      }
+    }
+  }
+
   /** Re-present an expired proposal as a fresh pending one (new server id). */
   async reproposeProposal(workspaceSlug: string, proposalId: string): Promise<TAICopilotProposalRepropose> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/repropose/`, {})

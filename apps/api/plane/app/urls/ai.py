@@ -9,6 +9,7 @@ from plane.app.views import (
     CopilotChangeHistoryEndpoint,
     CopilotFeedbackListEndpoint,
     CopilotFeedbackSubmitEndpoint,
+    CopilotInlineEditEndpoint,
     CopilotPlanUndoEndpoint,
     CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
@@ -176,6 +177,13 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/stream/",
         CopilotStreamEndpoint.as_view(),
         name="copilot-stream",
+    ),
+    # Inline edits for the editor (``/ai`` slash command, selection menu,
+    # "Continue writing").
+    path(
+        "workspaces/<str:slug>/ai/copilot/inline-edit/",
+        CopilotInlineEditEndpoint.as_view(),
+        name="copilot-inline-edit",
     ),
     # One background turn: resume its event stream and stop it.
     path(

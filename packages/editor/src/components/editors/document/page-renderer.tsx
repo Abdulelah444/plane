@@ -50,6 +50,7 @@ type Props = {
 
 export function PageRenderer(props: Props) {
   const {
+    aiHandler,
     bubbleMenuEnabled,
     disabledExtensions,
     displayConfig,
@@ -114,6 +115,7 @@ export function PageRenderer(props: Props) {
                     extendedEditorProps={extendedEditorProps}
                     flaggedExtensions={flaggedExtensions}
                     selectionActions={selectionActions}
+                    onInlineEdit={aiHandler?.onInlineEdit}
                   />
                 )}
                 {selectionActions?.onCommentThreadClick && (

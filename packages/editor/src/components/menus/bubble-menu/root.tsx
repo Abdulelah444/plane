@@ -13,7 +13,7 @@ import type { BubbleMenuProps } from "@tiptap/react/menus";
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 // plane imports
 import { Icon } from "@makeplane/propel/components/icon";
-import { ChatOutline } from "@makeplane/propel/icons";
+import { AiStar1Outline, ChatOutline } from "@makeplane/propel/icons";
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarSeparator } from "@makeplane/propel/elements/toolbar";
 // components
 import type { EditorMenuItem } from "@/components/menus";
@@ -37,13 +37,31 @@ import { isCellSelection } from "@/extensions/table/table/utilities/helpers";
 // helpers
 import { getSelectedPlainText, getSelectionContext, getCommentTargetAtSelection } from "@/helpers/comment-thread";
 // types
-import type { IEditorPropsExtended, TEditorCommands, TEditorSelectionActions, TExtensions } from "@/types";
+import type { IEditorPropsExtended, TAIHandler, TEditorCommands, TEditorSelectionActions, TExtensions } from "@/types";
 // local imports
 import { TextAlignmentSelector } from "./alignment-selector";
 import { BubbleMenuLinkSelector } from "./link-selector";
 
 // Explicit so the drag handler can address the plugin; BubbleMenu otherwise generates a unique key.
 const bubbleMenuPluginKey = new PluginKey("editorBubbleMenu");
+
+// The inline AI actions shown in the selection bubble menu. Each maps to a task
+// key the backend understands; ``tone``/``translate`` carry an extra target.
+const INLINE_EDIT_ACTIONS: {
+  key: string;
+  label: string;
+  task: string;
+  icon: React.ComponentType<React.SVGProps<SVGSVGElement>>;
+  extra?: { tone?: string; language?: string };
+}[] = [
+  { key: "improve", label: "Improve", task: "improve", icon: AiStar1Outline },
+  { key: "shorten", label: "Shorten", task: "shorten", icon: AiStar1Outline },
+  { key: "lengthen", label: "Lengthen", task: "lengthen", icon: AiStar1Outline },
+  { key: "fix", label: "Fix spelling & grammar", task: "fix", icon: AiStar1Outline },
+  { key: "tone", label: "Change tone", task: "tone", icon: AiStar1Outline, extra: { tone: "professional" } },
+  { key: "translate", label: "Translate", task: "translate", icon: AiStar1Outline, extra: { language: "English" } },
+  { key: "summarise", label: "Summarise", task: "summarise", icon: AiStar1Outline },
+];
 
 type EditorBubbleMenuProps = Omit<BubbleMenuProps, "children">;
 
@@ -80,10 +98,12 @@ type Props = {
   extendedEditorProps: IEditorPropsExtended;
   flaggedExtensions: TExtensions[];
   selectionActions?: TEditorSelectionActions;
+  /** The host app's streaming inline-edit handler, for the selection AI menu. */
+  onInlineEdit?: TAIHandler["onInlineEdit"];
 };
 
 export function EditorBubbleMenu(props: Props) {
-  const { editor, selectionActions } = props;
+  const { editor, selectionActions, onInlineEdit } = props;
   // states
   const [isSelecting, setIsSelecting] = useState(false);
   // refs
@@ -151,7 +171,48 @@ export function EditorBubbleMenu(props: Props) {
     selectionActions.onCommentSelection(target ? { text, prefix, suffix, target } : { text, prefix, suffix });
   }, [editor, selectionActions]);
 
+  // Inline AI edits on the selection: Improve, Shorten, Lengthen, Fix spelling
+  // & grammar, Change tone, Translate, Summarise. Each streams a draft through
+  // the host app's handler and replaces the selection with the accepted result.
+  const [aiBusy, setAiBusy] = useState(false);
+  const handleInlineEdit = useCallback(
+    async (task: string, extra?: { tone?: string; language?: string }) => {
+      if (!onInlineEdit || aiBusy) return;
+      const selection = getSelectedPlainText(editor);
+      if (!selection.trim()) return;
+      // Capture the range now: the draft dialog is async, so the selection may
+      // have collapsed by the time the user accepts; restoring it makes the
+      // accepted text replace exactly what was selected.
+      const range = { from: editor.state.selection.from, to: editor.state.selection.to };
+      setAiBusy(true);
+      try {
+        const html = await onInlineEdit({
+          task,
+          selection,
+          document: editor.getText(),
+          tone: extra?.tone,
+          language: extra?.language,
+        });
+        if (html) {
+          editor.chain().focus().deleteRange(range).insertContentAt(Math.min(range.from, range.to), html).run();
+        }
+      } finally {
+        setAiBusy(false);
+      }
+    },
+    [editor, onInlineEdit, aiBusy]
+  );
+
+  const showInlineEditActions = Boolean(onInlineEdit);
   const showSelectionActions = Boolean(selectionActions?.onCommentSelection);
+  const showAskCopilot = Boolean(selectionActions?.onAskCopilot);
+
+  const handleAskCopilot = useCallback(() => {
+    if (!selectionActions?.onAskCopilot) return;
+    const text = getSelectedPlainText(editor);
+    if (!text.trim()) return;
+    selectionActions.onAskCopilot({ text });
+  }, [editor, selectionActions]);
 
   // memoized: BubbleMenu re-sends its options to the plugin whenever this object changes
   const options: EditorBubbleMenuProps["options"] = useMemo(
@@ -300,6 +361,45 @@ export function EditorBubbleMenu(props: Props) {
                       <Icon icon={ChatOutline} />
                     </ToolbarButton>
                   )}
+                  {showAskCopilot && (
+                    <ToolbarButton
+                      type="button"
+                      size="sm"
+                      labeled={false}
+                      aria-label="Ask copilot"
+                      data-testid="editor-selection-ask-copilot"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAskCopilot();
+                      }}
+                    >
+                      <Icon icon={AiStar1Outline} />
+                    </ToolbarButton>
+                  )}
+                </ToolbarGroup>
+              </>
+            )}
+            {showInlineEditActions && (
+              <>
+                <ToolbarSeparator aria-hidden="true" />
+                <ToolbarGroup role="group" aria-label="AI actions">
+                  {INLINE_EDIT_ACTIONS.map((action) => (
+                    <ToolbarButton
+                      key={action.key}
+                      type="button"
+                      size="sm"
+                      labeled={false}
+                      aria-label={action.label}
+                      disabled={aiBusy}
+                      data-testid={`editor-selection-ai-${action.key}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleInlineEdit(action.task, action.extra);
+                      }}
+                    >
+                      <Icon icon={action.icon} />
+                    </ToolbarButton>
+                  ))}
                 </ToolbarGroup>
               </>
             )}

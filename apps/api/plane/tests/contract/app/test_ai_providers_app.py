@@ -372,6 +372,7 @@ class TestUserCopilotSettingsEndpoint:
             "dock_side": "right",
             "always_show_diffs": True,
             "memory_enabled": True,
+            "inline_edits_enabled": True,
         }
         # A read must not create a row.
         assert UserCopilotSettings.objects.filter(user=create_user).count() == 0
@@ -388,6 +389,7 @@ class TestUserCopilotSettingsEndpoint:
             "dock_side": "right",
             "always_show_diffs": True,
             "memory_enabled": True,
+            "inline_edits_enabled": True,
         }
         assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
 
@@ -404,6 +406,7 @@ class TestUserCopilotSettingsEndpoint:
             "dock_side": "left",
             "always_show_diffs": True,
             "memory_enabled": True,
+            "inline_edits_enabled": True,
         }
 
     @pytest.mark.django_db
@@ -430,4 +433,5 @@ class TestUserCopilotSettingsEndpoint:
             "dock_side": "right",
             "always_show_diffs": True,
             "memory_enabled": True,
+            "inline_edits_enabled": True,
         }

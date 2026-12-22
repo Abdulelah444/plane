@@ -184,6 +184,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "dock_side": UserCopilotSettings.SIDE_RIGHT,
                 "always_show_diffs": True,
                 "memory_enabled": True,
+                "inline_edits_enabled": True,
             }
         else:
             payload = {
@@ -191,6 +192,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "dock_side": settings_row.dock_side,
                 "always_show_diffs": settings_row.always_show_diffs,
                 "memory_enabled": settings_row.memory_enabled,
+                "inline_edits_enabled": settings_row.inline_edits_enabled,
             }
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -205,6 +207,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                     "dock_side": settings_row.dock_side,
                     "always_show_diffs": settings_row.always_show_diffs,
                     "memory_enabled": settings_row.memory_enabled,
+                    "inline_edits_enabled": settings_row.inline_edits_enabled,
                 },
                 status=status.HTTP_200_OK,
             )

@@ -57,6 +57,11 @@ export type TEditorSelectionActions = {
   }) => void;
   /** Called when the reader clicks a comment-thread highlight in the body. */
   onCommentThreadClick?: (threadId: string) => void;
+  /**
+   * Called with the plain-text selection when the user picks "Ask copilot". The
+   * host app captures the selection as copilot context and opens the panel.
+   */
+  onAskCopilot?: (selection: { text: string }) => void;
 };
 
 export type TEditorCommands =

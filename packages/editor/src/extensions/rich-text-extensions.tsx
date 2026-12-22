@@ -33,6 +33,7 @@ const extensionRegistry: TRichTextEditorAdditionalExtensionsRegistry[] = [
         disabledExtensions,
         flaggedExtensions,
         onPickTemplate: aiHandler?.onPickTemplate,
+        onInlineEdit: aiHandler?.onInlineEdit,
       }),
   },
 ];

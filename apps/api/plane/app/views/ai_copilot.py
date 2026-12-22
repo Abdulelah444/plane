@@ -183,6 +183,90 @@ class CopilotStreamEndpoint(BaseAPIView):
         return Response({"turn_id": str(turn.id)}, status=status.HTTP_201_CREATED)
 
 
+class CopilotInlineEditEndpoint(BaseAPIView):
+    """One tool-free inline edit for the editor (``/ai``, selection menu, continue).
+
+    Streams a single model call on the copilot provider with no tools, using the
+    fenced document context. Token usage is captured from the stream and counted
+    against the daily budget (card 16). The response is SSE with the same event
+    shapes as the turn loop (``text_delta`` / ``done`` / ``error``).
+    """
+
+    renderer_classes = (ServerSentEventRenderer,)
+    content_negotiation_class = AlwaysEventStream
+
+    throttle_classes = [CopilotTurnRateThrottle]
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        from plane.utils.ai_inline_edit import INLINE_EDIT_TASKS, stream_inline_edit
+
+        task = request.data.get("task") if isinstance(request.data, dict) else None
+        if not isinstance(task, str) or task not in INLINE_EDIT_TASKS:
+            return Response(
+                {"error": f"task must be one of: {', '.join(INLINE_EDIT_TASKS)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        prompt = request.data.get("prompt")
+        prompt = prompt if isinstance(prompt, str) else ""
+        selection = request.data.get("selection")
+        selection = selection if isinstance(selection, str) else ""
+        document = request.data.get("document")
+        document = document if isinstance(document, str) else ""
+        tone = request.data.get("tone")
+        tone = tone if isinstance(tone, str) else ""
+        language = request.data.get("language")
+        language = language if isinstance(language, str) else ""
+
+        # The inline edit runs on the user's own provider, like the copilot.
+        try:
+            provider = require_personal_provider(request.user, task="chat")
+        except AIProviderError as e:
+            return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        try:
+            check_token_budget(workspace, request.user)
+        except CopilotBudgetError as e:
+            return Response({"error": e.message, "code": e.code}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+        def event_stream():
+            usage = None
+            try:
+                for event in stream_inline_edit(
+                    provider,
+                    task=task,
+                    prompt=prompt,
+                    selection=selection,
+                    document=document,
+                    tone=tone,
+                    language=language,
+                ):
+                    if event.get("type") == "done" and isinstance(event.get("usage"), dict):
+                        usage = event.get("usage")
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
+                record_copilot_usage(workspace, request.user, usage, calls=(usage or {}).get("calls") or 1)
+            except Exception as e:
+                log_exception(e)
+                detail = str(e)[:200] or e.__class__.__name__
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "type": "error",
+                            "message": f"The inline edit stopped unexpectedly ({e.__class__.__name__}: {detail}).",
+                        }
+                    )
+                    + "\n\n"
+                )
+
+        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
 class CopilotTurnEventsEndpoint(BaseAPIView):
     """Stream one turn's events from its Redis stream, resumable by id.
 

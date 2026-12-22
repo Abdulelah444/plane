@@ -13,7 +13,6 @@ import type {
   CollaborationState,
   EditorRefApi,
   EditorTitleRefApi,
-  TAIMenuProps,
   TDisplayConfig,
   TFileHandler,
   TRealtimeConfig,
@@ -28,7 +27,6 @@ import { EditorMentionsRoot } from "@/components/editor/embeds/mentions";
 // hooks
 import { useEditorMention } from "@/hooks/editor";
 import { useMember } from "@/hooks/store/use-member";
-import { useWorkspace } from "@/hooks/store/use-workspace";
 import { useUser } from "@/hooks/store/user";
 import { usePageFilters } from "@/hooks/use-page-filters";
 import { useParseEditorContent } from "@/hooks/use-parse-editor-content";
@@ -38,6 +36,8 @@ import { useRealtimePageEvents } from "@/hooks/use-realtime-page-events";
 import type { TExtendedEditorExtensionsConfig } from "@/hooks/pages";
 import type { EPageStoreType } from "@/hooks/store";
 import { useEditorFlagging } from "@/hooks/use-editor-flagging";
+import { useCopilot } from "@/hooks/store/use-copilot";
+import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 // store
 import type { TPageInstance } from "@/store/pages/base-page";
 // local imports
@@ -47,7 +47,8 @@ import { PageContentBrowser } from "./summary";
 import { ESectionLayout } from "@plane/editor";
 import { useSectionGeneration } from "@/hooks/use-section-generation";
 import { GenerateSectionsModal } from "@/components/copilot/generate-sections-modal";
-import { EditorAIMenu } from "./ai/menu";
+import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
+import { useInlineEdit } from "@/hooks/use-inline-edit";
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { AIService } from "@/services/ai.service";
 import { PageCommentPanel } from "./comment-threads/panel";
@@ -143,7 +144,6 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   const templatePickerResolver = useRef<((html: string | null) => void) | null>(null);
   // store hooks
   const { data: currentUser } = useUser();
-  const { getWorkspaceBySlug } = useWorkspace();
   const { getUserDetails } = useMember();
   // derived values
   const {
@@ -152,7 +152,6 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     editor: { editorRef, updateAssetsList },
     setSyncingStatus,
   } = page;
-  const workspaceId = getWorkspaceBySlug(workspaceSlug)?.id ?? "";
   // use editor mention
   const { fetchMentions } = useEditorMention({
     enableAdvancedMentions: true,
@@ -256,17 +255,19 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     [projectId, workspaceSlug]
   );
 
-  const getAIMenu = useCallback(
-    ({ isOpen, onClose }: TAIMenuProps) => (
-      <EditorAIMenu
-        editorRef={editorRef}
-        isOpen={isOpen}
-        onClose={onClose}
-        workspaceId={workspaceId}
-        workspaceSlug={workspaceSlug}
-      />
-    ),
-    [editorRef, workspaceId, workspaceSlug]
+  // Inline AI edits: the ``/ai`` slash command and the selection bubble menu both
+  // stream through this handler, which shows the Accept/Discard/Try-again dialog.
+  const { onInlineEdit, dialogProps } = useInlineEdit(workspaceSlug);
+  // "Ask copilot" from the selection bubble menu: capture the selection as
+  // copilot context and open the panel.
+  const copilot = useCopilot();
+  const copilotContextStore = useCopilotContextStore();
+  const handleAskCopilot = useCallback(
+    ({ text }: { text: string }) => {
+      copilotContextStore.setTextSelection(text);
+      copilot.focus();
+    },
+    [copilot, copilotContextStore]
   );
 
   const serverHandler: TServerHandler = useMemo(
@@ -381,16 +382,16 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             disabledExtensions={documentEditorExtensions.disabled}
             flaggedExtensions={documentEditorExtensions.flagged}
             aiHandler={{
-              menu: getAIMenu,
               currentSectionVersion,
               onRefreshSection: handleRefreshSection,
               onPickTemplate: handlePickTemplate,
               onRegenerateSection: handleRegenerateSection,
+              onInlineEdit,
             }}
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}
             isFetchingFallbackBinary={isFetchingFallbackBinary}
-            selectionActions={pageCommentThreads?.selectionActions}
+            selectionActions={{ ...pageCommentThreads?.selectionActions, onAskCopilot: handleAskCopilot }}
           />
           {projectId && (
             <PageCommentPanel
@@ -408,6 +409,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             layout={ESectionLayout.PAGE}
             getEditorRef={() => editorRef}
           />
+          <InlineEditDialog {...dialogProps} />
           {projectId && (
             <TemplatePickerDialog
               isOpen={templatePickerOpen}
