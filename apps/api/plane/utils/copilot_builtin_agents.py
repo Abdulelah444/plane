@@ -150,7 +150,7 @@ BUILTIN_AGENTS: dict[str, BuiltinAgent] = {
             ),
             trigger_type="event",
             trigger_config={"events": ["intake_item.created"]},
-            allowed_tools=["update_work_item"],
+            allowed_tools=["update_work_item", "accept_intake_item", "mark_intake_duplicate"],
         ),
         BuiltinAgent(
             key="duplicate_guard",

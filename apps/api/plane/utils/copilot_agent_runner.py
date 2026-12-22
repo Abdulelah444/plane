@@ -288,13 +288,23 @@ def rule_matches_event(rule, event: RuleEvent) -> bool:
     return True
 
 
-def rule_is_debounced(rule, *, now: Optional[datetime] = None, window: Optional[int] = None) -> bool:
+def rule_is_debounced(
+    rule, *, now: Optional[datetime] = None, window: Optional[int] = None, event: Optional[RuleEvent] = None
+) -> bool:
     """Whether ``rule`` ran too recently to run again for this event.
 
     A ``paused`` run is a refusal, not an execution, so it never occupies the
     window: a rule that could not run must get its chance the moment its
     provider appears.
+
+    Per-item agents (intake triage, the duplicate guard, card 50) are exempt when
+    ``event`` names *their own* subject: two requests arriving a moment apart are
+    two things to triage, and the window would silently drop the second. The
+    exemption is scoped to the event's item, so a burst of updates on the same
+    item is still one run, and every other built-in keeps the plain window.
     """
+    if event is not None and _runs_per_item(rule) and event.work_item_id:
+        return _ran_for_item(rule, event, now=now)
     window = debounce_seconds() if window is None else window
     if window <= 0:
         return False
@@ -305,6 +315,43 @@ def rule_is_debounced(rule, *, now: Optional[datetime] = None, window: Optional[
         .exclude(status=CopilotAgentRun.STATUS_PAUSED)
         .exists()
     )
+
+
+# The built-ins that answer about one item (so they run once per item) rather
+# than summarising a batch.
+_RUNS_PER_ITEM = frozenset({"intake_triage", "duplicate_guard"})
+
+
+def _runs_per_item(rule) -> bool:
+    return (getattr(rule, "builtin_key", "") or "") in _RUNS_PER_ITEM
+
+
+def _ran_for_item(rule, event: RuleEvent, *, now: Optional[datetime] = None) -> bool:
+    """Whether this rule already ran for ``event``'s work item within the window.
+
+    Reads the identifier the event carries (or the work item's own sequence
+    identifier for an event that has none) out of each recent run's stored
+    selection, so "already triaged PROJ-7" is answered from the run that did
+    it, not from a global timestamp.
+    """
+    key = event.identifier or event.work_item_id
+    if not key:
+        return False
+    window = debounce_seconds()
+    since = (now or timezone.now()) - timedelta(seconds=window) if window > 0 else None
+    queryset = CopilotAgentRun.objects.filter(rule=rule).exclude(status=CopilotAgentRun.STATUS_PAUSED)
+    if since is not None:
+        queryset = queryset.filter(created_at__gte=since)
+    for payload in queryset.order_by("-created_at").values_list("trigger_payload", flat=True)[:20]:
+        selection = (payload or {}).get("selection") if isinstance(payload, dict) else None
+        item = (selection or {}).get("item") if isinstance(selection, dict) else None
+        if not isinstance(item, dict):
+            continue
+        if key in (item.get("identifier"), item.get("id")):
+            return True
+        if event.work_item_id and event.work_item_id == item.get("id"):
+            return True
+    return False
 
 
 def matching_rules(event: RuleEvent, *, now: Optional[datetime] = None) -> list[CopilotAgentRule]:
@@ -319,7 +366,7 @@ def matching_rules(event: RuleEvent, *, now: Optional[datetime] = None) -> list[
         .order_by("created_at")[:MAX_MATCHES_PER_EVENT]
     )
     candidates = [rule for rule in queryset if rule_matches_event(rule, event)]
-    return [rule for rule in candidates if not rule_is_debounced(rule, now=now)]
+    return [rule for rule in candidates if not rule_is_debounced(rule, now=now, event=event)]
 
 
 def caused_by_agent(event: RuleEvent, *, owner_id: str) -> bool:
@@ -812,7 +859,7 @@ def run_agent(
     # A shipped built-in replaces the model's usual "go and look" with a short,
     # deterministic selection (card 49), computed before the run row so its
     # summary and the prompt agree.
-    selection = _builtin_selection(rule, now=now)
+    selection = _builtin_selection(rule, now=now, event=(events[0] if events else None))
     if selection is not None:
         payload["selection"] = selection
         if selection.get("summary"):
@@ -880,16 +927,17 @@ def _deliver_suggestions(run) -> None:
     queue_delivery(str(run.pk))
 
 
-def _builtin_selection(rule, *, now: Optional[datetime] = None) -> Optional[dict]:
+def _builtin_selection(rule, *, now: Optional[datetime] = None, event=None) -> Optional[dict]:
     """The deterministic selection a built-in run is shown (card 49), or ``None``.
 
     Imported lazily so the built-ins module can import this one without a cycle.
     A selector that fails is logged there and returns ``None``: the run then
-    behaves like a plain rule instead of failing.
+    behaves like a plain rule instead of failing. ``event`` is what the intake
+    triage and the duplicate guard need to know which item arrived (card 50).
     """
     from plane.utils.copilot_agent_builtins import run_selection
 
-    return run_selection(rule, now=now)
+    return run_selection(rule, now=now, event=event)
 
 
 def _record_builtin_suggestions(rule, run, selection, actor) -> list[str]:
@@ -925,8 +973,9 @@ def _record_builtin_suggestions(rule, run, selection, actor) -> list[str]:
 
 
 # The selections that carry deterministic pills. A selection of any other kind
-# (or a plain rule's ``None``) adds none.
-_SELECTION_KINDS = frozenset({"stale_work", "blocked_items", "cycle_report"})
+# (or a plain rule's ``None``) adds none. Intake triage and the duplicate guard
+# (card 50) answer through the same path, but score similarity in their own module.
+_SELECTION_KINDS = frozenset({"stale_work", "blocked_items", "cycle_report", "intake_triage", "duplicate_guard"})
 
 
 def _drive_turn(rule, events: list[RuleEvent], payload: dict, provider, *, origin: RunOrigin) -> dict:

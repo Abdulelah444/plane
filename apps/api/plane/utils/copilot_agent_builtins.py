@@ -22,9 +22,10 @@ prove with seeded data. They live on their own (:func:`select_stale_items`,
 :func:`collect_digest_data`) and never touch the model.
 
 Which built-ins are *built in yet*:
-:data:`IMPLEMENTED_KEYS` — digest, stale work, blocked items, cycle report.
-Intake triage and the duplicate guard are seeded but only report until their
-own card lands.
+:data:`IMPLEMENTED_KEYS` — digest, stale work, blocked items, cycle report, and
+(card 50) intake triage and the duplicate guard. Those two live in
+:mod:`plane.utils.copilot_agent_triage`; this module only routes to them, so the
+similarity scoring has one home.
 """
 
 from __future__ import annotations
@@ -46,7 +47,9 @@ from plane.utils.exception_logger import log_exception
 # The built-ins whose run behaviour this module owns. A key absent here is
 # seeded by the catalogue but behaves like a plain rule (the model reads with its
 # read tools and reports).
-IMPLEMENTED_KEYS = frozenset({"weekly_digest", "stale_work", "blocked_items", "cycle_report"})
+IMPLEMENTED_KEYS = frozenset(
+    {"weekly_digest", "stale_work", "blocked_items", "cycle_report", "intake_triage", "duplicate_guard"}
+)
 
 # "Started" work that has not moved for this many days is stale. A project can
 # set its own (``Project.ai_settings["agents"]["stale_days"]``).
@@ -890,6 +893,10 @@ def cycle_report_run_data(rule, *, now: Optional[datetime] = None) -> dict:
     }
 
 
+# The selectors that need the triggering event (they look at one item), keyed
+# separately so a plain-rule call can still pass no event through.
+_EVENT_SELECTORS = frozenset({"intake_triage", "duplicate_guard"})
+
 _SELECTORS = {
     "stale_work": stale_run_data,
     "blocked_items": blocked_run_data,
@@ -898,21 +905,43 @@ _SELECTORS = {
 }
 
 
-def run_selection(rule, *, now: Optional[datetime] = None) -> Optional[dict]:
+def run_selection(rule, *, now: Optional[datetime] = None, event=None) -> Optional[dict]:
     """The selection a run of ``rule`` should be shown, or ``None``.
 
     ``None`` means "not a built-in this module owns" or "the selector failed":
     the run then proceeds exactly as a plain rule (the model reads with its
     read tools). A failing selector is logged, never allowed to fail the run,
     because a broken query must not stop the agent from reporting what it can.
+
+    ``event`` is the rule event that fired this run; the intake triage and the
+    duplicate guard need it to know *which* item arrived, so a schedule run of
+    either (they are event-only agents) has nothing to select.
     """
     key = getattr(rule, "builtin_key", "") or ""
+    if key in _EVENT_SELECTORS:
+        return _event_selection(key, rule, event, now=now)
     selector = _SELECTORS.get(key)
     if selector is None:
         return None
     try:
         return selector(rule, now=now)
     except Exception as exc:  # noqa: BLE001 - a selection is an optimisation, not a gate
+        log_exception(exc)
+        return None
+
+
+def _event_selection(key: str, rule, event, *, now: Optional[datetime] = None) -> Optional[dict]:
+    """Intake triage / duplicate guard: the item the event names, scored."""
+    if event is None:
+        return None
+    from plane.utils import copilot_agent_triage as triage
+
+    selector = (
+        triage.triage_selection if key == "intake_triage" else triage.duplicate_guard_selection
+    )
+    try:
+        return selector(rule, event, now=now)
+    except Exception as exc:  # noqa: BLE001 - a broken selection must not fail the run
         log_exception(exc)
         return None
 
@@ -946,9 +975,23 @@ def deterministic_suggestions(
 
     Nothing destructive is ever proposed; the caller still scrubs against the
     rule's allowed tools and the destructive tier.
+
+    Intake triage and the duplicate guard (card 50) are answered by
+    :mod:`plane.utils.copilot_agent_triage`, which owns their similarity scoring.
     """
     if not isinstance(selection, dict):
         return []
+    if selection.get("kind") in ("intake_triage", "duplicate_guard"):
+        from plane.utils.copilot_agent_triage import selection_pills
+
+        return [
+            BuiltinSuggestion(
+                tool=pill["tool"],
+                arguments=pill["arguments"],
+                label=pill["label"],
+            )
+            for pill in selection_pills(rule, selection)
+        ]
     allowed = set(rule.allowed_tools or [])
     kind = selection.get("kind")
     now = now or timezone.now()
