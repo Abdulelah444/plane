@@ -296,6 +296,13 @@ from .ai_copilot import (
     ProjectSectionRegenerateEndpoint,
 )
 
+from .ai_agents import (
+    CopilotAgentRuleDetailEndpoint,
+    CopilotAgentRuleRunsEndpoint,
+    CopilotAgentRulesEndpoint,
+    CopilotAgentSettingsEndpoint,
+)
+
 from .vault import (
     ProjectVaultActivityEndpoint,
     ProjectVaultBatchEndpoint,

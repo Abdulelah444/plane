@@ -5,6 +5,10 @@
 from django.urls import path
 
 from plane.app.views import (
+    CopilotAgentRuleDetailEndpoint,
+    CopilotAgentRuleRunsEndpoint,
+    CopilotAgentRulesEndpoint,
+    CopilotAgentSettingsEndpoint,
     CopilotAttachmentEndpoint,
     CopilotChangeHistoryEndpoint,
     CopilotFeedbackListEndpoint,
@@ -236,5 +240,29 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/attachments/",
         CopilotAttachmentEndpoint.as_view(),
         name="copilot-attachments",
+    ),
+    # Proactive agents: the rules a caller may see and create, one rule's edits,
+    # its run history, and the admin's policy for who may approve suggestions.
+    # ``agents/settings/`` comes before the rule routes so a future looser rule
+    # pattern can never shadow it.
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/",
+        CopilotAgentRulesEndpoint.as_view(),
+        name="copilot-agents",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/settings/",
+        CopilotAgentSettingsEndpoint.as_view(),
+        name="copilot-agent-settings",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/<uuid:rule_id>/",
+        CopilotAgentRuleDetailEndpoint.as_view(),
+        name="copilot-agent-detail",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/<uuid:rule_id>/runs/",
+        CopilotAgentRuleRunsEndpoint.as_view(),
+        name="copilot-agent-runs",
     ),
 ]

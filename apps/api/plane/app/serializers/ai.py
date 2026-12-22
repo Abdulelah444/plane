@@ -6,7 +6,13 @@ from urllib.parse import urlparse
 
 from rest_framework import serializers
 
-from plane.db.models import CopilotUserMemory, UserAIProvider, UserCopilotSettings
+from plane.db.models import (
+    CopilotAgentRule,
+    CopilotAgentRun,
+    CopilotUserMemory,
+    UserAIProvider,
+    UserCopilotSettings,
+)
 from plane.license.utils.encryption import encrypt_data
 from plane.utils.ai_provider import AI_TASK_KEYS
 from plane.utils.copilot_surfaces import SURFACE_FIELDS
@@ -203,6 +209,207 @@ class CopilotUserMemorySerializer(BaseSerializer):
         if not text:
             raise serializers.ValidationError("Memory text cannot be blank")
         return text[:4000]
+
+
+class CopilotAgentRuleSerializer(BaseSerializer):
+    """Read/write serializer for one proactive agent rule.
+
+    ``owner``, ``kind`` and ``workspace`` are never taken from the client: the
+    view sets the owner to the requester and the kind from the route, so a
+    member cannot mint an admin-only workspace rule by posting one. The
+    permission rules themselves live in ``plane.utils.copilot_agent_rules``;
+    this serializer only makes sure the payload is well-formed and honest
+    (write tools only, a valid trigger, sane caps).
+
+    ``can_run`` / ``run_blocked_reason`` answer "would this rule start right
+    now" using the same check the run loop uses, so the UI can show the pause
+    without guessing.
+    """
+
+    project_id = serializers.UUIDField(write_only=True, required=False, allow_null=True)
+    project = serializers.SerializerMethodField()
+    owner = serializers.SerializerMethodField()
+    workspace = serializers.SerializerMethodField()
+    can_run = serializers.SerializerMethodField()
+    run_blocked_reason = serializers.SerializerMethodField()
+    last_run = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CopilotAgentRule
+        fields = [
+            "id",
+            "workspace",
+            "project_id",
+            "project",
+            "owner",
+            "kind",
+            "builtin_key",
+            "name",
+            "instruction",
+            "trigger_type",
+            "trigger_config",
+            "allowed_tools",
+            "enabled",
+            "paused_reason",
+            "paused_code",
+            "daily_token_budget",
+            "max_runs_per_hour",
+            "delivery",
+            "can_run",
+            "run_blocked_reason",
+            "last_run",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "workspace",
+            "kind",
+            "paused_reason",
+            "paused_code",
+            "can_run",
+            "run_blocked_reason",
+            "last_run",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_owner(self, obj: CopilotAgentRule):
+        from plane.app.serializers.user import UserLiteSerializer
+
+        return UserLiteSerializer(obj.owner).data if obj.owner_id else None
+
+    def get_workspace(self, obj: CopilotAgentRule):
+        return str(obj.workspace_id)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Ids travel as strings everywhere else in the copilot API (the chat,
+        # the change history), so a rule list joins to them without a cast.
+        data["id"] = str(instance.id)
+        return data
+
+    def get_project(self, obj: CopilotAgentRule):
+        if obj.project_id is None:
+            return None
+        return {"id": str(obj.project_id), "name": obj.project.name, "identifier": obj.project.identifier}
+
+    def _run_block(self, obj: CopilotAgentRule):
+        from plane.utils.copilot_agent_rules import check_rule_can_run
+
+        cached = self.context.get("run_blocks", {}).get(str(obj.id), _UNSET)
+        if cached is _UNSET:
+            return check_rule_can_run(obj)
+        return cached
+
+    def get_can_run(self, obj: CopilotAgentRule) -> bool:
+        return self._run_block(obj) is None
+
+    def get_run_blocked_reason(self, obj: CopilotAgentRule) -> str:
+        block = self._run_block(obj)
+        return block.message if block is not None else ""
+
+    def get_last_run(self, obj: CopilotAgentRule):
+        run = self.context.get("last_runs", {}).get(str(obj.id))
+        return CopilotAgentRunSerializer(run).data if run is not None else None
+
+    def validate_allowed_tools(self, value):
+        from plane.utils.copilot_agent_rules import validate_allowed_tools
+
+        tools, error = validate_allowed_tools(value)
+        if error:
+            raise serializers.ValidationError(error)
+        return tools
+
+    def validate_max_runs_per_hour(self, value):
+        from plane.utils.copilot_agent_rules import MAX_RUNS_PER_HOUR_LIMIT
+
+        if value is None:
+            return 20
+        if value < 1 or value > MAX_RUNS_PER_HOUR_LIMIT:
+            raise serializers.ValidationError(f"max_runs_per_hour must be between 1 and {MAX_RUNS_PER_HOUR_LIMIT}")
+        return value
+
+    def validate_daily_token_budget(self, value):
+        if value is not None and value < 1:
+            raise serializers.ValidationError("daily_token_budget must be at least 1 token")
+        return value
+
+    def validate_instruction(self, value: str) -> str:
+        # An instruction is what the agent runs; an empty one would make a
+        # rule that does nothing on every trigger.
+        if not (value or "").strip():
+            raise serializers.ValidationError("Describe what the agent should do")
+        return value.strip()[:8000]
+
+    def validate(self, attrs):
+        from plane.utils.copilot_agent_rules import validate_trigger
+
+        instance = self.instance
+        trigger_type = attrs.get("trigger_type") or (instance.trigger_type if instance else None)
+        trigger_config = attrs.get("trigger_config")
+        if trigger_config is None:
+            trigger_config = instance.trigger_config if instance else {}
+        normalised, error = validate_trigger(trigger_type, trigger_config)
+        if error:
+            raise serializers.ValidationError({"trigger_config": error})
+        attrs["trigger_config"] = normalised
+
+        # A project target is optional, but when given it must belong to this
+        # workspace; the view then checks the owner can reach it.
+        project_id = attrs.pop("project_id", _UNSET)
+        if project_id is not _UNSET:
+            from plane.db.models import Project
+
+            if project_id in (None, ""):
+                attrs["project"] = None
+            else:
+                project = Project.objects.filter(pk=project_id, workspace=self.context["workspace"]).first()
+                if project is None:
+                    raise serializers.ValidationError({"project_id": "Project not found in this workspace"})
+                attrs["project"] = project
+
+        return attrs
+
+
+class CopilotAgentRunSerializer(BaseSerializer):
+    """Read serializer for one rule run (the run history the UI lists)."""
+
+    rule_id = serializers.UUIDField(read_only=True)
+    rule_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CopilotAgentRun
+        fields = [
+            "id",
+            "rule_id",
+            "rule_name",
+            "trigger_summary",
+            "status",
+            "prompt_tokens",
+            "completion_tokens",
+            "cached_tokens",
+            "proposals_created",
+            "trace_id",
+            "error",
+            "started_at",
+            "finished_at",
+            "created_at",
+        ]
+
+    def get_rule_name(self, obj: CopilotAgentRun) -> str:
+        rule = obj.rule
+        return rule.name if rule is not None else ""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["id"] = str(instance.id)
+        data["rule_id"] = str(instance.rule_id)
+        return data
+
+
+# A sentinel so an explicitly cached ``None`` block is not recomputed.
+_UNSET = object()
 
 
 class ProjectAISectionSerializer(serializers.Serializer):

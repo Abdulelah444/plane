@@ -4,6 +4,8 @@
 
 from .analytic import AnalyticView
 from .ai import (
+    CopilotAgentRule,
+    CopilotAgentRun,
     CopilotAuditLog,
     CopilotFeedback,
     CopilotMessage,

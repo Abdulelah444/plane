@@ -454,11 +454,37 @@ class CopilotProposal(BaseModel):
     # Where the change came from: ``chat`` (an interactive conversation) or
     # ``rule`` (an automation from the proactive-rules feature). The change
     # history filters on this so a viewer can tell a person's edit from an
-    # automation's. New proposals are ``chat``; card 47 sets ``rule`` when a
-    # rule run proposes the write. A rule's identity is carried in ``arguments``
-    # (``_rule_id``) until the rules data model lands, so no foreign key is
-    # added here yet.
+    # automation's. Any proposal a rule run creates is ``rule``; the rule and
+    # run that produced it are also recorded below, so provenance is a foreign
+    # key rather than an id smuggled through ``arguments``.
     source = models.CharField(max_length=16, default="chat", blank=True)
+    # The automation that proposed this write (``source="rule"``), and the
+    # single run of it. Both nullable: a chat proposal has neither, and a rule
+    # stays referenced from its change history after the rule is switched off.
+    rule = models.ForeignKey(
+        "db.CopilotAgentRule",
+        on_delete=models.SET_NULL,
+        related_name="proposals",
+        null=True,
+        blank=True,
+    )
+    run = models.ForeignKey(
+        "db.CopilotAgentRun",
+        on_delete=models.SET_NULL,
+        related_name="proposals",
+        null=True,
+        blank=True,
+    )
+    # Who should review this proposal: the rule's owner, or a member who has
+    # asked to review the owner's suggestions. Null means "whoever may decide
+    # may pick it up"; the suggestion inbox filters on this.
+    assignee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="copilot_proposals_assigned",
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         verbose_name = "Copilot Proposal"
@@ -468,6 +494,8 @@ class CopilotProposal(BaseModel):
         indexes = [
             models.Index(fields=["workspace", "user", "-created_at"], name="coprop_ws_user_idx"),
             models.Index(fields=["session", "status"], name="coprop_session_status_idx"),
+            models.Index(fields=["assignee", "status"], name="coprop_assignee_status_idx"),
+            models.Index(fields=["run"], name="coprop_run_idx"),
         ]
 
     def __str__(self) -> str:
@@ -782,3 +810,208 @@ class CopilotUserMemory(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.user_id}: {self.text[:40]}>"
+
+
+class CopilotAgentRule(BaseModel):
+    """One proactive agent: a plain-English instruction a schedule or event runs.
+
+    A rule is *who wants what, when*: an owner's instruction ("every Monday,
+    summarise what is blocked in this project"), the trigger that starts it (an
+    event or a cron schedule) and the writes it may propose. Destructive tools
+    are never allowed — a background run has no person watching it — so
+    ``allowed_tools`` holds write-tier tools only and is validated on save by
+    the API's serializer.
+
+    Two kinds, decided by the owner's workspace role at creation time:
+
+    * ``workspace`` rules are created by workspace admins and are shared with
+      the whole workspace (or one project, when ``project`` is set).
+    * ``personal`` rules are created by any member and are only ever visible to
+      their owner. Their ``project`` may only be one the owner can access.
+
+    Background runs use the *owner's* personal AI provider. When the owner has
+    none (or spends their daily token budget) the rule is paused with a
+    ``paused_reason`` the UI shows as a plain sentence, and resumes on its own
+    on the next trigger once the cause is gone.
+
+    ``builtin_key`` marks a shipped agent (digest, stale work, cycle report,
+    intake triage …). Its instruction and trigger are seeded from the built-in
+    catalogue; a built-in stays a normal row so it can be switched on, tuned and
+    deleted like any other rule.
+    """
+
+    KIND_WORKSPACE = "workspace"
+    KIND_PERSONAL = "personal"
+    KIND_CHOICES = (
+        (KIND_WORKSPACE, "Workspace rule"),
+        (KIND_PERSONAL, "Personal rule"),
+    )
+
+    TRIGGER_EVENT = "event"
+    TRIGGER_SCHEDULE = "schedule"
+    TRIGGER_CHOICES = (
+        (TRIGGER_EVENT, "Event"),
+        (TRIGGER_SCHEDULE, "Schedule"),
+    )
+
+    DELIVERY_INBOX = "inbox"
+    DELIVERY_NOTIFICATION = "notification"
+    DELIVERY_EMAIL = "email"
+    DELIVERY_CHOICES = (
+        (DELIVERY_INBOX, "Suggestion inbox"),
+        (DELIVERY_NOTIFICATION, "Notification"),
+        (DELIVERY_EMAIL, "Email"),
+    )
+
+    # Why a rule is paused instead of running. Cleared the moment it can run.
+    PAUSE_NO_PROVIDER = "no_provider"
+    PAUSE_BUDGET = "budget"
+    PAUSE_RATE_LIMIT = "rate_limit"
+    PAUSE_DISABLED = "disabled"
+    PAUSE_CHOICES = (
+        (PAUSE_NO_PROVIDER, "Owner has no AI provider"),
+        (PAUSE_BUDGET, "Daily token budget spent"),
+        (PAUSE_RATE_LIMIT, "Hourly run limit reached"),
+        (PAUSE_DISABLED, "Switched off"),
+    )
+
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_agent_rules",
+    )
+    # The project the rule acts in. Null means workspace-wide.
+    project = models.ForeignKey(
+        "db.Project",
+        on_delete=models.CASCADE,
+        related_name="copilot_agent_rules",
+        null=True,
+        blank=True,
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_agent_rules",
+    )
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES, default=KIND_PERSONAL)
+    # The shipped agent this rule instantiated, or blank for a rule a person
+    # wrote (or wrote in plain English and had interpreted).
+    builtin_key = models.CharField(max_length=64, blank=True, default="")
+    name = models.CharField(max_length=255)
+    # The instruction in plain English; the prompt the agent actually runs.
+    instruction = models.TextField(blank=True)
+    trigger_type = models.CharField(max_length=16, choices=TRIGGER_CHOICES, default=TRIGGER_SCHEDULE)
+    # Event rules: ``{"events": ["issue.created", …], "filters": {...}}``.
+    # Schedule rules: ``{"cron": "0 9 * * 1", "timezone": "Europe/Berlin"}``,
+    # optionally with the same ``filters``. Validated by the serializer.
+    trigger_config = models.JSONField(default=dict, blank=True)
+    # Write-tier tools the agent may propose. Destructive tools are never
+    # allowed here; reads are always allowed (they only inform the proposal).
+    allowed_tools = models.JSONField(default=list, blank=True)
+    enabled = models.BooleanField(default=True)
+    # A plain sentence for the UI when the rule cannot run right now, and the
+    # code that produced it. Blank means the rule is healthy.
+    paused_reason = models.TextField(blank=True, default="")
+    paused_code = models.CharField(max_length=32, blank=True, default="")
+    # Per-day token cap for this rule's runs (None = only the workspace and the
+    # owner's own daily budgets apply).
+    daily_token_budget = models.PositiveIntegerField(null=True, blank=True)
+    # A runaway guard: how many times this rule may start in a rolling hour.
+    max_runs_per_hour = models.PositiveSmallIntegerField(default=20)
+    # Where a finished run's proposals land. ``notification`` also raises an
+    # in-app notification; ``email`` additionally emails the assignees.
+    delivery = models.CharField(max_length=16, choices=DELIVERY_CHOICES, default=DELIVERY_INBOX)
+
+    class Meta:
+        verbose_name = "Copilot Agent Rule"
+        verbose_name_plural = "Copilot Agent Rules"
+        db_table = "copilot_agent_rules"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "kind"], name="co_rule_ws_kind_idx"),
+            models.Index(fields=["owner", "enabled"], name="co_rule_owner_enabled_idx"),
+            models.Index(fields=["project"], name="co_rule_project_idx"),
+        ]
+        constraints = [
+            # A built-in is offered once per (workspace, owner): two visits to
+            # the "add agent" screen must end up with one rule, not two. Only
+            # live rows participate, so a deleted built-in can be added again.
+            models.UniqueConstraint(
+                fields=["workspace", "owner", "builtin_key"],
+                condition=models.Q(deleted_at__isnull=True) & ~models.Q(builtin_key=""),
+                name="uniq_live_copilot_rule_builtin_per_owner",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.kind}: {self.name}> by {self.owner_id}"
+
+
+class CopilotAgentRun(BaseModel):
+    """One execution of a proactive rule.
+
+    The rule says *what* and *when*; a run is what actually happened at one
+    trigger: which event or schedule fired it, whether it ran, what it cost and
+    which proposals it produced. Runs are the run history the UI shows and the
+    cheap place to answer "what did this agent do, and why did it not run".
+
+    A run that never starts (the owner has no provider, the budget is spent, the
+    hourly limit is reached) is still recorded as ``paused`` (or
+    ``skipped_budget``) with the reason, so a paused agent is visible instead of
+    silently missing.
+    """
+
+    STATUS_QUEUED = "queued"
+    STATUS_RUNNING = "running"
+    STATUS_DONE = "done"
+    STATUS_FAILED = "failed"
+    STATUS_SKIPPED_BUDGET = "skipped_budget"
+    STATUS_PAUSED = "paused"
+    STATUS_CHOICES = (
+        (STATUS_QUEUED, "Queued"),
+        (STATUS_RUNNING, "Running"),
+        (STATUS_DONE, "Done"),
+        (STATUS_FAILED, "Failed"),
+        (STATUS_SKIPPED_BUDGET, "Skipped (budget)"),
+        (STATUS_PAUSED, "Paused"),
+    )
+
+    rule = models.ForeignKey(
+        CopilotAgentRule,
+        on_delete=models.CASCADE,
+        related_name="runs",
+    )
+    # A compact, human-readable record of what triggered the run: the event
+    # type and the entity it concerned, or the schedule that fired.
+    trigger_summary = models.CharField(max_length=512, blank=True, default="")
+    trigger_payload = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=24, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    # Tokens this run consumed, summed across its model rounds.
+    prompt_tokens = models.PositiveIntegerField(default=0)
+    completion_tokens = models.PositiveIntegerField(default=0)
+    cached_tokens = models.PositiveIntegerField(default=0)
+    # How many approval proposals the run created (the inbox count).
+    proposals_created = models.PositiveIntegerField(default=0)
+    # W3C trace id (32-hex) of the run's trace, like a turn's, or blank.
+    trace_id = models.CharField(max_length=64, blank=True, default="")
+    error = models.TextField(blank=True, default="")
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Copilot Agent Run"
+        verbose_name_plural = "Copilot Agent Runs"
+        db_table = "copilot_agent_runs"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["rule", "-created_at"], name="co_run_rule_created_idx"),
+            models.Index(fields=["status"], name="co_run_status_idx"),
+        ]
+
+    @property
+    def total_tokens(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+    def __str__(self) -> str:
+        return f"{self.rule_id} <{self.status}> {self.created_at}"
+

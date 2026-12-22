@@ -141,6 +141,8 @@ from .draft import (
 )
 
 from .ai import (
+    CopilotAgentRuleSerializer,
+    CopilotAgentRunSerializer,
     CopilotUserMemorySerializer,
     UserAIProviderSerializer,
     UserCopilotSettingsSerializer,
