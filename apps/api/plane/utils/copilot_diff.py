@@ -321,6 +321,91 @@ def _workspace_or_none(slug: str):
     return Workspace.objects.filter(slug=slug).first()
 
 
+#: The template tools whose card shows what a document's description becomes.
+_TEMPLATE_TOOLS = frozenset(
+    {
+        "apply_template",
+        "create_document_from_template",
+        "fill_empty_sections",
+        "regenerate_template_section",
+        "edit_template_card",
+        "edit_template_row",
+    }
+)
+
+
+def _template_preview(user, slug: str, tool: str, args: dict) -> dict:
+    """A description preview for a template write: sections, and before/after text.
+
+    ``sections`` names what is written (the template's headings for an apply, or
+    the one section being regenerated/edited); ``before`` and ``after`` are the
+    target's plain-text description now and as it would read afterwards. A write
+    that creates a document shows only ``after`` — there is no before.
+    ``replaces_content`` is set when the write would drop existing text (a
+    Replace on a non-empty description), so the card can say so in words.
+    """
+    from plane.db.models import Project
+    from plane.utils import copilot_template
+
+    project_id = str(args.get("project_id") or "")
+    if not project_id:
+        return {}
+    try:
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+    except Exception:  # noqa: BLE001 - a preview must never break the proposal
+        return {}
+    if project is None:
+        return {}
+
+    payload = {"tool": tool, "sections": [], "count": 0}
+    if tool in ("regenerate_template_section", "edit_template_card", "edit_template_row"):
+        try:
+            run = copilot_template._generation(project, args.get("generation_id") or "")
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            run = ""
+        if isinstance(run, str):
+            return payload
+        row = run.section_runs.filter(key=args.get("section_key") or "").first()
+        payload["sections"] = [row.heading] if row is not None else []
+        payload["count"] = 1 if row is not None else 0
+        target_kind = run.target_kind
+        target_id = run.target_issue_id or run.target_page_id
+        before_html = copilot_template.current_description(target_kind, target_id)
+        payload["before"] = markdown_of_html(before_html)
+        # The section-level writes change one part of the description; showing
+        # the current text as the "after" would be a lie, so it is left out.
+        payload["changes_one_section"] = bool(payload["sections"])
+        return payload
+
+    target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
+    template = copilot_template.resolve_for_target(
+        project, args.get("template_id") or args.get("template"), target_kind
+    )
+    if isinstance(template, str):
+        payload["error"] = template
+        return payload
+    headings = [section.heading for section in template.sections.all()]
+    ref = args.get("target_id") or args.get("identifier")
+    existing = copilot_template.existing_target(project, target_kind, ref, user=user, slug=slug) if ref else None
+    payload["template"] = template.name
+    payload["template_kind"] = template.kind
+    payload["sections"] = list(headings)
+    payload["count"] = len(headings)
+    if existing is not None:
+        before_html = getattr(existing, "description_html", "") or ""
+        payload["identifier"] = getattr(existing, "name", "")
+        payload["before"] = markdown_of_html(before_html)
+        mode = str(args.get("mode") or "append")
+        adding_text = f"{payload['before']}\n\n" + "\n".join(headings)
+        payload["after"] = adding_text.strip()
+        if mode == "replace" and copilot_template.has_content(before_html):
+            payload["replaces_content"] = True
+    else:
+        payload["after"] = "\n".join(headings)
+        payload["is_new"] = True
+    return payload
+
+
 def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     """Compute a readable before/after preview for an update proposal.
 
@@ -334,9 +419,16 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     A rule being created or edited from chat gets its own preview: the dry run
     ("this would have fired 4 times last week") computed from the trigger alone,
     before the rule exists. See :mod:`plane.utils.copilot_agent_dry_run`.
+
+    A template write gets a description preview (see :func:`_template_preview`):
+    which sections are written, how many, and the plain-text before/after, so a
+    card never hides what a section write does to a description.
     """
     if tool in _RULE_TOOLS:
         return _rule_preview(user, slug, tool, args)
+
+    if tool in _TEMPLATE_TOOLS:
+        return _template_preview(user, slug, tool, args)
 
     if tool not in _UPDATE_DIFF_FIELDS:
         return {}

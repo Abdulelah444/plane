@@ -168,9 +168,8 @@ def build_free_text_messages(rules: str, section: dict, source: str, earlier: di
 
     user = f"Source document:\n{source}\n"
     if earlier:
-        user += (
-            "\nSections already written (structured). Use the same names and ids exactly:\n"
-            + json.dumps(earlier, ensure_ascii=False, default=str)
+        user += "\nSections already written (structured). Use the same names and ids exactly:\n" + json.dumps(
+            earlier, ensure_ascii=False, default=str
         )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
@@ -331,14 +330,20 @@ def hydrate_sections(template) -> list[dict]:
     return generated + collected
 
 
-def generate_document(provider: ResolvedAIProvider, template, source: str) -> dict:
+def generate_document(provider: ResolvedAIProvider, template, source: str, only=None) -> dict:
     """Run the full pipeline for a template + source.
+
+    ``only`` (a set of section keys) fills just those sections — the empty ones
+    when a skeleton is filled in place. A section left out is not sent to the
+    model at all and its result is marked ``skipped``, so the caller can keep
+    what the document already says.
 
     Returns {"sections": {key: {"data", "html", "error"}}, "checks": [...],
     "open_items": [...], "source_truncated": bool}.
     """
     source_truncated = len(source or "") > MAX_SOURCE_CHARS
     source = (source or "")[:MAX_SOURCE_CHARS]
+    selected = {str(key) for key in only} if only is not None else None
 
     sections = hydrate_sections(template)
     data_by_key: dict = {}
@@ -348,6 +353,10 @@ def generate_document(provider: ResolvedAIProvider, template, source: str) -> di
         key = section["key"]
         earlier = {k: data_by_key[k] for k in data_by_key}
         declared_blocks = section.get("blocks") or []
+
+        if selected is not None and key not in selected:
+            results[key] = {"data": None, "markdown": "", "html": "", "error": None, "skipped": True}
+            continue
 
         if section["source"] == "collected":
             rows = collect_open_items_across(sections, data_by_key)

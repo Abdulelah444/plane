@@ -527,6 +527,8 @@ COPILOT_TOOL_CATALOGUE = {
         "label": "Create a document from a template and a source",
         "kind": "write",
     },
+    "apply_template": {"label": "Create a work item or page from a template", "kind": "write"},
+    "fill_empty_sections": {"label": "Fill a template's empty sections from a document", "kind": "write"},
     "regenerate_template_section": {"label": "Regenerate a templated section", "kind": "write"},
     "edit_template_card": {"label": "Edit a templated card", "kind": "write"},
     "edit_template_row": {"label": "Edit a templated table row", "kind": "write"},

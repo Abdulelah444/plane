@@ -150,6 +150,7 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   list_templates: "copilot.tools.listed_templates",
   get_template: "copilot.tools.read_a_template",
   list_template_flags: "copilot.tools.read_a_documents_flags",
+  apply_template: "copilot.tools.applied_a_template",
   list_notifications: "copilot.tools.listed_notifications",
   unread_notifications: "copilot.tools.summarised_unread_notifications",
   get_notification: "copilot.tools.read_a_notification",

@@ -575,9 +575,7 @@ def _snap_comment(user, slug, args, project, project_id):
     issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
     if issue is None:
         return {}
-    comment = IssueComment.objects.filter(
-        pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True
-    ).first()
+    comment = IssueComment.objects.filter(pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True).first()
     if comment is None:
         return {}
     return {
@@ -592,9 +590,7 @@ def _snap_comment_reaction(user, slug, args, project, project_id):
     issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
     if issue is None:
         return {}
-    comment = IssueComment.objects.filter(
-        pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True
-    ).first()
+    comment = IssueComment.objects.filter(pk=args.get("comment_id"), issue_id=issue.id, deleted_at__isnull=True).first()
     if comment is None:
         return {}
     return {"comment_id": str(comment.id), "reaction": args.get("reaction")}
@@ -1094,6 +1090,110 @@ def _inv_create_project(args, before, result):
     return _plan(
         [{"op": "archive_projects", "ids": [str(result["id"])]}],
         f"Archive the created project “{result.get('name') or ''}”",
+    )
+
+
+def _snap_template_document(user, slug, args, project, project_id):
+    """The description a template write is about to change, and the run it leaves.
+
+    Captured before execution, so the undo plan can (a) archive a document the
+    write created, or (b) put back the exact description an existing one had, and
+    either way retire the run the write stored.
+    """
+    from plane.utils import copilot_template
+
+    if project is None:
+        return {}
+    target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
+    ref = args.get("target_id") or args.get("identifier")
+    existing = copilot_template.existing_target(project, target_kind, ref) if ref else None
+    return {
+        "project_id": str(project.id),
+        "target_kind": target_kind,
+        "target_id": str(existing.id) if existing is not None else "",
+        "existed": existing is not None,
+        "html": (getattr(existing, "description_html", "") or "") if existing is not None else "",
+    }
+
+
+def _snap_template_run(user, slug, args, project, project_id):
+    """The description behind a stored template run, before a section write.
+
+    Regenerate / edit card / edit row all go through a ``generation_id``; the
+    snapshot resolves it to the document it writes into so the undo plan can put
+    the exact previous description back.
+    """
+    from plane.utils import copilot_template
+
+    if project is None:
+        return {}
+    try:
+        run = copilot_template._generation(project, args.get("generation_id") or "")
+    except Exception:  # noqa: BLE001 - a snapshot must never block a write
+        return {}
+    if isinstance(run, str) or run is None:
+        return {}
+    target_kind = run.target_kind
+    target_id = run.target_issue_id or run.target_page_id
+    return {
+        "project_id": str(project.id),
+        "target_kind": "page" if target_kind == "page" else "issue",
+        "target_id": str(target_id) if target_id else "",
+        "existed": bool(target_id),
+        "html": copilot_template.current_description(target_kind, target_id),
+    }
+
+
+def _inv_restore_document(args, before, result):
+    """Undo a write that changed (or created) one document's description."""
+    if result.get("error"):
+        return _not_undoable("The document was not changed.")
+    target_kind = before.get("target_kind") or "issue"
+    steps = []
+    if before.get("existed"):
+        steps.append(
+            {
+                "op": "set_descriptions",
+                "target_kind": target_kind,
+                "target_id": before.get("target_id") or result.get("id"),
+                "html": before.get("html") or "",
+            }
+        )
+        summary = "Restore the document's previous description"
+    else:
+        target_id = result.get("id")
+        if not target_id:
+            return _not_undoable("Nothing was created, so there is nothing to undo.")
+        if target_kind == "page":
+            steps.append({"op": "archive_pages", "ids": [str(target_id)]})
+            summary = f"Archive the created page “{result.get('document') or ''}”"
+        else:
+            steps.append({"op": "archive_issues", "project_id": before.get("project_id"), "ids": [str(target_id)]})
+            summary = f"Archive the created work item {result.get('identifier') or ''}".strip()
+    if result.get("generation_id"):
+        steps.append(
+            {
+                "op": "discard_template_runs",
+                "project_id": before.get("project_id"),
+                "generation_ids": [str(result["generation_id"])],
+            }
+        )
+    return _plan(steps, summary)
+
+
+def _inv_discard_run(args, before, result):
+    """A document was not touched, but the run it produced can be retired."""
+    if result.get("error") or not result.get("generation_id"):
+        return _not_undoable("Nothing was written, so there is nothing to undo.")
+    return _plan(
+        [
+            {
+                "op": "discard_template_runs",
+                "project_id": args.get("project_id"),
+                "generation_ids": [str(result["generation_id"])],
+            }
+        ],
+        "Discard the template run",
     )
 
 
@@ -1760,9 +1860,7 @@ def _apply_add_comment_reaction(user, step):
     from plane.db.models import CommentReaction
 
     with _acting(user):
-        CommentReaction.objects.get_or_create(
-            comment_id=step["comment_id"], actor=user, reaction=step.get("reaction")
-        )
+        CommentReaction.objects.get_or_create(comment_id=step["comment_id"], actor=user, reaction=step.get("reaction"))
 
 
 def _apply_delete_page_comment(user, step):
@@ -1868,6 +1966,27 @@ def _apply_delete_estimate_points(user, step):
         EstimatePoint.objects.filter(pk__in=[item["id"] for item in step.get("items") or []]).delete()
 
 
+def _apply_set_descriptions(user, step):
+    """Put a work item's or page's description back to a recorded HTML string."""
+    from plane.utils.copilot_template import restore_description
+
+    with _acting(user):
+        restore_description(step.get("target_kind"), step.get("target_id"), step.get("html"))
+
+
+def _apply_discard_template_runs(user, step):
+    """Retire template runs an undone write created, so nothing fills them later."""
+    from plane.db.models import Project
+    from plane.utils.copilot_template import discard_generation
+
+    with _acting(user):
+        project = Project.objects.filter(pk=step.get("project_id")).first()
+        if project is None:
+            return
+        for generation_id in step.get("generation_ids") or []:
+            discard_generation(project, generation_id)
+
+
 _OPS = {
     "archive_issues": _apply_archive_issues,
     "restore_issues": _apply_restore_issues,
@@ -1931,6 +2050,8 @@ _OPS = {
     "restore_state_items": _apply_restore_state_items,
     "set_estimate_points": _apply_set_estimate_points,
     "delete_estimate_points": _apply_delete_estimate_points,
+    "set_descriptions": _apply_set_descriptions,
+    "discard_template_runs": _apply_discard_template_runs,
 }
 
 
@@ -1970,10 +2091,6 @@ NOT_UNDOABLE: dict[str, str] = {
     "vault_move": "Vault moves are not reversible via undo.",
     "vault_delete": "Vault deletions are permanent and cannot be restored.",
     "export_work_items": "An export has no persistent state to undo.",
-    "create_document_from_template": "A generated document has no stable identity to undo back to.",
-    "regenerate_template_section": "Generated section text has no prior state to restore.",
-    "edit_template_card": "Template card edits have no prior state to restore.",
-    "edit_template_row": "Template row edits have no prior state to restore.",
     "remember": "Personal memory is an additive note, not workspace data; forgetting it reverses the change.",
     "forget": "Forgetting a memory only removes the note; the copilot can propose it again.",
 }
@@ -1982,6 +2099,12 @@ NOT_UNDOABLE: dict[str, str] = {
 SNAPSHOT: dict[str, Callable] = {
     "create_work_item": _snap_create,
     "create_work_items": _snap_create,
+    "apply_template": _snap_template_document,
+    "create_document_from_template": _snap_template_document,
+    "fill_empty_sections": _snap_template_document,
+    "regenerate_template_section": _snap_template_run,
+    "edit_template_card": _snap_template_run,
+    "edit_template_row": _snap_template_run,
     "update_work_item": _snap_update_work_item,
     "update_work_items": _snap_update_work_items,
     "archive_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
@@ -2069,6 +2192,12 @@ SNAPSHOT: dict[str, Callable] = {
 INVERSE: dict[str, Callable] = {
     "create_work_item": _inv_create_issue,
     "create_work_items": _inv_create_issues,
+    "apply_template": _inv_restore_document,
+    "create_document_from_template": _inv_restore_document,
+    "fill_empty_sections": _inv_restore_document,
+    "regenerate_template_section": _inv_restore_document,
+    "edit_template_card": _inv_restore_document,
+    "edit_template_row": _inv_restore_document,
     "update_work_item": _inv_restore_issues,
     "update_work_items": _inv_restore_issues,
     "archive_work_item": _inv_restore_issues,

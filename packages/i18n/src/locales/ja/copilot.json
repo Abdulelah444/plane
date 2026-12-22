@@ -183,6 +183,7 @@
       "searched_the_vault": "保管庫を検索しました",
       "read_a_vault_files_details": "保管庫ファイルの詳細を読み取りました",
       "read_a_vault_file": "保管庫のファイルを読み取りました",
+      "applied_a_template": "テンプレートを適用しました",
       "listed_templates": "テンプレートの一覧を取得しました",
       "read_a_template": "テンプレートを読み取りました",
       "read_a_documents_flags": "ドキュメントのフラグを読み取りました",

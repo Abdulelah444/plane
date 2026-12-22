@@ -221,6 +221,19 @@ def _execute_create_work_items(user, slug, args, project, project_id):
         else:
             return {"error": "Sub-items need a source work item that exists in this project"}
 
+    # An optional template: its sections are written, empty, into each new item's
+    # description (the create form's "new from template"), with the item's own
+    # fields in the same call. The whole-call template_id applies to every item;
+    # an item's own template_id overrides it. Without either, items are created
+    # exactly as before (never the default template — this tool is not the form).
+    from plane.utils import copilot_template
+
+    call_template = None
+    if args.get("template_id"):
+        call_template = copilot_template.resolve_for_target(project, args.get("template_id"), "issue")
+        if isinstance(call_template, str):
+            return {"error": call_template}
+
     valid_priorities = {"urgent", "high", "medium", "low", "none"}
     created = []
 
@@ -228,6 +241,20 @@ def _execute_create_work_items(user, slug, args, project, project_id):
         name = str(item.get("name") or "").strip()
 
         description_html = item.get("description_html") or ""
+        template = call_template
+        if item.get("template_id"):
+            resolved = copilot_template.resolve_for_target(project, item.get("template_id"), "issue")
+            if isinstance(resolved, str):
+                raise ValueError(resolved)
+            template = resolved
+        if template is not None:
+            from plane.utils.content_validator import validate_html_content
+
+            skeleton = copilot_template.skeleton_html(template)
+            _valid, message, clean = validate_html_content(skeleton)
+            if not _valid:
+                raise ValueError(f"Template sections rejected: {message}")
+            description_html = f"{description_html}{clean or skeleton}" if description_html else (clean or skeleton)
         if mode == "separate":
             # A visible link back to the origin: the source item, the document, or the attachment.
             if source is not None:
@@ -288,6 +315,14 @@ def _execute_create_work_items(user, slug, args, project, project_id):
             )
 
         entry = {"id": str(issue.id), "identifier": _issue_identifier(issue), "name": issue.name}
+        if template is not None:
+            entry["template"] = template.name
+            entry["template_sections"] = [section.heading for section in template.sections.all()]
+            entry["next"] = (
+                "The template's sections are empty. Ask for a document and call fill_empty_sections "
+                f"(generation_id from apply_template) or create_document_from_template with "
+                f"target_kind=\"issue\" and target_id=\"{issue.id}\" to fill them in place."
+            )
 
         # Provenance: tell the model exactly what the tool wrote or attached,
         # so it never denies content it effectively added.
@@ -1669,9 +1704,23 @@ TOOLS = [
                                         "type": "string",
                                         "description": "Module UUID to file this item under",
                                     },
+                                    "template_id": {
+                                        "type": "string",
+                                        "description": (
+                                            "Optional task template id or name whose sections are "
+                                            "written into this item's description (empty, to fill later)"
+                                        ),
+                                    },
                                 },
                                 "required": ["name"],
                             },
+                        },
+                        "template_id": {
+                            "type": "string",
+                            "description": (
+                                "Optional task template id or name applied to every new item; an "
+                                "item's own template_id overrides it"
+                            ),
                         },
                         "source_identifier": {
                             "type": "string",

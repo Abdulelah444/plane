@@ -183,6 +183,7 @@
       "searched_the_vault": "搜索了文件库",
       "read_a_vault_files_details": "读取了文件库中一个文件的详细信息",
       "read_a_vault_file": "读取了文件库中的一个文件",
+      "applied_a_template": "应用了模板",
       "listed_templates": "列出了模板",
       "read_a_template": "读取了模板",
       "read_a_documents_flags": "读取了文档标记",

@@ -192,7 +192,10 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project-vault-file-document": "entity:vault_file",
     "project-vault-file-duplicate": "entity:vault_file",
     "project-vault-folder-duplicate": "entity:vault_file",
-    # Document templates and template generation.
+    # Document templates and template generation, reached through the template
+    # tools (apply_template, fill_empty_sections, create_document_from_template,
+    # regenerate/edit/flags — see ``entity_write_tools("template")`` and
+    # ``TestTemplateRoutesFollowTheTools``).
     "project-templates": "entity:template",
     "project-template": "entity:template",
     "project-template-duplicate": "entity:template",

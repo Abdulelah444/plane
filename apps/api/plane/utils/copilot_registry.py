@@ -284,10 +284,13 @@ REGISTRY: dict[str, Entity] = {
             "workspace",
             "templates",
             False,
-            ("project_id", "query"),
-            ("id", "name", "kind", "description", "icon"),
+            ("project_id", "query", "kind"),
+            ("id", "name", "kind", "description", "icon", "is_default", "section_count"),
             ("template",),
-            "A project template for creating tasks, epics or other work items.",
+            (
+                "A project template: an ordered set of document sections, for work items "
+                "(kind=task) or pages (kind=page). list_templates lists its sections."
+            ),
         ),
         # -------------------------------------------------------------
         # Reference entities that the Copilot can both read and write. Labels,
@@ -452,14 +455,22 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
         }
     ),
     "memory": frozenset({"remember", "forget"}),
-    "agent_rule": frozenset(
-        {"create_agent_rule", "update_agent_rule", "pause_agent_rule", "delete_agent_rule"}
-    ),
+    "agent_rule": frozenset({"create_agent_rule", "update_agent_rule", "pause_agent_rule", "delete_agent_rule"}),
     "export": frozenset({"export_work_items"}),
     "webhook": frozenset({"create_webhook", "update_webhook", "delete_webhook", "enable_webhook", "disable_webhook"}),
     "vault_file": frozenset({"vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"}),
+    # Templates are read through the template tools and written through the
+    # apply / fill / section tools, so an admin can switch template writes off
+    # on their own (a work item created with a template is still a work-item write).
     "template": frozenset(
-        {"create_document_from_template", "regenerate_template_section", "edit_template_card", "edit_template_row"}
+        {
+            "apply_template",
+            "fill_empty_sections",
+            "create_document_from_template",
+            "regenerate_template_section",
+            "edit_template_card",
+            "edit_template_row",
+        }
     ),
     "label": frozenset({"create_label", "update_label", "delete_label"}),
     "state": frozenset({"create_state", "update_state", "delete_state"}),
@@ -987,7 +998,15 @@ def _webhook_row(w):
 
 
 def _template_row(t):
-    return {"id": str(t.id), "name": t.name, "kind": t.kind, "description": t.description or "", "icon": t.icon}
+    return {
+        "id": str(t.id),
+        "name": t.name,
+        "kind": t.kind,
+        "description": t.description or "",
+        "icon": t.icon,
+        "is_default": t.is_default,
+        "section_count": t.sections.count(),
+    }
 
 
 def _label_row(lbl):
@@ -1131,25 +1150,29 @@ def _list_cycles(user, slug, filters, cursor):
         from django.db.models import Count
         from django.db.models import Q
 
-        annotated = Cycle.objects.filter(pk=cycle.pk).annotate(
-            total_issues=Count(
-                "issue_cycle",
-                filter=Q(
-                    issue_cycle__deleted_at__isnull=True,
-                    issue_cycle__issue__archived_at__isnull=True,
-                    issue_cycle__issue__deleted_at__isnull=True,
+        annotated = (
+            Cycle.objects.filter(pk=cycle.pk)
+            .annotate(
+                total_issues=Count(
+                    "issue_cycle",
+                    filter=Q(
+                        issue_cycle__deleted_at__isnull=True,
+                        issue_cycle__issue__archived_at__isnull=True,
+                        issue_cycle__issue__deleted_at__isnull=True,
+                    ),
                 ),
-            ),
-            completed_issues=Count(
-                "issue_cycle",
-                filter=Q(
-                    issue_cycle__deleted_at__isnull=True,
-                    issue_cycle__issue__archived_at__isnull=True,
-                    issue_cycle__issue__deleted_at__isnull=True,
-                    issue_cycle__issue__state__group="completed",
+                completed_issues=Count(
+                    "issue_cycle",
+                    filter=Q(
+                        issue_cycle__deleted_at__isnull=True,
+                        issue_cycle__issue__archived_at__isnull=True,
+                        issue_cycle__issue__deleted_at__isnull=True,
+                        issue_cycle__issue__state__group="completed",
+                    ),
                 ),
-            ),
-        ).first()
+            )
+            .first()
+        )
         return _cycle_row(annotated if annotated is not None else cycle)
 
     return _page_result("cycles", page_queryset(qs, cursor, row_mapper=row))
@@ -1427,7 +1450,12 @@ def _list_templates(user, slug, filters, cursor):
     query = (filters.get("query") or "").strip()
     if query:
         qs = qs.filter(name__icontains=query)
-    qs = qs.order_by("sort_order", "name")
+    # The UI offers only the kind that belongs to the surface (task → work
+    # items, page → pages); the general list accepts the same filter.
+    kind_filter = str(filters.get("kind") or "").strip().lower()
+    if kind_filter in ("task", "page"):
+        qs = qs.filter(kind=kind_filter)
+    qs = qs.prefetch_related("sections").order_by("kind", "sort_order", "name")
 
     return _page_result("templates", page_queryset(qs, cursor, row_mapper=_template_row))
 
@@ -1724,7 +1752,9 @@ def _get_quick_link(user, slug, filters, identifier):
     from plane.db.models import WorkspaceUserLink
 
     qs = WorkspaceUserLink.objects.filter(workspace__slug=slug, owner=user).order_by("-created_at")
-    return _direct_pick(qs, identifier, _quick_link_row, ("title",)) or {"error": "Quick link not found or access denied"}
+    return _direct_pick(qs, identifier, _quick_link_row, ("title",)) or {
+        "error": "Quick link not found or access denied"
+    }
 
 
 def _get_draft(user, slug, filters, identifier):

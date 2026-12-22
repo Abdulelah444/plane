@@ -183,6 +183,7 @@
       "searched_the_vault": "보관함을 검색했습니다",
       "read_a_vault_files_details": "보관함 파일의 세부 정보를 읽었습니다",
       "read_a_vault_file": "보관함 파일을 읽었습니다",
+      "applied_a_template": "템플릿을 적용했습니다",
       "listed_templates": "템플릿 목록을 조회했습니다",
       "read_a_template": "템플릿을 읽었습니다",
       "read_a_documents_flags": "문서 플래그를 읽었습니다",

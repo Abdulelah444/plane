@@ -113,3 +113,36 @@ class TestMandatedExclusionsPresent:
         reasons = " ".join(EXCLUDED_ROUTES.values()).lower()
         for keyword in MANDATED_EXCLUSION_KEYWORDS:
             assert keyword in reasons, f"The exclusion list must state a reason that mentions '{keyword}'."
+
+
+@pytest.mark.contract
+class TestTemplateRoutesFollowTheTools:
+    """Each template-generation surface has a Copilot tool that does the same job.
+
+    Templates are registered as an entity (that is what the general read tools
+    use), so the entity value alone does not prove the write surfaces are
+    reached. This pairs every template-generation route with the tool that
+    stands in for it, and fails if a route exists whose job no tool does.
+    """
+
+    def test_every_template_route_is_backed_by_a_tool(self):
+        from plane.utils.ai_copilot import ALL_TOOLS
+
+        # route name → the tool whose work is the same as the route's
+        expected = {
+            "project-templates": {"list_templates", "get_template"},
+            "project-template": {"list_templates", "get_template"},
+            "project-template-generate": {"create_document_from_template", "fill_empty_sections"},
+            "template-generation": {"fill_empty_sections", "create_document_from_template"},
+            "template-generations": {"fill_empty_sections", "create_document_from_template"},
+            "template-generation-section-regenerate": {"regenerate_template_section"},
+            "template-generation-flags": {"list_template_flags"},
+        }
+        for route, tools in expected.items():
+            assert REGISTERED_ROUTES.get(route) == "entity:template", f"{route} left template coverage"
+            assert tools <= ALL_TOOLS, f"{route} has no Copilot tool that does its job: {tools - ALL_TOOLS}"
+
+    def test_templates_are_a_registered_entity(self):
+        from plane.utils.copilot_registry import entity
+
+        assert entity("template") is not None

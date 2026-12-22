@@ -82,6 +82,20 @@ class TemplateGeneration(ProjectBaseModel):
     open_items = models.JSONField(default=list, blank=True)
     error = models.TextField(blank=True, default="")
 
+    # What the run wrote into, so a later fill or regenerate can put each
+    # section back exactly where it was instead of rebuilding the document.
+    # ``document`` rewrites the whole description from the sections (the
+    # original behaviour); ``sections`` means the target's ``templateSection``
+    # nodes were applied on their own — a skeleton applied by the Copilot, or a
+    # plain "create from template" — and only those nodes may be touched.
+    WRITE_DOCUMENT = "document"
+    WRITE_SECTIONS = "sections"
+    WRITE_MODE_CHOICES = ((WRITE_DOCUMENT, "Whole document"), (WRITE_SECTIONS, "Template sections only"))
+    write_mode = models.CharField(max_length=16, choices=WRITE_MODE_CHOICES, default=WRITE_DOCUMENT)
+    # The description when this run first took the document over, so a skeleton
+    # run can be undone by putting it back.
+    base_html = models.TextField(blank=True, default="")
+
     class Meta:
         verbose_name = "Template Generation"
         verbose_name_plural = "Template Generations"

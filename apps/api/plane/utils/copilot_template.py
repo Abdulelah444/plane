@@ -13,9 +13,31 @@ They reuse the existing template pipeline (``template_generation``,
 render it, and a document's flags are pointers a person judges — never dismissed
 or resolved by the Copilot.
 
-The generated document is *also* persisted as a ``TemplateGeneration`` run, so
-"regenerate a section", "edit a card or a row" and "list flags" all act on the
-same stored source and structured data the UI's generation panel uses.
+Three writes, mirroring what the Templates UI offers on each surface:
+
+* **Apply a template** (:func:`apply_template`) — the skeleton: the template's
+  sections written as empty ``templateSection`` nodes into a new work item or
+  page (with the full set of work-item fields, in the same call), or into an
+  existing one with ``replace`` or ``append``. No source document is involved:
+  this is the plain "create a work item from a template" the create modal does,
+  including its auto-apply of the project's default template.
+* **Fill from a document** (:func:`create_document`) — generate the sections
+  from a source and write them in. On an existing document the sections land
+  *in place*, so a skeleton applied earlier is filled where it stands and the
+  content around it is left alone.
+* **Regenerate / edit / flags** — the same section-level tools the UI's
+  generation panel offers.
+
+Every run is stored as a ``TemplateGeneration``, so "regenerate a section",
+"edit a card or a row" and "list flags" act on the same stored source and
+structured data whether the document was created from a skeleton or fully
+generated. A run remembers *how* it wrote (``write_mode``): a whole-document run
+rebuilds the description from its sections; a sections-only run only ever
+touches the template's own ``templateSection`` nodes inside it.
+
+Templates have a ``kind`` (``task`` for work items, ``page`` for pages, see
+``ProjectTemplate``), and it is enforced here exactly as the UI filters every
+surface by it: a page template can never be applied to a work item.
 """
 
 from __future__ import annotations
@@ -29,8 +51,64 @@ from plane.db.models import (
     ProjectPage,
     ProjectTemplate,
     TemplateGeneration,
+    TemplateGenerationSection,
 )
 from plane.db.models.template_generation import JOB_DONE, STATUS_DONE
+from plane.utils.template_sections_html import (
+    STATUS_FILLED,
+    is_untouched,
+    merge,
+    section_bodies,
+    section_html,
+    skeleton_html,
+    splice_sections,
+)
+
+
+# ---------------------------------------------------------------------------
+# Kind
+# ---------------------------------------------------------------------------
+
+#: What each template kind may be applied to. The UI passes ``kind="task"`` on
+#: the work-item form and ``kind="page"`` on the page editor, and offers only
+#: that kind's templates — the Copilot enforces the same rule server-side.
+KIND_TARGETS = {
+    ProjectTemplate.KIND_TASK: ("issue",),
+    ProjectTemplate.KIND_PAGE: ("page",),
+}
+DEFAULT_KIND_FOR_TARGET = {"issue": ProjectTemplate.KIND_TASK, "page": ProjectTemplate.KIND_PAGE}
+TARGET_LABEL = {"issue": "work item", "page": "page"}
+KIND_LABEL = {ProjectTemplate.KIND_TASK: "work item", ProjectTemplate.KIND_PAGE: "page"}
+
+
+def kind_for_target(target_kind: str) -> str:
+    """The template kind that belongs on this target (``issue``/``page``)."""
+    return DEFAULT_KIND_FOR_TARGET.get(normalize_target_kind(target_kind), ProjectTemplate.KIND_TASK)
+
+
+def normalize_target_kind(value) -> str:
+    """``task``/``work item``/``issue`` → ``issue``; anything page-ish → ``page``."""
+    text = str(value or "").strip().lower()
+    if text in ("page", "pages"):
+        return "page"
+    return "issue"
+
+
+def target_for_kind(kind: str) -> str:
+    """The target a template of this kind writes into."""
+    return "page" if kind == ProjectTemplate.KIND_PAGE else "issue"
+
+
+def wrong_kind_error(template: ProjectTemplate, target_kind: str) -> str:
+    """A helpful refusal when a template's kind does not match the target."""
+    kind = KIND_LABEL.get(template.kind, template.kind)
+    target = TARGET_LABEL.get(normalize_target_kind(target_kind), target_kind)
+    belongs = "work items" if template.kind == ProjectTemplate.KIND_TASK else "pages"
+    return (
+        f"“{template.name}” is a {kind} template, so it cannot be applied to a {target}. "
+        f"{kind.capitalize()} templates apply to {belongs}; use one of this project's {kind} "
+        f"templates, or omit template_id to use the default {kind} template."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -38,8 +116,13 @@ from plane.db.models.template_generation import JOB_DONE, STATUS_DONE
 # ---------------------------------------------------------------------------
 
 
-def resolve_template(project: Project, ref: str) -> Optional[ProjectTemplate] | str:
-    """A template by id or name, in this project, or an error sentence."""
+def resolve_template(project: Project, ref: str, *, kind: Optional[str] = None) -> Optional[ProjectTemplate] | str:
+    """A template by id or name, in this project, or an error sentence.
+
+    Names are only unique per kind, so a bare name is matched within ``kind``
+    first (when given) and otherwise across every kind; if the name exists for
+    more than one kind the instruction says which to ask for.
+    """
     if not ref:
         return "A template id or name is required"
     qs = ProjectTemplate.objects.filter(project=project, deleted_at__isnull=True).prefetch_related("sections")
@@ -48,23 +131,73 @@ def resolve_template(project: Project, ref: str) -> Optional[ProjectTemplate] | 
     except Exception:
         template = None
     if template is None:
-        template = qs.filter(name__iexact=str(ref)).first()
+        matches = list(qs.filter(name__iexact=str(ref)))
+        if kind:
+            matches = [match for match in matches if match.kind == kind] or matches
+        if len(matches) > 1:
+            kinds = ", ".join(sorted(match.kind for match in matches))
+            return f"There are several templates named “{ref}” ({kinds}). Say which kind you mean."
+        template = matches[0] if matches else None
     if template is None:
         return f"There is no template “{ref}” in this project."
     return template
 
 
-def list_templates(project: Project) -> dict:
-    """Every live template, with its sections summarised."""
+def default_template(project: Project, kind: str) -> Optional[ProjectTemplate]:
+    """The project's default template of a kind, as the create modal auto-applies it.
+
+    The UI picks ``is_default``; when a project has none, the first template of
+    that kind is the next thing the picker would offer, so that is the fallback.
+    """
+    templates = ProjectTemplate.objects.filter(project=project, kind=kind, deleted_at__isnull=True).prefetch_related(
+        "sections"
+    )
+    return templates.filter(is_default=True).first() or templates.order_by("sort_order", "name").first()
+
+
+def resolve_for_target(project: Project, ref: Optional[str], target_kind: str) -> Optional[ProjectTemplate] | str:
+    """The template a write should use for this target: named, or the default.
+
+    Returns an error sentence for an unknown template or a wrong-kind one.
+    """
+    kind = kind_for_target(target_kind)
+    if ref:
+        resolved = resolve_template(project, ref, kind=kind)
+        if isinstance(resolved, str):
+            return resolved
+        if resolved.kind != kind:
+            return wrong_kind_error(resolved, normalize_target_kind(target_kind))
+        return resolved
+    template = default_template(project, kind)
+    if template is None:
+        return (
+            f"This project has no {KIND_LABEL[kind]} template to apply. Create one in Templates, "
+            "or ask for a template by name."
+        )
+    return template
+
+
+def list_templates(project: Project, kind: Optional[str] = None) -> dict:
+    """Every live template, with its sections summarised.
+
+    ``kind`` narrows to one surface exactly as the UI's picker does, and each row
+    carries a human ``kind_label`` so the model never confuses the two.
+    """
     templates = ProjectTemplate.objects.filter(project=project, deleted_at__isnull=True).prefetch_related("sections")
+    kinds_seen: set[str] = set()
+    if kind in KIND_TARGETS:
+        templates = templates.filter(kind=kind)
     rows = []
     for template in templates.order_by("kind", "sort_order", "name"):
+        kinds_seen.add(template.kind)
         sections = list(template.sections.all())
         rows.append(
             {
                 "id": str(template.id),
                 "name": template.name,
                 "kind": template.kind,
+                "kind_label": KIND_LABEL.get(template.kind, template.kind),
+                "applies_to": TARGET_LABEL[target_for_kind(template.kind)],
                 "description": template.description or "",
                 "is_default": template.is_default,
                 "sections": [
@@ -73,7 +206,22 @@ def list_templates(project: Project) -> dict:
                 "section_count": len(sections),
             }
         )
-    return {"templates": rows, "count": len(rows)}
+    with_sections = [row for row in rows if row["section_count"]]
+    payload = {
+        "templates": rows,
+        "count": len(rows),
+        "defaults": {
+            kind_key: next((row["name"] for row in rows if row["kind"] == kind_key and row["is_default"]), None)
+            for kind_key in sorted(kinds_seen)
+        },
+    }
+    if with_sections:
+        # The next step in the flow, said plainly so the model offers it.
+        payload["hint"] = (
+            "apply_template creates a document with these sections empty (a skeleton) — no source "
+            "needed; create_document_from_template fills them from a document."
+        )
+    return payload
 
 
 def template_detail(project: Project, ref: str) -> dict:
@@ -86,7 +234,10 @@ def template_detail(project: Project, ref: str) -> dict:
         "id": str(template.id),
         "name": template.name,
         "kind": template.kind,
+        "kind_label": KIND_LABEL.get(template.kind, template.kind),
+        "applies_to": TARGET_LABEL[target_for_kind(template.kind)],
         "description": template.description or "",
+        "is_default": template.is_default,
         "rules": template.rules or "",
         "sections": [
             {
@@ -120,23 +271,64 @@ def list_flags(project: Project, generation: TemplateGeneration) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Shared helpers
+# Targets
 # ---------------------------------------------------------------------------
 
 
-def _section_html(template_id, section_key: str, heading: str, body_html: str) -> str:
-    """Wrap one section's body in the editor's ``templateSection`` shape."""
-    return (
-        f'<section data-template-section="true" data-template-id="{template_id}" '
-        f'data-section-id="{_attr(section_key)}" data-status="filled">'
-        f"<h2>{_attr(heading)}</h2>{body_html}</section>"
-    )
+def _find_target(project: Project, target_kind: str, ref: str, user=None, slug: str = ""):
+    """The existing work item or page a ``target_id`` (or ``identifier``) names."""
+    from plane.utils.copilot._helpers import _resolve_issue, _resolve_page
+
+    # The page helper resolves the project itself, so a real caller is needed for
+    # a page; a background job creating its own document passes no user and only
+    # ever addresses issues, which are scoped by the project directly.
+    if target_kind == "page":
+        if user is None or not slug:
+            return Page.objects.filter(pk=ref, workspace=project.workspace).first() if _is_uuid(ref) else None
+        return _resolve_page(user, slug, str(project.id), ref)
+    return _resolve_issue(user, slug, str(project.id), ref)
 
 
-def _attr(value) -> str:
-    import html as _html
+def _is_uuid(value) -> bool:
+    import uuid as _uuid
 
-    return _html.escape(str(value or ""))
+    try:
+        _uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return False
+    return True
+
+
+def resolve_target(
+    project: Project, target_kind: str, ref, *, user=None, slug: str = ""
+) -> tuple[object | None, str | None]:
+    """``(target, error)`` for an existing work item or page this project can see."""
+    if not ref:
+        return None, f"A {TARGET_LABEL[target_kind]} id is required"
+    target = _find_target(project, target_kind, ref, user, slug)
+    if target is None:
+        return None, f"{TARGET_LABEL[target_kind].capitalize()} not found or access denied"
+    return target, None
+
+
+def existing_target(project: Project, target_kind: str, ref, *, user=None, slug: str = "") -> object | None:
+    """The existing document, or ``None`` — never raises, for reads and previews."""
+    if not ref:
+        return None
+    try:
+        target = _find_target(project, target_kind, ref, user, slug)
+    except Exception:  # noqa: BLE001 - a preview must never break the proposal
+        return None
+    return target
+
+
+def target_is_empty(target) -> bool:
+    return is_untouched(getattr(target, "description_html", ""))
+
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
 
 
 def _run_flags(template, data_by_key: dict) -> dict:
@@ -161,8 +353,14 @@ def _store_run(
     target_kind: str,
     target_issue=None,
     target_page=None,
+    write_mode: str = TemplateGeneration.WRITE_DOCUMENT,
+    base_html: str = "",
 ) -> TemplateGeneration:
-    """Persist a completed synchronous generation so regenerate/edit/flags work."""
+    """Persist a completed synchronous generation so regenerate/edit/flags work.
+
+    A section the model could not write is stored as ``failed`` with no data:
+    that is exactly the "still empty" state a later fill-from-document picks up.
+    """
     generation = TemplateGeneration.objects.create(
         project=template.project,
         workspace=template.project.workspace,
@@ -175,9 +373,11 @@ def _store_run(
         target_kind=target_kind,
         target_issue=target_issue,
         target_page=target_page,
-        provider_label=getattr(provider, "label", "") or provider.model,
-        model_name=provider.model,
+        provider_label=getattr(provider, "label", "") or getattr(provider, "model", ""),
+        model_name=getattr(provider, "model", ""),
         open_items=result.get("open_items") or [],
+        write_mode=write_mode,
+        base_html=base_html,
         created_by=user,
         updated_by=user,
     )
@@ -194,6 +394,7 @@ def _store_run(
         ok = data is not None and outcome.get("error") is None
         if data is not None:
             data_by_key[section.key] = data
+        error = outcome.get("error") or ""
         generation.section_runs.create(
             key=section.key,
             heading=section.heading,
@@ -202,7 +403,7 @@ def _store_run(
             data=data,
             html=outcome.get("html") or "",
             markdown=markdown or "",
-            error=outcome.get("error") or "",
+            error=error if isinstance(error, str) else "; ".join(error),
         )
     flags = _run_flags(template, data_by_key)
     TemplateGeneration.objects.filter(pk=generation.pk).update(
@@ -211,18 +412,89 @@ def _store_run(
     return generation
 
 
+def _store_skeleton_run(user, template, *, target_kind: str, target_issue=None, target_page=None, base_html=""):
+    """Store a sections-only run for a skeleton, so it can be filled later.
+
+    Every section starts ``queued`` with no data — the same shape the background
+    job leaves a run in before a section is written, which is what "fill the
+    empty sections" reads.
+    """
+    from plane.db.models import template_generation as tg
+
+    generation = TemplateGeneration.objects.create(
+        project=template.project,
+        workspace=template.project.workspace,
+        template=template,
+        status=JOB_DONE,
+        source_name="",
+        target_kind=target_kind,
+        target_issue=target_issue,
+        target_page=target_page,
+        write_mode=TemplateGeneration.WRITE_SECTIONS,
+        base_html=base_html,
+        created_by=user,
+        updated_by=user,
+    )
+    for order, section in enumerate(template.sections.all()):
+        generation.section_runs.create(
+            key=section.key,
+            heading=section.heading,
+            order=order,
+            status=tg.STATUS_QUEUED,
+            data=None,
+            html="",
+        )
+    return generation
+
+
 def _assemble_html(template, result: dict) -> str:
-    """Concatenate every section's HTML into one document body."""
+    """Every section's node, one after another, as one document body."""
     parts = []
     for section in template.sections.all():
         outcome = result.get("sections", {}).get(section.key) or {}
         body = outcome.get("html") or ""
-        parts.append(_section_html(section.template_id, section.key, section.heading, body))
+        parts.append(
+            section_html(
+                template.id,
+                section.key,
+                section.heading,
+                body,
+                status=STATUS_FILLED if body else "empty",
+            )
+        )
     return "".join(parts)
 
 
-def _resolve_source(project: Project, *, text: str, vault_path: str) -> tuple[str, str] | str:
-    """The source for a generation: pasted text or a vault file. Returns (text, name) or error."""
+def _filled_node(template, section, html: str) -> str:
+    return section_html(
+        template.id,
+        section.key,
+        section.heading,
+        html or "",
+        status=STATUS_FILLED if html else "empty",
+    )
+
+
+def _resolve_source(
+    project: Project, *, user=None, slug: str = "", text="", vault_path: str = "", attachment_id: str = ""
+):
+    """The source for a generation. Returns ``(text, name)`` or an error sentence.
+
+    Three origins, the same three the UI accepts: pasted text, a vault file, and
+    a document uploaded to the generation panel (here: a file attached to the
+    chat, read through the same extractor the upload endpoint uses).
+    """
+    named = [
+        name
+        for name, present in (
+            ("text", bool(text and str(text).strip())),
+            ("vault_path", bool(vault_path)),
+            ("attachment_id", bool(attachment_id)),
+        )
+        if present
+    ]
+    if len(named) > 1:
+        return "Give one source: pasted text (text), a vault file (vault_path), or a chat attachment (attachment_id)."
     if vault_path:
         from plane.utils import copilot_vault
 
@@ -230,12 +502,367 @@ def _resolve_source(project: Project, *, text: str, vault_path: str) -> tuple[st
         if "error" in read and not read.get("text"):
             return read["error"]
         return read.get("text") or "", read.get("name") or vault_path
-    if text and text.strip():
-        from plane.utils.source_extraction import extract_text
+    if attachment_id:
+        from plane.utils import copilot_attachment
 
-        extracted, _truncated = extract_text(name="pasted-source.md", text=text)
+        asset = copilot_attachment.resolve(user, slug, attachment_id)
+        if asset is None:
+            return "That chat attachment could not be found. Attach the file again, or paste its text."
+        content = copilot_attachment.read_bytes(asset)
+        if content is None:
+            return "The stored file could not be read. Attach it again, or paste its text."
+        from plane.utils.source_extraction import ExtractionError, extract_text
+
+        attributes = asset.attributes or {}
+        name = attributes.get("name") or "attachment"
+        try:
+            extracted, _truncated = extract_text(name=name, data=content)
+        except ExtractionError as exc:
+            return exc.message
+        return extracted, name
+    if text and str(text).strip():
+        from plane.utils.source_extraction import ExtractionError, extract_text
+
+        try:
+            extracted, _truncated = extract_text(name="pasted-source.md", text=str(text))
+        except ExtractionError as exc:
+            return exc.message
         return extracted, "Pasted source"
-    return "Give me a source: paste text, or name a vault file with vault_path."
+    return (
+        "Give me a source to fill the sections from: paste text (text), name a vault file "
+        "(vault_path), or attach a file to the chat (attachment_id)."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Write: apply a template (the skeleton)
+# ---------------------------------------------------------------------------
+
+
+def apply_template(user, slug: str, project: Project, args: dict) -> dict:
+    """Write a template's sections, empty, into a new or existing document.
+
+    This is the plain "create a document from a template": no source and no
+    model call. ``target_kind`` is ``issue`` or ``page`` and must match the
+    template's kind. Without a ``target_id`` a new document is created — a work
+    item with the full field set of ``create_work_item`` (or a page), so one
+    call is all it takes. With a ``target_id`` the sections are written into the
+    existing document with ``mode`` — ``replace`` (only when the description is
+    empty) or ``append`` (the default).
+
+    The run is stored with no source, so a later
+    ``create_document_from_template`` with this ``target_id`` fills the empty
+    sections in place and the usual regenerate/edit/flags tools work on it.
+    """
+    from plane.utils.content_validator import validate_html_content
+
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+    if isinstance(template, str):
+        return {"error": template}
+    if not template.sections.exists():
+        return {"error": f"“{template.name}” has no sections to apply."}
+
+    mode = str(args.get("mode") or "append").strip().lower()
+    if mode not in ("replace", "append"):
+        return {"error": 'mode must be "replace" or "append".'}
+    target_id = args.get("target_id") or args.get("identifier")
+
+    skeleton = skeleton_html(template)
+    valid, message, clean_skeleton = validate_html_content(skeleton)
+    if not valid:
+        return {"error": f"Template sections rejected: {message}"}
+    clean_skeleton = clean_skeleton or skeleton
+
+    if target_id:
+        return _apply_to_existing(args, project, template, target_kind, target_id, mode, clean_skeleton, slug, user)
+    return _apply_to_new(args, project, template, target_kind, clean_skeleton, user)
+
+
+def _apply_to_existing(args, project, template, target_kind, target_id, mode, clean_skeleton, slug, user):
+    """Write the sections into an existing document, replace or append."""
+    from plane.utils.content_validator import validate_html_content
+    from plane.utils.template_sections_html import find_section_spans
+
+    target, error = resolve_target(project, target_kind, target_id, user=user, slug=slug)
+    if error:
+        return {"error": error}
+    current = target.description_html or ""
+    already = find_section_spans(current, template.id, template.sections.values_list("key", flat=True))
+
+    if mode == "replace":
+        # Replacing a written description destroys it; an empty one has nothing
+        # to destroy, and that is the UI's own rule for Replace vs Append.
+        if not is_untouched(current):
+            return {
+                "error": (
+                    "This description already has content, so it will not be replaced. "
+                    'Use mode "append" to add the sections after it, or edit the description to '
+                    "remove what you mean to drop first."
+                ),
+                "needs_mode": "append",
+                "current_html": current,
+            }
+        written = clean_skeleton
+    else:
+        written = merge(current, clean_skeleton, "append")
+
+    valid, message, clean_html = validate_html_content(written)
+    if not valid:
+        return {"error": f"Description rejected: {message}"}
+    clean_html = clean_html or written
+
+    from crum import set_current_user
+
+    set_current_user(user)
+    try:
+        target.description_html = clean_html
+        target.save(update_fields=["description_html", "updated_at"])
+    finally:
+        set_current_user(None)
+
+    # Every skeleton run over the same template becomes this target's one run
+    # (a second apply would otherwise leave two runs filling the same nodes).
+    # The older runs are retired, never removed: history and any undo still see them.
+    from django.utils import timezone
+
+    TemplateGeneration.objects.filter(
+        project=project,
+        template=template,
+        write_mode=TemplateGeneration.WRITE_SECTIONS,
+        target_page=target if target_kind == "page" else None,
+        target_issue=target if target_kind != "page" else None,
+        deleted_at__isnull=True,
+    ).update(deleted_at=timezone.now(), updated_at=timezone.now())
+    generation = _store_skeleton_run(
+        user,
+        template,
+        target_kind=TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
+        target_issue=target if target_kind != "page" else None,
+        target_page=target if target_kind == "page" else None,
+        base_html=current,
+    )
+    name = getattr(target, "name", "")
+    return {
+        "document": name,
+        "kind": target_kind,
+        "mode": mode,
+        "id": str(target.id),
+        "template": template.name,
+        "template_kind": template.kind,
+        "generation_id": str(generation.id),
+        "sections_written": [section.heading for section in template.sections.all()],
+        "sections_already_present": [section.heading for section in template.sections.all() if section.key in already],
+        "html": clean_html,
+        "next": (
+            "The sections are empty. Ask the user for a document and call create_document_from_template "
+            f'with target_kind="{target_kind}" and target_id="{target.id}" to fill them in place.'
+        ),
+    }
+
+
+def _apply_to_new(args, project, template, target_kind, clean_skeleton, user):
+    """Create the document with the sections written in, in this one call."""
+
+    name = str(args.get("name") or "").strip() or template.name
+    if target_kind == "page":
+        page, error = _create_page(project, name, clean_skeleton, user)
+        if error:
+            return {"error": error}
+        generation = _store_skeleton_run(user, template, target_kind=TemplateGeneration.TARGET_PAGE, target_page=page)
+        return {
+            "document": page.name,
+            "kind": "page",
+            "mode": "template",
+            "id": str(page.id),
+            "template": template.name,
+            "template_kind": template.kind,
+            "generation_id": str(generation.id),
+            "sections_written": [section.heading for section in template.sections.all()],
+            "html": clean_skeleton,
+        }
+
+    issue, error = _create_issue(project, name, clean_skeleton, args.get("fields") or args, user)
+    if error:
+        return error
+    generation = _store_skeleton_run(user, template, target_kind=TemplateGeneration.TARGET_ISSUE, target_issue=issue)
+    result = {
+        "document": issue.name,
+        "kind": "issue",
+        "mode": "template",
+        "id": str(issue.id),
+        "identifier": _issue_identifier(issue),
+        "template": template.name,
+        "template_kind": template.kind,
+        "generation_id": str(generation.id),
+        "sections_written": [section.heading for section in template.sections.all()],
+        "html": clean_skeleton,
+        "next": (
+            "The sections are empty. Offer to fill them from a document (fill_empty_sections or "
+            f'create_document_from_template with target_id="{issue.id}").'
+        ),
+    }
+    for attribute, key in (("copilot_unresolved", "unresolved"), ("copilot_warnings", "warnings")):
+        value = getattr(issue, attribute, None)
+        if value:
+            result[key] = value
+    return result
+
+
+def _issue_identifier(issue) -> str:
+    from plane.utils.copilot._helpers import _issue_identifier as identifier
+
+    return identifier(issue)
+
+
+def _scalar_issue_fields(project, project_id, fields: dict) -> dict:
+    """Validate the work-item scalar fields a create would write.
+
+    Returns ``{"payload": …}`` or ``{"error": …}``. State, parent and estimate
+    ids are only accepted when they are real rows of this project, exactly as
+    ``create_work_item`` does; the rest are left to the serializer.
+    """
+    from plane.db.models import EstimatePoint, State
+
+    payload: dict = {"priority": fields.get("priority") or "none"}
+    state_id = fields.get("state_id")
+    if state_id:
+        if not State.objects.filter(pk=state_id, project_id=project_id).exists():
+            return {"error": "State not found in this project"}
+        payload["state_id"] = str(state_id)
+    parent_id = fields.get("parent_id")
+    if parent_id:
+        if not Issue.issue_objects.filter(pk=parent_id, project_id=project_id).exists():
+            return {"error": "Parent work item not found in this project"}
+        payload["parent_id"] = str(parent_id)
+    for date_field in ("start_date", "target_date"):
+        if fields.get(date_field):
+            payload[date_field] = fields[date_field]
+    estimate_point = fields.get("estimate_point")
+    if estimate_point:
+        if not EstimatePoint.objects.filter(pk=estimate_point, estimate__project_id=project_id).exists():
+            return {"error": "Estimate point not found in this project"}
+        payload["estimate_point"] = str(estimate_point)
+    return {"payload": payload}
+
+
+def _resolve_issue_links(project_id, fields: dict) -> dict:
+    """Assignees, labels, module and cycle, resolved to this project's rows."""
+    from plane.utils.copilot._helpers import _resolve_label_objects, _resolve_member_ids
+
+    resolved: dict = {"assignees": [], "labels": [], "problems": []}
+    if fields.get("assignee_ids"):
+        resolved["assignees"], problems = _resolve_member_ids(project_id, fields["assignee_ids"])
+        resolved["problems"].extend(problems)
+    if fields.get("label_ids"):
+        labels, problems = _resolve_label_objects(project_id, fields["label_ids"])
+        resolved["labels"] = [str(label.id) for label in labels]
+        resolved["problems"].extend(problems)
+    return resolved
+
+
+def _create_issue(project, name: str, description_html: str, fields: dict, user) -> tuple[object | None, dict | None]:
+    """Create one work item with the whole field set of ``create_work_item``."""
+    from crum import set_current_user
+
+    from plane.app.serializers import IssueCreateSerializer
+    from plane.db.models import Cycle, CycleIssue, Module, ModuleIssue
+
+    project_id = str(project.id)
+    checked = _scalar_issue_fields(project, project_id, fields)
+    if "error" in checked:
+        return None, {"error": checked["error"]}
+    links = _resolve_issue_links(project_id, fields)
+    problems = links["problems"]
+
+    payload = {
+        "name": name[:255],
+        "description_html": description_html or "<p></p>",
+        "assignee_ids": links["assignees"],
+        "label_ids": links["labels"],
+        **checked["payload"],
+    }
+    serializer = IssueCreateSerializer(
+        data=payload,
+        context={
+            "project_id": project_id,
+            "workspace_id": str(project.workspace_id),
+            "default_assignee_id": str(project.default_assignee_id) if project.default_assignee_id else None,
+        },
+    )
+    if not serializer.is_valid():
+        return None, {"error": "Invalid work item", "details": serializer.errors}
+
+    set_current_user(user)
+    try:
+        issue = serializer.save()
+    finally:
+        set_current_user(None)
+
+    # Module and cycle live in through models, so they are attached after the
+    # item exists; a missing one is a warning, never a silent drop.
+    warnings = []
+    module_id = fields.get("module_id")
+    if module_id:
+        module = Module.objects.filter(pk=module_id, project_id=project_id).first()
+        if module is None:
+            warnings.append("Work item created, but the module was not found")
+        else:
+            ModuleIssue.objects.get_or_create(
+                module=module, issue=issue, project_id=project_id, workspace_id=project.workspace_id
+            )
+    cycle_id = fields.get("cycle_id")
+    if cycle_id:
+        if Cycle.objects.filter(pk=cycle_id, project_id=project_id).exists():
+            set_current_user(user)
+            try:
+                CycleIssue.objects.get_or_create(
+                    cycle_id=cycle_id, issue=issue, project_id=project_id, workspace_id=project.workspace_id
+                )
+            finally:
+                set_current_user(None)
+        else:
+            warnings.append("Work item created, but the cycle was not found")
+
+    issue.copilot_unresolved = problems
+    issue.copilot_warnings = warnings
+    return issue, None
+
+
+def _create_page(project, name: str, description_html: str, user) -> tuple[object | None, str | None]:
+    from crum import set_current_user
+
+    set_current_user(user)
+    try:
+        page = Page.objects.create(
+            workspace=project.workspace,
+            name=name[:255] or "Untitled",
+            description_html=description_html,
+            owned_by=user,
+        )
+        ProjectPage.objects.create(
+            project=project, page=page, workspace=project.workspace, created_by=user, updated_by=user
+        )
+    finally:
+        set_current_user(None)
+    return page, None
+
+
+def create_issue_with_sections(
+    project, user, *, name: str, fields: dict, template
+) -> tuple[object | None, dict | None]:
+    """Create a work item whose description is a template's skeleton.
+
+    Used by ``create_work_items``' ``template_id``, so creating fields +
+    skeleton stays one call. Returns ``(issue, error)``.
+    """
+    from plane.utils.content_validator import validate_html_content
+
+    skeleton = skeleton_html(template)
+    valid, message, clean = validate_html_content(skeleton)
+    if not valid:
+        return None, {"error": f"Template sections rejected: {message}"}
+    return _create_issue(project, name, clean or skeleton, fields, user)
 
 
 # ---------------------------------------------------------------------------
@@ -244,82 +871,262 @@ def _resolve_source(project: Project, *, text: str, vault_path: str) -> tuple[st
 
 
 def create_document(user, slug: str, project: Project, args: dict) -> dict:
-    """Generate every section and write it into a new or existing work item or page.
+    """Generate every section from a source and write it into a new or existing document.
 
-    ``target_kind`` is ``issue`` or ``page``. Without a ``target_id`` a new
-    document of ``name`` is created; with one, the existing document's body is
-    replaced. The run is stored so the sections can be regenerated or edited.
+    ``target_kind`` is ``issue`` or ``page`` and must match the template's kind.
+    Without a ``target_id`` a new document is created; with one, the sections
+    are written *in place* — a skeleton applied earlier is filled where it
+    stands and everything around it is kept — or appended to the description
+    when it carries no sections of this template yet. The run is stored so the
+    sections can be regenerated or edited.
+
+    Only the sections that are empty (or missing) are generated when filling an
+    existing document; ``all_sections: true`` regenerates every section.
     """
     from plane.utils.ai_provider import AIProviderError, resolve_provider
-    from plane.utils.content_validator import validate_html_content
     from plane.utils.template_generation import generate_document
 
-    resolved = resolve_template(project, args.get("template_id") or args.get("template"))
-    if isinstance(resolved, str):
-        return {"error": resolved}
-    template = resolved
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+    if isinstance(template, str):
+        return {"error": template}
     if not template.sections.exists():
         return {"error": "This template has no sections"}
 
-    source = _resolve_source(project, text=args.get("text") or "", vault_path=args.get("vault_path") or "")
+    mode = str(args.get("mode") or "append").strip().lower()
+    if mode not in ("replace", "append"):
+        return {"error": 'mode must be "replace" or "append".'}
+
+    source = _resolve_source(
+        project,
+        user=user,
+        slug=slug,
+        text=args.get("text") or "",
+        vault_path=str(args.get("vault_path") or "").strip(),
+        attachment_id=str(args.get("attachment_id") or "").strip(),
+    )
     if isinstance(source, str):
         return {"error": source}
     source_text, source_name = source
 
+    target_id = args.get("target_id")
+    target = None
+    already: dict[str, str] = {}
+    if target_id:
+        target, error = resolve_target(project, target_kind, target_id, user=user, slug=slug)
+        if error:
+            return {"error": error}
+        already = section_bodies(
+            getattr(target, "description_html", "") or "",
+            template.id,
+            template.sections.values_list("key", flat=True),
+        )
+
+    """Which sections the model writes: everything for a new document, every
+    section on an explicit "all_sections", and otherwise only the empty ones.
+    """
+    if target is None or args.get("all_sections"):
+        to_generate = {section.key for section in template.sections.all()}
+    else:
+        to_generate = {section.key for section in template.sections.all() if not _has_content(already.get(section.key))}
+        if not to_generate:
+            return {
+                "error": (
+                    f"Every section of “{template.name}” on this document already has content. "
+                    "Pass all_sections: true to regenerate them, or regenerate one section "
+                    "(regenerate_template_section) or edit a card or row."
+                ),
+                "filled_sections": sorted(already),
+            }
+
     try:
         provider = resolve_provider(user, task="sections")
-        result = generate_document(provider, template, source_text)
+        result = generate_document(provider, template, source_text, only=to_generate)
     except AIProviderError as exc:
         return {"error": str(exc), "code": getattr(exc, "code", None)}
+
+    if target is not None:
+        return _fill_existing(
+            user,
+            project,
+            template,
+            target,
+            target_kind,
+            mode,
+            result,
+            source_text,
+            source_name,
+            provider,
+            to_generate,
+        )
+    return _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args)
+
+
+def _has_content(body_html: Optional[str]) -> bool:
+    """Whether a section node's body carries real content (not just ``<p></p>``)."""
+    if not body_html:
+        return False
+    from plane.utils.copilot_text import markdown_of_html
+
+    return bool((markdown_of_html(body_html) or "").strip())
+
+
+def _fill_existing(
+    user,
+    project,
+    template,
+    target,
+    target_kind,
+    mode,
+    result,
+    source_text,
+    source_name,
+    provider,
+    to_generate,
+):
+    """Write generated sections into an existing document, in place."""
+    from plane.utils.content_validator import validate_html_content
+
+    current = getattr(target, "description_html", "") or ""
+    keys = [section.key for section in template.sections.all()]
+    rendered = {}
+    for section in template.sections.all():
+        if section.key not in to_generate:
+            continue
+        outcome = result.get("sections", {}).get(section.key) or {}
+        rendered[section.key] = _filled_node(template, section, outcome.get("html") or "")
+
+    spans_before = section_bodies(current, template.id, keys)
+    has_sections = bool(spans_before)
+    sections_html = "".join(rendered.get(section.key) for section in template.sections.all())
+    written, replaced, appended = sections_html, [], list(rendered)
+    if has_sections:
+        headings = {section.key: section.heading for section in template.sections.all()}
+        written, replaced, appended = splice_sections(current, template.id, rendered, headings)
+    elif mode == "replace":
+        if not is_untouched(current):
+            return {
+                "error": (
+                    "This description already has content and no sections of this template. "
+                    'Use mode "append" to add the generated sections after it.'
+                ),
+                "needs_mode": "append",
+            }
+    else:
+        written = merge(current, sections_html, "append")
+
+    valid, message, clean_html = validate_html_content(written)
+    if not valid:
+        return {"error": f"Generated document rejected: {message}"}
+    clean_html = clean_html or written
+
+    from crum import set_current_user
+
+    set_current_user(user)
+    try:
+        target.description_html = clean_html
+        target.save(update_fields=["description_html", "updated_at"])
+    finally:
+        set_current_user(None)
+
+    # One run per document: the previous run's sections are folded into this
+    # one's, so regenerate/edit/flags act on the whole document's state and a
+    # second fill never leaves two runs competing for the same nodes.
+    previous_keys = _retire_previous_runs(project, template, target, target_kind)
+    generation = _store_run(
+        user,
+        template,
+        source_text,
+        source_name,
+        result.get("source_truncated", False),
+        result=result,
+        provider=provider,
+        target_kind=TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
+        target_issue=target if target_kind != "page" else None,
+        target_page=target if target_kind == "page" else None,
+        write_mode=TemplateGeneration.WRITE_SECTIONS,
+        base_html="",
+    )
+    if previous_keys:
+        _seed_untouched_sections(generation, template, to_generate, set(previous_keys))
+
+    summary = _section_summary(template, result)
+    failed = [s["key"] for s in summary["sections"] if s["error"]]
+    return {
+        "document": getattr(target, "name", ""),
+        "kind": target_kind,
+        "mode": mode,
+        "id": str(target.id),
+        "generation_id": str(generation.id),
+        "sections": summary["sections"],
+        "filled": [section.heading for section in template.sections.all() if section.key in to_generate],
+        "kept": [section.heading for section in template.sections.all() if section.key not in to_generate],
+        "replaced_in_place": [template.sections.get(key=key).heading for key in replaced],
+        "appended": [template.sections.get(key=key).heading for key in appended],
+        "failed_sections": failed,
+        "flags": list(generation.checks or []),
+        "open_items": list(generation.open_items or []),
+    }
+
+
+def _retire_previous_runs(project, template, target, target_kind) -> list[str]:
+    """Soft-delete earlier runs for this document + template; return their section keys.
+
+    A fill supersedes the run it builds on. Keeping one run per document means
+    "regenerate", "edit a card" and "list flags" always name the live document's
+    state instead of a stale earlier attempt.
+    """
+    from django.utils import timezone
+
+    previous = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
+    if target_kind == "page":
+        previous = previous.filter(target_page=target)
+    else:
+        previous = previous.filter(target_issue=target)
+    rows = list(previous)
+    if not rows:
+        return []
+    keys = sorted({row.key for generation in rows for row in generation.section_runs.all()})
+    previous.update(deleted_at=timezone.now(), updated_at=timezone.now())
+    return keys
+
+
+def _seed_untouched_sections(generation, template, to_generate: set[str], previously: set[str]) -> None:
+    """Leave not-regenerated sections queued (still empty), so a later fill picks them up.
+
+    Sections the previous run had filled stay out of ``to_generate`` only when
+    they still carry content on the document — they are marked done-but-kept so
+    a section list is honest about them, without re-running the model.
+    """
+    from django.utils import timezone
+
+    for row in generation.section_runs.all():
+        if row.key in to_generate or row.key not in previously:
+            continue
+        TemplateGenerationSection.objects.filter(pk=row.pk).update(status=STATUS_DONE, updated_at=timezone.now())
+    generation.refresh_from_db()
+
+
+def _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args):
+    """Generate every section and write it into a new work item or page."""
+    from plane.utils.content_validator import validate_html_content
 
     html = _assemble_html(template, result)
     valid, message, clean_html = validate_html_content(html)
     if not valid:
         return {"error": f"Generated document rejected: {message}"}
 
-    target_kind = args.get("target_kind") or "issue"
-    target_id = args.get("target_id")
-    target_issue, target_page = None, None
-
-    from crum import set_current_user
-
-    set_current_user(user)
-    try:
-        if target_kind == "page":
-            if target_id:
-                target_page = Page.objects.filter(pk=target_id, workspace=project.workspace).first()
-                if target_page is None:
-                    return {"error": "Page not found or access denied"}
-                target_page.description_html = clean_html
-                target_page.save(update_fields=["description_html", "updated_at"])
-            else:
-                name = args.get("name") or template.name
-                target_page = Page.objects.create(
-                    workspace=project.workspace, name=name, description_html=clean_html, owned_by=user
-                )
-                ProjectPage.objects.create(
-                    project=project, page=target_page, workspace=project.workspace, created_by=user, updated_by=user
-                )
-            target_name = target_page.name
-        else:
-            name = args.get("name") or template.name
-            if target_id:
-                target_issue = Issue.issue_objects.filter(pk=target_id, project=project).first()
-                if target_issue is None:
-                    return {"error": "Work item not found or access denied"}
-                target_issue.description_html = clean_html
-                target_issue.save(update_fields=["description_html", "updated_at"])
-            else:
-                target_issue = Issue.objects.create(
-                    project=project,
-                    workspace=project.workspace,
-                    name=name,
-                    description_html=clean_html,
-                    created_by=user,
-                )
-            target_name = target_issue.name
-    finally:
-        set_current_user(None)
+    name = str(args.get("name") or "").strip() or template.name
+    if target_kind == "page":
+        target_page, error = _create_page(project, name, clean_html, user)
+        if error:
+            return {"error": error}
+        target_issue = None
+    else:
+        target_issue, error = _create_issue(project, name, clean_html, args.get("fields") or args, user)
+        if error:
+            return error
+        target_page = None
 
     generation = _store_run(
         user,
@@ -332,20 +1139,29 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
         target_kind=TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
         target_issue=target_issue,
         target_page=target_page,
+        write_mode=TemplateGeneration.WRITE_DOCUMENT,
     )
 
     summary = _section_summary(template, result)
     failed = [s["key"] for s in summary["sections"] if s["error"]]
-    return {
-        "document": target_name,
+    payload = {
+        "document": (target_page or target_issue).name,
         "kind": target_kind,
-        "id": str(target_page.id if target_page else target_issue.id),
+        "mode": "generated",
+        "id": str((target_page or target_issue).id),
         "generation_id": str(generation.id),
         "sections": summary["sections"],
         "failed_sections": failed,
         "flags": list(generation.checks or []),
         "open_items": list(generation.open_items or []),
     }
+    if target_issue is not None:
+        payload["identifier"] = _issue_identifier(target_issue)
+        for attribute in ("copilot_unresolved", "copilot_warnings"):
+            value = getattr(target_issue, attribute, None)
+            if value:
+                payload["unresolved" if attribute == "copilot_unresolved" else "warnings"] = value
+    return payload
 
 
 def _section_summary(template, result: dict) -> dict:
@@ -353,10 +1169,63 @@ def _section_summary(template, result: dict) -> dict:
     summary = []
     for section in template.sections.all():
         outcome = result.get("sections", {}).get(section.key) or {}
-        summary.append(
-            {"key": section.key, "heading": section.heading, "error": outcome.get("error") or None}
-        )
+        error = outcome.get("error") or None
+        if isinstance(error, list):
+            error = "; ".join(str(item) for item in error)
+        summary.append({"key": section.key, "heading": section.heading, "error": error})
     return {"sections": summary}
+
+
+# ---------------------------------------------------------------------------
+# Write: fill the empty sections of an applied skeleton (no new source)
+# ---------------------------------------------------------------------------
+
+
+def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
+    """Fill a skeleton's empty sections from a source — the UI's "Fill from document".
+
+    This is the one-step form of "apply, then fill": it uses the run an
+    ``apply_template`` stored (by ``generation_id``) or the template applied to
+    a document (by ``target_id``), so the model never has to know which run is
+    current. The section set is the empty ones; the source may be pasted text, a
+    vault file or a chat attachment, exactly as ``create_document_from_template``.
+    """
+    generation = None
+    if args.get("generation_id"):
+        found = _generation(project, args.get("generation_id"))
+        if isinstance(found, str):
+            return {"error": found}
+        generation = found
+    elif args.get("target_id"):
+        target_kind = normalize_target_kind(args.get("target_kind"))
+        template = resolve_for_target(project, args.get("template_id"), target_kind)
+        if isinstance(template, str):
+            return {"error": template}
+        target, error = resolve_target(project, target_kind, args.get("target_id"), user=user, slug=slug)
+        if error:
+            return {"error": error}
+        runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
+        runs = runs.filter(target_page=target) if target_kind == "page" else runs.filter(target_issue=target)
+        generation = runs.order_by("-created_at").first()
+    if generation is None:
+        return {
+            "error": "There is no template applied here yet. Apply one first (apply_template), or create "
+            "the document from a template and a source (create_document_from_template)."
+        }
+    return create_document(
+        user,
+        slug,
+        project,
+        {
+            "template_id": str(generation.template_id),
+            "target_kind": generation.target_kind,
+            "target_id": str(generation.target_issue_id or generation.target_page_id),
+            "text": args.get("text") or "",
+            "vault_path": args.get("vault_path") or "",
+            "attachment_id": args.get("attachment_id") or "",
+            "mode": "append",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +1240,14 @@ def regenerate_section(user, slug: str, project: Project, args: dict) -> dict:
     generation = _generation(project, args.get("generation_id"))
     if isinstance(generation, str):
         return {"error": generation}
+    if not (generation.source_text or "").strip():
+        return {
+            "error": (
+                "This run has no source document to regenerate from. Fill the sections first "
+                "(create_document_from_template with this target), or edit the section directly "
+                "with edit_template_card / edit_template_row."
+            )
+        }
     try:
         provider = resolve_provider(user, task="sections")
     except AIProviderError as exc:
@@ -501,7 +1378,7 @@ def _generation(project: Project, ref: str) -> TemplateGeneration | str:
     if not ref:
         return "A generation id is required"
     try:
-        generation = TemplateGeneration.objects.filter(pk=ref, project=project).first()
+        generation = TemplateGeneration.objects.filter(pk=ref, project=project, deleted_at__isnull=True).first()
     except Exception:
         generation = None
     if generation is None:
@@ -514,11 +1391,7 @@ def _refresh(generation: TemplateGeneration) -> None:
     from plane.utils.template_blocks import collect_open_items_across
     from plane.utils.template_rules import collect_flags
 
-    done = {
-        row.key: row.data
-        for row in generation.section_runs.filter(status=STATUS_DONE)
-        if row.data is not None
-    }
+    done = {row.key: row.data for row in generation.section_runs.filter(status=STATUS_DONE) if row.data is not None}
     template_sections = [
         {"key": s.key, "heading": s.heading, "rules": s.rules or []} for s in generation.template.sections.all()
     ]
@@ -535,17 +1408,62 @@ def _refresh(generation: TemplateGeneration) -> None:
 
 
 def _rebuild_html(generation: TemplateGeneration) -> str:
+    """The document rebuilt from the run's sections, in template order."""
     parts = []
     for row in generation.section_runs.order_by("order"):
-        parts.append(_section_html(generation.template_id, row.key, row.heading, row.html or ""))
+        parts.append(
+            section_html(
+                generation.template_id,
+                row.key,
+                row.heading,
+                row.html or "",
+                status=STATUS_FILLED if row.html else "empty",
+            )
+        )
     return "".join(parts)
+
+
+def _target_html(generation: TemplateGeneration, rebuilt: str) -> Optional[str]:
+    """What the target should say after a section changed, or ``None`` to skip.
+
+    Whole-document runs own the description: it is rebuilt from the sections.
+    Sections-only runs (a skeleton, or a fill into one) only replace their own
+    nodes in the target's current text — the rest of the description, written
+    by a person or another run, is never touched.
+    """
+    if generation.write_mode != TemplateGeneration.WRITE_SECTIONS:
+        return rebuilt
+    if generation.target_page_id:
+        current = Page.objects.filter(pk=generation.target_page_id).values_list("description_html", flat=True).first()
+    elif generation.target_issue_id:
+        current = (
+            Issue.issue_objects.filter(pk=generation.target_issue_id).values_list("description_html", flat=True).first()
+        )
+    else:
+        return None
+    if current is None or is_untouched(current):
+        return rebuilt
+    nodes = {
+        row.key: section_html(
+            generation.template_id,
+            row.key,
+            row.heading,
+            row.html or "",
+            status=STATUS_FILLED if row.html else "empty",
+        )
+        for row in generation.section_runs.order_by("order")
+    }
+    headings = {row.key: row.heading for row in generation.section_runs.order_by("order")}
+    return splice_sections(current, generation.template_id, nodes, headings)[0]
 
 
 def _apply_target(generation: TemplateGeneration) -> None:
     """Write the (possibly re-generated) document back to its target."""
     from plane.utils.content_validator import validate_html_content
 
-    html = _rebuild_html(generation)
+    html = _target_html(generation, _rebuild_html(generation))
+    if html is None:
+        return
     valid, _message, clean = validate_html_content(html)
     if not valid:
         return
@@ -558,6 +1476,61 @@ def _apply_target(generation: TemplateGeneration) -> None:
 def _rebuilt(generation: TemplateGeneration) -> dict:
     from plane.utils.content_validator import validate_html_content
 
-    html = _rebuild_html(generation)
+    html = _target_html(generation, _rebuild_html(generation)) or ""
     _valid, _message, clean = validate_html_content(html)
     return {"html": clean}
+
+
+# ---------------------------------------------------------------------------
+# Undo support
+# ---------------------------------------------------------------------------
+
+
+def _load_target(target_kind: str, target_id, *, archived: bool = False):
+    """One document by id, regardless of who can now see it — for a restore.
+
+    Undo has to put back what was written even if the editor has since lost the
+    role that let them write it, so this is deliberately not permission-scoped:
+    the caller is the copilot's undo endpoint, acting on a proposal the same
+    person made.
+    """
+    if not target_id:
+        return None
+    if target_kind == "page":
+        return Page.objects.filter(pk=target_id).first()
+    queryset = Issue.objects.all() if archived else Issue.issue_objects
+    return queryset.filter(pk=target_id).first()
+
+
+def restore_description(target_kind: str, target_id, html: Optional[str]) -> bool:
+    """Put a document's description back to ``html`` (``None`` restores nothing)."""
+    if html is None:
+        return False
+    target = _load_target(target_kind, target_id, archived=True)
+    if target is None:
+        return False
+    target.description_html = html
+    target.save(update_fields=["description_html", "updated_at"])
+    return True
+
+
+def discard_generation(project: Project, generation_id) -> None:
+    """Retire the run a write created, so nothing later acts on an undone document."""
+    if not generation_id:
+        return
+    from django.utils import timezone
+
+    TemplateGeneration.objects.filter(pk=generation_id, project=project).update(
+        deleted_at=timezone.now(), updated_at=timezone.now()
+    )
+
+
+def current_description(target_kind: str, target_id) -> str:
+    """A document's description as it stands now (``""`` when it cannot be read)."""
+    target = _load_target(target_kind, target_id, archived=True)
+    return (getattr(target, "description_html", "") or "") if target is not None else ""
+
+
+def has_content(html: Optional[str]) -> bool:
+    """Whether a description carries anything a Replace would destroy."""
+    return not is_untouched(html)

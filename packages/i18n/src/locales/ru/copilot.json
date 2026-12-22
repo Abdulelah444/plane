@@ -183,6 +183,7 @@
       "searched_the_vault": "выполнил поиск в хранилище",
       "read_a_vault_files_details": "прочитал сведения о файле хранилища",
       "read_a_vault_file": "прочитал файл хранилища",
+      "applied_a_template": "применил шаблон",
       "listed_templates": "вывел список шаблонов",
       "read_a_template": "прочитал шаблон",
       "read_a_documents_flags": "прочитал флаги документа",
