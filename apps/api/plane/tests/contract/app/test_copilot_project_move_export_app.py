@@ -197,6 +197,36 @@ class TestUpdateProjectConfig:
         assert project.identifier == "SRC"
 
     @pytest.mark.django_db
+    @pytest.mark.parametrize("ref_kind", ["identifier", "lowercase_identifier"])
+    def test_the_identifier_as_project_id_does_not_crash_the_preview(self, workspace, project, admin, ref_kind):
+        """The model passes "SRC", not the UUID; the before/after rows must still appear.
+
+        ``_project_preview`` looked the project up with a bare
+        ``filter(pk=ref)``, so an identifier raised
+        ``ValidationError: ['"SRC" is not a valid UUID.']`` and — because
+        ``create_proposal`` does not catch it — killed the turn.
+        """
+        _item(project, "One")
+        ref = project.identifier if ref_kind == "identifier" else project.identifier.lower()
+        update_args = {"project_id": ref, "identifier": "newp"}
+
+        diff = preview_diff(admin, workspace.slug, "update_project", update_args)
+
+        assert diff["tool"] == "update_project"
+        fields = {row["field"]: row for row in diff["items"][0]["fields"]}
+        assert fields["identifier"] == {"field": "identifier", "before": "SRC", "after": "NEWP"}
+        assert fields["work items renumbered"]["after"] == "1"
+
+        result = execute_action(admin, workspace.slug, "update_project", update_args)
+        assert "error" not in result, result
+        project.refresh_from_db()
+        assert project.identifier == "NEWP"
+
+    @pytest.mark.django_db
+    def test_an_unknown_project_id_returns_an_empty_preview(self, workspace, project, admin):
+        assert preview_diff(admin, workspace.slug, "update_project", {"project_id": "NOPE", "name": "X"}) == {}
+
+    @pytest.mark.django_db
     def test_configuration_fields_are_applied(self, workspace, project, admin):
         todo = _state(project, "Todo", the_default=True)
         estimate = Estimate.objects.create(project=project, workspace=project.workspace, name="Points", type="points")

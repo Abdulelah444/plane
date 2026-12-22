@@ -395,12 +395,13 @@ def _project_preview(user, slug: str, args: dict) -> dict:
     gets a row naming how many work items it renumbers, because that is the
     consequence a person approving it most needs to see.
     """
-    from plane.db.models import Issue, Project
+    from plane.db.models import Issue
+    from plane.utils.copilot._helpers import _resolve_project
 
-    ref = args.get("project_id") or ""
-    project = Project.objects.filter(pk=ref, workspace__slug=slug).first() if ref else None
-    if project is None:
-        project = Project.objects.filter(identifier__iexact=str(ref), workspace__slug=slug).first()
+    # ``project_id`` may be the identifier ("OWNIT"), not a UUID: ``filter(pk=…)``
+    # hits a UUIDField and raises ``ValidationError`` on a raw identifier, which
+    # ``create_proposal`` does not catch. Resolve it the way the write path does.
+    project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
         return {}
 
