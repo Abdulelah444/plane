@@ -340,7 +340,12 @@ export class AICopilotService extends APIService {
   async updateProjectAgentSettings(
     workspaceSlug: string,
     projectId: string,
-    data: { enabled?: boolean; disabled?: string[] }
+    data: {
+      enabled?: boolean;
+      disabled?: string[];
+      similarity_cutoff?: number;
+      triage_fields?: string[];
+    }
   ): Promise<TProjectAgentSettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/agents/`, data)
       .then((response) => response?.data)

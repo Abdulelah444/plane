@@ -11,7 +11,7 @@ import useSWR from "swr";
 import { setToast } from "@plane/blocks/toast";
 import { useTranslation } from "@plane/i18n";
 import { AICopilotService } from "@plane/services";
-import type { TProjectAgentSettings } from "@plane/types";
+import type { TProjectAgentSettings, TProjectAgentThresholds } from "@plane/types";
 // local imports
 import { SettingRow } from "@/components/copilot/agents/agent-setting-row";
 
@@ -23,12 +23,131 @@ type Props = {
 };
 
 /**
+ * How eagerly this project's duplicate guard flags a look-alike, and which
+ * fields intake triage proposes (card 50).
+ *
+ * Both are the project's own thresholds, so they sit next to the project's
+ * switches: a noisy project raises the cut-off, a sparse one lowers it, and a
+ * team that triages by hand can narrow what the agent suggests. The cut-off is
+ * shown as a percentage because "0.82" means nothing to most people.
+ */
+function DuplicateDetection({
+  thresholds,
+  canManage,
+  onChange,
+}: {
+  thresholds: TProjectAgentThresholds;
+  canManage: boolean;
+  onChange: (update: { similarity_cutoff?: number; triage_fields?: string[] }) => void;
+}) {
+  const { t } = useTranslation();
+  // The slider moves continuously; only its committed value is saved, so
+  // dragging fires one request instead of one per pixel.
+  const [cutoff, setCutoff] = useState(thresholds.similarity_cutoff);
+
+  useEffect(() => {
+    setCutoff(thresholds.similarity_cutoff);
+  }, [thresholds.similarity_cutoff]);
+
+  const commitCutoff = () => {
+    // Releasing the slider without moving it is not a change worth a request.
+    if (Math.abs(cutoff - thresholds.similarity_cutoff) < 0.0001) return;
+    onChange({ similarity_cutoff: cutoff });
+  };
+
+  const percent = Math.round(cutoff * 100);
+  const isDefault = Math.abs(cutoff - thresholds.defaults.similarity_cutoff) < 0.0001;
+  const enabledFields = thresholds.triage_fields;
+
+  const toggleField = (field: string, next: boolean) => {
+    const fields = new Set(enabledFields);
+    if (next) fields.add(field);
+    else fields.delete(field);
+    onChange({ triage_fields: [...fields] });
+  };
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="project-agent-thresholds">
+      <div className="flex flex-col gap-1">
+        <h4 className="text-body-sm-medium text-primary">{t("copilot.agents.thresholds_title")}</h4>
+        <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.thresholds_explanation")}</p>
+      </div>
+
+      <div className="flex flex-col gap-3 rounded-md border border-subtle px-4 py-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-4">
+            <label htmlFor="agent-similarity-cutoff" className="text-body-sm-regular text-primary">
+              {t("copilot.agents.thresholds_cutoff_label")}
+            </label>
+            <span className="text-body-sm-regular text-secondary" data-testid="project-agents-cutoff-value">
+              {t("copilot.agents.thresholds_cutoff_value", { percent })}
+            </span>
+          </div>
+          <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.thresholds_cutoff_explanation")}</p>
+        </div>
+        <input
+          id="agent-similarity-cutoff"
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={percent}
+          disabled={!canManage}
+          onChange={(event) => setCutoff(Number(event.target.value) / 100)}
+          // Committing on release (not on every step) is one save per drag.
+          onMouseUp={commitCutoff}
+          onKeyUp={commitCutoff}
+          onTouchEnd={commitCutoff}
+          className="w-full"
+          data-testid="project-agents-cutoff"
+        />
+        {!isDefault && (
+          <button
+            type="button"
+            className="self-start text-caption-sm-regular text-accent-primary hover:underline disabled:opacity-70"
+            disabled={!canManage}
+            onClick={() => onChange({ similarity_cutoff: thresholds.defaults.similarity_cutoff })}
+            data-testid="project-agents-cutoff-reset"
+          >
+            {t("copilot.agents.thresholds_cutoff_reset", {
+              percent: Math.round(thresholds.defaults.similarity_cutoff * 100),
+            })}
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1">
+          <h4 className="text-body-sm-medium text-primary">{t("copilot.agents.thresholds_fields_label")}</h4>
+          <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.thresholds_fields_explanation")}</p>
+        </div>
+        <div className="flex flex-col divide-y divide-subtle rounded-md border border-subtle">
+          {thresholds.triage_field_choices.map((field) => (
+            <SettingRow
+              key={field}
+              label={t(`copilot.agents.triage_field_${field}`)}
+              explanation={t(`copilot.agents.triage_field_${field}_explanation`)}
+              checked={enabledFields.includes(field)}
+              disabled={!canManage}
+              onChange={(next) => toggleField(field, next)}
+              testId={`project-agents-field-${field}`}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Project → AI → Agents: a project admin's own switches.
  *
- * Two decisions, each erring towards less: whether agents work in this project
- * at all, and which shipped agents are allowed here. A project can only narrow
- * what the workspace allows — an agent a workspace admin has switched off is
- * shown as unavailable and cannot be turned on from here.
+ * Three decisions, each erring towards less: whether agents work in this project
+ * at all, which shipped agents are allowed here, and — for intake triage and the
+ * duplicate guard — how similar two items must be before they count as the same
+ * and which fields triage proposes. A project can only narrow what the
+ * workspace allows — an agent a workspace admin has switched off is shown as
+ * unavailable and cannot be turned on from here.
  */
 export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ workspaceSlug, projectId }: Props) {
   const { t } = useTranslation();
@@ -43,7 +162,12 @@ export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ w
     if (data) setSettings(data);
   }, [data]);
 
-  const save = async (update: { enabled?: boolean; disabled?: string[] }) => {
+  const save = async (update: {
+    enabled?: boolean;
+    disabled?: string[];
+    similarity_cutoff?: number;
+    triage_fields?: string[];
+  }) => {
     setBusy(true);
     try {
       const next = await copilotService.updateProjectAgentSettings(workspaceSlug, projectId, update);
@@ -114,6 +238,14 @@ export const ProjectAgentsSettings = observer(function ProjectAgentsSettings({ w
       </div>
 
       {!canManage && <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.admin_only")}</p>}
+
+      {settings.thresholds && (
+        <DuplicateDetection
+          thresholds={settings.thresholds}
+          canManage={canManage && !busy}
+          onChange={(update) => save(update)}
+        />
+      )}
     </div>
   );
 });
