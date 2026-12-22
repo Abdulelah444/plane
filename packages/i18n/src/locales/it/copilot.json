@@ -212,6 +212,52 @@
         "all": "Tutti"
       },
       "affected_items": "{count, plural, one{# elemento} other{# elementi}}"
+    },
+    "composer": {
+      "mention_label": "Menziona persone, elementi di lavoro, pagine e file",
+      "command_label": "Comandi Copilot",
+      "no_results": "Nessuna corrispondenza",
+      "toggle_label": "Attiva/disattiva menzioni e comandi",
+      "groups": {
+        "work_item": "Elementi di lavoro",
+        "page": "Pagine",
+        "module": "Moduli",
+        "cycle": "Cicli",
+        "view": "Visualizzazioni",
+        "project": "Progetti",
+        "member": "Membri",
+        "vault_file": "File dell'archivio"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Riassumi la schermata attuale",
+          "template": "Riassumi la schermata attuale e suggerisci i prossimi passi."
+        },
+        "create": {
+          "description": "Crea elementi di lavoro dalla schermata",
+          "template": "Crea elementi di lavoro basati sulla schermata attuale."
+        },
+        "standup": {
+          "description": "Bozza di un aggiornamento standup",
+          "template": "Bozza di un aggiornamento standup su ciò su cui ho lavorato."
+        },
+        "triage": {
+          "description": "Triaging degli elementi di lavoro aperti",
+          "template": "Esegui il triage degli elementi di lavoro aperti, dando priorità a cosa fare per primo."
+        },
+        "report": {
+          "description": "Scrivi un rapporto sullo stato",
+          "template": "Scrivi un rapporto sullo stato del progetto attuale."
+        },
+        "find": {
+          "description": "Trova elementi di lavoro corrispondenti",
+          "template": "Trova elementi di lavoro correlati a ciò che è a schermo."
+        },
+        "remember": {
+          "description": "Ricorda ciò che è a schermo",
+          "template": "Ricorda ciò che è a schermo per dopo."
+        }
+      }
     }
   }
 }

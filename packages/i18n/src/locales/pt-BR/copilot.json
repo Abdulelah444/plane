@@ -212,6 +212,52 @@
         "all": "Todas"
       },
       "affected_items": "{count, plural, one{# item} other{# itens}}"
+    },
+    "composer": {
+      "mention_label": "Mencione pessoas, itens de trabalho, páginas e arquivos",
+      "command_label": "Comandos do Copilot",
+      "no_results": "Nenhuma correspondência",
+      "toggle_label": "Alternar menções e comandos",
+      "groups": {
+        "work_item": "Itens de trabalho",
+        "page": "Páginas",
+        "module": "Módulos",
+        "cycle": "Ciclos",
+        "view": "Visualizações",
+        "project": "Projetos",
+        "member": "Membros",
+        "vault_file": "Arquivos do cofre"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Resumir a tela atual",
+          "template": "Resuma a tela atual e sugira os próximos passos."
+        },
+        "create": {
+          "description": "Criar itens de trabalho a partir da tela",
+          "template": "Crie itens de trabalho com base na tela atual."
+        },
+        "standup": {
+          "description": "Redigir uma atualização de standup",
+          "template": "Redija uma atualização de standup sobre o que trabalhei."
+        },
+        "triage": {
+          "description": "Triar os itens de trabalho abertos",
+          "template": "Faça a triagem dos itens de trabalho abertos, priorizando o que fazer primeiro."
+        },
+        "report": {
+          "description": "Escrever um relatório de status",
+          "template": "Escreva um relatório de status do projeto atual."
+        },
+        "find": {
+          "description": "Encontrar itens de trabalho correspondentes",
+          "template": "Encontre itens de trabalho relacionados ao que está na tela."
+        },
+        "remember": {
+          "description": "Lembrar o que está na tela",
+          "template": "Lembre-se do que está na tela para depois."
+        }
+      }
     }
   }
 }

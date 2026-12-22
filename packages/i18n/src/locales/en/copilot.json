@@ -212,6 +212,52 @@
       "fallback_open": "What's open in this project?",
       "fallback_summarize": "Summarize this project",
       "fallback_capabilities": "What can you do?"
+    },
+    "composer": {
+      "mention_label": "Mention people, work items, pages and files",
+      "command_label": "Copilot commands",
+      "no_results": "No matches",
+      "toggle_label": "Toggle mentions and commands",
+      "groups": {
+        "work_item": "Work items",
+        "page": "Pages",
+        "module": "Modules",
+        "cycle": "Cycles",
+        "view": "Views",
+        "project": "Projects",
+        "member": "People",
+        "vault_file": "Vault files"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Summarize the current screen",
+          "template": "Summarize the current screen and suggest next steps."
+        },
+        "create": {
+          "description": "Create work items from the screen",
+          "template": "Create work items based on the current screen."
+        },
+        "standup": {
+          "description": "Draft a standup update",
+          "template": "Draft a standup update covering what I worked on."
+        },
+        "triage": {
+          "description": "Triage the open work items",
+          "template": "Triage the open work items, prioritizing what to do first."
+        },
+        "report": {
+          "description": "Write a status report",
+          "template": "Write a status report for the current project."
+        },
+        "find": {
+          "description": "Find matching work items",
+          "template": "Find work items related to what is on screen."
+        },
+        "remember": {
+          "description": "Remember what is on screen",
+          "template": "Remember what is on screen for later."
+        }
+      }
     }
   }
 }

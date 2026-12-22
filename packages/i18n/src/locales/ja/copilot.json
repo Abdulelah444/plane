@@ -212,6 +212,52 @@
         "all": "すべて"
       },
       "affected_items": "{count, plural, other{# 項目}}"
+    },
+    "composer": {
+      "mention_label": "メンバー、作業項目、ページ、ファイルをメンション",
+      "command_label": "Copilot コマンド",
+      "no_results": "一致する項目はありません",
+      "toggle_label": "メンションとコマンドを切り替え",
+      "groups": {
+        "work_item": "作業項目",
+        "page": "ページ",
+        "module": "モジュール",
+        "cycle": "サイクル",
+        "view": "ビュー",
+        "project": "プロジェクト",
+        "member": "メンバー",
+        "vault_file": "保管庫のファイル"
+      },
+      "commands": {
+        "summarize": {
+          "description": "現在の画面を要約",
+          "template": "現在の画面を要約し、次のステップを提案してください。"
+        },
+        "create": {
+          "description": "画面から作業項目を作成",
+          "template": "現在の画面に基づいて作業項目を作成してください。"
+        },
+        "standup": {
+          "description": "スタンドアップの更新を作成",
+          "template": "取り組んだ内容についてスタンドアップの更新を作成してください。"
+        },
+        "triage": {
+          "description": "未処理の作業項目をトリアージ",
+          "template": "未処理の作業項目をトリアージし、優先順位を付けてください。"
+        },
+        "report": {
+          "description": "ステータスレポートを作成",
+          "template": "現在のプロジェクトのステータスレポートを作成してください。"
+        },
+        "find": {
+          "description": "一致する作業項目を検索",
+          "template": "画面に表示されている内容に関連する作業項目を見つけてください。"
+        },
+        "remember": {
+          "description": "画面の内容を記憶",
+          "template": "画面に表示されている内容を後で使えるように記憶してください。"
+        }
+      }
     }
   }
 }

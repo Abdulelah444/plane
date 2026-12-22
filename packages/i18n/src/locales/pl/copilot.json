@@ -212,6 +212,52 @@
         "all": "Wszystkie"
       },
       "affected_items": "{count, plural, one{# element} few{# elementy} many{# elementów} other{# elementu}}"
+    },
+    "composer": {
+      "mention_label": "Wspomnij osoby, elementy pracy, strony i pliki",
+      "command_label": "Polecenia Copilot",
+      "no_results": "Brak dopasowań",
+      "toggle_label": "Przełącz wzmianki i polecenia",
+      "groups": {
+        "work_item": "Elementy pracy",
+        "page": "Strony",
+        "module": "Moduły",
+        "cycle": "Cykle",
+        "view": "Widoki",
+        "project": "Projekty",
+        "member": "Członkowie",
+        "vault_file": "Pliki skarbca"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Podsumuj bieżący ekran",
+          "template": "Podsumuj bieżący ekran i zaproponuj kolejne kroki."
+        },
+        "create": {
+          "description": "Utwórz elementy pracy z ekranu",
+          "template": "Utwórz elementy pracy na podstawie bieżącego ekranu."
+        },
+        "standup": {
+          "description": "Sporządź aktualizację standup",
+          "template": "Sporządź aktualizację standup o tym, nad czym pracowałem."
+        },
+        "triage": {
+          "description": "Przeprowadź triage otwartych elementów pracy",
+          "template": "Przeprowadź triage otwartych elementów pracy i ustal priorytety."
+        },
+        "report": {
+          "description": "Napisz raport o stanie",
+          "template": "Napisz raport o stanie bieżącego projektu."
+        },
+        "find": {
+          "description": "Znajdź pasujące elementy pracy",
+          "template": "Znajdź elementy pracy związane z tym, co jest na ekranie."
+        },
+        "remember": {
+          "description": "Zapamiętaj, co jest na ekranie",
+          "template": "Zapamiętaj, co jest na ekranie, na później."
+        }
+      }
     }
   }
 }

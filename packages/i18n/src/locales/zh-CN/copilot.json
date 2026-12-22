@@ -212,6 +212,52 @@
         "all": "全部"
       },
       "affected_items": "{count, plural, other{# 个项目}}"
+    },
+    "composer": {
+      "mention_label": "提及成员、工作项、页面和文件",
+      "command_label": "Copilot 命令",
+      "no_results": "无匹配结果",
+      "toggle_label": "切换提及和命令",
+      "groups": {
+        "work_item": "工作项",
+        "page": "页面",
+        "module": "模块",
+        "cycle": "周期",
+        "view": "视图",
+        "project": "项目",
+        "member": "成员",
+        "vault_file": "文件库文件"
+      },
+      "commands": {
+        "summarize": {
+          "description": "总结当前屏幕",
+          "template": "总结当前屏幕内容并提出后续步骤。"
+        },
+        "create": {
+          "description": "从屏幕创建工作项",
+          "template": "根据当前屏幕创建相关工作项。"
+        },
+        "standup": {
+          "description": "撰写站会更新",
+          "template": "撰写一份站会更新，涵盖我处理过的内容。"
+        },
+        "triage": {
+          "description": "对未完成的工作项进行排忧",
+          "template": "对未完成的工作项进行优先排序，确定先做什么。"
+        },
+        "report": {
+          "description": "撰写状态报告",
+          "template": "为当前项目撰写状态报告。"
+        },
+        "find": {
+          "description": "查找匹配的工作项",
+          "template": "查找与屏幕上内容相关的工作项。"
+        },
+        "remember": {
+          "description": "记住屏幕上的内容",
+          "template": "记住屏幕上的内容，以便日后使用。"
+        }
+      }
     }
   }
 }

@@ -212,6 +212,52 @@
         "all": "Tümü"
       },
       "affected_items": "{count} öğe"
+    },
+    "composer": {
+      "mention_label": "Kişileri, iş öğelerini, sayfaları ve dosyaları bahset",
+      "command_label": "Copilot komutları",
+      "no_results": "Eşleşme yok",
+      "toggle_label": "Bahsetme ve komutları değiştir",
+      "groups": {
+        "work_item": "İş Öğeleri",
+        "page": "Sayfalar",
+        "module": "Modüller",
+        "cycle": "Döngüler",
+        "view": "Görünümler",
+        "project": "Projeler",
+        "member": "Üyeler",
+        "vault_file": "Kasa dosyaları"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Geçerli ekranı özetle",
+          "template": "Geçerli ekranı özetleyin ve sonraki adımları önerin."
+        },
+        "create": {
+          "description": "Ekrandan iş öğeleri oluştur",
+          "template": "Geçerli ekrana dayalı olarak iş öğeleri oluşturun."
+        },
+        "standup": {
+          "description": "Stand-up güncellemesi taslağı oluştur",
+          "template": "Üzerinde çalıştıklarımı kapsayan bir stand-up güncellemesi yazın."
+        },
+        "triage": {
+          "description": "Açık iş öğelerini önceliklendir",
+          "template": "Açık iş öğelerini önceliklendirerek ilk olarak ne yapılacağını belirleyin."
+        },
+        "report": {
+          "description": "Durum raporu yaz",
+          "template": "Geçerli proje için bir durum raporu yazın."
+        },
+        "find": {
+          "description": "Eşleşen iş öğelerini bul",
+          "template": "Ekranda görünenlerle ilgili iş öğelerini bulun."
+        },
+        "remember": {
+          "description": "Ekrandakileri hatırla",
+          "template": "Ekranda görünenleri sonrası için hatırlayın."
+        }
+      }
     }
   }
 }

@@ -212,6 +212,52 @@
         "all": "Semua"
       },
       "affected_items": "{count} item"
+    },
+    "composer": {
+      "mention_label": "Sebutkan orang, item kerja, halaman, dan file",
+      "command_label": "Perintah Copilot",
+      "no_results": "Tidak ada kecocokan",
+      "toggle_label": "Alihkan sebutan dan perintah",
+      "groups": {
+        "work_item": "Item kerja",
+        "page": "Halaman",
+        "module": "Modul",
+        "cycle": "Siklus",
+        "view": "Views",
+        "project": "Projek",
+        "member": "Anggota",
+        "vault_file": "File penyimpanan"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Ringkas layar saat ini",
+          "template": "Ringkas layar saat ini dan sarankan langkah berikutnya."
+        },
+        "create": {
+          "description": "Buat item kerja dari layar",
+          "template": "Buat item kerja berdasarkan layar saat ini."
+        },
+        "standup": {
+          "description": "Susun pembaruan standup",
+          "template": "Susun pembaruan standup tentang pekerjaan yang telah saya kerjakan."
+        },
+        "triage": {
+          "description": "Triage item kerja yang terbuka",
+          "template": "Triage item kerja yang terbuka, dengan memprioritaskan yang harus dikerjakan lebih dulu."
+        },
+        "report": {
+          "description": "Tulis laporan status",
+          "template": "Tulis laporan status untuk projek saat ini."
+        },
+        "find": {
+          "description": "Temukan item kerja yang cocok",
+          "template": "Temukan item kerja yang terkait dengan apa yang ada di layar."
+        },
+        "remember": {
+          "description": "Ingat apa yang ada di layar",
+          "template": "Ingat apa yang ada di layar untuk nanti."
+        }
+      }
     }
   }
 }

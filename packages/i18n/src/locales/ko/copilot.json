@@ -212,6 +212,52 @@
         "all": "전체"
       },
       "affected_items": "{count, plural, other{#개 항목}}"
+    },
+    "composer": {
+      "mention_label": "멤버, 작업 항목, 페이지, 파일 언급",
+      "command_label": "Copilot 명령",
+      "no_results": "일치하는 항목 없음",
+      "toggle_label": "멘션 및 명령 전환",
+      "groups": {
+        "work_item": "작업 항목",
+        "page": "페이지",
+        "module": "모듈",
+        "cycle": "사이클",
+        "view": "보기",
+        "project": "프로젝트",
+        "member": "멤버",
+        "vault_file": "보관함 파일"
+      },
+      "commands": {
+        "summarize": {
+          "description": "현재 화면 요약",
+          "template": "현재 화면을 요약하고 다음 단계를 제안하세요."
+        },
+        "create": {
+          "description": "화면에서 작업 항목 만들기",
+          "template": "현재 화면을 기반으로 작업 항목을 만드세요."
+        },
+        "standup": {
+          "description": "스탠드업 업데이트 작성",
+          "template": "제가 작업한 내용에 대한 스탠드업 업데이트를 작성하세요."
+        },
+        "triage": {
+          "description": "열린 작업 항목 분류",
+          "template": "열린 작업 항목을 분류하고 우선순위를 정하세요."
+        },
+        "report": {
+          "description": "상태 보고서 작성",
+          "template": "현재 프로젝트에 대한 상태 보고서를 작성하세요."
+        },
+        "find": {
+          "description": "일치하는 작업 항목 찾기",
+          "template": "화면에 표시된 내용과 관련된 작업 항목을 찾으세요."
+        },
+        "remember": {
+          "description": "화면 내용 기억하기",
+          "template": "화면에 표시된 내용을 나중을 위해 기억하세요."
+        }
+      }
     }
   }
 }

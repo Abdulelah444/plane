@@ -212,6 +212,52 @@
         "all": "全部"
       },
       "affected_items": "{count, plural, other{# 個項目}}"
+    },
+    "composer": {
+      "mention_label": "提及成員、工作事項、頁面和檔案",
+      "command_label": "Copilot 命令",
+      "no_results": "無相符結果",
+      "toggle_label": "切換提及與命令",
+      "groups": {
+        "work_item": "工作事項",
+        "page": "頁面",
+        "module": "模組",
+        "cycle": "週期",
+        "view": "視圖",
+        "project": "專案",
+        "member": "成員",
+        "vault_file": "檔案庫檔案"
+      },
+      "commands": {
+        "summarize": {
+          "description": "總結目前畫面",
+          "template": "總結目前畫面內容並提出後續步驟。"
+        },
+        "create": {
+          "description": "從畫面建立工作事項",
+          "template": "根據目前畫面建立相關工作事項。"
+        },
+        "standup": {
+          "description": "撰寫站會更新",
+          "template": "撰寫一份站會更新，涵蓋我處理過的內容。"
+        },
+        "triage": {
+          "description": "為未完成的工作事項排序",
+          "template": "為未完成的工作事項排定優先順序，決定先做什麼。"
+        },
+        "report": {
+          "description": "撰寫狀態報告",
+          "template": "為目前專案撰寫狀態報告。"
+        },
+        "find": {
+          "description": "尋找相符的工作事項",
+          "template": "尋找與畫面上內容相關的工作事項。"
+        },
+        "remember": {
+          "description": "記住畫面上的內容",
+          "template": "記住畫面上的內容，以便日後使用。"
+        }
+      }
     }
   }
 }

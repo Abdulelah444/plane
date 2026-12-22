@@ -212,6 +212,52 @@
         "all": "Tất cả"
       },
       "affected_items": "{count} mục"
+    },
+    "composer": {
+      "mention_label": "Nhắc tới mọi người, mục công việc, trang và tệp",
+      "command_label": "Lệnh Copilot",
+      "no_results": "Không có kết quả phù hợp",
+      "toggle_label": "Bật/tắt đề cập và lệnh",
+      "groups": {
+        "work_item": "Mục công việc",
+        "page": "Trang",
+        "module": "Mô-đun",
+        "cycle": "Chu kỳ",
+        "view": "Chế độ xem",
+        "project": "Dự án",
+        "member": "Thành viên",
+        "vault_file": "Tệp trong kho"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Tóm tắt màn hình hiện tại",
+          "template": "Tóm tắt màn hình hiện tại và đề xuất các bước tiếp theo."
+        },
+        "create": {
+          "description": "Tạo mục công việc từ màn hình",
+          "template": "Tạo mục công việc dựa trên màn hình hiện tại."
+        },
+        "standup": {
+          "description": "Soạn cập nhật standup",
+          "template": "Soạn cập nhật standup về những gì tôi đã làm."
+        },
+        "triage": {
+          "description": "Phân loại các mục công việc đang mở",
+          "template": "Phân loại các mục công việc đang mở, ưu tiên việc cần làm trước."
+        },
+        "report": {
+          "description": "Viết báo cáo trạng thái",
+          "template": "Viết báo cáo trạng thái cho dự án hiện tại."
+        },
+        "find": {
+          "description": "Tìm các mục công việc phù hợp",
+          "template": "Tìm các mục công việc liên quan đến nội dung trên màn hình."
+        },
+        "remember": {
+          "description": "Ghi nhớ nội dung trên màn hình",
+          "template": "Ghi nhớ nội dung trên màn hình để dùng sau."
+        }
+      }
     }
   }
 }

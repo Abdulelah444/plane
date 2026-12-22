@@ -35,7 +35,8 @@ export type TCopilotContextType =
   | "sticky_board"
   | "notifications"
   | "projects_list"
-  | "project";
+  | "project"
+  | "member";
 
 /**
  * Specificity order, most specific first. A lower rank is sent (and shown)
@@ -60,6 +61,7 @@ export const COPILOT_CONTEXT_ORDER: Record<TCopilotContextType, number> = {
   notifications: 15,
   projects_list: 16,
   project: 17,
+  member: 18,
 };
 
 /**
@@ -89,6 +91,22 @@ export type TCopilotContextItem = {
   pinned?: boolean;
 };
 
+/**
+ * Merge extra context inputs (e.g. the entities a user @-mentioned in a message)
+ * into an existing screen list. Entities already on screen keep their live,
+ * richer entry; new ones are appended, then the whole list is re-sorted and
+ * re-budgeted so mentions never push a more-specific live layer out.
+ */
+export const mergeScreenContext = (
+  base: TCopilotContextItem[],
+  additions: TCopilotContextInput[]
+): TCopilotContextItem[] => {
+  const added = additions.map(itemOf);
+  const seen = new Set(base.map(keyOf));
+  const extra = added.filter((item) => !seen.has(keyOf(item)));
+  return applyBudget(orderItems([...base, ...extra]));
+};
+
 /** The payload shape sent to the Copilot as the turn's ``context``. */
 export type TCopilotContextPayload = {
   screen: TCopilotContextItem[];
@@ -103,7 +121,8 @@ export type TCopilotContextChip = TCopilotContextItem & {
   snapshotAt?: number;
 };
 
-const keyOf = (item: TCopilotContextItem): string => `${item.type}:${item.id}`;
+/** The stable ``type:id`` identity of a context item. */
+export const keyOf = (item: TCopilotContextItem): string => `${item.type}:${item.id}`;
 
 const itemOf = (input: TCopilotContextInput): TCopilotContextItem => {
   const { type, id, title, ...summary } = input;
@@ -418,5 +437,3 @@ export class CopilotContextStore implements ICopilotContextStore {
     return { screen: this.activeItems.map((item) => ({ ...item, summary: { ...item.summary } })) };
   }
 }
-
-export { keyOf as copilotContextKeyOf };

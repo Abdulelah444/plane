@@ -5,7 +5,13 @@
  */
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { CopilotContextStore, COPILOT_CONTEXT_CHAR_BUDGET, applyBudget, orderItems } from "./copilot-context.store";
+import {
+  CopilotContextStore,
+  COPILOT_CONTEXT_CHAR_BUDGET,
+  applyBudget,
+  mergeScreenContext,
+  orderItems,
+} from "./copilot-context.store";
 
 const workItem = (id = "wi-1", extra: Record<string, unknown> = {}) => ({
   type: "work_item" as const,
@@ -191,5 +197,25 @@ describe("CopilotContextStore", () => {
     store.removeItem("work_item:wi-1");
     store.register(workItem());
     expect(store.payload.screen.map((item) => item.type)).toEqual(["work_item"]);
+  });
+});
+
+describe("mergeScreenContext", () => {
+  it("appends mention inputs not already on screen, most specific first", () => {
+    const base = [{ ...project() }];
+    const merged = mergeScreenContext(base, [
+      { type: "work_item", id: "wi-1", title: "Login", identifier: "OWNIT-12", project_id: "p-1" },
+    ]);
+    expect(merged.map((item) => item.type)).toEqual(["work_item", "project"]);
+  });
+
+  it("keeps the live screen entry when a mention duplicates it", () => {
+    const base = [{ ...workItem("wi-1", { description_outline: ["x"] }) }];
+    const merged = mergeScreenContext(base, [
+      { type: "work_item", id: "wi-1", title: "Login", identifier: "OWNIT-12" },
+    ]);
+    expect(merged).toHaveLength(1);
+    // The richer live summary with the description outline survives.
+    expect(merged[0].summary.description_outline).toEqual(["x"]);
   });
 });

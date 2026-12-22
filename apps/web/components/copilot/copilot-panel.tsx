@@ -12,6 +12,7 @@ import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
 import {
   AiStar1Outline,
+  AtOutline,
   AttachOutline,
   ChevronLeftOutline,
   CloseOutline,
@@ -38,6 +39,9 @@ import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { CopilotActions } from "./copilot-actions";
+import { CopilotComposer } from "./composer/copilot-composer";
+import { useCopilotComposerEnabled } from "./composer/composer-setting";
+import { mentionToContextItem, type TCopilotMention } from "./composer/mentions";
 import { CopilotLiveRegion } from "./copilot-live-region";
 import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
@@ -45,6 +49,7 @@ import { CopilotReadResultChips } from "./copilot-result";
 import { copilotSuggestions } from "./copilot-suggestions";
 import { useFloatingWindowGeometry } from "./window-geometry";
 import type { TCopilotContextChip } from "@/store/copilot-context.store";
+import { mergeScreenContext } from "@/store/copilot-context.store";
 
 type Props = {
   workspaceSlug: string;
@@ -259,6 +264,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [input, setInput] = useState("");
   // Files dropped into the chat, uploaded and referenced by attachment id.
   const [attachments, setAttachments] = useState<TCopilotAttachment[]>([]);
+  // Entities the user @-mentioned in this message; sent as context layers.
+  const [mentions, setMentions] = useState<TCopilotMention[]>([]);
+  // The temporary composer feature flag (default ON) until the unified settings model lands.
+  const [composerEnabled, setComposerEnabled] = useCopilotComposerEnabled();
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   // Which pane the panel shows: the live chat or the past-chats history list.
@@ -389,6 +398,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     setInput("");
     const contextPayload = {
       ...contextStore.payload,
+      // @-mentions ride along as context layers, most-specific-first; the live
+      // screen layers stay for anything already on screen.
+      screen: mergeScreenContext(contextStore.payload.screen, mentions.map(mentionToContextItem)),
       attachments: attachments.map((attachment) => ({
         id: attachment.attachment_id,
         name: attachment.name,
@@ -400,6 +412,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     contextStore.clearRemoved();
     contextStore.clearTextSelection();
     setAttachments([]);
+    setMentions([]);
     setAttachmentError(null);
     await send(workspaceSlug, value, contextPayload);
   };
@@ -443,6 +456,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const handleNewChat = async () => {
     setInput("");
     setAttachments([]);
+    setMentions([]);
     setAttachmentError(null);
     setView("chat");
     await newChat(workspaceSlug);
@@ -456,6 +470,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
   const handleOpenPastChat = async (sessionId: string) => {
     setInput("");
+    setMentions([]);
     setView("chat");
     await openSession(workspaceSlug, sessionId);
   };
@@ -1123,7 +1138,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     type="file"
                     multiple
                     className="hidden"
-                    accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json"
+                    accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json,.png,.jpg,.jpeg,.gif,.webp,.svg"
                     onChange={(e) => {
                       const files = e.target.files ? Array.from(e.target.files) : [];
                       if (files.length) void uploadFiles(files);
@@ -1158,44 +1173,55 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     <p className="mb-2 text-caption-sm-regular text-danger-primary">{attachmentError}</p>
                   )}
 
-                  <textarea
-                    ref={inputRef}
-                    className="min-h-16 w-full resize-none rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                    placeholder={t("copilot.panel.input_placeholder")}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
-                      if (files.length) void uploadFiles(files);
-                    }}
+                  <CopilotComposer
+                    workspaceSlug={workspaceSlug}
                     value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        // Esc clears a typed draft first, then blurs; it never
-                        // closes the whole panel from inside the input.
-                        e.stopPropagation();
-                        if (input) {
-                          setInput("");
-                        } else {
-                          e.currentTarget.blur();
-                        }
-                      } else if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        void handleSend();
-                      }
-                    }}
+                    onChange={setInput}
+                    inputRef={inputRef}
+                    mentions={mentions}
+                    onAddMention={(mention) =>
+                      setMentions((current) =>
+                        current.some((item) => item.kind === mention.kind && item.id === mention.id)
+                          ? current
+                          : [...current, mention]
+                      )
+                    }
+                    onRemoveMention={(key) =>
+                      setMentions((current) => current.filter((item) => `${item.kind}:${item.id}` !== key))
+                    }
+                    enabled={composerEnabled}
+                    onDropFiles={uploadFiles}
+                    onPasteFiles={uploadFiles}
+                    onSubmit={() => void handleSend()}
                   />
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1 hover:text-primary"
-                      aria-label={t("copilot.panel.attach_a_file")}
-                      title={t("copilot.panel.attach_a_file")}
-                    >
-                      <AttachOutline className="size-4" />
-                    </button>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1 hover:text-primary"
+                        aria-label={t("copilot.panel.attach_a_file")}
+                        title={t("copilot.panel.attach_a_file")}
+                      >
+                        <AttachOutline className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setComposerEnabled(!composerEnabled)}
+                        className={cn(
+                          "grid size-7 shrink-0 place-items-center rounded-sm",
+                          composerEnabled
+                            ? "text-accent-primary hover:bg-layer-1"
+                            : "text-tertiary hover:bg-layer-1 hover:text-primary"
+                        )}
+                        aria-label={t("copilot.composer.toggle_label")}
+                        title={t("copilot.composer.toggle_label")}
+                        aria-pressed={composerEnabled}
+                        data-testid="copilot-composer-toggle"
+                      >
+                        <AtOutline className="size-4" />
+                      </button>
+                    </div>
                     <span className="grow text-caption-sm-regular text-tertiary">
                       {isStreaming || isApplyingDecision
                         ? t("copilot.panel.working")

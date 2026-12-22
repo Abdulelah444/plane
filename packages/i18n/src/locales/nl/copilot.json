@@ -212,6 +212,52 @@
         "all": "Alle"
       },
       "affected_items": "{count, plural, one{# item} other{# items}}"
+    },
+    "composer": {
+      "mention_label": "Noem personen, werkitems, pagina's en bestanden",
+      "command_label": "Copilot-opdrachten",
+      "no_results": "Geen overeenkomsten",
+      "toggle_label": "Meldingen en opdrachten in-/uitschakelen",
+      "groups": {
+        "work_item": "Werkitems",
+        "page": "Pagina's",
+        "module": "Modules",
+        "cycle": "Cycli",
+        "view": "Weergaven",
+        "project": "Projecten",
+        "member": "Leden",
+        "vault_file": "Kluisbestanden"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Huidig scherm samenvatten",
+          "template": "Vat het huidige scherm samen en stel de volgende stappen voor."
+        },
+        "create": {
+          "description": "Werkitems maken vanaf het scherm",
+          "template": "Maak werkitems op basis van het huidige scherm."
+        },
+        "standup": {
+          "description": "Standup-update opstellen",
+          "template": "Stel een standup-update op over waar ik aan heb gewerkt."
+        },
+        "triage": {
+          "description": "Open werkitems triëren",
+          "template": "Trieer de open werkitems en bepaal wat het eerst moet gebeuren."
+        },
+        "report": {
+          "description": "Statusrapport schrijven",
+          "template": "Schrijf een statusrapport voor het huidige project."
+        },
+        "find": {
+          "description": "Overeenkomende werkitems zoeken",
+          "template": "Zoek werkitems die verband houden met wat op het scherm staat."
+        },
+        "remember": {
+          "description": "Onthoud wat op het scherm staat",
+          "template": "Onthoud wat op het scherm staat voor later."
+        }
+      }
     }
   }
 }

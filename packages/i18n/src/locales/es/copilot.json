@@ -212,6 +212,52 @@
         "all": "Todos"
       },
       "affected_items": "{count, plural, one{# elemento} other{# elementos}}"
+    },
+    "composer": {
+      "mention_label": "Mencionar personas, elementos de trabajo, páginas y archivos",
+      "command_label": "Comandos de Copilot",
+      "no_results": "Sin coincidencias",
+      "toggle_label": "Alternar menciones y comandos",
+      "groups": {
+        "work_item": "Elementos de trabajo",
+        "page": "Páginas",
+        "module": "Módulos",
+        "cycle": "Ciclos",
+        "view": "Vistas",
+        "project": "Proyectos",
+        "member": "Miembros",
+        "vault_file": "Archivos de la bóveda"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Resumir la pantalla actual",
+          "template": "Resume la pantalla actual y sugiere los próximos pasos."
+        },
+        "create": {
+          "description": "Crear elementos de trabajo desde la pantalla",
+          "template": "Crea elementos de trabajo basados en la pantalla actual."
+        },
+        "standup": {
+          "description": "Redactar una actualización de standup",
+          "template": "Redacta una actualización de standup sobre aquello en lo que he trabajado."
+        },
+        "triage": {
+          "description": "Triar los elementos de trabajo abiertos",
+          "template": "Tria los elementos de trabajo abiertos y prioriza qué hacer primero."
+        },
+        "report": {
+          "description": "Escribir un informe de estado",
+          "template": "Escribe un informe de estado para el proyecto actual."
+        },
+        "find": {
+          "description": "Encontrar elementos de trabajo coincidentes",
+          "template": "Encuentra elementos de trabajo relacionados con lo que hay en pantalla."
+        },
+        "remember": {
+          "description": "Recordar lo que hay en pantalla",
+          "template": "Recuerda lo que hay en pantalla para más tarde."
+        }
+      }
     }
   }
 }

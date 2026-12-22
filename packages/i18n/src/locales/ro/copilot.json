@@ -212,6 +212,52 @@
         "all": "Toate"
       },
       "affected_items": "{count, plural, one{# element} few{# elemente} other{# de elemente}}"
+    },
+    "composer": {
+      "mention_label": "Menționați persoane, activități, pagini și fișiere",
+      "command_label": "Comenzi Copilot",
+      "no_results": "Nicio potrivire",
+      "toggle_label": "Comută mențiunile și comenzile",
+      "groups": {
+        "work_item": "Activități",
+        "page": "Pagini",
+        "module": "Module",
+        "cycle": "Cicluri",
+        "view": "Perspective",
+        "project": "Proiecte",
+        "member": "Membri",
+        "vault_file": "Fișiere din depozit"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Rezumă ecranul curent",
+          "template": "Rezumă ecranul curent și sugerează pașii următori."
+        },
+        "create": {
+          "description": "Creează activități din ecran",
+          "template": "Creează activități pe baza ecranului curent."
+        },
+        "standup": {
+          "description": "Redactează o actualizare de standup",
+          "template": "Redactează o actualizare de standup despre ce am lucrat."
+        },
+        "triage": {
+          "description": "Prioretizează activitățile deschise",
+          "template": "Prioretizează activitățile deschise, stabilind ce trebuie făcut mai întâi."
+        },
+        "report": {
+          "description": "Scrie un raport de stare",
+          "template": "Scrie un raport de stare pentru proiectul curent."
+        },
+        "find": {
+          "description": "Găsește activități corespunzătoare",
+          "template": "Găsește activități legate de ce este pe ecran."
+        },
+        "remember": {
+          "description": "Reține ce este pe ecran",
+          "template": "Reține ce este pe ecran pentru mai târziu."
+        }
+      }
     }
   }
 }

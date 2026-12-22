@@ -212,6 +212,52 @@
         "all": "Tous"
       },
       "affected_items": "{count, plural, one{# élément} other{# éléments}}"
+    },
+    "composer": {
+      "mention_label": "Mentionner des personnes, éléments de travail, pages et fichiers",
+      "command_label": "Commandes Copilot",
+      "no_results": "Aucun résultat",
+      "toggle_label": "Activer/désactiver les mentions et commandes",
+      "groups": {
+        "work_item": "Éléments de travail",
+        "page": "Pages",
+        "module": "Modules",
+        "cycle": "Cycles",
+        "view": "Vues",
+        "project": "Projets",
+        "member": "Membres",
+        "vault_file": "Fichiers du coffre"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Résumer l'écran actuel",
+          "template": "Résume l'écran actuel et propose les prochaines étapes."
+        },
+        "create": {
+          "description": "Créer des éléments de travail à partir de l'écran",
+          "template": "Crée des éléments de travail à partir de l'écran actuel."
+        },
+        "standup": {
+          "description": "Rédiger une mise à jour de standup",
+          "template": "Rédige une mise à jour de standup sur ce sur quoi j'ai travaillé."
+        },
+        "triage": {
+          "description": "Trier les éléments de travail ouverts",
+          "template": "Trie les éléments de travail ouverts en priorisant ce qu'il faut faire en premier."
+        },
+        "report": {
+          "description": "Rédiger un rapport de statut",
+          "template": "Rédige un rapport de statut pour le projet actuel."
+        },
+        "find": {
+          "description": "Trouver des éléments de travail correspondants",
+          "template": "Trouve des éléments de travail liés à ce qui est à l'écran."
+        },
+        "remember": {
+          "description": "Mémoriser ce qui est à l'écran",
+          "template": "Mémorise ce qui est à l'écran pour plus tard."
+        }
+      }
     }
   }
 }

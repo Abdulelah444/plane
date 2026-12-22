@@ -212,6 +212,52 @@
         "all": "Vše"
       },
       "affected_items": "{count, plural, one{# položka} few{# položky} many{# položky} other{# položek}}"
+    },
+    "composer": {
+      "mention_label": "Zmiňte lidi, pracovní položky, stránky a soubory",
+      "command_label": "Příkazy Copilot",
+      "no_results": "Žádné shody",
+      "toggle_label": "Přepnout zmiňování a příkazy",
+      "groups": {
+        "work_item": "Pracovní položky",
+        "page": "Stránky",
+        "module": "Moduly",
+        "cycle": "Cykly",
+        "view": "Pohledy",
+        "project": "Projekty",
+        "member": "Členové",
+        "vault_file": "Soubory v úložišti"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Shrnout aktuální obrazovku",
+          "template": "Shrňte aktuální obrazovku a navrhněte další kroky."
+        },
+        "create": {
+          "description": "Vytvořit pracovní položky z obrazovky",
+          "template": "Vytvořte pracovní položky na základě aktuální obrazovky."
+        },
+        "standup": {
+          "description": "Sestavit aktualizaci pro standup",
+          "template": "Sestavte aktualizaci pro standup k tomu, na čem jsem pracoval."
+        },
+        "triage": {
+          "description": "Roztřídit otevřené pracovní položky",
+          "template": "Roztřiďte otevřené pracovní položky a určete, co udělat jako první."
+        },
+        "report": {
+          "description": "Napsat hlášení o stavu",
+          "template": "Napište hlášení o stavu aktuálního projektu."
+        },
+        "find": {
+          "description": "Najít odpovídající pracovní položky",
+          "template": "Najděte pracovní položky související s tím, co je na obrazovce."
+        },
+        "remember": {
+          "description": "Zapamatovat si, co je na obrazovce",
+          "template": "Zapamatujte si, co je na obrazovce, na později."
+        }
+      }
     }
   }
 }

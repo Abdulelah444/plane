@@ -212,6 +212,52 @@
         "all": "Alle"
       },
       "affected_items": "{count, plural, one{# Element} other{# Elemente}}"
+    },
+    "composer": {
+      "mention_label": "Personen, Arbeitselemente, Seiten und Dateien erwähnen",
+      "command_label": "Copilot-Befehle",
+      "no_results": "Keine Treffer",
+      "toggle_label": "Erwähnungen und Befehle umschalten",
+      "groups": {
+        "work_item": "Arbeitselemente",
+        "page": "Seiten",
+        "module": "Module",
+        "cycle": "Zyklen",
+        "view": "Ansichten",
+        "project": "Projekte",
+        "member": "Mitglieder",
+        "vault_file": "Ablage-Dateien"
+      },
+      "commands": {
+        "summarize": {
+          "description": "Aktuellen Bildschirm zusammenfassen",
+          "template": "Fassen Sie den aktuellen Bildschirm zusammen und schlagen Sie nächste Schritte vor."
+        },
+        "create": {
+          "description": "Arbeitselemente aus dem Bildschirm erstellen",
+          "template": "Erstellen Sie Arbeitselemente auf Grundlage des aktuellen Bildschirms."
+        },
+        "standup": {
+          "description": "Standup-Update verfassen",
+          "template": "Verfassen Sie ein Standup-Update über das, woran ich gearbeitet habe."
+        },
+        "triage": {
+          "description": "Offene Arbeitselemente triagieren",
+          "template": "Triagieren Sie die offenen Arbeitselemente und priorisieren Sie, was zuerst zu tun ist."
+        },
+        "report": {
+          "description": "Statusbericht verfassen",
+          "template": "Verfassen Sie einen Statusbericht für das aktuelle Projekt."
+        },
+        "find": {
+          "description": "Passende Arbeitselemente finden",
+          "template": "Finden Sie Arbeitselemente, die mit dem auf dem Bildschirm Gezeigten zusammenhängen."
+        },
+        "remember": {
+          "description": "Merken, was auf dem Bildschirm ist",
+          "template": "Merken Sie sich, was auf dem Bildschirm ist, für später."
+        }
+      }
     }
   }
 }
