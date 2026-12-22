@@ -63,7 +63,8 @@
         "copy_url": "Copiar URL",
         "copy_url_toast_success": "URL de la página copiada al portapapeles.",
         "copy_url_toast_error": "Ocurrió un error al copiar la URL de la página al portapapeles."
-      }
+      },
+      "ask_copilot": "Preguntar al copiloto sobre esto"
     },
     "creation_actions": {
       "create_work_item": "Nuevo elemento de trabajo",

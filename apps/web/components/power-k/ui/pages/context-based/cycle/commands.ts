@@ -13,6 +13,7 @@ import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
 import { copyTextToClipboard } from "@plane/utils";
 // components
+import { usePowerKAskCopilotCommand } from "@/components/copilot/power-k-ask-copilot";
 import type { TPowerKCommandConfig } from "@/components/power-k/core/types";
 // hooks
 import { useCycle } from "@/hooks/store/use-cycle";
@@ -36,6 +37,12 @@ export const usePowerKCycleContextBasedActions = (): TPowerKCommandConfig[] => {
   // translation
   const { t } = useTranslation();
 
+  // The Power-K "Ask copilot about this" command for the open cycle.
+  const askCopilot = usePowerKAskCopilotCommand({
+    contextType: "cycle",
+    name: cycleDetails?.name ?? "",
+  });
+
   const toggleFavorite = useCallback(() => {
     if (!workspaceSlug || !cycleDetails || !cycleDetails.project_id) return;
     try {
@@ -52,6 +59,7 @@ export const usePowerKCycleContextBasedActions = (): TPowerKCommandConfig[] => {
   const copyCycleUrlToClipboard = useCallback(() => {
     const url = new URL(window.location.href);
     copyTextToClipboard(url.href)
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -96,5 +104,6 @@ export const usePowerKCycleContextBasedActions = (): TPowerKCommandConfig[] => {
       isVisible: () => true,
       closeOnSelect: true,
     },
+    ...askCopilot,
   ];
 };

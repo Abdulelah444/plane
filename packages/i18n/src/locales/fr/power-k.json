@@ -63,7 +63,8 @@
         "copy_url": "Copier l’URL",
         "copy_url_toast_success": "URL de la page copiée dans le presse-papiers.",
         "copy_url_toast_error": "Une erreur s’est produite lors de la copie de l’URL de la page dans le presse-papiers."
-      }
+      },
+      "ask_copilot": "Demander au copilote à ce sujet"
     },
     "creation_actions": {
       "create_work_item": "Nouvel élément de travail",

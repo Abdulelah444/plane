@@ -63,7 +63,8 @@
         "copy_url": "复制 URL",
         "copy_url_toast_success": "页面 URL 已复制到剪贴板。",
         "copy_url_toast_error": "复制页面 URL 到剪贴板时出错。"
-      }
+      },
+      "ask_copilot": "让 Copilot 分析此项"
     },
     "creation_actions": {
       "create_work_item": "新建工作项",

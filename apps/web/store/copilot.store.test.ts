@@ -604,7 +604,7 @@ describe("per-proposal edit-form state", () => {
 });
 
 describe("inline surface switches", () => {
-  const allOn = { richResults: true, sources: true, insertIntoPage: true };
+  const allOn = { richResults: true, sources: true, insertIntoPage: true, inlineEntries: true };
 
   it("defaults every surface on before the settings load", () => {
     const store = new CopilotStore();
@@ -632,6 +632,38 @@ describe("inline surface switches", () => {
     // A missing field still means "never set", so it stays on.
     expect(store.surfaces.richResults).toBe(false);
     expect(store.surfaceOverrides.sources).toBe(true);
+  });
+
+  it("reads the inline entry-point switch from the temporary settings fields (card 52 replaces them)", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({
+      mode: "docked",
+      dock_side: "right",
+      inline_entries_workspace_enabled: true,
+      inline_entries_enabled: false,
+    });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    // The person switched the entry points off; everything else stays on.
+    expect(store.surfaces.inlineEntries).toBe(false);
+    expect(store.surfaces.richResults).toBe(true);
+    expect(store.surfaceOverrides.inlineEntries).toBe(false);
+  });
+
+  it("a workspace admin can close the inline entry points for everyone", async () => {
+    mocks.getUserCopilotSettings.mockResolvedValue({
+      mode: "docked",
+      dock_side: "right",
+      inline_entries_workspace_enabled: false,
+      inline_entries_enabled: true,
+    });
+    const store = new CopilotStore();
+
+    await store.loadWindowSettings();
+
+    expect(store.surfaces.inlineEntries).toBe(false);
+    expect(store.surfaceOverrides.inlineEntries).toBe(true);
   });
 
   it("setSurfaceEnabled writes the app-native switch under its own settings key", async () => {

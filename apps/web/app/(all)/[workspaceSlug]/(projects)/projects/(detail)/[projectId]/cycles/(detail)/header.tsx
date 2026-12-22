@@ -30,6 +30,7 @@ import { Breadcrumbs } from "@plane/blocks/breadcrumb";
 import { Header } from "@plane/blocks/layout";
 // components
 import { WorkItemsModal } from "@/components/analytics/work-items/modal";
+import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
 import { BreadcrumbLink } from "@/components/common/breadcrumb-link";
 import { CycleQuickActions } from "@/components/cycles/quick-actions";
 import { CycleSelect } from "@/components/dropdowns/cycle/cycle-select";
@@ -222,6 +223,11 @@ export const CycleIssuesHeader = observer(function CycleIssuesHeader() {
                 moduleViewDisabled={!currentProjectDetails?.module_view}
               />
             </FiltersDropdown>
+
+            <AskCopilotButton
+              suggestedPrompt={`Summarize the "${cycleDetails?.name ?? "this"}" cycle: what shipped, what slipped, what is at risk.`}
+              showTooltip={!isMobile}
+            />
 
             {canUserCreateIssue && (
               <>

@@ -357,6 +357,10 @@ SURFACE_DEFAULTS = {
     "sources_enabled": True,
     "insert_into_page_workspace_enabled": True,
     "insert_into_page_enabled": True,
+    # The "one click away" entry points (Ask-copilot headers, row menus, Power-K,
+    # comment actions, create-form suggestions, the launcher).
+    "inline_entries_workspace_enabled": True,
+    "inline_entries_enabled": True,
 }
 
 

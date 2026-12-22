@@ -31,6 +31,7 @@ import type { ICycle, IIssueLabel, IModule, TIssue, TIssuePriorities } from "@pl
 import { EIssueServiceType, EUserPermissions } from "@plane/types";
 import { copyTextToClipboard } from "@plane/utils";
 // components
+import { usePowerKAskCopilotCommand } from "@/components/copilot/power-k-ask-copilot";
 import type { TPowerKCommandConfig } from "@/components/power-k/core/types";
 // hooks
 import { useProjectEstimates } from "@/hooks/store/estimates";
@@ -149,6 +150,7 @@ export const usePowerKWorkItemContextBasedCommands = (): TPowerKCommandConfig[] 
   const copyWorkItemIdToClipboard = useCallback(() => {
     const id = `${projectDetails?.identifier}-${entityDetails?.sequence_id}`;
     copyTextToClipboard(id)
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -166,6 +168,7 @@ export const usePowerKWorkItemContextBasedCommands = (): TPowerKCommandConfig[] 
 
   const copyWorkItemTitleToClipboard = useCallback(() => {
     copyTextToClipboard(entityDetails?.name ?? "")
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -181,9 +184,21 @@ export const usePowerKWorkItemContextBasedCommands = (): TPowerKCommandConfig[] 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityDetails?.name]);
 
+  // The Power-K "Ask copilot about this" command for the open work item.
+  const workItemLabel =
+    projectDetails && entityDetails?.sequence_id != null
+      ? `${projectDetails.identifier}-${entityDetails.sequence_id}`
+      : undefined;
+  const askCopilot = usePowerKAskCopilotCommand({
+    contextType: "work-item",
+    name: entityDetails?.name ?? "",
+    label: workItemLabel,
+  });
+
   const copyWorkItemUrlToClipboard = useCallback(() => {
     const url = new URL(window.location.href);
     copyTextToClipboard(url.href)
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -457,5 +472,6 @@ export const usePowerKWorkItemContextBasedCommands = (): TPowerKCommandConfig[] 
       isVisible: () => true,
       closeOnSelect: true,
     },
+    ...askCopilot,
   ];
 };

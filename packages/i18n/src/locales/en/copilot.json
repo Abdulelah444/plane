@@ -296,6 +296,23 @@
           "template": "Remember what is on screen for later."
         }
       }
+    },
+    "ask": {
+      "about": "What should I know about \"{label}\", and what is the next step?",
+      "about_work_item": "Summarize \"{label}\" and tell me what is blocking it.",
+      "about_page": "Summarize \"{label}\" and list its action items.",
+      "about_module": "Summarize the \"{label}\" module and its open work items.",
+      "about_cycle": "Summarize the \"{label}\" cycle: what shipped, what slipped, what is at risk.",
+      "about_view": "Summarize what this view (\"{label}\") is showing me.",
+      "about_analytics": "Summarize what this analytics screen (\"{label}\") is telling me.",
+      "about_intake": "Summarize the intake queue and suggest which items to accept or decline.",
+      "about_comment_thread": "Summarize this comment thread and tell me what decision it needs.",
+      "draft_reply": "Draft a reply to this comment thread, in my voice and as a colleague.",
+      "suggest": "Suggest labels, an assignee, a priority and a module for this new work item.",
+      "summarise_thread": "Summarize thread",
+      "draft_reply_action": "Draft reply",
+      "suggest_attributes": "Suggest labels, assignee, priority and module",
+      "applied": "Applied"
     }
   }
 }

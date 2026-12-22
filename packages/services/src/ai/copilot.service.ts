@@ -552,6 +552,29 @@ export class AICopilotService extends APIService {
     }
   }
 
+  /**
+   * Suggested labels, assignee, priority and module for a work item being written.
+   * Read-only: the server validates every id against the project's own choices,
+   * and the person applies each suggestion themselves.
+   */
+  async getWorkItemSuggestions(
+    workspaceSlug: string,
+    projectId: string,
+    data: { title: string; description?: string }
+  ): Promise<{
+    label_ids: string[];
+    assignee_id: string | null;
+    priority: string | null;
+    module_id: string | null;
+    state_id: string | null;
+  }> {
+    return this.post(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/copilot/work-item-suggestions/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The suggestions could not be loaded." };
+      });
+  }
+
   /** Re-present an expired proposal as a fresh pending one (new server id). */
   async reproposeProposal(workspaceSlug: string, proposalId: string): Promise<TAICopilotProposalRepropose> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/repropose/`, {})

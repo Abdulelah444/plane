@@ -63,7 +63,8 @@
         "copy_url": "Salin URL",
         "copy_url_toast_success": "URL halaman disalin ke clipboard.",
         "copy_url_toast_error": "Terjadi kesalahan saat menyalin URL halaman ke clipboard."
-      }
+      },
+      "ask_copilot": "Tanyakan ke copilot tentang ini"
     },
     "creation_actions": {
       "create_work_item": "Item kerja baru",

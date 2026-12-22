@@ -44,6 +44,7 @@ import {
   IssueProjectSelect,
   IssueTitleInput,
 } from "@/components/issues/issue-modal/components";
+import { WorkItemSuggestions } from "@/components/issues/issue-modal/components/work-item-suggestions";
 // helpers
 // hooks
 import { useIssueModal } from "@/hooks/context/use-issue-modal";
@@ -423,6 +424,34 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
                 onClose={onClose}
               />
             </DialogBody>
+            {/* One-click suggestions for a new work item: label, assignee, priority, module. */}
+            {!data?.id && (
+              <div className="shrink-0">
+                <WorkItemSuggestions
+                  projectId={projectId ?? null}
+                  workspaceSlug={workspaceSlug?.toString()}
+                  title={watch("name") ?? ""}
+                  description={watch("description_html") ?? ""}
+                  values={{
+                    label_ids: watch("label_ids"),
+                    assignee_ids: watch("assignee_ids"),
+                    priority: watch("priority"),
+                    module_ids: watch("module_ids"),
+                    state_id: watch("state_id"),
+                  }}
+                  onApply={(patch) => {
+                    for (const [key, value] of Object.entries(patch)) {
+                      setValue(key as keyof TIssue, value, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                        shouldTouch: true,
+                      });
+                    }
+                    handleFormChange();
+                  }}
+                />
+              </div>
+            )}
             <div className="shrink-0">
               <IssueDefaultProperties
                 control={control}

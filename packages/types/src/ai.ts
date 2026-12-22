@@ -485,6 +485,12 @@ export type TUserCopilotSettings = {
   sources_workspace_enabled?: boolean;
   /** Whether the signed-in person sees the Sources list under each answer (defaults true). */
   sources_enabled?: boolean;
+  /** Whether this workspace's admins allow the inline copilot entry points — the
+   * Ask-copilot headers, row menus, Power-K command, comment actions and the
+   * create-form suggestions (defaults true). */
+  inline_entries_workspace_enabled?: boolean;
+  /** Whether the signed-in person sees the inline copilot entry points (defaults true). */
+  inline_entries_enabled?: boolean;
   /** Whether this workspace's admins allow "Insert into page" (defaults true). */
   insert_into_page_workspace_enabled?: boolean;
   /** Whether the signed-in person sees "Insert into page" (defaults true). */

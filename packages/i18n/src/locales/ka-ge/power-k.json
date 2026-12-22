@@ -63,7 +63,8 @@
         "copy_url": "Copy URL",
         "copy_url_toast_success": "Page URL copied to clipboard.",
         "copy_url_toast_error": "Some error occurred while copying the page URL to clipboard."
-      }
+      },
+      "ask_copilot": "კოპილოტს ჰკითხე ამაზე"
     },
     "creation_actions": {
       "create_work_item": "New work item",

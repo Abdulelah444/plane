@@ -13,6 +13,8 @@ import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { CommentCard } from "@/components/comments/card/root";
 import { CommentCreate } from "@/components/comments/comment-create";
 import type { TCommentQuote } from "@/components/comments/comment-create";
+import { CommentThreadCopilotActions } from "@/components/comments/copilot-thread-actions";
+import { commentThreadLine } from "@/components/comments/comments";
 import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
 import { useUser } from "@/hooks/store/user";
@@ -246,6 +248,14 @@ function ThreadDetail(props: {
           {t("issue.comments.thread.panel.orphaned")}
         </div>
       )}
+      {/* Summarise / draft a reply from the copilot, over this thread's comments. */}
+      <div className="px-4 pt-3">
+        <CommentThreadCopilotActions
+          lines={comments.map((comment) => commentThreadLine(comment.actor_detail?.display_name, comment.comment_html))}
+          subject={`${t("issue.comments.thread.panel.title")} (${comments.length})`}
+          threadId={`${issueId}:thread:${threadId}`}
+        />
+      </div>
       {!disabled && anchor && (
         <div className="flex items-center gap-2 px-4 pt-3">
           {resolved ? (

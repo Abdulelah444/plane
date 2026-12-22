@@ -84,9 +84,11 @@ export type TCopilotMessageState = "complete" | "streaming" | "error" | "stopped
  * per person. Everything defaults ON. ``richResults`` is the app-native answer
  * (work-item cards with live state/assignee/priority, charts); ``sources`` is the
  * always-visible list of entities an answer used; ``insertIntoPage`` is the
- * "Insert into page" / "Save as page" actions.
+ * "Insert into page" / "Save as page" actions. ``inlineEntries`` is the set of
+ * "one click away" entry points (Ask-copilot headers, row menus, the Power-K
+ * command, comment actions, create-form suggestions and the launcher).
  */
-export type TCopilotInlineSurface = "richResults" | "sources" | "insertIntoPage";
+export type TCopilotInlineSurface = "richResults" | "sources" | "insertIntoPage" | "inlineEntries";
 
 /** The effective on/off state of every inline surface, keyed by surface. */
 export type TCopilotSurfaceState = Record<TCopilotInlineSurface, boolean>;
@@ -105,6 +107,8 @@ export type TCopilotSurfaceSettings = {
   sources_enabled?: boolean;
   insert_into_page_workspace_enabled?: boolean;
   insert_into_page_enabled?: boolean;
+  inline_entries_workspace_enabled?: boolean;
+  inline_entries_enabled?: boolean;
 };
 
 /**
@@ -127,6 +131,7 @@ export function readSurfaceState(settings?: TSurfaceReadable | null): TCopilotSu
     sources: settings?.sources_workspace_enabled !== false && settings?.sources_enabled !== false,
     insertIntoPage:
       settings?.insert_into_page_workspace_enabled !== false && settings?.insert_into_page_enabled !== false,
+    inlineEntries: settings?.inline_entries_workspace_enabled !== false && settings?.inline_entries_enabled !== false,
   };
 }
 
@@ -136,6 +141,7 @@ export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Re
     richResults: settings?.rich_results_enabled !== false,
     sources: settings?.sources_enabled !== false,
     insertIntoPage: settings?.insert_into_page_enabled !== false,
+    inlineEntries: settings?.inline_entries_enabled !== false,
   };
 }
 
@@ -144,6 +150,7 @@ const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   richResults: "rich_results_enabled",
   sources: "sources_enabled",
   insertIntoPage: "insert_into_page_enabled",
+  inlineEntries: "inline_entries_enabled",
 };
 
 /** The settings-API keys the workspace-admin switch writes, per surface. */
@@ -151,6 +158,7 @@ const SURFACE_WORKSPACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   richResults: "rich_results_workspace_enabled",
   sources: "sources_workspace_enabled",
   insertIntoPage: "insert_into_page_workspace_enabled",
+  inlineEntries: "inline_entries_workspace_enabled",
 };
 
 /** The most-specific item a screen-context payload names, as a short label. */

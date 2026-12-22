@@ -16,11 +16,13 @@ from plane.utils.copilot_surfaces import COPILOT_SURFACES, SURFACE_FIELDS, effec
 
 @pytest.mark.unit
 def test_every_surface_is_reported_and_defaults_on():
-    # Cards + charts, Sources, and Insert into page: two switches each.
+    # Cards + charts, Sources, Insert into page, and the inline entry points:
+    # two switches each.
     assert {key for key, _workspace, _personal in COPILOT_SURFACES} == {
         "rich_results",
         "sources",
         "insert_into_page",
+        "inline_entries",
     }
     expected = {
         field

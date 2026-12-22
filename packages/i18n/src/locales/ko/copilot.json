@@ -296,6 +296,26 @@
           "template": "화면에 표시된 내용을 나중을 위해 기억하세요."
         }
       }
+    },
+    "ask": {
+      "about": "\"{label}\"에 대해 알아야 할 점과 다음 단계를 알려주세요.",
+      "about_work_item": "\"{label}\"을 요약하고 무엇이 막고 있는지 알려주세요.",
+      "about_page": "\"{label}\"을 요약하고 액션 항목을 나열하세요.",
+      "about_module": "\"{label}\" 모듈과 열린 작업 항목을 요약하세요.",
+      "about_cycle": "\"{label}\" 사이클을 요약하세요: 완료된 것, 밀린 것, 위험한 것.",
+      "about_view": "이 보기(\"{label}\")가 무엇을 보여주는지 요약하세요.",
+      "about_analytics": "이 분석 화면(\"{label}\")이 무엇을 말하는지 요약하세요.",
+      "about_intake": "인테이크 대기열을 요약하고 어떤 항목을 수락하거나 거절할지 제안하세요.",
+      "about_comment_thread": "이 댓글 스레드를 요약하고 어떤 결정이 필요한지 알려주세요.",
+      "draft_reply": "이 스레드에 동료로서 제 목소리로 답글을 작성하세요.",
+      "suggest": "이 새 작업 항목에 레이블, 담당자, 우선순위, 모듈을 제안하세요.",
+      "summarise_thread": "스레드 요약",
+      "draft_reply_action": "답글 작성",
+      "suggest_attributes": "레이블·담당자·우선순위·모듈 제안",
+      "applied": "적용됨",
+      "assignee": "담당자",
+      "module": "모듈",
+      "state": "상태"
     }
   }
 }

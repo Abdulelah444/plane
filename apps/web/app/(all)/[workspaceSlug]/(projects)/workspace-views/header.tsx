@@ -21,6 +21,7 @@ import type { BreadcrumbNavigationItem } from "@plane/blocks/breadcrumb";
 import { Breadcrumbs, BreadcrumbNavigationSelect } from "@plane/blocks/breadcrumb";
 import { Header } from "@plane/blocks/layout";
 // components
+import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
 import { BreadcrumbLink } from "@/components/common/breadcrumb-link";
 import { SwitcherLabel } from "@/components/common/switcher-label";
 import { DisplayFiltersSelection, FiltersDropdown } from "@/components/issues/issue-layouts/filters";
@@ -161,6 +162,9 @@ export const GlobalIssuesHeader = observer(function GlobalIssuesHeader() {
               />
             </FiltersDropdown>
           )}
+          <AskCopilotButton
+            suggestedPrompt={`Summarize what this view (${viewDetails?.name ?? defaultViewDetails?.i18n_label ?? "this view"}) is showing me.`}
+          />
           <Button
             variant="primary"
             size="md"

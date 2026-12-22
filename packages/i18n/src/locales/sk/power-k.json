@@ -63,7 +63,8 @@
         "copy_url": "Kopírovať URL",
         "copy_url_toast_success": "URL stránky bola skopírovaná do schránky.",
         "copy_url_toast_error": "Pri kopírovaní URL stránky do schránky sa vyskytla chyba."
-      }
+      },
+      "ask_copilot": "Opýtať sa kopilota na toto"
     },
     "creation_actions": {
       "create_work_item": "Nová pracovná položka",

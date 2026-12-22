@@ -296,6 +296,26 @@
           "template": "Recuerda lo que hay en pantalla para más tarde."
         }
       }
+    },
+    "ask": {
+      "about": "¿Qué debería saber sobre \"{label}\" y cuál es el siguiente paso?",
+      "about_work_item": "Resume \"{label}\" y dime qué lo está bloqueando.",
+      "about_page": "Resume \"{label}\" y enumera sus acciones.",
+      "about_module": "Resume el módulo \"{label}\" y sus elementos abiertos.",
+      "about_cycle": "Resume el ciclo \"{label}\": qué se entregó, qué se retrasó, qué está en riesgo.",
+      "about_view": "Resume qué me está mostrando esta vista (\"{label}\").",
+      "about_analytics": "Resume qué me dice esta pantalla de analítica (\"{label}\").",
+      "about_intake": "Resume la cola de intake y sugiere qué elementos aceptar o rechazar.",
+      "about_comment_thread": "Resume este hilo de comentarios y dime qué decisión necesita.",
+      "draft_reply": "Redacta una respuesta a este hilo, con mi voz y como colega.",
+      "suggest": "Sugiere etiquetas, responsable, prioridad y módulo para este nuevo elemento.",
+      "summarise_thread": "Resumir hilo",
+      "draft_reply_action": "Redactar respuesta",
+      "suggest_attributes": "Sugerir etiquetas, responsable, prioridad y módulo",
+      "applied": "Aplicado",
+      "assignee": "Responsable",
+      "module": "Módulo",
+      "state": "Estado"
     }
   }
 }

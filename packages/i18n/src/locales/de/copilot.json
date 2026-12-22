@@ -296,6 +296,26 @@
           "template": "Merken Sie sich, was auf dem Bildschirm ist, für später."
         }
       }
+    },
+    "ask": {
+      "about": "Was sollte ich über \"{label}\" wissen, und was ist der nächste Schritt?",
+      "about_work_item": "Fasse \"{label}\" zusammen und sag mir, was es blockiert.",
+      "about_page": "Fasse \"{label}\" zusammen und liste die Aufgaben auf.",
+      "about_module": "Fasse das Modul \"{label}\" und seine offenen Aufgaben zusammen.",
+      "about_cycle": "Fasse den Zyklus \"{label}\" zusammen: was geliefert, was verschoben, was gefährdet ist.",
+      "about_view": "Fasse zusammen, was diese Ansicht (\"{label}\") mir zeigt.",
+      "about_analytics": "Fasse zusammen, was dieser Analyse-Bildschirm (\"{label}\") mir sagt.",
+      "about_intake": "Fasse die Intake-Warteschlange zusammen und schlage vor, welche Einträge anzunehmen oder abzulehnen sind.",
+      "about_comment_thread": "Fasse diesen Kommentarverlauf zusammen und sag mir, welche Entscheidung er braucht.",
+      "draft_reply": "Entwirf eine Antwort auf diesen Verlauf, in meiner Stimme und als Kollegin.",
+      "suggest": "Schlage Labels, Zuständigkeit, Priorität und Modul für dieses neue Arbeitselement vor.",
+      "summarise_thread": "Verlauf zusammenfassen",
+      "draft_reply_action": "Antwort entwerfen",
+      "suggest_attributes": "Labels, Zuständigkeit, Priorität und Modul vorschlagen",
+      "applied": "Übernommen",
+      "assignee": "Zugewiesene Person",
+      "module": "Modul",
+      "state": "Status"
     }
   }
 }

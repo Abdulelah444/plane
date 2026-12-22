@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * See the LICENSE file for details.
  */
+// oxlint-disable promise/always-return
 
 import { useState } from "react";
 import { observer } from "mobx-react";
@@ -19,6 +20,7 @@ import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import { ContextMenu, getRenderableItems, resolveItemVariant } from "@plane/blocks/context-menu";
 import { copyUrlToClipboard } from "@plane/utils";
 // components
+import { useAskCopilotMenuItem } from "@/components/copilot/ask-copilot-menu-item";
 import { useModuleMenuItems } from "@/components/common/quick-actions-helper";
 import { ArchiveModuleModal, CreateUpdateModuleModal, DeleteModuleModal } from "@/components/modules";
 // hooks
@@ -105,7 +107,14 @@ export const ModuleQuickActions = observer(function ModuleQuickActions(props: Pr
   });
 
   // Handle both CE (array) and EE (object) return types
-  const MENU_ITEMS: TContextMenuItem[] = Array.isArray(menuResult) ? menuResult : menuResult.items;
+  const baseMenuItems: TContextMenuItem[] = Array.isArray(menuResult) ? menuResult : menuResult.items;
+  // "Ask copilot about this": the module this menu was opened on.
+  const askCopilotMenuItem = useAskCopilotMenuItem((target) => t("copilot.ask.about_module", { label: target.label }), {
+    type: "module",
+    title: moduleDetails?.name ?? "",
+    label: moduleDetails?.name ?? "",
+  });
+  const MENU_ITEMS: TContextMenuItem[] = askCopilotMenuItem ? [...baseMenuItems, askCopilotMenuItem] : baseMenuItems;
   const additionalModals = Array.isArray(menuResult) ? null : menuResult.modals;
 
   const CONTEXT_MENU_ITEMS = MENU_ITEMS.map(function CONTEXT_MENU_ITEMS(item) {

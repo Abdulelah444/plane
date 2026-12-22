@@ -13,6 +13,8 @@ import { useTranslation } from "@plane/i18n";
 import type { TCommentsOperations } from "@plane/types";
 // components
 import { CommentCard } from "@/components/comments/card/root";
+import { CommentThreadCopilotActions } from "@/components/comments/copilot-thread-actions";
+import { commentThreadLine } from "@/components/comments/comments";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 // local imports
@@ -57,6 +59,13 @@ export const IssueActivityCommentRoot = observer(function IssueActivityCommentRo
 
   const filteredActivityAndComments = filterActivityOnSelectedFilters(activityAndComments, selectedFilters);
 
+  // The whole comment feed, in order, for "Summarise thread" / "Draft reply".
+  const commentLines = filteredActivityAndComments
+    .filter((activityComment) => activityComment.activity_type === "COMMENT")
+    .map((activityComment) => getCommentById(activityComment.id))
+    .filter((comment) => !!comment)
+    .map((comment) => commentThreadLine(comment.actor_detail?.display_name, comment.comment_html));
+
   if (filteredActivityAndComments.length <= 0) {
     const isCommentsOnly = selectedFilters.every((filter) => filter === EActivityFilterType.COMMENT);
     return (
@@ -75,6 +84,15 @@ export const IssueActivityCommentRoot = observer(function IssueActivityCommentRo
 
   return (
     <div>
+      {commentLines.length > 0 && (
+        <div className="px-3 py-2">
+          <CommentThreadCopilotActions
+            lines={commentLines}
+            subject={t("issue.comments.thread.panel.list_title")}
+            threadId={`${issueId}:comments`}
+          />
+        </div>
+      )}
       {filteredActivityAndComments.map((activityComment, index) => {
         const comment = getCommentById(activityComment.id);
         return activityComment.activity_type === "COMMENT" ? (

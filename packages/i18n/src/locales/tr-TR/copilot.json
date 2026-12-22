@@ -296,6 +296,26 @@
           "template": "Ekranda görünenleri sonrası için hatırlayın."
         }
       }
+    },
+    "ask": {
+      "about": "\"{label}\" hakkında ne bilmeliyim ve sonraki adım ne?",
+      "about_work_item": "\"{label}\" öğesini özetle ve neyin engellediğini söyle.",
+      "about_page": "\"{label}\" sayfasını özetle ve yapılacakları listele.",
+      "about_module": "\"{label}\" modülünü ve açık iş öğelerini özetle.",
+      "about_cycle": "\"{label}\" döngüsünü özetle: ne teslim edildi, ne gecikti, ne risk altında.",
+      "about_view": "Bu görünümün (\"{label}\") bana ne gösterdiğini özetle.",
+      "about_analytics": "Bu analiz ekranının (\"{label}\") bana ne söylediğini özetle.",
+      "about_intake": "Intake kuyruğunu özetle ve hangi öğelerin kabul veya reddedilmesi gerektiğini öner.",
+      "about_comment_thread": "Bu yorum dizisini özetle ve hangi karara ihtiyaç duyduğunu söyle.",
+      "draft_reply": "Bu diziye, bir iş arkadaşı olarak benim sesimle bir yanıt taslağı yaz.",
+      "suggest": "Bu yeni iş öğesi için etiketler, atanan kişi, öncelik ve modül öner.",
+      "summarise_thread": "Diziyi özetle",
+      "draft_reply_action": "Yanıt taslağı",
+      "suggest_attributes": "Etiket, atanan kişi, öncelik ve modül öner",
+      "applied": "Uygulandı",
+      "assignee": "Atanan",
+      "module": "Modül",
+      "state": "Durum"
     }
   }
 }

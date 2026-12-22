@@ -63,7 +63,8 @@
         "copy_url": "URL'yi kopyala",
         "copy_url_toast_success": "Sayfa URL'si panoya kopyalandı.",
         "copy_url_toast_error": "Sayfa URL'si panoya kopyalanırken bir hata oluştu."
-      }
+      },
+      "ask_copilot": "Copilot'a bunu sor"
     },
     "creation_actions": {
       "create_work_item": "Yeni iş öğesi",

@@ -31,6 +31,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/comp
 import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import { ContextMenu, getRenderableItems, resolveItemVariant } from "@plane/blocks/context-menu";
 // components
+import { useAskCopilotMenuItem } from "@/components/copilot/ask-copilot-menu-item";
 import { DeletePageModal } from "@/components/pages/modals/delete-page-modal";
 // hooks
 import { usePageOperations } from "@/hooks/use-page-operations";
@@ -69,7 +70,7 @@ export const PageActions = observer(function PageActions(props: Props) {
   const { t } = useTranslation();
   // states
   const [deletePageModal, setDeletePageModal] = useState(false);
-  const [movePageModal, setMovePageModal] = useState(false);
+  const [, setMovePageModal] = useState(false);
   // params
   const { workspaceSlug } = useParams();
   // page flag
@@ -92,6 +93,12 @@ export const PageActions = observer(function PageActions(props: Props) {
     canCurrentUserLockPage,
     canCurrentUserMovePage,
   } = page;
+  // "Ask copilot about this": the page this menu is open on, named by its title.
+  const askCopilotMenuItem = useAskCopilotMenuItem((target) => t("copilot.ask.about_page", { label: target.label }), {
+    type: "page",
+    title: page.name ?? "",
+    label: page.name ?? "",
+  });
   // menu items
   const MENU_ITEMS = useMemo(
     function MENU_ITEMS() {
@@ -166,6 +173,9 @@ export const PageActions = observer(function PageActions(props: Props) {
       if (extraOptions) {
         menuItems.push(...extraOptions);
       }
+      if (askCopilotMenuItem) {
+        menuItems.push({ ...askCopilotMenuItem, key: "ask-copilot" as TPageActions });
+      }
       return menuItems;
     },
     [
@@ -181,6 +191,7 @@ export const PageActions = observer(function PageActions(props: Props) {
       canCurrentUserMovePage,
       isMovePageEnabled,
       pageOperations,
+      askCopilotMenuItem,
     ]
   );
   // arrange options

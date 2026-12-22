@@ -63,7 +63,8 @@
         "copy_url": "URL kopiëren",
         "copy_url_toast_success": "Pagina-URL gekopieerd naar klembord.",
         "copy_url_toast_error": "Er is een fout opgetreden bij het kopiëren van de pagina-URL naar het klembord."
-      }
+      },
+      "ask_copilot": "Vraag de copilot hiernaar"
     },
     "creation_actions": {
       "create_work_item": "Nieuw werkitem",

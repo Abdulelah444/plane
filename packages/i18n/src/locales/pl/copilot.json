@@ -296,6 +296,26 @@
           "template": "Zapamiętaj, co jest na ekranie, na później."
         }
       }
+    },
+    "ask": {
+      "about": "Co powinienem wiedzieć o \"{label}\" i jaki jest następny krok?",
+      "about_work_item": "Podsumuj \"{label}\" i powiedz, co go blokuje.",
+      "about_page": "Podsumuj \"{label}\" i wymień zadania.",
+      "about_module": "Podsumuj moduł \"{label}\" i jego otwarte elementy.",
+      "about_cycle": "Podsumuj cykl \"{label}\": co dostarczono, co się przesunęło, co jest zagrożone.",
+      "about_view": "Podsumuj, co pokazuje mi ten widok (\"{label}\").",
+      "about_analytics": "Podsumuj, co mówi mi ten ekran analityki (\"{label}\").",
+      "about_intake": "Podsumuj kolejkę intake i zaproponuj, które elementy przyjąć lub odrzucić.",
+      "about_comment_thread": "Podsumuj ten wątek komentarzy i powiedz, jakiej decyzji wymaga.",
+      "draft_reply": "Napisz odpowiedź w tym wątku, moim głosem i jako kolega.",
+      "suggest": "Zaproponuj etykiety, osobę przypisaną, priorytet i moduł dla tego nowego elementu.",
+      "summarise_thread": "Podsumuj wątek",
+      "draft_reply_action": "Napisz odpowiedź",
+      "suggest_attributes": "Zaproponuj etykiety, osobę przypisaną, priorytet i moduł",
+      "applied": "Zastosowano",
+      "assignee": "Przypisany",
+      "module": "Moduł",
+      "state": "Stan"
     }
   }
 }

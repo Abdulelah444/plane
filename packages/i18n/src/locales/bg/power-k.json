@@ -63,7 +63,8 @@
         "copy_url": "Копирай URL",
         "copy_url_toast_success": "URL адресът на страницата е копиран в клипборда.",
         "copy_url_toast_error": "Възникна грешка при копирането на URL адреса на страницата в клипборда."
-      }
+      },
+      "ask_copilot": "Питай копилота за това"
     },
     "creation_actions": {
       "create_work_item": "Нов работен елемент",

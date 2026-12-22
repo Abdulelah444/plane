@@ -29,6 +29,7 @@ import { Breadcrumbs, BreadcrumbNavigationSelect } from "@plane/blocks/breadcrum
 import { Header } from "@plane/blocks/layout";
 import { getPublishViewLink } from "@plane/utils";
 // components
+import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
 import { BreadcrumbLink } from "@/components/common/breadcrumb-link";
 import { SwitcherIcon, SwitcherLabel } from "@/components/common/switcher-label";
 import { DisplayFiltersSelection, FiltersDropdown, LayoutSelection } from "@/components/issues/issue-layouts/filters";
@@ -241,6 +242,9 @@ export const ProjectViewIssuesHeader = observer(function ProjectViewIssuesHeader
             </FiltersDropdown>
           )}
         </>
+        <AskCopilotButton
+          suggestedPrompt={`Summarize what this view (${viewDetails.name ?? "this view"}) is showing me.`}
+        />
         {canUserCreateIssue && (
           <Button
             variant="primary"

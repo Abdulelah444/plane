@@ -20,6 +20,7 @@ from plane.app.views import (
     CopilotTurnEventsEndpoint,
     CopilotUserMemoryClearEndpoint,
     CopilotUserMemoryEndpoint,
+    CopilotWorkItemSuggestionsEndpoint,
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
     ProjectSectionRegenerateEndpoint,
@@ -184,6 +185,13 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/inline-edit/",
         CopilotInlineEditEndpoint.as_view(),
         name="copilot-inline-edit",
+    ),
+    # Suggested labels / assignee / priority / module for the work-item create
+    # form: a read-only, tool-free suggestion; nothing is written.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/copilot/work-item-suggestions/",
+        CopilotWorkItemSuggestionsEndpoint.as_view(),
+        name="copilot-work-item-suggestions",
     ),
     # One background turn: resume its event stream and stop it.
     path(

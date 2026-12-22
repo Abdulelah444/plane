@@ -296,6 +296,26 @@
           "template": "Reține ce este pe ecran pentru mai târziu."
         }
       }
+    },
+    "ask": {
+      "about": "Ce ar trebui să știu despre \"{label}\" și care este pasul următor?",
+      "about_work_item": "Rezumă \"{label}\" și spune-mi ce îl blochează.",
+      "about_page": "Rezumă \"{label}\" și enumeră acțiunile ei.",
+      "about_module": "Rezumă modulul \"{label}\" și elementele sale deschise.",
+      "about_cycle": "Rezumă ciclul \"{label}\": ce s-a livrat, ce a întârziat, ce este în pericol.",
+      "about_view": "Rezumă ce îmi arată această vizualizare (\"{label}\").",
+      "about_analytics": "Rezumă ce îmi spune acest ecran de analiză (\"{label}\").",
+      "about_intake": "Rezumă coada de intake și sugerează ce elemente să accepți sau să refuzi.",
+      "about_comment_thread": "Rezumă acest fir de comentarii și spune-mi ce decizie necesită.",
+      "draft_reply": "Scrie un răspuns la acest fir, cu vocea mea și ca un coleg.",
+      "suggest": "Sugerează etichete, responsabil, prioritate și modul pentru acest element nou.",
+      "summarise_thread": "Rezumă firul",
+      "draft_reply_action": "Scrie răspuns",
+      "suggest_attributes": "Sugerează etichete, responsabil, prioritate și modul",
+      "applied": "Aplicat",
+      "assignee": "Responsabil",
+      "module": "Modul",
+      "state": "Stare"
     }
   }
 }

@@ -63,7 +63,8 @@
         "copy_url": "URL 복사",
         "copy_url_toast_success": "페이지 URL이 클립보드에 복사되었습니다.",
         "copy_url_toast_error": "페이지 URL을 클립보드에 복사하는 중 오류가 발생했습니다."
-      }
+      },
+      "ask_copilot": "이 항목에 대해 코파일럿에게 묻기"
     },
     "creation_actions": {
       "create_work_item": "새 작업 항목",

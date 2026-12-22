@@ -296,6 +296,26 @@
           "template": "Ingat apa yang ada di layar untuk nanti."
         }
       }
+    },
+    "ask": {
+      "about": "Apa yang perlu saya ketahui tentang \"{label}\", dan apa langkah berikutnya?",
+      "about_work_item": "Ringkas \"{label}\" dan beri tahu apa yang menghambatnya.",
+      "about_page": "Ringkas \"{label}\" dan daftar item tindakannya.",
+      "about_module": "Ringkas modul \"{label}\" dan item yang masih terbuka.",
+      "about_cycle": "Ringkas siklus \"{label}\": apa yang selesai, apa yang tertunda, apa yang berisiko.",
+      "about_view": "Ringkas apa yang ditampilkan tampilan ini (\"{label}\") kepada saya.",
+      "about_analytics": "Ringkas apa yang disampaikan layar analitik ini (\"{label}\") kepada saya.",
+      "about_intake": "Ringkas antrean intake dan sarankan item mana yang diterima atau ditolak.",
+      "about_comment_thread": "Ringkas utas komentar ini dan beri tahu keputusan yang dibutuhkan.",
+      "draft_reply": "Susun balasan untuk utas ini, dengan suara saya dan sebagai rekan kerja.",
+      "suggest": "Sarankan label, penerima tugas, prioritas dan modul untuk item baru ini.",
+      "summarise_thread": "Ringkas utas",
+      "draft_reply_action": "Susun balasan",
+      "suggest_attributes": "Sarankan label, penerima tugas, prioritas dan modul",
+      "applied": "Diterapkan",
+      "assignee": "Penerima tugas",
+      "module": "Modul",
+      "state": "Status"
     }
   }
 }

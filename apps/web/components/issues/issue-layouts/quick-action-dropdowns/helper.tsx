@@ -17,6 +17,8 @@ import {
 } from "@makeplane/propel/icons";
 // plane imports
 import { useTranslation } from "@plane/i18n";
+// components
+import { useAskCopilotMenuItem } from "@/components/copilot/ask-copilot-menu-item";
 import { setToast } from "@plane/blocks/toast";
 import type { EIssuesStoreType, TIssue } from "@plane/types";
 import type { TContextMenuItem } from "@plane/blocks/context-menu";
@@ -177,6 +179,16 @@ export const useIssueActionHandlers = (props: MenuItemFactoryProps) => {
 export const useMenuItemFactory = (props: MenuItemFactoryProps) => {
   const { t } = useTranslation();
   const actionHandlers = useIssueActionHandlers(props);
+  // The row menu is opened on one work item; name that item even when a list is
+  // the screen's top context layer.
+  const askCopilotMenuItem = useAskCopilotMenuItem(undefined, {
+    type: "work_item",
+    title: props.issue?.name ?? props.issue?.id ?? "",
+    label:
+      props.projectIdentifier && props.issue?.sequence_id != null
+        ? `${props.projectIdentifier}-${props.issue.sequence_id}`
+        : (props.issue?.name ?? props.issue?.id ?? ""),
+  });
 
   const {
     issue,
@@ -286,8 +298,12 @@ export const useMenuItemFactory = (props: MenuItemFactoryProps) => {
     shouldRender: isDeletingAllowed,
   });
 
+  /** "Ask copilot about this": one row asking about the work item the menu is open on. */
+  const createAskCopilotMenuItem = (): TContextMenuItem[] => (askCopilotMenuItem ? [askCopilotMenuItem] : []);
+
   return {
     ...actionHandlers,
+    createAskCopilotMenuItem,
     createEditMenuItem,
     createCopyMenuItem,
     createOpenInNewTabMenuItem,
@@ -312,6 +328,7 @@ export const useProjectIssueMenuItems = (props: MenuItemFactoryProps): TContextM
       factory.createCopyLinkMenuItem(),
       factory.createArchiveMenuItem(),
       factory.createDeleteMenuItem(),
+      ...factory.createAskCopilotMenuItem(),
     ],
     [factory]
   );
@@ -322,6 +339,7 @@ export const useWorkItemDetailMenuItems = (props: MenuItemFactoryProps): TContex
 
   return useMemo(
     () => [
+      ...factory.createAskCopilotMenuItem(),
       factory.createCopyMenuItem(props.workspaceSlug),
       factory.createOpenInNewTabMenuItem(),
       factory.createArchiveMenuItem(),
@@ -344,6 +362,7 @@ export const useAllIssueMenuItems = (props: MenuItemFactoryProps): TContextMenuI
       factory.createCopyLinkMenuItem(),
       factory.createArchiveMenuItem(),
       factory.createDeleteMenuItem(),
+      ...factory.createAskCopilotMenuItem(),
     ],
     [factory]
   );
@@ -369,6 +388,7 @@ export const useCycleIssueMenuItems = (props: MenuItemFactoryProps): TContextMen
       factory.createRemoveFromCycleMenuItem(),
       factory.createArchiveMenuItem(),
       factory.createDeleteMenuItem(),
+      ...factory.createAskCopilotMenuItem(),
     ],
     // oxlint-disable-next-line eslint-plugin-react-hooks/exhaustive-deps
     [factory, props.cycleId]
@@ -395,6 +415,7 @@ export const useModuleIssueMenuItems = (props: MenuItemFactoryProps): TContextMe
       factory.createRemoveFromModuleMenuItem(),
       factory.createArchiveMenuItem(),
       factory.createDeleteMenuItem(),
+      ...factory.createAskCopilotMenuItem(),
     ],
     // oxlint-disable-next-line eslint-plugin-react-hooks/exhaustive-deps
     [factory, props.moduleId]

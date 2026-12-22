@@ -13,6 +13,7 @@ import { cn } from "@plane/utils";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 // local
+import { useCopilotInlineEnabled } from "./use-copilot-inline";
 import { nudgeAwayFromPrimaryButtons, useLauncherGeometry, type TCopilotLauncherPoint } from "./window-geometry";
 
 type Props = {
@@ -36,6 +37,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const { onOpen, onCaptureTextSelection, launcherRef } = props;
   const { t } = useTranslation();
   const { isOpen, isStreaming, isApplyingDecision, needsAttention } = useCopilot();
+  const enabled = useCopilotInlineEnabled();
   const { point, setPoint } = useLauncherGeometry();
 
   // Where the launcher is actually drawn. A stored point of (0,0) on first run
@@ -145,6 +147,11 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     window.addEventListener("resize", constrain);
     return () => window.removeEventListener("resize", constrain);
   }, []);
+
+  // The launcher is itself an inline entry point: a person who switched those
+  // off still reaches the copilot through Power-K (and the panel's own window
+  // state), so the floating button disappears rather than nagging them.
+  if (!enabled) return null;
 
   // The launcher stays mounted (it fades to opacity-0 while the panel is open)
   // so its position persists and it fades back in on close.

@@ -296,6 +296,26 @@
           "template": "Onthoud wat op het scherm staat voor later."
         }
       }
+    },
+    "ask": {
+      "about": "Wat moet ik weten over \"{label}\", en wat is de volgende stap?",
+      "about_work_item": "Vat \"{label}\" samen en vertel me wat het blokkeert.",
+      "about_page": "Vat \"{label}\" samen en som de actiepunten op.",
+      "about_module": "Vat de module \"{label}\" en de openstaande werkitems samen.",
+      "about_cycle": "Vat de cyclus \"{label}\" samen: wat is opgeleverd, wat is vertraagd, wat is risicovol.",
+      "about_view": "Vat samen wat deze weergave (\"{label}\") me toont.",
+      "about_analytics": "Vat samen wat dit analysedscherm (\"{label}\") me vertelt.",
+      "about_intake": "Vat de intakewachtrij samen en stel voor welke items je accepteert of afwijst.",
+      "about_comment_thread": "Vat dit commentaardraadje samen en vertel me welke beslissing het nodig heeft.",
+      "draft_reply": "Schrijf een antwoord op dit draadje, in mijn stem en als collega.",
+      "suggest": "Stel labels, toegewezen persoon, prioriteit en module voor dit nieuwe werkitem voor.",
+      "summarise_thread": "Draadje samenvatten",
+      "draft_reply_action": "Antwoord opstellen",
+      "suggest_attributes": "Labels, toegewezen persoon, prioriteit en module voorstellen",
+      "applied": "Toegepast",
+      "assignee": "Toegewezen aan",
+      "module": "Module",
+      "state": "Status"
     }
   }
 }

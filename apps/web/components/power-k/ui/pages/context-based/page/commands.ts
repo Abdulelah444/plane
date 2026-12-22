@@ -23,6 +23,7 @@ import { setToast } from "@plane/blocks/toast";
 import { EPageAccess } from "@plane/types";
 import { copyTextToClipboard } from "@plane/utils";
 // components
+import { usePowerKAskCopilotCommand } from "@/components/copilot/power-k-ask-copilot";
 import type { TPowerKCommandConfig } from "@/components/power-k/core/types";
 // plane web imports
 import { EPageStoreType, usePageStore } from "@/hooks/store";
@@ -55,6 +56,12 @@ export const usePowerKPageContextBasedActions = (): TPowerKCommandConfig[] => {
   // translation
   const { t } = useTranslation();
 
+  // The Power-K "Ask copilot about this" command for the open page.
+  const askCopilot = usePowerKAskCopilotCommand({
+    contextType: "page",
+    name: page?.name ?? "",
+  });
+
   const toggleFavorite = useCallback(() => {
     try {
       if (isFavorite) removePageFromFavorites?.();
@@ -70,6 +77,7 @@ export const usePowerKPageContextBasedActions = (): TPowerKCommandConfig[] => {
   const copyPageUrlToClipboard = useCallback(() => {
     const url = new URL(window.location.href);
     copyTextToClipboard(url.href)
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -185,5 +193,6 @@ export const usePowerKPageContextBasedActions = (): TPowerKCommandConfig[] => {
       isVisible: () => true,
       closeOnSelect: true,
     },
+    ...askCopilot,
   ];
 };

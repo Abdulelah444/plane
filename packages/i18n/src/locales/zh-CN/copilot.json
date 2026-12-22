@@ -296,6 +296,26 @@
           "template": "记住屏幕上的内容，以便日后使用。"
         }
       }
+    },
+    "ask": {
+      "about": "关于「{label}」，我应该知道什么？下一步是什么？",
+      "about_work_item": "总结「{label}」并告诉我有什么阻碍。",
+      "about_page": "总结「{label}」并列出待办事项。",
+      "about_module": "总结「{label}」模块及其未完成的工作项。",
+      "about_cycle": "总结「{label}」周期：完成了什么、推迟了什么、有哪些风险。",
+      "about_view": "总结此视图（「{label}」）正在展示什么。",
+      "about_analytics": "总结此分析页面（「{label}」）说明了什么。",
+      "about_intake": "总结收件箱队列，并建议哪些条目应接受或拒绝。",
+      "about_comment_thread": "总结此评论串，并告诉我需要做什么决定。",
+      "draft_reply": "以我的口吻、作为同事为此评论串起草回复。",
+      "suggest": "为此新工作项建议标签、负责人、优先级和模块。",
+      "summarise_thread": "总结评论串",
+      "draft_reply_action": "起草回复",
+      "suggest_attributes": "建议标签、负责人、优先级和模块",
+      "applied": "已应用",
+      "assignee": "负责人",
+      "module": "模块",
+      "state": "状态"
     }
   }
 }

@@ -130,6 +130,11 @@ class UserCopilotSettings(BaseModel):
     # `*_workspace_enabled` is the admin allow switch and `*_enabled` is the
     # person's own switch; all default ON. Temporary fields: card 52 folds them
     # into the unified settings model.
+    # The "one click away" entry points (Ask-copilot headers, row menus, Power-K,
+    # comment actions, create-form suggestions, launcher). Same two-switch shape;
+    # all default ON. Temporary fields: card 52 folds them into the unified model.
+    inline_entries_workspace_enabled = models.BooleanField(default=True)
+    inline_entries_enabled = models.BooleanField(default=True)
     rich_results_workspace_enabled = models.BooleanField(default=True)
     rich_results_enabled = models.BooleanField(default=True)
     sources_workspace_enabled = models.BooleanField(default=True)

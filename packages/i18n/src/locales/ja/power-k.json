@@ -63,7 +63,8 @@
         "copy_url": "URLをコピー",
         "copy_url_toast_success": "ページのURLをクリップボードにコピーしました。",
         "copy_url_toast_error": "ページのURLのコピー中にエラーが発生しました。"
-      }
+      },
+      "ask_copilot": "これについてコパイロットに聞く"
     },
     "creation_actions": {
       "create_work_item": "新規作業項目",

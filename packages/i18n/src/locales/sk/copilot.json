@@ -296,6 +296,26 @@
           "template": "Zapamätajte si, čo je na obrazovke, na neskôr."
         }
       }
+    },
+    "ask": {
+      "about": "Čo by som mal vedieť o \"{label}\" a aký je ďalší krok?",
+      "about_work_item": "Zhrň \"{label}\" a povedz mi, čo ho blokuje.",
+      "about_page": "Zhrň \"{label}\" a vymenuj jej úlohy.",
+      "about_module": "Zhrň modul \"{label}\" a jeho otvorené úlohy.",
+      "about_cycle": "Zhrň cyklus \"{label}\": čo je hotové, čo sa posunulo, čo je ohrozené.",
+      "about_view": "Zhrň, čo mi tento pohľad (\"{label}\") ukazuje.",
+      "about_analytics": "Zhrň, čo mi hovorí táto analytická obrazovka (\"{label}\").",
+      "about_intake": "Zhrň front príjmu a navrhni, ktoré položky prijať alebo odmietnuť.",
+      "about_comment_thread": "Zhrň túto diskusiu a povedz mi, aké rozhodnutie potrebuje.",
+      "draft_reply": "Napíš odpoveď do tejto diskusie, mojím hlasom a ako kolega.",
+      "suggest": "Navrhni štítky, riešiteľa, prioritu a modul pre túto novú úlohu.",
+      "summarise_thread": "Zhrnúť diskusiu",
+      "draft_reply_action": "Napísať odpoveď",
+      "suggest_attributes": "Navrhnúť štítky, riešiteľa, prioritu a modul",
+      "applied": "Použité",
+      "assignee": "Riešiteľ",
+      "module": "Modul",
+      "state": "Stav"
     }
   }
 }

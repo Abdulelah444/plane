@@ -25,6 +25,10 @@ COPILOT_SURFACES: tuple[tuple[str, str, str], ...] = (
     ("rich_results", "rich_results_workspace_enabled", "rich_results_enabled"),
     ("sources", "sources_workspace_enabled", "sources_enabled"),
     ("insert_into_page", "insert_into_page_workspace_enabled", "insert_into_page_enabled"),
+    # The "everything is one click away" entry points: the Ask-copilot headers,
+    # the row menus, the Power-K command, the comment actions, the create-form
+    # suggestions and the launcher.
+    ("inline_entries", "inline_entries_workspace_enabled", "inline_entries_enabled"),
 )
 
 # Every switch field, in the order the API sends them.

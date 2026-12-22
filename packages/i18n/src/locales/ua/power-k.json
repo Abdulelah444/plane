@@ -63,7 +63,8 @@
         "copy_url": "Скопіювати URL",
         "copy_url_toast_success": "URL сторінки скопійовано в буфер обміну.",
         "copy_url_toast_error": "Під час копіювання URL сторінки в буфер обміну сталася помилка."
-      }
+      },
+      "ask_copilot": "Запитати копілота про це"
     },
     "creation_actions": {
       "create_work_item": "Нова робоча одиниця",

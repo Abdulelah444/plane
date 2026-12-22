@@ -296,6 +296,26 @@
           "template": "記住畫面上的內容，以便日後使用。"
         }
       }
+    },
+    "ask": {
+      "about": "關於「{label}」，我應該知道什麼？下一步是什麼？",
+      "about_work_item": "總結「{label}」並告訴我有什麼阻礙。",
+      "about_page": "總結「{label}」並列出待辦事項。",
+      "about_module": "總結「{label}」模組及其未完成的工作項目。",
+      "about_cycle": "總結「{label}」週期：完成了什麼、延後了什麼、有哪些風險。",
+      "about_view": "總結此檢視（「{label}」）正在顯示什麼。",
+      "about_analytics": "總結此分析頁面（「{label}」）說明了什麼。",
+      "about_intake": "總結收件匣佇列，並建議哪些項目應接受或拒絕。",
+      "about_comment_thread": "總結此評論串，並告訴我需要做什麼決定。",
+      "draft_reply": "以我的語氣、作為同事為此評論串草擬回覆。",
+      "suggest": "為此新工作項目建議標籤、負責人、優先順序和模組。",
+      "summarise_thread": "總結評論串",
+      "draft_reply_action": "草擬回覆",
+      "suggest_attributes": "建議標籤、負責人、優先順序和模組",
+      "applied": "已套用",
+      "assignee": "負責人",
+      "module": "模組",
+      "state": "狀態"
     }
   }
 }

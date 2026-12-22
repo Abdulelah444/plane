@@ -63,7 +63,8 @@
         "copy_url": "Sao chép URL",
         "copy_url_toast_success": "Đã sao chép URL trang vào bảng tạm.",
         "copy_url_toast_error": "Đã xảy ra lỗi khi sao chép URL trang vào bảng tạm."
-      }
+      },
+      "ask_copilot": "Hỏi copilot về mục này"
     },
     "creation_actions": {
       "create_work_item": "Mục công việc mới",

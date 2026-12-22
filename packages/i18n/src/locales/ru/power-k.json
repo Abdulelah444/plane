@@ -63,7 +63,8 @@
         "copy_url": "Копировать URL",
         "copy_url_toast_success": "URL страницы скопирован в буфер обмена.",
         "copy_url_toast_error": "Произошла ошибка при копировании URL страницы в буфер обмена."
-      }
+      },
+      "ask_copilot": "Спросить копилота об этом"
     },
     "creation_actions": {
       "create_work_item": "Новый рабочий элемент",

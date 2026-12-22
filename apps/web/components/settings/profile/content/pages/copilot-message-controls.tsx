@@ -20,7 +20,7 @@ import { cn } from "@plane/utils";
  * same). This page writes through the store so an open panel updates at once.
  */
 
-export type TCopilotMessageSurface = "richResults" | "sources" | "insertIntoPage";
+export type TCopilotMessageSurface = "richResults" | "sources" | "insertIntoPage" | "inlineEntries";
 
 type Props = {
   /** The effective state of each surface (workspace allows AND the person has it on). */
@@ -96,9 +96,9 @@ export function CopilotMessageControlsSettings(props: Props) {
       <div className="flex flex-col gap-1">
         <h4 className="text-body-sm-medium text-primary">Answer controls</h4>
         <p className="text-caption-sm-regular text-tertiary">
-          What the copilot puts around an answer: the app-native cards and charts, the Sources list, and Insert into
-          page. Everything is on by default, and each person can turn any of it off. Personal setting: it follows you
-          between devices.
+          What the copilot puts around an answer, and where you can reach it: the app-native cards and charts, the
+          Sources list, Insert into page, and the one-click entry points. Everything is on by default, and each person
+          can turn any of it off. Personal setting: it follows you between devices.
         </p>
       </div>
 
@@ -126,6 +126,14 @@ export function CopilotMessageControlsSettings(props: Props) {
           disabled={saving === "insertIntoPage"}
           testId="copilot-insert-into-page-switch"
           onChange={(next) => void save("insertIntoPage", next)}
+        />
+        <SurfaceSwitch
+          label="Copilot entry points"
+          description="The Ask copilot button on every screen, Ask copilot in row menus, the Power-K command, comment actions and the suggestions in the work-item form."
+          checked={surfaces.inlineEntries}
+          disabled={saving === "inlineEntries"}
+          testId="copilot-inline-entries-switch"
+          onChange={(next) => void save("inlineEntries", next)}
         />
       </div>
 
@@ -165,6 +173,13 @@ export function CopilotMessageControlsSettings(props: Props) {
                 checked={personal.insertIntoPage}
                 testId="copilot-workspace-insert-into-page-switch"
                 onChange={(next) => void onToggleWorkspace("insertIntoPage", next)}
+              />
+              <SurfaceSwitch
+                label="Allow copilot entry points in this workspace"
+                description="The Ask copilot buttons, row menus, Power-K command and form suggestions are available to every member."
+                checked={personal.inlineEntries}
+                testId="copilot-workspace-inline-entries-switch"
+                onChange={(next) => void onToggleWorkspace("inlineEntries", next)}
               />
             </div>
           )}

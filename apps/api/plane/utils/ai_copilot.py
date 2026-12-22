@@ -736,6 +736,9 @@ CORE_TOOLS = frozenset(CORE_TOOL_ORDER)
 _SCREEN_AREA = {
     "work_item": "work_items",
     "list": "work_items",
+    # A comment thread is what "summarise thread" and "draft reply" open on; the
+    # comment tools are what it needs.
+    "comment_thread": "comments",
     "page": "pages",
     "module": "modules",
     "view": "views",

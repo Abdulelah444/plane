@@ -18,6 +18,8 @@ const store = vi.hoisted(() => ({
   isStreaming: false,
   isApplyingDecision: false,
   needsAttention: false,
+  // The launcher is an inline entry point; everything starts on.
+  surfaces: { inlineEntries: true },
 }));
 
 vi.mock("@/hooks/store/use-copilot", () => ({
@@ -33,6 +35,7 @@ describe("CopilotLauncher", () => {
     store.isStreaming = false;
     store.isApplyingDecision = false;
     store.needsAttention = false;
+    store.surfaces.inlineEntries = true;
   });
 
   it("opens when activated with Enter", async () => {
@@ -80,5 +83,12 @@ describe("CopilotLauncher", () => {
     renderLauncher();
 
     expect(screen.getByTestId("copilot-launcher").getAttribute("aria-label")).toBe("Open copilot");
+  });
+
+  it("is hidden when the inline entry points are switched off (Power-K still reaches the panel)", () => {
+    store.surfaces.inlineEntries = false;
+    renderLauncher();
+
+    expect(screen.queryByTestId("copilot-launcher")).toBeNull();
   });
 });

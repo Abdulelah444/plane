@@ -63,7 +63,8 @@
         "copy_url": "Kopiuj URL",
         "copy_url_toast_success": "URL strony skopiowano do schowka.",
         "copy_url_toast_error": "Wystąpił błąd podczas kopiowania URL strony do schowka."
-      }
+      },
+      "ask_copilot": "Zapytaj copilota o to"
     },
     "creation_actions": {
       "create_work_item": "Nowy element pracy",

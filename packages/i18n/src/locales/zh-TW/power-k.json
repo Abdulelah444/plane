@@ -63,7 +63,8 @@
         "copy_url": "複製 URL",
         "copy_url_toast_success": "頁面 URL 已複製到剪貼簿。",
         "copy_url_toast_error": "複製頁面 URL 至剪貼簿時發生錯誤。"
-      }
+      },
+      "ask_copilot": "詢問 Copilot 關於此項目"
     },
     "creation_actions": {
       "create_work_item": "新工作事項",

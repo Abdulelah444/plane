@@ -63,7 +63,8 @@
         "copy_url": "URL kopieren",
         "copy_url_toast_success": "Seiten-URL in die Zwischenablage kopiert.",
         "copy_url_toast_error": "Fehler beim Kopieren der Seiten-URL in die Zwischenablage."
-      }
+      },
+      "ask_copilot": "Copilot danach fragen"
     },
     "creation_actions": {
       "create_work_item": "Neues Arbeitselement",

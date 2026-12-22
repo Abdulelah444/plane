@@ -16,6 +16,7 @@ import type { IModule, TModuleStatus } from "@plane/types";
 import { EUserPermissions } from "@plane/types";
 import { copyTextToClipboard } from "@plane/utils";
 // components
+import { usePowerKAskCopilotCommand } from "@/components/copilot/power-k-ask-copilot";
 import type { TPowerKCommandConfig } from "@/components/power-k/core/types";
 // hooks
 import { useModule } from "@/hooks/store/use-module";
@@ -38,6 +39,12 @@ export const usePowerKModuleContextBasedActions = (): TPowerKCommandConfig[] => 
     !moduleDetails?.archived_at;
   // translation
   const { t } = useTranslation();
+
+  // The Power-K "Ask copilot about this" command for the open module.
+  const askCopilot = usePowerKAskCopilotCommand({
+    contextType: "module",
+    name: moduleDetails?.name ?? "",
+  });
 
   const handleUpdateModule = useCallback(
     async (formData: Partial<IModule>) => {
@@ -84,6 +91,7 @@ export const usePowerKModuleContextBasedActions = (): TPowerKCommandConfig[] => 
   const copyModuleUrlToClipboard = useCallback(() => {
     const url = new URL(window.location.href);
     copyTextToClipboard(url.href)
+      // oxlint-disable-next-line promise/always-return
       .then(() => {
         setToast({
           type: "success",
@@ -162,5 +170,6 @@ export const usePowerKModuleContextBasedActions = (): TPowerKCommandConfig[] => 
       isVisible: () => true,
       closeOnSelect: true,
     },
+    ...askCopilot,
   ];
 };

@@ -15,6 +15,8 @@ import { setToast } from "@plane/blocks/toast";
 import { Tooltip } from "@makeplane/propel/components/tooltip";
 import { EIssuesStoreType } from "@plane/types";
 import { generateWorkItemLink, copyTextToClipboard } from "@plane/utils";
+// components
+import { AskCopilotButton } from "@/components/copilot/ask-copilot-button";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useIssues } from "@/hooks/store/use-issues";
@@ -147,6 +149,11 @@ export const IssueDetailQuickActions = observer(function IssueDetailQuickActions
           {currentUser && !issue?.archived_at && (
             <IssueSubscription workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} />
           )}
+          <AskCopilotButton
+            suggestedPrompt={`Summarize "${projectIdentifier && issue.sequence_id != null ? `${projectIdentifier}-${issue.sequence_id}` : issue.name}" and tell me what is blocking it.`}
+            variant="secondary"
+            showTooltip={!isMobile}
+          />
           <div className="flex flex-wrap items-center gap-2 text-tertiary">
             <Tooltip label={t("common.actions.copy_link")} disabled={isMobile}>
               <IconButton

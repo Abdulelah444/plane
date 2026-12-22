@@ -267,6 +267,64 @@ class CopilotInlineEditEndpoint(BaseAPIView):
         return response
 
 
+class CopilotWorkItemSuggestionsEndpoint(BaseAPIView):
+    """Suggest labels, an assignee, a priority and a module for a new work item.
+
+    The create form calls this while the person types a title and description.
+    One tool-free model call reads a catalogue of the project's own choices and
+    returns ids from it; nothing is written, so no approval card is involved and
+    the person applies each suggestion with a click. A missing provider or a
+    provider failure is a soft empty answer, never an error the form has to
+    handle: suggestions are a convenience.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="PROJECT")
+    def post(self, request, slug, project_id):
+        from plane.utils.copilot_work_item_suggestions import (
+            build_catalogue_for,
+            filter_suggestions,
+            suggest_work_item_attributes,
+        )
+
+        title = request.data.get("title") if isinstance(request.data, dict) else None
+        title = title.strip() if isinstance(title, str) else ""
+        if not title:
+            return Response({"error": "title is required"}, status=status.HTTP_400_BAD_REQUEST)
+        description = request.data.get("description")
+        description = description if isinstance(description, str) else ""
+
+        catalogue = build_catalogue_for(project_id, slug)
+        if catalogue is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        empty = {"label_ids": [], "assignee_id": None, "priority": None, "module_id": None, "state_id": None}
+        try:
+            provider = require_personal_provider(request.user, task="chat")
+        except AIProviderError:
+            # No provider yet: offer nothing rather than failing the form.
+            return Response(empty, status=status.HTTP_200_OK)
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        try:
+            check_token_budget(workspace, request.user)
+        except CopilotBudgetError:
+            # Over budget: the form simply shows no suggestions.
+            return Response(empty, status=status.HTTP_200_OK)
+
+        try:
+            suggestions = suggest_work_item_attributes(
+                provider, title=title, description=description, catalogue=catalogue
+            )
+            record_copilot_usage(workspace, request.user, None, calls=1)
+            # Normalised once more at the HTTP edge, so the response shape is the
+            # same whatever produced it, and re-validated against the catalogue
+            # the request actually read (a second read could drift).
+            return Response(filter_suggestions(suggestions, catalogue), status=status.HTTP_200_OK)
+        except Exception as e:  # noqa: BLE001 - a failed suggestion is an empty suggestion
+            log_exception(e)
+            return Response(empty, status=status.HTTP_200_OK)
+
+
 class CopilotTurnEventsEndpoint(BaseAPIView):
     """Stream one turn's events from its Redis stream, resumable by id.
 

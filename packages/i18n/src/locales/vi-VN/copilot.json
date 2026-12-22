@@ -296,6 +296,26 @@
           "template": "Ghi nhớ nội dung trên màn hình để dùng sau."
         }
       }
+    },
+    "ask": {
+      "about": "Tôi nên biết gì về \"{label}\" và bước tiếp theo là gì?",
+      "about_work_item": "Tóm tắt \"{label}\" và cho tôi biết điều gì đang cản trở.",
+      "about_page": "Tóm tắt \"{label}\" và liệt kê các việc cần làm.",
+      "about_module": "Tóm tắt mô-đun \"{label}\" và các hạng mục đang mở.",
+      "about_cycle": "Tóm tắt chu kỳ \"{label}\": đã xong gì, trễ gì, rủi ro gì.",
+      "about_view": "Tóm tắt chế độ xem này (\"{label}\") đang cho tôi thấy gì.",
+      "about_analytics": "Tóm tắt màn hình phân tích này (\"{label}\") đang cho tôi biết gì.",
+      "about_intake": "Tóm tắt hàng đợi intake và đề xuất hạng mục nào nên chấp nhận hoặc từ chối.",
+      "about_comment_thread": "Tóm tắt chuỗi bình luận này và cho tôi biết cần quyết định gì.",
+      "draft_reply": "Soạn trả lời cho chuỗi này, bằng giọng của tôi và với tư cách đồng nghiệp.",
+      "suggest": "Đề xuất nhãn, người phụ trách, mức ưu tiên và mô-đun cho hạng mục mới này.",
+      "summarise_thread": "Tóm tắt chuỗi",
+      "draft_reply_action": "Soạn trả lời",
+      "suggest_attributes": "Đề xuất nhãn, người phụ trách, mức ưu tiên và mô-đun",
+      "applied": "Đã áp dụng",
+      "assignee": "Người phụ trách",
+      "module": "Mô-đun",
+      "state": "Trạng thái"
     }
   }
 }
