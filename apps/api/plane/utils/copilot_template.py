@@ -260,8 +260,14 @@ def list_flags(project: Project, generation: TemplateGeneration) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _find_target(project: Project, target_kind: str, ref: str, user=None, slug: str = ""):
-    """The existing work item or page a ``target_id`` (or ``identifier``) names."""
+def _find_target(project: Project, target_kind: str, ref: str, user=None, slug: str = "", by_name: bool = False):
+    """The existing work item or page a ``target_id`` (or ``identifier``) names.
+
+    ``by_name`` also matches the document's title. It is off for the single
+    document tools — a card names what it will write, so an id or identifier is
+    what a caller must hold — and on for the bulk tool, where a person lists a
+    set of pages by name.
+    """
     from plane.utils.copilot._helpers import _resolve_issue, _resolve_page
 
     # The page helper resolves the project itself, so a real caller is needed for
@@ -269,9 +275,27 @@ def _find_target(project: Project, target_kind: str, ref: str, user=None, slug: 
     # ever addresses issues, which are scoped by the project directly.
     if target_kind == "page":
         if user is None or not slug:
-            return Page.objects.filter(pk=ref, workspace=project.workspace).first() if _is_uuid(ref) else None
-        return _resolve_page(user, slug, str(project.id), ref)
-    return _resolve_issue(user, slug, str(project.id), ref)
+            if not _is_uuid(ref):
+                return None
+            found = Page.objects.filter(pk=ref, workspace=project.workspace).first()
+            return found
+        if _is_uuid(ref):
+            found = _resolve_page(user, slug, str(project.id), ref)
+            if found is not None or not by_name:
+                return found
+        if not by_name:
+            return None
+        return (
+            Page.objects.filter(workspace=project.workspace, workspace__slug=slug, name__iexact=str(ref).strip())
+            .filter(project_pages__project=project, project_pages__deleted_at__isnull=True)
+            .first()
+        )
+    found = _resolve_issue(user, slug, str(project.id), ref)
+    if found is not None or not by_name:
+        return found
+    return Issue.issue_objects.filter(
+        project_id=project.id, workspace__slug=slug, name__iexact=str(ref).strip()
+    ).first()
 
 
 def _is_uuid(value) -> bool:
@@ -287,10 +311,18 @@ def _is_uuid(value) -> bool:
 def resolve_target(
     project: Project, target_kind: str, ref, *, user=None, slug: str = ""
 ) -> tuple[object | None, str | None]:
-    """``(target, error)`` for an existing work item or page this project can see."""
+    """``(target, error)`` for an existing work item or page this project can see.
+
+    A reference is tried as given (a UUID or an identifier), then as the name
+    matches ``_find_target`` accepts, so a list of pages can be named the way a
+    person names them. Every other caller hands over an id or an identifier,
+    which the first lookup resolves.
+    """
     if not ref:
         return None, f"A {TARGET_LABEL[target_kind]} id is required"
     target = _find_target(project, target_kind, ref, user, slug)
+    if target is None:
+        target = _find_target(project, target_kind, ref, user, slug, by_name=True)
     if target is None:
         return None, f"{TARGET_LABEL[target_kind].capitalize()} not found or access denied"
     return target, None
@@ -1211,6 +1243,245 @@ def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
             "mode": "append",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Write: one template across many documents (one approval card)
+# ---------------------------------------------------------------------------
+
+
+#: How many documents a bulk apply names in its result before folding the rest
+#: into a count. The card shows the count; the model gets the first rows.
+BULK_NAMED = 10
+
+
+def bulk_target_refs(user, slug: str, project: Project, args: dict) -> tuple[Optional[list], str]:
+    """``(refs, error)``: every document a bulk template write names, in order.
+
+    ``identifiers`` (and a single ``target_id``) merge with a ``scope`` — a saved
+    view or the same filter object the bulk work-item tools take — through the
+    shared ``_bulk_targets`` helper, so the two spellings behave identically and
+    the scope also gets drift protection when the card is approved. Each
+    reference is checked to exist in this project: a bulk write never applies to
+    part of what was named, so the first unknown one is an error naming it.
+    """
+    from plane.utils.copilot._helpers import _bulk_targets
+
+    explicit = args.get("identifiers") or []
+    if not isinstance(explicit, list):
+        explicit = [explicit]
+    if args.get("target_id"):
+        explicit = [args["target_id"], *explicit]
+    error, refs = _bulk_targets(user, slug, str(project.id), {**args, "identifiers": list(explicit)})
+    if error:
+        return None, error
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    label = TARGET_LABEL[target_kind]
+    ordered, seen = [], set()
+    for raw in refs:
+        ref = str(raw or "").strip()
+        if not ref:
+            continue
+        target, problem = resolve_target(project, target_kind, ref, user=user, slug=slug)
+        if problem:
+            # The helper's sentence starts with the label; put the reference first.
+            return None, f"{label.capitalize()} “{ref}” {problem[0].lower() + problem[1:]}. Nothing was changed."
+        if target.id in seen:
+            continue
+        seen.add(target.id)
+        ordered.append(ref)
+    return ordered, ""
+
+
+def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
+    """Write one template across many work items (or pages) — one approval card.
+
+    "Apply the Design Document template to all 18 Tenancy items" is a single
+    write: every target is named by ``identifiers`` or resolved from a ``scope``,
+    the skeleton is written into each (``mode`` append by default, or replace a
+    description that is empty), and ``fill`` generates the empty sections from
+    one source document in the same call — the bulk twin of
+    ``fill_empty_sections``.
+
+    All-or-nothing: the write runs inside :func:`plane.utils.copilot.bulk.bulk_apply`,
+    so the first document that fails rolls the whole batch back and the error
+    names it. Each document gets its own stored run in the same transaction, so
+    the regenerate/edit/flags tools act on any of them afterwards.
+
+    Generated sections are returned under the ``generated`` key so the proposal
+    keeps them: approving a card must not pay for the same model calls twice.
+    """
+    from plane.utils.copilot.bulk import bulk_apply
+    from plane.utils.content_validator import validate_html_content
+    from plane.utils.template_sections_html import section_bodies, splice_sections
+
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    label = TARGET_LABEL[target_kind]
+    template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+    if isinstance(template, str):
+        return {"error": template}
+    if not template.sections.exists():
+        return {"error": f"“{template.name}” has no sections to apply."}
+    mode = str(args.get("mode") or "append").strip().lower()
+    if mode not in ("replace", "append"):
+        return {"error": 'mode must be "replace" or "append".'}
+
+    refs, error = bulk_target_refs(user, slug, project, args)
+    if error:
+        return {"error": error}
+    if not refs:
+        return {"error": f"Nothing to apply “{template.name}” to: name {label}s or a scope."}
+
+    fill = bool(args.get("fill"))
+    source_text = source_name = ""
+    raw_generated = args.get("generated") if fill else None
+    if fill:
+        source = _resolve_source(
+            project,
+            user=user,
+            slug=slug,
+            text=args.get("text") or "",
+            vault_path=str(args.get("vault_path") or "").strip(),
+            attachment_id=str(args.get("attachment_id") or "").strip(),
+        )
+        if isinstance(source, str):
+            return {"error": source}
+        source_text, source_name = source
+        if isinstance(raw_generated, dict) and set(raw_generated) == set(refs):
+            # Generated when the card was proposed: reuse it rather than asking
+            # the model for every document a second time on approval.
+            generated = raw_generated
+        else:
+            generated, error = _generate_for(user, template, refs, source_text)
+            if error:
+                return {"error": error}
+
+    skeleton = skeleton_html(template)
+    valid, message, clean_skeleton = validate_html_content(skeleton)
+    if not valid:
+        return {"error": f"Template sections rejected: {message}"}
+    clean_skeleton = clean_skeleton or skeleton
+    sections = list(template.sections.all())
+    keys = [section.key for section in sections]
+    headings = {section.key: section.heading for section in sections}
+
+    from crum import get_current_user, set_current_user
+
+    applied: list[dict] = []
+
+    def write(ref):
+        target, problem = resolve_target(project, target_kind, ref, user=user, slug=slug)
+        if problem:
+            raise ValueError(problem)
+        current = getattr(target, "description_html", "") or ""
+        if mode == "replace" and not is_untouched(current):
+            raise ValueError('it already has a description, so mode "replace" would destroy it — use mode "append"')
+        written = clean_skeleton if mode == "replace" else merge(current, clean_skeleton, "append")
+        filled: list[str] = []
+        result = generated.get(ref) if fill else None
+        if result is not None:
+            rendered = {
+                section.key: _filled_node(
+                    template, section, (result.get("sections", {}).get(section.key) or {}).get("html") or ""
+                )
+                for section in sections
+            }
+            # A document that already carries nodes of this template fills them
+            # where they stand; one that does not yet gets the skeleton just
+            # written, with every section filled in.
+            base = current if section_bodies(current, template.id, keys) else written
+            written, _replaced, _appended = splice_sections(base, template.id, rendered, headings)
+            filled = list(keys)
+
+        ok, reason, clean_html = validate_html_content(written)
+        if not ok:
+            raise ValueError(f"its description was rejected: {reason}")
+        previous = get_current_user()
+        set_current_user(user)
+        try:
+            target.description_html = clean_html or written
+            target.save(update_fields=["description_html", "updated_at"])
+        finally:
+            set_current_user(previous)
+
+        run_target = {
+            "target_kind": TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
+            "target_issue": target if target_kind != "page" else None,
+            "target_page": target if target_kind == "page" else None,
+        }
+        # One run per document, exactly as a single apply or fill leaves it.
+        _retire_previous_runs(project, template, target, target_kind)
+        if result is not None:
+            generation = _store_run(
+                user,
+                template,
+                source_text,
+                source_name,
+                bool(result.get("source_truncated")),
+                result=result,
+                provider=None,
+                write_mode=TemplateGeneration.WRITE_SECTIONS,
+                base_html="",
+                **run_target,
+            )
+        else:
+            generation = _store_skeleton_run(user, template, base_html=current, **run_target)
+        applied.append(
+            {
+                "id": str(target.id),
+                "name": getattr(target, "name", ""),
+                "identifier": _issue_identifier(target) if target_kind != "page" else None,
+                "generation_id": str(generation.id),
+                "sections_written": keys,
+                "sections_filled": filled,
+            }
+        )
+
+    rollback = bulk_apply(list(refs), write, str, "apply the template")
+    if rollback is not None:
+        return rollback
+
+    payload = {
+        "template": template.name,
+        "template_kind": template.kind,
+        "kind": target_kind,
+        "mode": mode,
+        "count": len(applied),
+        "documents": applied[:BULK_NAMED],
+    }
+    if len(applied) > BULK_NAMED:
+        payload["more"] = len(applied) - BULK_NAMED
+    if fill:
+        payload["filled_from"] = source_name
+        payload["filled"] = sum(len(entry["sections_filled"]) for entry in applied)
+        payload["generated"] = generated
+        # Per-document flags stay on each document's stored run (list_template_flags
+        # reads them there); repeating them in this result would be per-batch noise.
+        payload["documents_with_open_items"] = sum(1 for result in generated.values() if result.get("open_items"))
+    return payload
+
+
+def _generate_for(user, template, refs, source_text) -> tuple[dict, Optional[str]]:
+    """Generate every target's sections from one source, before anything is written.
+
+    The provider is resolved once (an unconfigured model must fail the whole
+    call, not half of it) and one run per document is generated and kept as
+    plain JSON, so a failure midway writes nothing either.
+    """
+    from plane.utils.ai_provider import AIProviderError, resolve_provider
+    from plane.utils.template_generation import generate_document
+
+    try:
+        provider = resolve_provider(user, task="sections")
+    except AIProviderError as exc:
+        return {}, str(exc)
+    generated: dict[str, dict] = {}
+    try:
+        for ref in refs:
+            generated[ref] = generate_document(provider, template, source_text)
+    except AIProviderError as exc:
+        return {}, str(exc)
+    return generated, None
 
 
 # ---------------------------------------------------------------------------

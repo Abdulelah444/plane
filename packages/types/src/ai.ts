@@ -306,12 +306,19 @@ export type TCopilotPreviewDiff = {
     /** Project settings: name, identifier, timezone, estimate, switches, defaults. */
     | "update_project"
     /** A cross-project move: each item's old → new identifier and what is dropped. */
-    | "move_work_items_to_project";
+    | "move_work_items_to_project"
+    /** One template applied to many documents: one before/after row per document. */
+    | "apply_template_to_many";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
   items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
   count: number;
   /** Present on a rule proposal: the dry run the card shows in plain words. */
   rule_preview?: TCopilotRulePreview;
+  /** Present on a bulk template proposal: the template and the sections it writes. */
+  template?: string;
+  sections?: string[];
+  /** Present on a bulk template proposal with ``fill``: where the sections come from. */
+  filled_from?: string;
 };
 
 /** One step of a grouped plan: a write with its own items and diff. */

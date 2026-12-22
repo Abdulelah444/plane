@@ -477,6 +477,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
     "template": frozenset(
         {
             "apply_template",
+            "apply_template_to_many",
             "fill_empty_sections",
             "create_document_from_template",
             "regenerate_template_section",

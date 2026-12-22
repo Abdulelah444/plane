@@ -492,6 +492,7 @@ def _workspace_or_none(slug: str):
 _TEMPLATE_TOOLS = frozenset(
     {
         "apply_template",
+        "apply_template_to_many",
         "create_document_from_template",
         "fill_empty_sections",
         "regenerate_template_section",
@@ -499,6 +500,85 @@ _TEMPLATE_TOOLS = frozenset(
         "edit_template_row",
     }
 )
+
+
+def _bulk_template_preview(user, slug: str, tool: str, args: dict) -> dict:
+    """The card for one template across many documents: one row per document.
+
+    Each row is ``before → after`` of that document's description in plain text,
+    named by its identifier (or name, for a page), so the single card lists
+    exactly which items it touches and what each becomes. ``count`` is the real
+    number of documents (a scope collapses past ``BULK_DIFF_ITEM_CAP``), and
+    ``template`` / ``sections`` / ``filled_from`` say what is written and, when
+    ``fill`` is set, which source it is generated from.
+    """
+    from plane.db.models import Project
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _issue_identifier, _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        try:
+            project = Project.objects.filter(pk=args.get("project_id"), workspace__slug=slug).first()
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            project = None
+    if project is None:
+        return {}
+
+    target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
+    template = copilot_template.resolve_for_target(
+        project, args.get("template_id") or args.get("template"), target_kind
+    )
+    payload: dict = {"tool": tool, "items": [], "count": 0}
+    if not isinstance(template, str):
+        headings = [section.heading for section in template.sections.all()]
+        payload["template"] = template.name
+        payload["template_kind"] = template.kind
+        payload["sections"] = headings
+
+    # The plan carries every ref (``targets``), so the count is right even for a
+    # scope the card only shows a slice of.
+    refs = args.get("targets")
+    if not isinstance(refs, list) or args.get("scope"):
+        try:
+            refs, error = copilot_template.bulk_target_refs(user, slug, project, args)
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            refs, error = [], ""
+        if error:
+            # The validator already tells the model why; the card only needs how
+            # many documents it is for, and the tool's own arguments say which.
+            payload["count"] = len(args.get("identifiers") or [])
+            return payload
+    refs = list(refs or [])
+    payload["count"] = len(refs)
+    if isinstance(template, str):
+        return payload
+
+    mode = str(args.get("mode") or "append")
+    headings = payload["sections"] or []
+    rows = []
+    for ref in refs[:BULK_DIFF_ITEM_CAP]:
+        target = copilot_template.existing_target(project, target_kind, ref, user=user, slug=slug)
+        if target is None:
+            rows.append({"identifier": str(ref), "fields": [{"field": "document", "before": "", "after": "not found"}]})
+            continue
+        before_html = getattr(target, "description_html", "") or ""
+        before = markdown_of_html(before_html)
+        after = "\n".join(headings)
+        if mode != "replace" and before:
+            after = f"{before}\n\n{after}"
+        rows.append(
+            {
+                "identifier": (
+                    _issue_identifier(target) if target_kind != "page" else getattr(target, "name", str(ref))
+                ),
+                "fields": [{"field": "description", "before": before, "after": after, "is_text": True}],
+            }
+        )
+    payload["items"] = rows
+    if args.get("fill"):
+        payload["filled_from"] = args.get("vault_path") or args.get("attachment_id") or "the pasted document"
+    return payload
 
 
 def _template_preview(user, slug: str, tool: str, args: dict) -> dict:
@@ -812,6 +892,9 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
 
     if tool in _TEMPLATE_ADMIN_TOOLS:
         return _template_admin_preview(user, slug, tool, args)
+
+    if tool == "apply_template_to_many":
+        return _bulk_template_preview(user, slug, tool, args)
 
     if tool in _TEMPLATE_TOOLS:
         return _template_preview(user, slug, tool, args)

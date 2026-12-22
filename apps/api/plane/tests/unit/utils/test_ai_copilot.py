@@ -152,6 +152,11 @@ class TestNewToolsInTheCatalogue:
         missing = sorted(ALL_TOOLS - set(COPILOT_TOOL_CATALOGUE))
         assert missing == [], f"Tools with no row in COPILOT_TOOL_CATALOGUE: {', '.join(missing)}"
 
+    def test_the_bulk_template_switch_is_a_write(self):
+        from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
+
+        assert COPILOT_TOOL_CATALOGUE["apply_template_to_many"]["kind"] == "write"
+
     def test_template_authoring_switches_are_in_the_catalogue(self):
         from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
 

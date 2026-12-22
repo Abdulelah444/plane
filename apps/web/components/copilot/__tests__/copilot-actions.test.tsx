@@ -278,6 +278,47 @@ describe("CopilotActions preview diff", () => {
     expect(screen.getByText("CAP-12")).toBeTruthy();
   });
 
+  it("renders a bulk template row as prose, not as an inline field", () => {
+    render(
+      <CopilotActions
+        workspaceSlug="acme"
+        actions={[
+          updateAction({
+            tool: "apply_template_to_many",
+            arguments: { project_id: "proj-1", template_id: "tpl-1" },
+            preview_diff: {
+              tool: "apply_template_to_many",
+              items: [
+                {
+                  identifier: "TENANCY-4",
+                  fields: [
+                    {
+                      field: "description",
+                      before: "Existing text.",
+                      after: "Existing text. Needs Notes",
+                      is_text: true,
+                    },
+                  ],
+                },
+              ],
+              count: 1,
+              template: "Design Document",
+              sections: ["Needs", "Notes"],
+            },
+          }),
+        ]}
+      />
+    );
+
+    // The document is named, and its prose diff renders through the word-diff row:
+    // only what is added is marked, so the unchanged text is not repeated.
+    expect(screen.getByText("TENANCY-4")).toBeTruthy();
+    expect(screen.getByText("description")).toBeTruthy();
+    expect(screen.getByText("NeedsNotes")).toBeTruthy();
+    // It never falls back to the one-line "field: before → after" form.
+    expect(screen.queryByText(/→ Existing text/)).toBeNull();
+  });
+
   it("hides the diff entirely when the user turned diffs off", () => {
     copilot.alwaysShowDiffs = false;
     render(

@@ -548,7 +548,9 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
   }
 
   // Bulk: aggregate the "same change applied everywhere" case into one summary
-  // row per field, then list per-item rows (collapsed past the cap).
+  // row per field, then list per-item rows (collapsed past the cap). A row that
+  // carries prose (one template applied to each item's description) renders
+  // through DiffRow, so no before/after text is forced onto one line.
   const visible = expanded ? diff.items : diff.items.slice(0, BULK_DIFF_ITEM_CAP);
   const hiddenCount = diff.count - diff.items.length;
   const first = diff.items[0];
@@ -559,23 +561,19 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
         {visible.map((item) => (
           <li key={item.identifier} className="px-2 py-1">
             <span className="text-caption-sm-medium text-secondary">{item.identifier}</span>
-            {item.fields.map((field) => {
-              if (field.is_text) {
-                const { removed, added } = wordDiff(field.before, field.after);
-                return (
-                  <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
-                    {field.field}: <del className="text-danger-primary">{removed}</del>
-                    {removed && added ? " " : ""}
-                    <ins className="text-primary no-underline">{added}</ins>
-                  </span>
-                );
-              }
-              return (
+            {item.fields.some((field) => field.is_text) ? (
+              <div className="mt-0.5 pl-2">
+                {item.fields.map((field) => (
+                  <DiffRow key={field.field} field={field} />
+                ))}
+              </div>
+            ) : (
+              item.fields.map((field) => (
                 <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
                   {field.field}: {field.before || "—"} → {field.after || "—"}
                 </span>
-              );
-            })}
+              ))
+            )}
           </li>
         ))}
       </ul>

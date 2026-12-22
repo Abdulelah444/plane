@@ -207,6 +207,12 @@ Rules:
      `create_work_items` also takes a `template_id` when several items share a
      template. A task template applies to work items and a page template to
      pages; `list_templates` shows the kind, and a mismatch is refused.
+     When a template must go onto SEVERAL existing work items (or pages) — "redo
+     all 18 Tenancy items with the Design Document template" — propose ONE
+     `apply_template_to_many` call naming every item (`identifiers`) or a
+     `scope`, never one `apply_template` per item and never a promise to
+     continue in batches. It writes the same skeleton into each, and with
+     `fill: true` also fills every item's sections from one source.
   2. "fill it from this document" → `fill_empty_sections` (the UI's "Fill from
      document") with pasted text, a `vault_path`, or an `attachment_id` from the
      chat. It fills only the empty sections, in place, and leaves the rest of the
@@ -612,6 +618,67 @@ def active_copilot_session(user, slug: str):
         ).first()
 
 
+def pin_bulk_template(user, slug: str, tool: str, arguments: dict, preview: dict) -> dict:
+    """Record on a bulk template proposal which documents it covers.
+
+    ``apply_template_to_many`` is one card for many documents. Two things must
+    survive the round trip through the proposal so approval does not depend on
+    resolving a scope (or asking a model) a second time:
+
+    * ``targets`` — every document the card is for, as resolved now. If the
+      scope shrinks before approval, drift protection refuses the write instead
+      of silently applying to fewer items; the list is also what makes the
+      card's count honest.
+    * ``generated`` — the sections a ``fill`` generated while proposing, one
+      run per document. Approving must not pay for the same model calls again.
+      It never reaches the model (the card's technical details keep it); the
+      write reads it and falls back to generating when it is absent.
+
+    Best-effort, like every other proposal-time computation: a failure here
+    leaves the arguments untouched and the write runs the normal way.
+    """
+    if tool != "apply_template_to_many" or not isinstance(arguments, dict):
+        return arguments
+    try:
+        from plane.utils import copilot_template
+
+        project = _resolve_project(user, slug, arguments.get("project_id"))
+        if project is None:
+            return arguments
+        refs, error = copilot_template.bulk_target_refs(user, slug, project, arguments)
+        if error or not refs:
+            return arguments
+        arguments = {**arguments, "targets": list(refs)}
+        preview["targets"] = list(refs)
+        if not arguments.get("fill") or arguments.get("generated"):
+            return arguments
+        source = copilot_template._resolve_source(
+            project,
+            user=user,
+            slug=slug,
+            text=arguments.get("text") or "",
+            vault_path=str(arguments.get("vault_path") or "").strip(),
+            attachment_id=str(arguments.get("attachment_id") or "").strip(),
+        )
+        if isinstance(source, str):
+            return arguments
+        target_kind = copilot_template.normalize_target_kind(arguments.get("target_kind"))
+        template = copilot_template.resolve_for_target(
+            project, arguments.get("template_id") or arguments.get("template"), target_kind
+        )
+        if isinstance(template, str):
+            return arguments
+        generated, error = copilot_template._generate_for(user, template, refs, source[0])
+        if error:
+            return arguments
+        arguments = {**arguments, "generated": generated}
+        preview["generated_targets"] = len(generated)
+        return arguments
+    except Exception as e:  # noqa: BLE001 - a proposal must still be created
+        log_exception(e)
+        return arguments
+
+
 def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None, origin=None):
     """Persist a pending write proposal and return the row, or ``None`` in tests.
 
@@ -657,6 +724,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         scope = None
     if scope is not None:
         preview["scope"] = scope
+    arguments = pin_bulk_template(user, slug, tool, arguments, preview)
 
     provenance = {}
     if origin is not None:

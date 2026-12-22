@@ -10,7 +10,9 @@ The flow these tools teach, in the same order the Templates UI offers it:
 2. ``apply_template`` — write a template's sections into a new or existing work
    item or page as an *empty skeleton* (no source). Omit the template to use the
    project's default for that kind, exactly as the create modal auto-applies it.
-   ``create_work_items`` can also apply a template with each item's fields.
+   ``create_work_items`` can also apply a template with each item's fields, and
+   ``apply_template_to_many`` applies one template to many existing documents
+   (named, or resolved from a scope) in a single approval card.
 3. ``fill_empty_sections`` / ``create_document_from_template`` — fill the empty
    sections from a document: pasted text, a vault file, or a file attached to the
    chat. On an existing document the sections are filled in place.
@@ -31,6 +33,7 @@ from plane.utils.copilot.base import Tool, registry
 from plane.utils.copilot._helpers import (
     _is_project_admin,
     _resolve_project,
+    scope_schema,
 )
 
 #: The write tools below are project settings: the app's template routes allow
@@ -222,6 +225,63 @@ def _validate_fill_empty_sections(user, slug, args):
         return "A source is required to fill the sections."
     if not (args.get("generation_id") or args.get("target_id")):
         return "Name the run (generation_id) or the document (target_kind + target_id) whose sections to fill."
+    return None
+
+
+def _validate_apply_template_to_many(user, slug, args):
+    """The errors the card would otherwise discover on approval.
+
+    Everything a bulk write can know before the user sees it is checked here, in
+    the same words a single apply uses: the template must exist for this kind and
+    have sections, every named document must resolve, a ``replace`` must find
+    descriptions that are actually empty (so it can never destroy one), and a
+    fill needs exactly one source — plus, without a scope, enough identifiers to
+    be worth a bulk call at all.
+    """
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    target_kind = _target_kind(args)
+    template = copilot_template.resolve_for_target(
+        project, args.get("template_id") or args.get("template"), target_kind
+    )
+    if isinstance(template, str):
+        return template
+    if not template.sections.exists():
+        return f"“{template.name}” has no sections to apply."
+    mode = str(args.get("mode") or "append").strip().lower()
+    if mode not in ("replace", "append"):
+        return 'mode must be "replace" or "append".'
+    if args.get("fill"):
+        origins = [key for key in ("text", "vault_path", "attachment_id") if args.get(key)]
+        if len(origins) > 1:
+            return "Give one source: text, vault_path, or attachment_id."
+        if not origins:
+            return (
+                "fill needs a source: text, vault_path or attachment_id. To write the empty sections only, "
+                "propose apply_template_to_many without fill."
+            )
+    refs, error = copilot_template.bulk_target_refs(user, slug, project, args)
+    if error:
+        return error
+    if not args.get("scope") and len(refs or []) < 2:
+        return (
+            "apply_template_to_many is for two or more documents. To apply a template to one, use "
+            "apply_template (or fill_empty_sections to fill it)."
+        )
+    if mode == "replace":
+        for ref in refs or []:
+            target, problem = copilot_template.resolve_target(project, target_kind, ref, user=user, slug=slug)
+            if problem:
+                return problem
+            if not copilot_template.target_is_empty(target):
+                return (
+                    f'“{getattr(target, "name", ref)}” already has a description, so mode "replace" would '
+                    'destroy it. Use mode "append", which adds the sections after the existing text.'
+                )
     return None
 
 
@@ -656,6 +716,54 @@ def _describe_fill_empty_sections(user, slug, args):
     return f"Fill the empty template sections from {where}"
 
 
+def _describe_apply_template_to_many(user, slug, args):
+    """One sentence for the card: what template, how many documents, filled or not."""
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project, _resolve_scope, _SCOPE_PREVIEW
+
+    target_kind = _target_kind(args)
+    noun = copilot_template.TARGET_LABEL[target_kind]
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = None
+    if project is not None:
+        resolved = copilot_template.resolve_for_target(
+            project, args.get("template_id") or args.get("template"), target_kind
+        )
+        template = resolved if not isinstance(resolved, str) else None
+    label = f"“{template.name}”" if template is not None else (args.get("template_id") or "the default template")
+    mode = str(args.get("mode") or "append")
+    fills = bool(args.get("fill"))
+    head = f"{'Fill' if fills else 'Apply'} {label} on"
+    if args.get("scope"):
+        resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+        if resolved is None:
+            return f"{head} {noun}s (scope could not be resolved)"
+        entries = resolved["entries"]
+        names = ", ".join(entry["identifier"] for entry in entries[:_SCOPE_PREVIEW])
+        names += "…" if len(entries) > _SCOPE_PREVIEW else ""
+        count = len(entries)
+        line = f"{head} {count} {noun}{'' if count == 1 else 's'}"
+        return line + (f" ({names})" if names else "")
+    refs = args.get("identifiers") or []
+    if not isinstance(refs, list):
+        refs = [refs]
+    if args.get("target_id"):
+        refs = [args["target_id"], *refs]
+    count = len(refs)
+    names = ", ".join(str(ref) for ref in refs[:_SCOPE_PREVIEW]) + ("…" if count > _SCOPE_PREVIEW else "")
+    line = f"{head} {count} {noun}{'' if count == 1 else 's'}"
+    line += f" ({names})" if names else ""
+    if mode == "replace":
+        line += " (replacing empty descriptions)"
+    return line
+
+
+def _execute_apply_template_to_many(user, slug, args, project, project_id):
+    from plane.utils import copilot_template
+
+    return copilot_template.bulk_apply_template(user, slug, project, args)
+
+
 def _describe_regenerate_template_section(user, slug, args):
     return f"Regenerate section “{args.get('section_key', '')}”"
 
@@ -936,6 +1044,65 @@ TOOLS = [
         execute=_execute_fill_empty_sections,
         describe=_describe_fill_empty_sections,
         validate=_validate_fill_empty_sections,
+    ),
+    Tool(
+        name="apply_template_to_many",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "apply_template_to_many",
+                "description": (
+                    "Apply ONE template to MANY work items (or pages) in one call, producing one "
+                    'approval card that lists them — the right tool for "redo all 18 items with the '
+                    'Design Document template". Never propose apply_template once per item: name '
+                    "every item in `identifiers`, or a `scope` (a saved view or the same filter "
+                    "object the bulk work-item tools take), in this same call. The template's "
+                    "sections are written into each description (mode 'append' keeps existing "
+                    "text; 'replace' only when the description is empty — it is refused otherwise). "
+                    "Omit template_id for the project's default of that kind. Set `fill: true` to "
+                    "also generate the sections from one source document (text, vault_path or "
+                    "attachment_id) for every item — the bulk twin of fill_empty_sections. "
+                    "All-or-nothing: if any item fails, every change is rolled back and the error "
+                    "names it. A task template applies to work items, a page template to pages. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "target_kind": TARGET_KIND_SCHEMA,
+                        "template_id": {
+                            "type": "string",
+                            "description": "Template id or name; omit for the project's default of this kind",
+                        },
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Work items (id or PROJ-12) or pages (id or name) to apply the template to",
+                        },
+                        "scope": scope_schema(),
+                        "mode": {
+                            "type": "string",
+                            "enum": ["append", "replace"],
+                            "description": "append (default) keeps each description; replace only when they are empty",
+                        },
+                        "fill": {
+                            "type": "boolean",
+                            "description": "Also generate the empty sections for every item from the source below",
+                        },
+                        "text": {"type": "string", "description": "Source text for fill"},
+                        "vault_path": {"type": "string", "description": "Vault file path for fill"},
+                        "attachment_id": {"type": "string", "description": "A file attached to this chat, for fill"},
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        execute=_execute_apply_template_to_many,
+        describe=_describe_apply_template_to_many,
+        validate=_validate_apply_template_to_many,
     ),
     Tool(
         name="create_document_from_template",

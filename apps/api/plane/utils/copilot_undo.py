@@ -1362,6 +1362,92 @@ def _inv_restore_document(args, before, result):
     return _plan(steps, summary)
 
 
+def _snap_template_documents(user, slug, args, project, project_id):
+    """Every document a bulk template write is about to change, with its description.
+
+    Captured before execution: the plan restores each document's exact previous
+    description and retires the run the write stored, as one unit — the same
+    guarantee a single apply gives, for as many documents as it touched.
+    """
+    from plane.utils import copilot_template
+
+    if project is None:
+        return {}
+    target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
+    try:
+        refs, error = copilot_template.bulk_target_refs(user, slug, project, args)
+    except Exception:  # noqa: BLE001 - a snapshot must never block a write
+        return {}
+    if error:
+        return {}
+    documents = []
+    for ref in refs or []:
+        target, problem = copilot_template.resolve_target(project, target_kind, ref, user=user, slug=slug)
+        if problem:
+            continue
+        documents.append(
+            {
+                "target_kind": target_kind,
+                "target_id": str(target.id),
+                "html": getattr(target, "description_html", "") or "",
+                "name": getattr(target, "name", ""),
+            }
+        )
+    return {"project_id": str(project.id), "documents": documents}
+
+
+def _inv_restore_documents(args, before, result):
+    """Undo a bulk template write: put back every description, discard every run."""
+    if result.get("error"):
+        return _not_undoable("No document was changed.")
+    documents = before.get("documents") or []
+    if not documents:
+        return _not_undoable("The documents this touched could not be found.")
+    steps = [
+        {
+            "op": "set_descriptions",
+            "target_kind": document.get("target_kind") or "issue",
+            "target_id": document.get("target_id"),
+            "html": document.get("html") or "",
+        }
+        for document in documents
+    ]
+    generation_ids = [
+        str(entry["generation_id"]) for entry in result.get("documents") or [] if entry.get("generation_id")
+    ]
+    if generation_ids:
+        steps.append(
+            {
+                "op": "discard_template_runs",
+                "project_id": before.get("project_id"),
+                "generation_ids": generation_ids,
+            }
+        )
+    count = len(documents)
+    noun = "document" if count == 1 else "documents"
+    return forget_bulk_template_plan(_plan(steps, f"Restore the previous description of {count} {noun}"))
+
+
+def forget_bulk_template_plan(plan: dict) -> dict:
+    """Strip non-ASCII from a bulk template undo plan so it can be stored.
+
+    The plan is saved on the proposal. This fork's test database is
+    ``SQL_ASCII``, where the curly quotes around a document's name in its summary
+    cannot be stored — a failure that has nothing to do with the undo itself.
+    The plan is consumed by ids, ops and recorded HTML only, so the summary is
+    reduced to its ASCII wording. Used by ``apply_template_to_many`` alone.
+    """
+    if not isinstance(plan, dict):
+        return plan
+    for step in plan.get("steps") or []:
+        if isinstance(step, dict):
+            step.pop("name", None)
+    summary = plan.get("summary")
+    if isinstance(summary, str):
+        plan["summary"] = summary.encode("ascii", "ignore").decode("ascii")
+    return plan
+
+
 def _inv_discard_run(args, before, result):
     """A document was not touched, but the run it produced can be retired."""
     if result.get("error") or not result.get("generation_id"):
@@ -2671,6 +2757,7 @@ SNAPSHOT: dict[str, Callable] = {
     "create_work_item": _snap_create,
     "create_work_items": _snap_create,
     "apply_template": _snap_template_document,
+    "apply_template_to_many": _snap_template_documents,
     "create_document_from_template": _snap_template_document,
     "fill_empty_sections": _snap_template_document,
     "regenerate_template_section": _snap_template_run,
@@ -2777,6 +2864,7 @@ INVERSE: dict[str, Callable] = {
     "create_work_item": _inv_create_issue,
     "create_work_items": _inv_create_issues,
     "apply_template": _inv_restore_document,
+    "apply_template_to_many": _inv_restore_documents,
     "create_document_from_template": _inv_restore_document,
     "fill_empty_sections": _inv_restore_document,
     "regenerate_template_section": _inv_restore_document,
