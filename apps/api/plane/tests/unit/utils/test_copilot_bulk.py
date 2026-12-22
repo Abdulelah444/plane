@@ -11,6 +11,7 @@ longer matches the live count asks again instead of silently applying.
 """
 
 import pytest
+from django.core.exceptions import ValidationError
 
 from plane.db.models import Issue, Project, ProjectMember, State
 from plane.utils import ai_copilot
@@ -195,3 +196,52 @@ class TestScopeDriftWiring:
         assert decided["result"]["expected"] == 3
         assert decided["result"]["actual"] == 4
         assert calls == []
+
+
+@pytest.mark.django_db
+class TestProposalSurvivesAPreviewFailure:
+    """A preview that raises must never abort the proposal: the card still appears.
+
+    The preview is a convenience layered on top of the approval card, so a
+    ValidationError from a bad argument, a row that vanished, or any other
+    surprise falls back to a plain summary instead of killing the whole turn
+    with "The copilot stopped unexpectedly".
+    """
+
+    def test_preview_diff_raising_still_creates_the_proposal(self, project, create_user, monkeypatch):
+        def exploding_preview(*args, **kwargs):
+            raise ValidationError("badly formed hexadecimal UUID string")
+
+        monkeypatch.setattr("plane.utils.copilot_diff.preview_diff", exploding_preview)
+
+        proposal = ai_copilot.create_proposal(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "identifiers": ["BULK-1"], "priority": "high"},
+        )
+
+        assert proposal is not None
+        assert proposal.tool == "update_work_items"
+        assert proposal.preview_diff == {}
+
+    def test_scope_snapshot_raising_still_keeps_the_preview(self, project, create_user, monkeypatch):
+        """The scope is optional: its failure leaves the diff and the card intact."""
+        state = _state(project)
+        _issues(project, create_user, state, 2, priority="low")
+
+        def exploding_scope(*args, **kwargs):
+            raise RuntimeError("scope blew up")
+
+        monkeypatch.setattr("plane.utils.copilot.bulk.scope_snapshot", exploding_scope)
+
+        proposal = ai_copilot.create_proposal(
+            create_user,
+            project.workspace.slug,
+            "update_work_items",
+            {"project_id": str(project.id), "scope": {"priority": "low"}, "priority": "high"},
+        )
+
+        assert proposal is not None
+        assert proposal.preview_diff.get("count") == 2
+        assert "scope" not in proposal.preview_diff

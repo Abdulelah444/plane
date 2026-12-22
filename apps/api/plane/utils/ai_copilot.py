@@ -640,8 +640,21 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     from plane.utils.copilot_diff import preview_diff
     from plane.utils.copilot.bulk import scope_snapshot
 
-    preview = preview_diff(user, slug, tool, arguments) or {}
-    scope = scope_snapshot(user, slug, arguments)
+    # A preview is a courtesy, never a precondition for showing the card. A bad
+    # argument (a raw identifier hitting a UUIDField, a row that vanished between
+    # the tool call and here, any other surprise) must not kill the turn: fall
+    # back to an empty preview so the card renders its plain summary and the user
+    # still gets to approve or reject the write.
+    try:
+        preview = preview_diff(user, slug, tool, arguments) or {}
+    except Exception as e:
+        log_exception(e)
+        preview = {}
+    try:
+        scope = scope_snapshot(user, slug, arguments)
+    except Exception as e:
+        log_exception(e)
+        scope = None
     if scope is not None:
         preview["scope"] = scope
 
