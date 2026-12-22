@@ -472,10 +472,20 @@ export type TUserCopilotSettings = {
   dock_side: TCopilotDockSide;
   /** Whether approval cards show the before/after diff by default (defaults true). */
   always_show_diffs?: boolean;
+  /** Whether the copilot may store and read the user's personal memory (defaults true). */
+  memory_enabled?: boolean;
 };
 
 /** What the settings screen sends back when the user changes their preference. */
 export type TUserCopilotSettingsUpdate = Partial<TUserCopilotSettings>;
+
+/** One entry in the user's personal copilot memory. */
+export type TCopilotUserMemory = {
+  id: string;
+  text: string;
+  source_message: string;
+  created_at: string;
+};
 
 // ---------------------------------------------------------------------------
 // Project file vault

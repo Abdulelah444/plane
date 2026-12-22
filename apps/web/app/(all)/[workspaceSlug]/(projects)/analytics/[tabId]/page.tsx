@@ -20,6 +20,8 @@ import { useProject } from "@/hooks/store/use-project";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useAnalyticsTabs } from "@/components/analytics/use-analytics-tabs";
+import { useAnalyticsScreenContext } from "@/hooks/copilot/use-analytics-screen-context";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import type { Route } from "./+types/page";
 
 function AnalyticsPage({ params }: Route.ComponentProps) {
@@ -33,6 +35,10 @@ function AnalyticsPage({ params }: Route.ComponentProps) {
   const { workspaceProjectIds, loader } = useProject();
   const { currentWorkspace } = useWorkspace();
   const { allowPermissions } = useUserPermissions();
+
+  // register the analytics screen as a copilot screen-context layer.
+  const analyticsContext = useAnalyticsScreenContext(tabId);
+  useCopilotContext(analyticsContext);
 
   const pageTitle = currentWorkspace?.name
     ? t(`workspace_analytics.page_label`, { workspace: currentWorkspace?.name })

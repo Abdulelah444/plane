@@ -1968,6 +1968,8 @@ NOT_UNDOABLE: dict[str, str] = {
     "regenerate_template_section": "Generated section text has no prior state to restore.",
     "edit_template_card": "Template card edits have no prior state to restore.",
     "edit_template_row": "Template row edits have no prior state to restore.",
+    "remember": "Personal memory is an additive note, not workspace data; forgetting it reverses the change.",
+    "forget": "Forgetting a memory only removes the note; the copilot can propose it again.",
 }
 
 

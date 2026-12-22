@@ -21,6 +21,7 @@ import { ControlLink, Row } from "@plane/blocks/layout";
 import { cn, generateWorkItemLink } from "@plane/utils";
 // components
 import { MultipleSelectEntityAction } from "@/components/core/multiple-select";
+import { CopilotRowSelect } from "@/components/copilot/copilot-row-select";
 import RenderIfVisible from "@/components/core/render-if-visible-HOC";
 import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
@@ -308,6 +309,13 @@ const IssueRowDetails = observer(function IssueRowDetails(props: IssueRowDetails
                 "min-w-60": displayProperties?.key,
               })}
             >
+              {/* copilot select checkbox (independent of bulk selection) */}
+              <div className="absolute left-0.5 mr-1 grid w-4 flex-shrink-0 place-items-center">
+                <CopilotRowSelect
+                  issueId={issueDetail.id}
+                  hoverClass="group-hover/list-block:pointer-events-auto group-hover/list-block:opacity-100"
+                />
+              </div>
               {/* select checkbox */}
               {projectId && canSelectIssues && (
                 <Tooltip
@@ -386,6 +394,7 @@ const IssueRowDetails = observer(function IssueRowDetails(props: IssueRowDetails
       <td className="right-0 z-10 w-12 min-w-12 border-b-[0.5px] border-l-[0.5px] border-subtle bg-surface-1 shadow-direction-left md:sticky">
         <div className="flex items-center justify-center">
           {/* Revealed on row hover, while focused from the keyboard, and while its menu is open. */}
+          {/* oxlint-disable-next-line jsx_a11y/click-events-have-key-events oxlint-disable-next-line jsx_a11y/no-static-element-interactions */}
           <div
             className={cn(
               "opacity-0 transition-opacity group-hover/spreadsheet-row:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100",

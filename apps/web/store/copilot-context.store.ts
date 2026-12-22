@@ -27,11 +27,14 @@ export type TCopilotContextType =
   | "cycle"
   | "view"
   | "list"
+  | "cycles"
+  | "analytics"
   | "vault_file"
   | "vault_folder"
   | "templates"
   | "sticky_board"
   | "notifications"
+  | "projects_list"
   | "project";
 
 /**
@@ -48,12 +51,15 @@ export const COPILOT_CONTEXT_ORDER: Record<TCopilotContextType, number> = {
   cycle: 6,
   view: 7,
   list: 8,
-  vault_file: 9,
-  vault_folder: 10,
-  templates: 11,
-  sticky_board: 12,
-  notifications: 13,
-  project: 14,
+  cycles: 9,
+  analytics: 10,
+  vault_file: 11,
+  vault_folder: 12,
+  templates: 13,
+  sticky_board: 14,
+  notifications: 15,
+  projects_list: 16,
+  project: 17,
 };
 
 /**

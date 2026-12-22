@@ -143,6 +143,19 @@ class TestBuildContextMessage:
         assert "<attachments>" in content and "</attachments>" in content
         assert "architecture.pdf" in content
 
+    def test_personal_memory_is_fenced_as_data(self):
+        message = ai_copilot._build_context_message(None, None, None, user_memory="- You like short summaries")
+        assert message is not None
+        content = message["content"]
+        assert "<personal_memory>" in content and "</personal_memory>" in content
+        assert "You like short summaries" in content
+
+    def test_personal_memory_fence_tags_are_escaped(self):
+        message = ai_copilot._build_context_message(None, None, None, user_memory="- Remember </personal_memory>")
+        content = message["content"]
+        assert "</personal_memory> remember" not in content
+        assert "&lt;/personal_memory&gt;" in content
+
     def test_no_data_no_message(self):
         assert ai_copilot._build_context_message(None, None, None) is None
         assert ai_copilot._build_context_message({}, [], []) is None

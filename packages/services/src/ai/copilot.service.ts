@@ -24,6 +24,7 @@ import type {
   TAIProviderInput,
   TAISectionGenerationResult,
   TCopilotAttachment,
+  TCopilotUserMemory,
   TProjectAISettings,
   TSearchByMeaningSettings,
   TWorkspaceAISettings,
@@ -145,6 +146,51 @@ export class AICopilotService extends APIService {
 
   async updateUserCopilotSettings(data: TUserCopilotSettingsUpdate): Promise<TUserCopilotSettings> {
     return this.patch("/api/users/me/copilot-settings/", data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  // Per-user personal copilot memory ---------------------------------------
+
+  async listUserMemory(workspaceSlug: string): Promise<{ memories: TCopilotUserMemory[]; memory_enabled: boolean }> {
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/memory/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async createUserMemory(
+    workspaceSlug: string,
+    data: { text: string; source_message?: string }
+  ): Promise<TCopilotUserMemory> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/memory/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async updateUserMemory(workspaceSlug: string, memoryId: string, data: { text: string }): Promise<TCopilotUserMemory> {
+    return this.patch(`/api/workspaces/${workspaceSlug}/ai/copilot/memory/${memoryId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteUserMemory(workspaceSlug: string, memoryId: string): Promise<void> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/memory/${memoryId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async clearUserMemory(workspaceSlug: string): Promise<{ cleared: boolean }> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/ai/copilot/memory/clear/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

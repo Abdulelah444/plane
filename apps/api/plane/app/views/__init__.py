@@ -271,6 +271,8 @@ from .ai import (
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
     UserAIStatusEndpoint,
+    CopilotUserMemoryClearEndpoint,
+    CopilotUserMemoryEndpoint,
     UserCopilotSettingsEndpoint,
     WorkspaceAISettingsEndpoint,
     WorkspaceSearchByMeaningDownloadEndpoint,

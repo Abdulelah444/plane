@@ -37,10 +37,35 @@ const vaultFile = (id = "f-1", extra: Record<string, unknown> = {}) => ({
   },
 });
 
+const newLayer = (type: "cycles" | "analytics" | "projects_list", id = "n-1") =>
+  ({
+    cycles: { type: "cycles" as const, id, title: "Active cycles", summary: { count: 2 } },
+    analytics: { type: "analytics" as const, id, title: "Analytics", summary: { tab: "overview" } },
+    projects_list: { type: "projects_list" as const, id, title: "Projects", summary: { count: 5 } },
+  })[type];
+
 describe("orderItems", () => {
   it("sorts most specific first", () => {
     const ordered = orderItems([{ ...project() }, { ...workItem() }]).map((item) => item.type);
     expect(ordered).toEqual(["work_item", "project"]);
+  });
+
+  it("orders the new screen layers relative to an open project", () => {
+    // cycles and analytics sit above the vault/project layers; the projects list
+    // is a workspace-level screen just above the least-specific project.
+    const ordered = orderItems([
+      { ...project() },
+      newLayer("analytics"),
+      newLayer("projects_list"),
+      newLayer("cycles"),
+      { ...workItem() },
+    ]).map((item) => item.type);
+    expect(ordered).toEqual(["work_item", "cycles", "analytics", "projects_list", "project"]);
+  });
+
+  it("keeps the new layer types out of the unknown (rank 99) bucket", () => {
+    const ordered = orderItems([newLayer("analytics"), newLayer("cycles"), newLayer("projects_list")]);
+    expect(ordered).toHaveLength(3);
   });
 });
 

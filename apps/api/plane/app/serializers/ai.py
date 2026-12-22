@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 
 from rest_framework import serializers
 
-from plane.db.models import UserAIProvider, UserCopilotSettings
+from plane.db.models import CopilotUserMemory, UserAIProvider, UserCopilotSettings
 from plane.license.utils.encryption import encrypt_data
 from plane.utils.ai_provider import AI_TASK_KEYS
 
@@ -165,7 +165,7 @@ class UserCopilotSettingsSerializer(BaseSerializer):
 
     class Meta:
         model = UserCopilotSettings
-        fields = ["mode", "dock_side", "always_show_diffs"]
+        fields = ["mode", "dock_side", "always_show_diffs", "memory_enabled"]
         read_only_fields: list[str] = []
 
     def validate_mode(self, value):
@@ -177,6 +177,21 @@ class UserCopilotSettingsSerializer(BaseSerializer):
         if value not in (UserCopilotSettings.SIDE_LEFT, UserCopilotSettings.SIDE_RIGHT):
             raise serializers.ValidationError("dock_side must be 'left' or 'right'")
         return value
+
+
+class CopilotUserMemorySerializer(BaseSerializer):
+    """Read/write serializer for one personal copilot memory entry."""
+
+    class Meta:
+        model = CopilotUserMemory
+        fields = ["id", "text", "source_message", "created_at"]
+        read_only_fields = ["id", "created_at"]
+
+    def validate_text(self, value: str) -> str:
+        text = (value or "").strip()
+        if not text:
+            raise serializers.ValidationError("Memory text cannot be blank")
+        return text[:4000]
 
 
 class ProjectAISectionSerializer(serializers.Serializer):

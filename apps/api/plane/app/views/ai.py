@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import (
+    CopilotUserMemorySerializer,
     ProjectAISettingsSerializer,
     UserAIProviderSerializer,
     UserCopilotSettingsSerializer,
@@ -182,12 +183,14 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "mode": UserCopilotSettings.MODE_DOCKED,
                 "dock_side": UserCopilotSettings.SIDE_RIGHT,
                 "always_show_diffs": True,
+                "memory_enabled": True,
             }
         else:
             payload = {
                 "mode": settings_row.mode,
                 "dock_side": settings_row.dock_side,
                 "always_show_diffs": settings_row.always_show_diffs,
+                "memory_enabled": settings_row.memory_enabled,
             }
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -201,10 +204,93 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                     "mode": settings_row.mode,
                     "dock_side": settings_row.dock_side,
                     "always_show_diffs": settings_row.always_show_diffs,
+                    "memory_enabled": settings_row.memory_enabled,
                 },
                 status=status.HTTP_200_OK,
             )
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CopilotUserMemoryEndpoint(BaseAPIView):
+    """The requesting user's personal copilot memories.
+
+    Scoped to (user, workspace): a user can only see and change their own
+    memories in the URL's workspace. List/create live on the collection route,
+    edit/delete on the detail route, and ``clear/`` removes every entry (the
+    "clear all" affordance); turning memory off is a ``UserCopilotSettings``
+    field, not a delete.
+    """
+
+    def _scope(self, slug):
+        from plane.db.models import CopilotUserMemory
+
+        return CopilotUserMemory.objects.filter(user=self.request.user, workspace__slug=slug)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        entries = list(self._scope(slug))
+        serializer = CopilotUserMemorySerializer(entries, many=True)
+        return Response(
+            {"memories": serializer.data, "memory_enabled": _memory_enabled_for(request.user)},
+            status=status.HTTP_200_OK,
+        )
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        serializer = CopilotUserMemorySerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        from plane.db.models import CopilotUserMemory
+
+        memory = CopilotUserMemory.objects.create(
+            user=request.user,
+            workspace=workspace,
+            text=serializer.validated_data["text"],
+            source_message=(serializer.validated_data.get("source_message") or "")[:512],
+        )
+        return Response(CopilotUserMemorySerializer(memory).data, status=status.HTTP_201_CREATED)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def patch(self, request, slug, memory_id):
+        memory = self._scope(slug).filter(pk=memory_id).first()
+        if memory is None:
+            return Response({"error": "Memory not found"}, status=status.HTTP_404_NOT_FOUND)
+        serializer = CopilotUserMemorySerializer(memory, data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        serializer.save()
+        return Response(CopilotUserMemorySerializer(memory).data, status=status.HTTP_200_OK)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def delete(self, request, slug, memory_id):
+        memory = self._scope(slug).filter(pk=memory_id).first()
+        if memory is None:
+            return Response({"error": "Memory not found"}, status=status.HTTP_404_NOT_FOUND)
+        memory.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _memory_enabled_for(user) -> bool:
+    """Whether the user's personal memory is on (never set means on)."""
+    row = UserCopilotSettings.objects.filter(user=user).first()
+    return row.memory_enabled if row is not None else True
+
+
+class CopilotUserMemoryClearEndpoint(BaseAPIView):
+    """Delete all of the requesting user's memories in a workspace."""
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def delete(self, request, slug):
+        from plane.db.models import CopilotUserMemory
+
+        CopilotUserMemory.objects.filter(user=request.user, workspace__slug=slug).delete()
+        return Response({"cleared": True}, status=status.HTTP_200_OK)
 
 
 def _resolve_credentials(request):
@@ -436,6 +522,9 @@ COPILOT_TOOL_CATALOGUE = {
     "regenerate_template_section": {"label": "Regenerate a templated section", "kind": "write"},
     "edit_template_card": {"label": "Edit a templated card", "kind": "write"},
     "edit_template_row": {"label": "Edit a templated table row", "kind": "write"},
+    # Personal memory
+    "remember": {"label": "Remember something about you", "kind": "write"},
+    "forget": {"label": "Forget something it remembered about you", "kind": "write"},
 }
 
 

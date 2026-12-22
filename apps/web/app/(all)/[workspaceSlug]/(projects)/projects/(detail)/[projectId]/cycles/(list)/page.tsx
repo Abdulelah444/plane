@@ -32,6 +32,8 @@ import { useCycleFilter } from "@/hooks/store/use-cycle-filter";
 import { useProject } from "@/hooks/store/use-project";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useAppRouter } from "@/hooks/use-app-router";
+import { useCyclesScreenContext } from "@/hooks/copilot/use-cycles-screen-context";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import type { Route } from "./+types/page";
 
 function ProjectCyclesPage({ params }: Route.ComponentProps) {
@@ -43,6 +45,9 @@ function ProjectCyclesPage({ params }: Route.ComponentProps) {
   // router
   const router = useAppRouter();
   const { workspaceSlug, projectId } = params;
+  // register the cycles list as a copilot screen-context layer.
+  const cyclesContext = useCyclesScreenContext(projectId);
+  useCopilotContext(cyclesContext);
   // theme hook
   const { resolvedTheme } = useTheme();
   // plane hooks

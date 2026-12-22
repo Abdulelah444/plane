@@ -17,6 +17,8 @@ from plane.app.views import (
     CopilotStreamEndpoint,
     CopilotTurnCancelEndpoint,
     CopilotTurnEventsEndpoint,
+    CopilotUserMemoryClearEndpoint,
+    CopilotUserMemoryEndpoint,
     ProjectAISettingsEndpoint,
     ProjectSectionGenerateEndpoint,
     ProjectSectionRegenerateEndpoint,
@@ -121,6 +123,22 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/session/",
         CopilotSessionEndpoint.as_view(),
         name="copilot-session",
+    ),
+    # The user's personal copilot memories, and the "clear all" affordance.
+    path(
+        "workspaces/<str:slug>/ai/copilot/memory/",
+        CopilotUserMemoryEndpoint.as_view(),
+        name="copilot-user-memory",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/memory/clear/",
+        CopilotUserMemoryClearEndpoint.as_view(),
+        name="copilot-user-memory-clear",
+    ),
+    path(
+        "workspaces/<str:slug>/ai/copilot/memory/<uuid:memory_id>/",
+        CopilotUserMemoryEndpoint.as_view(),
+        name="copilot-user-memory-detail",
     ),
     # Thumbs up/down feedback on an assistant message, and the workspace admins'
     # list of every rating (the quality signal for "measure before shipping").

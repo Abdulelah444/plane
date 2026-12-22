@@ -115,6 +115,10 @@ class UserCopilotSettings(BaseModel):
     # Whether approval cards show before/after diffs by default. On by default;
     # a user who finds them noisy can collapse them to the plain summary.
     always_show_diffs = models.BooleanField(default=True)
+    # Whether the copilot may store and read the user's personal memory (their
+    # preferences, learned over conversations). On by default; a user can turn
+    # it off to stop the copilot from remembering (and to hide the memory UI).
+    memory_enabled = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "User Copilot Settings"
@@ -698,3 +702,44 @@ class CopilotPlan(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <plan:{self.status}> by {self.user_id}"
+
+
+class CopilotUserMemory(BaseModel):
+    """One thing the copilot remembers about a user, across conversations.
+
+    Personal memory is what lets the copilot say "you prefer X" or "last time we
+    did Y" in a fresh chat. The copilot proposes these with a ``remember`` card
+    (and removes them with ``forget``); the user can also view, edit, delete or
+    clear them from their personal settings. Memory is scoped to
+    (user, workspace) and is never shared with other members.
+
+    ``source_message`` is a short, denormalised reference to where the memory
+    came from (for example the gist of the message that prompted it), kept as
+    text rather than a foreign key so it survives the transcript snapshot
+    rewriting the message rows.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_user_memories",
+    )
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_user_memories",
+    )
+    text = models.TextField(blank=True)
+    source_message = models.CharField(max_length=512, blank=True, default="")
+
+    class Meta:
+        verbose_name = "Copilot User Memory"
+        verbose_name_plural = "Copilot User Memories"
+        db_table = "copilot_user_memory"
+        ordering = ("created_at",)
+        indexes = [
+            models.Index(fields=["workspace", "user", "-created_at"], name="copmem_ws_user_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.workspace_id} <{self.user_id}: {self.text[:40]}>"

@@ -17,6 +17,8 @@ import { PageHead } from "@/components/core/page-title";
 import { useProject } from "@/hooks/store/use-project";
 import { useProjectFilter } from "@/hooks/store/use-project-filter";
 import { useWorkspace } from "@/hooks/store/use-workspace";
+import { useProjectsListScreenContext } from "@/hooks/copilot/use-projects-list-screen-context";
+import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 // local imports
 import { ProjectAppliedFiltersList } from "./applied-filters";
 import { ProjectCardList } from "./card-list";
@@ -28,6 +30,9 @@ export const ProjectRoot = observer(function ProjectRoot() {
   const { t } = useTranslation();
   // store
   const { totalProjectIds, filteredProjectIds } = useProject();
+  // register the projects directory as a copilot screen-context layer.
+  const projectsContext = useProjectsListScreenContext();
+  useCopilotContext(projectsContext);
   const {
     currentWorkspaceFilters,
     currentWorkspaceAppliedDisplayFilters,
@@ -72,11 +77,11 @@ export const ProjectRoot = observer(function ProjectRoot() {
     clearAllFilters(workspaceSlug.toString());
     clearAllAppliedDisplayFilters(workspaceSlug.toString());
     if (isArchived) updateDisplayFilters(workspaceSlug.toString(), { archived_projects: true });
-  }, [clearAllFilters, clearAllAppliedDisplayFilters, workspaceSlug]);
+  }, [clearAllFilters, clearAllAppliedDisplayFilters, updateDisplayFilters, isArchived, workspaceSlug]);
 
   useEffect(() => {
     updateDisplayFilters(workspaceSlug.toString(), { archived_projects: isArchived });
-  }, [pathname]);
+  }, [pathname, workspaceSlug, updateDisplayFilters, isArchived]);
 
   return (
     <>

@@ -11,6 +11,7 @@ import { Row } from "@plane/blocks/layout";
 import { cn } from "@plane/utils";
 // components
 import { MultipleSelectEntityAction } from "@/components/core/multiple-select";
+import { CopilotRowSelect } from "@/components/copilot/copilot-row-select";
 import { IssueGanttSidebarBlock } from "@/components/issues/issue-layouts/gantt/blocks";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -65,6 +66,13 @@ export const IssuesSidebarBlock = observer(function IssuesSidebarBlock(props: Pr
           height: `${BLOCK_HEIGHT}px`,
         }}
       >
+        {/* copilot select checkbox (independent of bulk selection) */}
+        <div className="absolute left-1 flex items-center gap-2">
+          <CopilotRowSelect
+            issueId={block.data.id}
+            hoverClass="group-hover/list-block:pointer-events-auto group-hover/list-block:opacity-100"
+          />
+        </div>
         {enableSelection && selectionHelpers && (
           <div className="absolute left-1 flex items-center gap-2">
             <MultipleSelectEntityAction

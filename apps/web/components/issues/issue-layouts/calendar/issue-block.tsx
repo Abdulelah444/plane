@@ -16,6 +16,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@makeplane/propel/compo
 import type { TIssue } from "@plane/types";
 import { ControlLink } from "@plane/blocks/layout";
 import { cn, generateWorkItemLink } from "@plane/utils";
+// components
+import { CopilotRowSelect } from "@/components/copilot/copilot-row-select";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useIssues } from "@/hooks/store/use-issues";
@@ -128,6 +130,11 @@ export const CalendarIssueBlock = observer(
                   )}
                 >
                   <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                    {/* copilot select checkbox (independent of bulk selection) */}
+                    <CopilotRowSelect
+                      issueId={issue.id}
+                      hoverClass="group-hover/calendar-block:pointer-events-auto group-hover/calendar-block:opacity-100"
+                    />
                     <span
                       className="h-full w-0.5 flex-shrink-0 rounded-sm"
                       style={{

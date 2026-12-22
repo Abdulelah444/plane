@@ -12,6 +12,7 @@ from .ai import (
     CopilotSession,
     CopilotTurn,
     CopilotUsage,
+    CopilotUserMemory,
     UserAIProvider,
     UserCopilotSettings,
 )

@@ -202,6 +202,17 @@ REGISTRY: dict[str, Entity] = {
             "A notification addressed to the acting user.",
         ),
         Entity(
+            "memory",
+            "Memory",
+            "user",
+            "memories",
+            False,
+            ("query",),
+            ("id", "text", "source_message", "created_at"),
+            ("memory",),
+            "A personal memory the copilot has saved about the acting user, across conversations.",
+        ),
+        Entity(
             "project",
             "Project",
             "workspace",
@@ -429,6 +440,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "mark_intake_duplicate",
         }
     ),
+    "memory": frozenset({"remember", "forget"}),
     "export": frozenset({"export_work_items"}),
     "webhook": frozenset({"create_webhook", "update_webhook", "delete_webhook", "enable_webhook", "disable_webhook"}),
     "vault_file": frozenset({"vault_create_folder", "vault_save_file", "vault_rename", "vault_move", "vault_delete"}),
@@ -890,6 +902,15 @@ def _quick_link_row(link):
     return {"id": str(link.id), "title": link.title, "url": link.url}
 
 
+def _memory_row(memory):
+    return {
+        "id": str(memory.id),
+        "text": memory.text or "",
+        "source_message": memory.source_message or "",
+        "created_at": memory.created_at.isoformat() if memory.created_at else None,
+    }
+
+
 def _draft_row(d):
     return {
         "id": str(d.id),
@@ -1242,6 +1263,18 @@ def _list_quick_links(user, slug, filters, cursor):
     return _page_result("quick_links", page_queryset(qs, cursor, row_mapper=_quick_link_row))
 
 
+def _list_memory(user, slug, filters, cursor):
+    from plane.db.models import CopilotUserMemory
+
+    qs = CopilotUserMemory.objects.filter(workspace__slug=slug, user=user)
+    query = (filters.get("query") or "").strip()
+    if query:
+        qs = qs.filter(text__icontains=query)
+    qs = qs.order_by("-created_at")
+
+    return _page_result("memories", page_queryset(qs, cursor, row_mapper=_memory_row))
+
+
 def _list_drafts(user, slug, filters, cursor):
     from plane.db.models import DraftIssue
 
@@ -1438,6 +1471,7 @@ LIST_READERS: dict[str, Callable] = {
     "page": _list_pages,
     "sticky": _list_stickies,
     "quick_link": _list_quick_links,
+    "memory": _list_memory,
     "draft": _list_drafts,
     "notification": _list_notifications,
     "project": _list_projects,
@@ -1691,6 +1725,13 @@ def _get_draft(user, slug, filters, identifier):
     return _direct_pick(qs, identifier, _draft_row, ("name",)) or {"error": "Draft not found or access denied"}
 
 
+def _get_memory(user, slug, filters, identifier):
+    from plane.db.models import CopilotUserMemory
+
+    qs = CopilotUserMemory.objects.filter(workspace__slug=slug, user=user).order_by("-created_at")
+    return _direct_pick(qs, identifier, _memory_row, ()) or {"error": "Memory not found or access denied"}
+
+
 def _get_notification(user, slug, filters, identifier):
     from plane.db.models import Notification
 
@@ -1778,6 +1819,7 @@ GET_READERS: dict[str, Callable] = {
     "page": _get_page,
     "sticky": _get_sticky,
     "quick_link": _get_quick_link,
+    "memory": _get_memory,
     "draft": _get_draft,
     "notification": _get_notification,
     "project": _get_project,
