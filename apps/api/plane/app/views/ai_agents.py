@@ -61,9 +61,37 @@ from plane.utils.copilot_builtin_agents import (
     project_agents_enabled,
     project_disabled_builtins,
 )
+from plane.utils.copilot_agent_safety import (
+    AGENT_MAX_CONSECUTIVE_FAILURES_KEY,
+    AGENT_WORKSPACE_BUDGET_KEY,
+    agent_budget,
+    agent_tokens_today,
+    max_consecutive_failures,
+)
 from plane.utils.exception_logger import log_exception
 
 from .base import BaseAPIView
+
+# Bounds on an admin's agent settings, so a client cannot store a meaningless
+# number ("0 tokens a day" or a trillion) that reads as "broken".
+MAX_AGENT_DAILY_TOKENS = 100_000_000
+MAX_CONSECUTIVE_FAILURES = 50
+
+# Distinguishes "the field was not sent" from "the field was sent as null".
+_UNSET = object()
+
+
+class _ProbeRule:
+    """A rule-shaped stand-in for reading a *workspace-level* default.
+
+    ``max_consecutive_failures`` prefers a rule's own override; with no rule at
+    hand, this carries an empty trigger config so the workspace value answers.
+    """
+
+    trigger_config: dict = {}
+
+    def __init__(self, workspace):
+        self.workspace = workspace
 
 
 def _workspace(slug):
@@ -238,9 +266,7 @@ class CopilotAgentRuleDetailEndpoint(BaseAPIView):
         # card's one Pause/Resume action, so the reason and the switch change
         # together; ``enabled`` stays a plain field for API clients.
         payload = {
-            key: value
-            for key, value in request.data.items()
-            if key not in ("kind", "owner", "workspace", "pause")
+            key: value for key, value in request.data.items() if key not in ("kind", "owner", "workspace", "pause")
         }
         pause = request.data.get("pause")
         if pause is not None and not isinstance(pause, bool):
@@ -345,9 +371,7 @@ class CopilotAgentRuleDetailEndpoint(BaseAPIView):
             # own transaction commits (deleting inside it would be rolled back
             # with the atomic block), so the inbox and the change history never
             # see them and nobody has to approve a test.
-            transaction.on_commit(
-                lambda run_id=outcome.run.pk: CopilotProposal.objects.filter(run_id=run_id).delete()
-            )
+            transaction.on_commit(lambda run_id=outcome.run.pk: CopilotProposal.objects.filter(run_id=run_id).delete())
         context = {"request": request, "workspace": workspace, **_run_context([rule])}
         return Response(
             {
@@ -690,6 +714,16 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
             "policies": list(APPROVAL_POLICIES),
             "agents_enabled": agents_enabled(workspace),
             "members_can_create_rules": members_may_create_personal_rules(workspace),
+            # Card 51's spend rails: the workspace's daily agent token ceiling
+            # (null = only the copilot budget applies) and how many failed runs
+            # in a row pause a rule (0 = never).
+            "agent_daily_tokens": agent_budget(workspace),
+            # (The rule argument carries no trigger config, so this is the
+            # workspace-level default every rule without its own limit uses.)
+            "agent_max_consecutive_failures": max_consecutive_failures(_ProbeRule(workspace)),
+            "max_agent_daily_tokens": MAX_AGENT_DAILY_TOKENS,
+            "max_consecutive_failures_limit": MAX_CONSECUTIVE_FAILURES,
+            "agents_tokens_today": agent_tokens_today(workspace),
             # Which shipped agents an admin offers in this workspace, with the
             # one-line plain explanation the settings screen shows next to each.
             "builtins": [
@@ -736,6 +770,31 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
             return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
 
         updates = {}
+        agent_budget = _UNSET
+        if "agent_daily_tokens" in request.data:
+            raw = request.data.get("agent_daily_tokens")
+            if raw is not None:
+                if isinstance(raw, bool) or not isinstance(raw, int):
+                    return Response(
+                        {"error": "agent_daily_tokens must be a whole number of tokens, or null for no limit"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if raw < 1 or raw > MAX_AGENT_DAILY_TOKENS:
+                    return Response(
+                        {"error": f"agent_daily_tokens must be between 1 and {MAX_AGENT_DAILY_TOKENS}"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            # ``None`` clears the ceiling (only the workspace copilot budget
+            # then applies); the key is removed rather than stored as null.
+            agent_budget = raw
+        if "agent_max_consecutive_failures" in request.data:
+            raw = request.data.get("agent_max_consecutive_failures")
+            if isinstance(raw, bool) or not isinstance(raw, int) or not (0 <= raw <= MAX_CONSECUTIVE_FAILURES):
+                return Response(
+                    {"error": f"agent_max_consecutive_failures must be between 0 and {MAX_CONSECUTIVE_FAILURES}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            updates[AGENT_MAX_CONSECUTIVE_FAILURES_KEY] = raw
         if "agent_approval_policy" in request.data:
             value = request.data.get("agent_approval_policy")
             if value not in APPROVAL_POLICIES:
@@ -769,15 +828,24 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                     {"error": f"Unknown built-in(s): {', '.join(unknown)}"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates[BUILTIN_AVAILABILITY_KEY] = sorted(set(BUILTIN_AGENTS) - set(offered))
-        if not updates:
+        if not updates and agent_budget is _UNSET:
             return Response(
-                {"error": "Send agent_approval_policy, agents_enabled, members_can_create_rules or builtins."},
+                {
+                    "error": "Send agent_approval_policy, agents_enabled, members_can_create_rules, builtins, "
+                    "agent_daily_tokens or agent_max_consecutive_failures."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
             settings = {**(workspace.ai_settings or {})}
             settings.update(updates)
+            if agent_budget is _UNSET:
+                pass
+            elif agent_budget is None:
+                settings.pop(AGENT_WORKSPACE_BUDGET_KEY, None)
+            else:
+                settings[AGENT_WORKSPACE_BUDGET_KEY] = agent_budget
             workspace.ai_settings = settings
             workspace.save(update_fields=["ai_settings", "updated_at"])
         except Exception as exc:  # noqa: BLE001 - a settings write failure is a 500, logged
@@ -786,8 +854,22 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
 
         # A kill switch is only kept if it is a switch: the stored value is what
         # every rule's next trigger reads, so an admin flipping it off pauses
-        # every rule's next run without touching a single row.
-        return Response(self._payload(workspace), status=status.HTTP_200_OK)
+        # every rule's next run. Switching it off also *stops* the runs already
+        # queued or in flight (card 51), so a backlog cannot keep spending after
+        # the switch was thrown.
+        stopped = 0
+        if updates.get(AGENTS_ENABLED_KEY) is False:
+            from plane.utils.copilot_agent_safety import stop_rule_runs
+
+            for rule in CopilotAgentRule.objects.filter(workspace=workspace, deleted_at__isnull=True):
+                try:
+                    stopped += stop_rule_runs(rule)
+                except Exception as exc:  # noqa: BLE001 - one rule must not stop the switch
+                    log_exception(exc)
+        payload = self._payload(workspace)
+        if updates.get(AGENTS_ENABLED_KEY) is False:
+            payload["runs_stopped"] = stopped
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class CopilotAgentBuiltinsEndpoint(BaseAPIView):
@@ -882,9 +964,7 @@ class CopilotAgentAddBuiltinEndpoint(BaseAPIView):
         ).first()
         if existing is not None:
             context = {"request": request, "workspace": workspace, **_run_context([existing])}
-            return Response(
-                CopilotAgentRuleSerializer(existing, context=context).data, status=status.HTTP_200_OK
-            )
+            return Response(CopilotAgentRuleSerializer(existing, context=context).data, status=status.HTTP_200_OK)
 
         options = {
             name: request.data.get(name)
@@ -922,7 +1002,6 @@ class CopilotUserAgentsSettingsEndpoint(BaseAPIView):
     """
 
     def _payload(self, request, workspace):
-
         payload = user_agents_settings(request.user)
         # The caller's own preference, plus whether this workspace allows agents
         # at all — so "on for me" never reads as "running" when an admin has
@@ -958,6 +1037,41 @@ class CopilotUserAgentsSettingsEndpoint(BaseAPIView):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         serializer.save()
         return Response(self._payload(request, _workspace(slug)), status=status.HTTP_200_OK)
+
+
+class CopilotAgentMonitoringEndpoint(BaseAPIView):
+    """What the workspace's agents did, and cost, over the last few days.
+
+    The admin's answer to "what are these agents spending, and are they any
+    good": per rule, runs, successes, failures, tokens, and the suggestion
+    acceptance rate (accepted / rejected), with the noisiest rejected rules
+    first — plus what paused itself and why, and today's share of the
+    workspace's agent budget. A member reads their own rules (and the workspace
+    rules they can see); an admin reads every workspace rule.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def get(self, request, slug):
+        from plane.utils.copilot_agent_safety import DEFAULT_MONITOR_DAYS, MAX_MONITOR_DAYS, agent_monitor
+
+        workspace = _workspace(slug)
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        days = request.query_params.get("days")
+        if days is not None:
+            try:
+                days = int(days)
+            except (TypeError, ValueError):
+                return Response({"error": "days must be a whole number"}, status=status.HTTP_400_BAD_REQUEST)
+            if days < 1 or days > MAX_MONITOR_DAYS:
+                return Response(
+                    {"error": f"days must be between 1 and {MAX_MONITOR_DAYS}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            agent_monitor(request.user, workspace, days=days if days is not None else DEFAULT_MONITOR_DAYS),
+            status=status.HTTP_200_OK,
+        )
 
 
 class ProjectAgentSettingsEndpoint(BaseAPIView):

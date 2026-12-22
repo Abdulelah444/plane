@@ -44,14 +44,23 @@ from typing import Iterable, Optional
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from plane.db.models import CopilotAgentRule, CopilotAgentRun
 from plane.utils import ai_copilot
 from plane.utils.ai_provider import AIProviderError, require_personal_provider
 from plane.utils.copilot_agent_rules import EVENT_TYPES, RunBlock, apply_pause, check_rule_can_run
+from plane.utils.copilot_agent_safety import (
+    destructive_disabled,
+    run_cancelled,
+    safety_block,
+)
 from plane.utils.copilot_usage import record_copilot_usage
 from plane.utils.exception_logger import log_exception
+
+# What a run an admin stopped between events is recorded saying.
+STOPPED_MESSAGE = "Stopped: proactive agents were switched off for this workspace."
 
 # A workspace admin switches every proactive agent off by setting
 # ``ai_settings[AGENTS_ENABLED_KEY]`` to ``False``. Absent means on.
@@ -166,6 +175,10 @@ class RuleEvent:
     actor_id: str = ""
     value: str = ""
     comment_id: str = ""
+    # The rule whose run produced this event, when the write path knows it. A
+    # run refuses an event it produced itself even if the actor on the row is
+    # not its owner (the belt to ``actor_id``'s braces, card 51).
+    produced_by: str = ""
 
     def to_payload(self) -> dict:
         return {
@@ -178,6 +191,7 @@ class RuleEvent:
             "actor_id": self.actor_id,
             "value": self.value[:MAX_EVENT_VALUE_CHARS],
             "comment_id": self.comment_id,
+            "produced_by": self.produced_by,
         }
 
     @property
@@ -205,6 +219,7 @@ _RULE_EVENT_FIELDS = (
     "actor_id",
     "value",
     "comment_id",
+    "produced_by",
 )
 
 
@@ -721,10 +736,12 @@ def allowed_tool_set(rule, disabled: set[str]) -> set[str]:
     unconditionally — it is never a valid ``allowed_tools`` entry, and it is not
     part of ``MUTATING_TOOLS``, so it must be added explicitly, or a background
     run would be free to offer a delete tool the model then proposes.
+
+    The allowance is read through ``copilot_agent_safety.enforce_tool_policy``,
+    so a row carrying a destructive or unknown tool (written by a hand edit, not
+    by the API) still offers the model nothing it must not have.
     """
-    allowed_writes = {tool for tool in (rule.allowed_tools or []) if isinstance(tool, str)}
-    writes = ai_copilot.MUTATING_TOOLS | ai_copilot.DESTRUCTIVE_TOOLS
-    return set(disabled) | {tool for tool in writes if tool not in allowed_writes}
+    return destructive_disabled(rule, disabled)
 
 
 def _scrub(events_iter, disabled: set[str]):
@@ -800,6 +817,7 @@ def run_agent(
     provider=None,
     now: Optional[datetime] = None,
     actor=None,
+    run=None,
 ) -> RunOutcome:
     """Run ``rule`` once and record a ``CopilotAgentRun``.
 
@@ -810,6 +828,16 @@ def run_agent(
     ``actor`` is who the run acts as — the owner for a background run. "Run
     now" from the rule card passes the caller instead, so a test of a rule never
     spends the owner's tokens or carries out writes as them.
+
+    ``run`` is the ``queued`` row the worker already created for this trigger
+    (card 51): the run is recorded *before* the model is called, so a run an
+    admin stopped while it waited — or that this process lost — is visible as
+    ``queued``/``paused`` instead of vanishing. Detached runs (a bare
+    ``run_agent`` call, "Run now") create their own row as before.
+
+    The whole run is one transaction: the rule's pause, the run row and the
+    proposals it creates commit together, so a crash before the first token
+    cannot leave a "running" row behind or a pause unrecorded.
     """
     actor = actor if actor is not None else rule.owner
     events = list(events or [])
@@ -818,121 +846,196 @@ def run_agent(
     payload["events"] = [event.to_payload() for event in events][:MAX_EVENTS_PER_RUN]
     trigger_summary = events[0].summary if events else f"schedule {payload.get('cron') or ''}".strip()
 
-    # The workspace kill switch first: an admin switching agents off must also
-    # stop a run that was queued a moment earlier.
-    if not agents_enabled(rule.workspace):
-        return _record_blocked(
-            rule,
-            trigger_summary,
-            payload,
-            CopilotAgentRun.STATUS_PAUSED,
-            "Proactive agents are switched off for this workspace.",
-        )
+    # Background runs (a worker, whose trigger always carries its queued row)
+    # also pass the hard rails: the kill switch, the owner's eligibility and the
+    # workspace agent budget. "Run now" is a person watching a preview, so it
+    # keeps the plain rule check it always had — a test never spends the owner's
+    # tokens, so it is not gated on the owner's.
+    is_background = run is not None
+    with transaction.atomic():
+        block = safety_block(rule) if is_background else check_rule_can_run(rule, user=actor)
 
-    block = check_rule_can_run(rule, user=actor)
-    if block is not None:
-        apply_pause(rule, block)
-        status = CopilotAgentRun.STATUS_SKIPPED_BUDGET if block.skipped_budget else CopilotAgentRun.STATUS_PAUSED
-        return _record_blocked(rule, trigger_summary, payload, status, block.message, block=block)
+        # A queued run an admin stopped while it waited never starts.
+        if run is not None and run_cancelled(run.pk):
+            return RunOutcome(run=run, status=CopilotAgentRun.STATUS_PAUSED)
 
-    # The rule can run, so any stale pause (a spent budget, a provider that has
-    # since been connected) is cleared before the first token is spent. A manual
-    # Pause is never cleared here: it is only lifted by a Resume.
-    apply_pause(rule, None)
-
-    if provider is None:
-        try:
-            provider = require_personal_provider(actor, task="chat")
-        except AIProviderError:
-            block = RunBlock(
-                CopilotAgentRule.PAUSE_NO_PROVIDER,
-                "Connect a personal AI provider to run this agent.",
-                kind="config",
-            )
+        if block is not None:
             apply_pause(rule, block)
-            return _record_blocked(
-                rule,
-                trigger_summary,
-                payload,
-                CopilotAgentRun.STATUS_PAUSED,
-                block.message,
-                block=block,
+            status = CopilotAgentRun.STATUS_SKIPPED_BUDGET if block.skipped_budget else CopilotAgentRun.STATUS_PAUSED
+            if run is not None:
+                # The queued row *is* the record of this refusal: a second row
+                # for the same trigger would double-count it in monitoring.
+                _close(run, status, payload, trigger_summary, message=block.message)
+                return RunOutcome(run=_reload(run), status=status, block=block)
+            return _record_blocked(rule, trigger_summary, payload, status, block.message, block=block)
+
+        # The rule can run, so any stale pause (a spent budget, a provider that
+        # has since been connected) is cleared before the first token is spent.
+        # A manual Pause is never cleared here: it is only lifted by a Resume.
+        apply_pause(rule, None)
+
+        if provider is None:
+            try:
+                provider = require_personal_provider(actor, task="chat")
+            except AIProviderError:
+                block = RunBlock(
+                    CopilotAgentRule.PAUSE_NO_PROVIDER,
+                    "Connect a personal AI provider to run this agent.",
+                    kind="config",
+                )
+                apply_pause(rule, block)
+                if run is not None:
+                    _close(run, CopilotAgentRun.STATUS_PAUSED, payload, trigger_summary, message=block.message)
+                    return RunOutcome(run=_reload(run), status=CopilotAgentRun.STATUS_PAUSED, block=block)
+                return _record_blocked(
+                    rule,
+                    trigger_summary,
+                    payload,
+                    CopilotAgentRun.STATUS_PAUSED,
+                    block.message,
+                    block=block,
+                )
+
+        # A shipped built-in replaces the model's usual "go and look" with a
+        # short, deterministic selection (card 49), computed before the run row
+        # so its summary and the prompt agree.
+        selection = _builtin_selection(rule, now=now, event=(events[0] if events else None))
+        if selection is not None:
+            payload["selection"] = selection
+            if selection.get("summary"):
+                trigger_summary = str(selection["summary"])[:512]
+
+        if run is None:
+            run = CopilotAgentRun.objects.create(
+                rule=rule,
+                trigger_summary=trigger_summary[:512],
+                trigger_payload=payload,
+                status=CopilotAgentRun.STATUS_RUNNING,
+                started_at=now or timezone.now(),
             )
+        else:
+            _start(run, payload, trigger_summary, now=now)
 
-    # A shipped built-in replaces the model's usual "go and look" with a short,
-    # deterministic selection (card 49), computed before the run row so its
-    # summary and the prompt agree.
-    selection = _builtin_selection(rule, now=now, event=(events[0] if events else None))
-    if selection is not None:
-        payload["selection"] = selection
-        if selection.get("summary"):
-            trigger_summary = str(selection["summary"])[:512]
+        # The checkpoint a cycle report reads: only a report that looked at
+        # cycles moves it, so the next run never reports the same closing twice.
+        if rule.builtin_key == "cycle_report":
+            CopilotAgentRule.objects.filter(pk=rule.pk).update(last_checked_at=now or timezone.now())
 
-    run = CopilotAgentRun.objects.create(
-        rule=rule,
-        trigger_summary=trigger_summary[:512],
-        trigger_payload=payload,
-        status=CopilotAgentRun.STATUS_RUNNING,
-        started_at=now or timezone.now(),
-    )
-    # The checkpoint a cycle report reads: only a report that looked at cycles
-    # moves it, so the next run never reports the same closing twice.
-    if rule.builtin_key == "cycle_report":
-        CopilotAgentRule.objects.filter(pk=rule.pk).update(last_checked_at=now or timezone.now())
+        try:
+            outcome = _drive_turn(rule, events, payload, provider, origin=RunOrigin(rule=rule, run=run))
+        except Exception as exc:  # noqa: BLE001 - a crashing run must record itself
+            log_exception(exc)
+            # The deterministic pills do not need a model: a stale sweep whose
+            # provider timed out still lands something useful in the inbox.
+            fallback = _record_builtin_suggestions(rule, run, selection, actor)
+            report = _digest_report(rule, selection, "")
+            if report:
+                payload["report"] = report
+            CopilotAgentRun.objects.filter(pk=run.pk).update(
+                status=CopilotAgentRun.STATUS_FAILED,
+                trigger_payload=payload,
+                proposals_created=len(fallback),
+                error=(str(exc)[:300] or exc.__class__.__name__),
+                finished_at=timezone.now(),
+            )
+            if fallback or report:
+                _deliver_suggestions(run)
+            _note_failure(rule, run)
+            return RunOutcome(run=_reload(run), status=CopilotAgentRun.STATUS_FAILED, proposals=fallback)
 
-    try:
-        outcome = _drive_turn(rule, events, payload, provider, origin=RunOrigin(rule=rule, run=run))
-    except Exception as exc:  # noqa: BLE001 - a crashing run must record itself
-        log_exception(exc)
-        # The deterministic pills do not need a model: a stale sweep whose
-        # provider timed out still lands something useful in the inbox.
-        fallback = _record_builtin_suggestions(rule, run, selection, actor)
-        report = _digest_report(rule, selection, "")
-        if report:
-            payload["report"] = report
+        # A run an admin stopped while the model was answering is recorded as
+        # stopped, and nothing it produced after the stop is delivered.
+        if run_cancelled(run.pk):
+            _close(run, CopilotAgentRun.STATUS_PAUSED, payload, trigger_summary, message=STOPPED_MESSAGE)
+            return RunOutcome(run=_reload(run), status=CopilotAgentRun.STATUS_PAUSED)
+
+        usage = outcome["usage"]
+        # Every run's tokens count toward the owner's, the workspace's and the
+        # rule's own daily budgets — the same ledger a chat turn writes. A run
+        # whose owner has left (a queued run that outlived their membership)
+        # still records on the workspace, because the spend happened.
+        if rule.owner_id:
+            record_copilot_usage(rule.workspace, rule.owner, usage, calls=usage.get("calls") or 1)
+        proposals = list(outcome["proposals"]) + _record_builtin_suggestions(rule, run, selection, actor)
         CopilotAgentRun.objects.filter(pk=run.pk).update(
-            status=CopilotAgentRun.STATUS_FAILED,
-            trigger_payload=payload,
-            proposals_created=len(fallback),
-            error=(str(exc)[:300] or exc.__class__.__name__),
+            status=outcome["status"],
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+            cached_tokens=int(usage.get("cached_tokens") or 0),
+            proposals_created=len(proposals),
+            trace_id=(outcome["trace_id"] or "")[:64],
+            error=(outcome["error"] or "")[:2000],
             finished_at=timezone.now(),
         )
-        if fallback or report:
+        # A digest is often report-only: the report it wrote goes on the run's
+        # payload so delivery can put it in the notification or the email even
+        # when the run proposed nothing at all.
+        report = _digest_report(rule, selection, outcome.get("text") or "")
+        if report:
+            payload["report"] = report
+            CopilotAgentRun.objects.filter(pk=run.pk).update(trigger_payload=payload)
+        # A run that left suggestions tells the people who can act on them,
+        # after this transaction commits (notification / email per the rule's
+        # delivery option).
+        if proposals or report:
             _deliver_suggestions(run)
-        return RunOutcome(run=_reload(run), status=CopilotAgentRun.STATUS_FAILED, proposals=fallback)
+        _note_failure(rule, run, status=outcome["status"])
 
-    usage = outcome["usage"]
-    # Every run's tokens count toward the owner's, the workspace's and the
-    # rule's own daily budgets — the same ledger a chat turn writes.
-    record_copilot_usage(rule.workspace, rule.owner, usage, calls=usage.get("calls") or 1)
-    proposals = list(outcome["proposals"]) + _record_builtin_suggestions(rule, run, selection, actor)
-    CopilotAgentRun.objects.filter(pk=run.pk).update(
-        status=outcome["status"],
-        prompt_tokens=int(usage.get("prompt_tokens") or 0),
-        completion_tokens=int(usage.get("completion_tokens") or 0),
-        cached_tokens=int(usage.get("cached_tokens") or 0),
-        proposals_created=len(proposals),
-        trace_id=(outcome["trace_id"] or "")[:64],
-        error=(outcome["error"] or "")[:2000],
-        finished_at=timezone.now(),
-    )
-    # A digest is often report-only: the report it wrote goes on the run's
-    # payload so delivery can put it in the notification or the email even when
-    # the run proposed nothing at all.
-    report = _digest_report(rule, selection, outcome.get("text") or "")
-    if report:
-        payload["report"] = report
-        CopilotAgentRun.objects.filter(pk=run.pk).update(trigger_payload=payload)
-    # A run that left suggestions tells the people who can act on them, after
-    # this transaction commits (notification / email per the rule's delivery).
-    if proposals or report:
-        _deliver_suggestions(run)
     return RunOutcome(
         run=_reload(run),
         status=outcome["status"],
         proposals=proposals,
         text=outcome["text"],
     )
+
+
+def _start(run, payload, trigger_summary, *, now=None) -> None:
+    """Turn the worker's queued row into the running one for this trigger."""
+    started = now or timezone.now()
+    CopilotAgentRun.objects.filter(pk=run.pk).update(
+        status=CopilotAgentRun.STATUS_RUNNING,
+        trigger_summary=(trigger_summary or "")[:512],
+        trigger_payload=payload,
+        started_at=started,
+        finished_at=None,
+        error="",
+    )
+    run.status = CopilotAgentRun.STATUS_RUNNING
+    run.started_at = started
+
+
+def _close(run, status: str, payload, trigger_summary, *, message: str = "") -> None:
+    """Finish a run that never reached the model, on the row it already has."""
+    CopilotAgentRun.objects.filter(pk=run.pk).update(
+        status=status,
+        trigger_summary=(trigger_summary or "")[:512],
+        trigger_payload=payload,
+        error=(message or "")[:2000],
+        finished_at=timezone.now(),
+    )
+
+
+def _note_failure(rule, run, *, status: Optional[str] = None) -> None:
+    """Count a failed execution and pause the rule when it keeps failing.
+
+    Best-effort and outside the run's own row: a counting problem must never
+    turn a recorded run into an exception. The pause itself notifies the
+    workspace admins, so a rule that stopped itself is explained once.
+    """
+    from plane.utils.copilot_agent_safety import record_failure
+
+    effective = status or CopilotAgentRun.objects.filter(pk=run.pk).values_list("status", flat=True).first()
+    if effective != CopilotAgentRun.STATUS_FAILED:
+        return
+    try:
+        result = record_failure(rule)
+    except Exception as exc:  # noqa: BLE001 - the run is already recorded
+        log_exception(exc)
+        return
+    if result.paused:
+        from plane.utils.copilot_agent_safety import notify_rule_paused
+
+        notify_rule_paused(rule, rule.paused_reason)
 
 
 def _digest_report(rule, selection, text: str) -> str:

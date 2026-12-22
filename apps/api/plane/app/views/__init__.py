@@ -300,6 +300,7 @@ from .ai_agents import (
     CopilotAgentAddBuiltinEndpoint,
     CopilotAgentApproversEndpoint,
     CopilotAgentBuiltinsEndpoint,
+    CopilotAgentMonitoringEndpoint,
     CopilotAgentRuleDetailEndpoint,
     CopilotAgentRuleRunsEndpoint,
     CopilotAgentRulesEndpoint,

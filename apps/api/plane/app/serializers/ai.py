@@ -203,7 +203,11 @@ class UserCopilotSettingsSerializer(BaseSerializer):
         return f"{int(hour):02d}:{int(minute):02d}"
 
     def validate_digest_delivery(self, value):
-        allowed = (UserCopilotSettings.DIGEST_INBOX, UserCopilotSettings.DIGEST_NOTIFICATION, UserCopilotSettings.DIGEST_EMAIL)
+        allowed = (
+            UserCopilotSettings.DIGEST_INBOX,
+            UserCopilotSettings.DIGEST_NOTIFICATION,
+            UserCopilotSettings.DIGEST_EMAIL,
+        )
         if value not in allowed:
             raise serializers.ValidationError(f"digest_delivery must be one of: {', '.join(allowed)}")
         return value
@@ -351,6 +355,17 @@ class CopilotAgentRuleSerializer(BaseSerializer):
     def get_last_run(self, obj: CopilotAgentRule):
         run = self.context.get("last_runs", {}).get(str(obj.id))
         return CopilotAgentRunSerializer(run).data if run is not None else None
+
+    def get_allowed_tools(self, obj: CopilotAgentRule):
+        """The tools a run may actually propose.
+
+        Read through the same policy the runner uses (write tier only, never a
+        destructive tool), so a row carrying one — written by a hand edit, not by
+        this API — shows what the agent can really do, not what is stored.
+        """
+        from plane.utils.copilot_agent_safety import enforce_tool_policy
+
+        return enforce_tool_policy(obj)
 
     def get_trigger_summary(self, obj: CopilotAgentRule) -> str:
         """The rule's trigger in one plain sentence for its card.

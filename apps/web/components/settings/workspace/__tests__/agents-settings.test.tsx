@@ -22,11 +22,15 @@ vi.mock("@plane/blocks/toast", () => ({ setToast: toast }));
 const service = vi.hoisted(() => ({
   getWorkspaceAgentSettings: vi.fn(),
   updateWorkspaceAgentSettings: vi.fn(),
+  getAgentMonitoring: vi.fn(),
+  updateCopilotAgentRule: vi.fn(),
 }));
 vi.mock("@plane/services", () => ({
   AICopilotService: class {
     getWorkspaceAgentSettings = service.getWorkspaceAgentSettings;
     updateWorkspaceAgentSettings = service.updateWorkspaceAgentSettings;
+    getAgentMonitoring = service.getAgentMonitoring;
+    updateCopilotAgentRule = service.updateCopilotAgentRule;
   },
 }));
 
@@ -42,9 +46,36 @@ const settings = (overrides: Partial<TWorkspaceAgentSettings> = {}): TWorkspaceA
   ...overrides,
 });
 
+const monitoring = () => ({
+  days: 7,
+  since: "2026-12-15T00:00:00Z",
+  rules: [],
+  totals: {
+    rules: 0,
+    paused_rules: 0,
+    runs: 0,
+    succeeded: 0,
+    failed: 0,
+    paused: 0,
+    skipped_budget: 0,
+    tokens: 0,
+    suggestions: 0,
+    accepted: 0,
+    rejected: 0,
+    expired: 0,
+    pending: 0,
+    acceptance_rate: null,
+  },
+  top_rejected: [],
+  paused: [],
+  budget: { daily_tokens: null, tokens_today: 0 },
+  viewer: { is_admin: true },
+});
+
 const renderSettings = async (data = settings(), isAdmin = true) => {
   service.getWorkspaceAgentSettings.mockResolvedValue(data);
   service.updateWorkspaceAgentSettings.mockResolvedValue(data);
+  service.getAgentMonitoring.mockResolvedValue(monitoring());
   // A fresh SWR cache per test, so one test's payload never leaks into the next.
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -59,6 +90,7 @@ describe("WorkspaceAgentsSettings", () => {
     cleanup();
     service.getWorkspaceAgentSettings.mockReset();
     service.updateWorkspaceAgentSettings.mockReset();
+    service.getAgentMonitoring.mockReset();
     toast.mockReset();
   });
 
@@ -141,5 +173,39 @@ describe("WorkspaceAgentsSettings", () => {
         expect.objectContaining({ type: "error", message: "The setting could not be saved." })
       )
     );
+  });
+  it("reports the runs the kill switch stopped", async () => {
+    const user = userEvent.setup();
+    await renderSettings();
+    service.updateWorkspaceAgentSettings.mockResolvedValue({ ...settings({ agents_enabled: false }), runs_stopped: 3 });
+
+    await user.click(screen.getByTestId("agents-master-switch"));
+
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "success", message: "Stopped 3 runs that were waiting or in progress." })
+      )
+    );
+  });
+
+  it("saves the daily agent budget when the field is left", async () => {
+    const user = userEvent.setup();
+    await renderSettings(settings({ agent_daily_tokens: null, max_agent_daily_tokens: 100000000 }));
+    service.updateWorkspaceAgentSettings.mockResolvedValue(settings({ agent_daily_tokens: 5000 }));
+
+    const input = screen.getByTestId("agents-budget-input");
+    await user.clear(input);
+    await user.type(input, "5000");
+    await user.tab();
+
+    await waitFor(() =>
+      expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("acme", { agent_daily_tokens: 5000 })
+    );
+  });
+
+  it("shows what the agents did in the monitoring panel", async () => {
+    await renderSettings();
+
+    expect(await screen.findByTestId("agent-monitoring")).toBeTruthy();
   });
 });

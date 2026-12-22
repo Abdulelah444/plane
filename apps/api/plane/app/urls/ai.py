@@ -8,6 +8,7 @@ from plane.app.views import (
     CopilotAgentAddBuiltinEndpoint,
     CopilotAgentApproversEndpoint,
     CopilotAgentBuiltinsEndpoint,
+    CopilotAgentMonitoringEndpoint,
     CopilotAgentRuleDetailEndpoint,
     CopilotAgentRuleRunsEndpoint,
     CopilotAgentRulesEndpoint,
@@ -273,6 +274,13 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/agents/builtins/add/",
         CopilotAgentAddBuiltinEndpoint.as_view(),
         name="copilot-agent-builtin-add",
+    ),
+    # What the agents did and cost: runs, failures, tokens and the suggestion
+    # acceptance rate per rule (the admin's monitoring screen, card 51).
+    path(
+        "workspaces/<str:slug>/ai/copilot/agents/monitoring/",
+        CopilotAgentMonitoringEndpoint.as_view(),
+        name="copilot-agent-monitoring",
     ),
     # "My agents": the caller's own suggest-only switch, digest time and channel.
     path(

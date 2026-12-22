@@ -799,8 +799,18 @@ export type TWorkspaceAgentSettings = {
   /** The master switch (and the kill switch). */
   agents_enabled: boolean;
   members_can_create_rules: boolean;
+  /** The workspace's daily ceiling on what agents may spend, in tokens (null = no ceiling). */
+  agent_daily_tokens?: number | null;
+  /** How many failed runs in a row pause an agent (0 = never). */
+  agent_max_consecutive_failures?: number;
+  max_agent_daily_tokens?: number;
+  max_consecutive_failures_limit?: number;
+  /** Agent tokens spent today across the workspace. */
+  agents_tokens_today?: number;
   builtins: TCopilotBuiltinAgent[];
   effective?: TCopilotEffectiveAgentSettings;
+  /** Set by the kill switch: how many queued or running runs it stopped. */
+  runs_stopped?: number;
 };
 
 /** What the workspace agents screen may change. */
@@ -810,6 +820,78 @@ export type TWorkspaceAgentSettingsUpdate = {
   members_can_create_rules?: boolean;
   /** The full list of built-in keys the workspace offers. */
   builtins?: string[];
+  /** The workspace's daily ceiling on what agents may spend, in tokens (null = no ceiling). */
+  agent_daily_tokens?: number | null;
+  /** How many failed runs in a row pause a rule (0 = never). */
+  agent_max_consecutive_failures?: number;
+};
+
+/** One rule's line in the monitoring panel (card 51). */
+export type TCopilotAgentMonitorRow = {
+  rule_id: string;
+  name: string;
+  kind: "workspace" | "personal" | string;
+  builtin_key: string;
+  owner: { id: string | null; name: string };
+  project_id: string | null;
+  enabled: boolean;
+  paused_code: string;
+  paused_reason: string;
+  /** Runs that started in the window, split by how they ended. */
+  runs: number;
+  succeeded: number;
+  failed: number;
+  paused: number;
+  skipped_budget: number;
+  /** Prompt + completion tokens spent in the window. */
+  tokens: number;
+  tokens_today: number;
+  last_run_at: string | null;
+  /** The suggestions the runs produced, and how people answered them. */
+  suggestions: number;
+  accepted: number;
+  rejected: number;
+  expired: number;
+  pending: number;
+  answered: number;
+  /** accepted / (accepted + rejected); null when nobody answered yet. */
+  acceptance_rate: number | null;
+  consecutive_failures: number;
+};
+
+/** What the workspace's agents did and cost (the monitoring panel). */
+export type TCopilotAgentMonitor = {
+  days: number;
+  since: string;
+  rules: TCopilotAgentMonitorRow[];
+  totals: {
+    rules: number;
+    paused_rules: number;
+    runs: number;
+    succeeded: number;
+    failed: number;
+    paused: number;
+    skipped_budget: number;
+    tokens: number;
+    suggestions: number;
+    accepted: number;
+    rejected: number;
+    expired: number;
+    pending: number;
+    acceptance_rate: number | null;
+  };
+  /** The rules people reject most (noisiest first), so they can be tuned. */
+  top_rejected: {
+    rule_id: string;
+    name: string;
+    rejected: number;
+    accepted: number;
+    suggestions: number;
+    acceptance_rate: number | null;
+  }[];
+  paused: { rule_id: string; name: string; paused_code: string; paused_reason: string }[];
+  budget: { daily_tokens: number | null; tokens_today: number };
+  viewer: { is_admin: boolean };
 };
 
 /** A project's own agent switches (project admin). */

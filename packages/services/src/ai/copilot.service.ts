@@ -28,6 +28,7 @@ import type {
   TAIProvider,
   TAIProviderInput,
   TAISectionGenerationResult,
+  TCopilotAgentMonitor,
   TCopilotAgentRule,
   TCopilotAgentRulesPayload,
   TCopilotAgentRunNow,
@@ -348,6 +349,16 @@ export class AICopilotService extends APIService {
     }
   ): Promise<TProjectAgentSettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/agents/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** What the workspace's agents did and cost over the last few days. */
+  async getAgentMonitoring(workspaceSlug: string, days?: number): Promise<TCopilotAgentMonitor> {
+    const query = days ? `?days=${days}` : "";
+    return this.get(`/api/workspaces/${workspaceSlug}/ai/copilot/agents/monitoring/${query}`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

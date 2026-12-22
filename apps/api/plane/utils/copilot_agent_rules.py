@@ -329,7 +329,7 @@ class RunBlock:
     kind: str = "transient"
 
 
-def _owner_name(rule) -> str:
+def owner_name(rule) -> str:
     """A short, safe name for the rule's owner (the person who must fix a pause)."""
     owner = getattr(rule, "owner", None)
     if owner is None:
@@ -448,7 +448,7 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
         # wondering whose.
         if user is None and rule.owner_id and rule.kind == CopilotAgentRule.KIND_WORKSPACE:
             message = (
-                f"Connect a personal AI provider for {_owner_name(rule)}, this agent's owner, to run this agent."
+                f"Connect a personal AI provider for {owner_name(rule)}, this agent's owner, to run this agent."
             )
         else:
             message = "Connect a personal AI provider to run this agent."
