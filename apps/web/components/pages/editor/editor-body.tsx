@@ -36,8 +36,6 @@ import { useRealtimePageEvents } from "@/hooks/use-realtime-page-events";
 import type { TExtendedEditorExtensionsConfig } from "@/hooks/pages";
 import type { EPageStoreType } from "@/hooks/store";
 import { useEditorFlagging } from "@/hooks/use-editor-flagging";
-import { useCopilot } from "@/hooks/store/use-copilot";
-import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 // store
 import type { TPageInstance } from "@/store/pages/base-page";
@@ -259,19 +257,9 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   // Inline AI edits: the ``/ai`` slash command and the selection bubble menu both
   // stream through this handler, which shows the Accept/Discard/Try-again dialog.
   const { onInlineEdit, dialogProps } = useInlineEdit(workspaceSlug);
-  // "Ask copilot" from the selection bubble menu: capture the selection as
-  // copilot context and open the panel.
-  const copilot = useCopilot();
-  const copilotContextStore = useCopilotContextStore();
-  // The page body's right-click menu: the clipboard rows plus "Ask copilot" over the selection.
+  // "Ask copilot" on the page body: the selection bar's button and the right-click menu's row, both
+  // capturing the selection as copilot context before the panel opens.
   const writingSelectionActions = useWritingSelectionActions();
-  const handleAskCopilot = useCallback(
-    ({ text }: { text: string }) => {
-      copilotContextStore.setTextSelection(text);
-      copilot.focus();
-    },
-    [copilot, copilotContextStore]
-  );
 
   const serverHandler: TServerHandler = useMemo(
     () => ({
@@ -396,8 +384,8 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             isFetchingFallbackBinary={isFetchingFallbackBinary}
             selectionActions={{
               ...pageCommentThreads?.selectionActions,
-              onAskCopilot: handleAskCopilot,
-              // The body's right-click menu carries the same copilot row as a selection bar.
+              // The selection bar's "Ask copilot" button and the right-click menu's row are the one
+              // hook, so the body carries neither without the other.
               ...writingSelectionActions,
             }}
           />

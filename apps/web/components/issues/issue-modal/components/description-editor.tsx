@@ -18,6 +18,7 @@ import { EFileAssetType } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
 import { getDescriptionPlaceholderI18n, getTabIndex } from "@plane/utils";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { TemplateService } from "@plane/services";
@@ -81,6 +82,8 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   const { isMobile } = usePlatformOS();
   // inline AI edits (``/ai`` slash command + selection menu)
   const { onInlineEdit, dialogProps } = useInlineEdit(workspaceSlug?.toString() ?? "");
+  // The description's selection bar and right-click menu both offer "Ask copilot" over the text.
+  const writingSelectionActions = useWritingSelectionActions();
 
   const { getIndex } = getTabIndex(ETabIndices.ISSUE_FORM, isMobile);
 
@@ -234,6 +237,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                   })
                 }
                 containerClassName="pt-3 min-h-[120px]"
+                selectionActions={writingSelectionActions}
                 uploadFile={async (blockId, file) => {
                   try {
                     const { asset_id } = await uploadEditorAsset({

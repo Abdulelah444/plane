@@ -4,12 +4,14 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
 import { useTranslation } from "@plane/i18n";
+import type { TEditorSelectionActions } from "@plane/editor";
 import type { TCommentsOperations, TIssueComment } from "@plane/types";
+import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { CommentCard } from "@/components/comments/card/root";
 import { CommentCreate } from "@/components/comments/comment-create";
 import type { TCommentQuote } from "@/components/comments/comment-create";
@@ -51,6 +53,9 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
   // hooks
   const { t } = useTranslation();
   const { data: currentUser } = useUser();
+  // A selection inside the reply composer carries the work item's own thread actions: Comment (quote
+  // it onto the description) and "Ask copilot" from the selection bar.
+  const askCopilotSelectionAction = useAskCopilotSelectionAction();
   const {
     activeThreadId,
     isPanelOpen,
@@ -67,6 +72,7 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
     submitAnchoredComment,
     getThreadAnchor,
     getThreadQuotedText,
+    selectionActions,
   } = useCommentThreadsPanel();
   const windowSize = useSize();
   const isMobile = windowSize[0] < MOBILE_BREAKPOINT;
@@ -108,6 +114,14 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
     </div>
   );
 
+  const composerSelectionActions = useMemo(
+    () => ({
+      ...selectionActions,
+      ...askCopilotSelectionAction,
+    }),
+    [selectionActions, askCopilotSelectionAction]
+  );
+
   const body = activeThreadId ? (
     <ThreadDetail
       workspaceSlug={workspaceSlug}
@@ -123,6 +137,7 @@ export const CommentThreadPanel = observer(function CommentThreadPanel(props: Pr
       onResolve={() => resolveThread(activeThreadId)}
       onReopen={() => reopenThread(activeThreadId)}
       onReveal={() => revealThread(activeThreadId)}
+      selectionActions={composerSelectionActions}
       onSubmitQuote={async (data, quotes) =>
         (
           await submitAnchoredComment(data, [
@@ -206,6 +221,8 @@ function ThreadDetail(props: {
   onResolve: () => void;
   onReopen: () => void;
   onReveal: () => void;
+  /** What the reply composer's selection bar offers besides "Ask copilot". */
+  selectionActions?: TEditorSelectionActions;
   onSubmitQuote: (
     data: Partial<Omit<TIssueComment, "anchors">>,
     quotes: TCommentQuote[]
@@ -227,6 +244,7 @@ function ThreadDetail(props: {
     onReopen,
     onReveal,
     onSubmitQuote,
+    selectionActions,
   } = props;
   const anchor = comments[0]?.anchors?.find((entry) => entry.thread_id === threadId);
   const quotedForComposer = anchor
@@ -311,6 +329,7 @@ function ThreadDetail(props: {
             activityOperations={activityOperations}
             projectId={projectId}
             quotes={quotedForComposer ? [{ threadId, text: quotedForComposer.text }] : []}
+            selectionActions={selectionActions}
             onSubmitQuote={onSubmitQuote}
           />
         </div>

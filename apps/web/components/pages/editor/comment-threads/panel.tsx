@@ -4,15 +4,17 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { useTranslation } from "@plane/i18n";
+import type { TEditorSelectionActions } from "@plane/editor";
 import type { TIssueComment, TPageComment } from "@plane/types";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
 // components
+import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { CommentCreate } from "@/components/comments/comment-create";
 import type { TCommentQuote } from "@/components/comments/comment-create";
 import { QuoteChip } from "@/components/comments/quote-chip";
@@ -57,7 +59,18 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     revealThread,
     submitAnchoredComment,
     destroyComment,
+    selectionActions,
   } = usePageCommentThreads();
+  // A selection inside these composers carries the page body's own actions: Comment (quote it into
+  // the composer, anchored on the page) and "Ask copilot" from the selection bar.
+  const askCopilotSelectionAction = useAskCopilotSelectionAction();
+  const composerSelectionActions = useMemo(
+    () => ({
+      ...selectionActions,
+      ...askCopilotSelectionAction,
+    }),
+    [selectionActions, askCopilotSelectionAction]
+  );
   const { data: currentUser } = useUser();
   // Follows live resizes, like the work item panel: full-height aside above
   // 768px, bottom sheet below.
@@ -120,6 +133,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       onResolve={() => resolveThread(threadId)}
       onReopen={() => reopenThread(threadId)}
       onReveal={() => revealThread(threadId)}
+      selectionActions={composerSelectionActions}
       onSubmitQuote={async (data, quotes) => {
         const anchor = getCommentsForThread(threadId)
           .flatMap((comment) => comment.anchors)
@@ -144,6 +158,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
             entityId={pageId}
             projectId={projectId}
             quotes={pendingQuotes.map((quote) => ({ threadId: quote.threadId, text: quote.text }))}
+            selectionActions={composerSelectionActions}
             onClearQuote={(id) => removePendingQuote(id)}
             onSubmitQuote={async (data, quotes) => {
               // Rebuild each anchor from the quote it names; prefix/suffix come
@@ -271,6 +286,8 @@ function PageThreadDetail(props: {
     data: Partial<Omit<TIssueComment, "anchors">>,
     quotes: TCommentQuote[]
   ) => Promise<string | undefined>;
+  /** What the reply composer's selection bar offers besides "Ask copilot". */
+  selectionActions?: TEditorSelectionActions;
 }) {
   const {
     currentUserId,
@@ -286,6 +303,7 @@ function PageThreadDetail(props: {
     onReopen,
     onReveal,
     onSubmitQuote,
+    selectionActions,
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
@@ -372,6 +390,7 @@ function PageThreadDetail(props: {
             entityId={pageId}
             projectId={projectId}
             quotes={[{ threadId, text: anchor.quoted_text }]}
+            selectionActions={selectionActions}
             onSubmitQuote={onSubmitQuote}
           />
         </div>

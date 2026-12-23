@@ -2,6 +2,37 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## "Ask copilot" on every writing surface — one hook, two entry points
+
+The editor's selection bubble menu draws Comment + Ask copilot only when the
+host passes those hooks, so a surface that wired the right-click menu's copilot
+row and not the bar's button looked correct in the menu and empty on selection.
+
+- **`useWritingSelectionActions` now returns both.** The right-click row
+  (`askCopilotMenuItem`, captured from the right-clicked text) and the bar's
+  button (`onAskCopilot`, handed the selection by the editor) come from one hook
+  and capture the selection into the copilot's context; a surface can no longer
+  carry one without the other.
+- **Surfaces with comment threads get the button separately.**
+  `useAskCopilotSelectionAction` (`ask-copilot-selection.ts`) exposes just the
+  bar's button, honouring the same `inlineEntries` switch. A work item's
+  description, a page body and a comment card spread the thread's actions and
+  then this one, instead of spreading the whole hook twice.
+- **The gap was plumbing, not rendering.** Wired into the composers that
+  previously omitted it: the work item activity composer, both thread-panel
+  reply composers, the new-work-item modal's and the intake modal's description,
+  and comment cards (bar and right-click) via `CommentCreate`'s new
+  `selectionActions` prop.
+- **`onCommentSelection` stays thread-only.** A surface without an anchor has
+  nowhere to quote a selection, so only the document-backed composers spread the
+  thread's Comment action in. Offering it in an intake form or a new-item draft
+  would quote text into a comment that does not exist yet.
+
+Verification: `apps/web/components/copilot/__tests__/ask-copilot-entry-points.test.tsx`
+(`useAskCopilotSelectionAction`: opens on the handed selection, disappears when
+inline entries are off); `tsc --noEmit` in `apps/web` and the copilot,
+comments and issue-detail suites (236 tests) pass.
+
 ## Bulk assign/labels — the through-model, not `M2M.set` (Copilot, DocOps 8)
 
 `update_work_items` (and the single `update_work_item`) assigned and labelled by

@@ -20,6 +20,10 @@ const contextStore = vi.hoisted(() => {
   const liveItems: Record<string, unknown> = {};
   return {
     liveItems,
+    textSelection: "" as string,
+    setTextSelection: vi.fn((text: string) => {
+      contextStore.textSelection = text;
+    }),
     get payload() {
       return { screen: Object.values(liveItems) };
     },
@@ -30,6 +34,7 @@ vi.mock("@/hooks/store/use-copilot", () => ({ useCopilot: () => store }));
 vi.mock("@/hooks/store/use-copilot-context", () => ({ useCopilotContextStore: () => contextStore }));
 
 import { AskCopilotButton } from "../ask-copilot-button";
+import { useAskCopilotSelectionAction } from "../ask-copilot-selection";
 import { useAskCopilotMenuItem } from "../ask-copilot-menu-item";
 import { usePowerKAskCopilotCommand } from "../power-k-ask-copilot";
 import { copilotTargetFrom, useCopilotInlineTarget } from "../use-copilot-inline";
@@ -219,5 +224,38 @@ describe("usePowerKAskCopilotCommand", () => {
     };
     render(<HookProbe renderContent={() => <Probe />} />);
     expect(commands).toHaveLength(0);
+  });
+});
+
+describe("useAskCopilotSelectionAction", () => {
+  beforeEach(() => {
+    store.surfaces.inlineEntries = true;
+    store.focus.mockClear();
+  });
+
+  it("opens the copilot on the text the selection bar handed over", () => {
+    contextStore.textSelection = "";
+    let action: ReturnType<typeof useAskCopilotSelectionAction> | undefined;
+    const Probe = () => {
+      action = useAskCopilotSelectionAction();
+      return null;
+    };
+    render(<HookProbe renderContent={() => <Probe />} />);
+
+    action?.onAskCopilot?.({ text: "the lease runs out in March" });
+
+    expect(store.focus).toHaveBeenCalledTimes(1);
+    expect(contextStore.textSelection).toBe("the lease runs out in March");
+  });
+
+  it("offers no button when the copilot's inline entry points are switched off", () => {
+    store.surfaces.inlineEntries = false;
+    let action: ReturnType<typeof useAskCopilotSelectionAction> | undefined;
+    const Probe = () => {
+      action = useAskCopilotSelectionAction();
+      return null;
+    };
+    render(<HookProbe renderContent={() => <Probe />} />);
+    expect(action?.onAskCopilot).toBeUndefined();
   });
 });

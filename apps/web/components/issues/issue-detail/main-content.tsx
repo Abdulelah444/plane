@@ -15,6 +15,7 @@ import { useTranslation } from "@plane/i18n";
 import type { TNameDescriptionLoader } from "@plane/types";
 import { EFileAssetType, EIssueServiceType } from "@plane/types";
 // components
+import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
@@ -83,11 +84,14 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { data: currentUser } = useUser();
   const { getUserDetails } = useMember();
   const { selectionActions, setEditorRef } = useCommentThreads();
-  // The description's right-click menu joins the thread actions with "Ask copilot" over the selection.
+  // The description joins the thread actions with "Ask copilot" over the selection, through both the
+  // selection bar's button and the right-click menu's row.
   const writingSelectionActions = useWritingSelectionActions();
+  const askCopilotSelectionAction = useAskCopilotSelectionAction();
   const descriptionSelectionActions = {
     ...selectionActions,
     ...writingSelectionActions,
+    ...askCopilotSelectionAction,
   };
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   // keep the provider's editor ref in sync so threads can be revealed/marked

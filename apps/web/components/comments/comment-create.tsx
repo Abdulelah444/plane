@@ -10,7 +10,7 @@ import { useForm, Controller } from "react-hook-form";
 // plane imports
 import { CommentBox } from "@plane/blocks/comment-box";
 import { EIssueCommentAccessSpecifier } from "@plane/constants";
-import type { EditorRefApi } from "@plane/editor";
+import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
 import type { TIssueComment, TCommentsOperations, TCommentAnchorTarget } from "@plane/types";
 import { isCommentEmpty } from "@plane/utils";
@@ -48,6 +48,13 @@ type TCommentCreate = {
   ) => Promise<string | undefined>;
   /** Dismiss one quote chip (by its thread id) without submitting. */
   onClearQuote?: (threadId: string) => void;
+  /**
+   * What else the composer's text-selection bar offers. "Ask copilot" is
+   * always there; a host whose comments are anchored on a document spreads the
+   * thread's own actions in too, so a selection can also be quoted into a new
+   * comment.
+   */
+  selectionActions?: TEditorSelectionActions;
 };
 
 /** The quote chip shown above the composer. */
@@ -71,6 +78,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     quotes,
     onSubmitQuote,
     onClearQuote,
+    selectionActions,
   } = props;
   // translation
   const { t } = useTranslation();
@@ -244,7 +252,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     }}
                     variant="none"
                     parentClassName="w-full rounded-none border-0 p-0"
-                    selectionActions={writingSelectionActions}
+                    selectionActions={{ ...writingSelectionActions, ...selectionActions }}
                     displayConfig={{
                       fontSize: "small-font",
                     }}

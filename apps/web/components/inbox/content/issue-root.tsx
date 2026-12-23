@@ -154,6 +154,7 @@ export const InboxIssueMainContent = observer(function InboxIssueMainContent(pro
             fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
             initialValue={issue.description_html ?? "<p></p>"}
             key={issue.id}
+            // The description's selection bar and right-click menu both offer "Ask copilot" over the text.
             selectionActions={isEditable ? writingSelectionActions : undefined}
             onSubmit={async (value, isMigrationUpdate) => {
               if (!issue.id || !issue.project_id) return;

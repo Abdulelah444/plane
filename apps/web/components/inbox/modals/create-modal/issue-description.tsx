@@ -15,6 +15,7 @@ import { EFileAssetType } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
 import { getDescriptionPlaceholderI18n, getTabIndex } from "@plane/utils";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { RichTextEditor } from "@/components/editor/rich-text/editor";
 // hooks
 import { useEditorAsset } from "@/hooks/store/use-editor-asset";
@@ -56,6 +57,8 @@ export const InboxIssueDescription = observer(function InboxIssueDescription(pro
   const { uploadEditorAsset, duplicateEditorAsset } = useEditorAsset();
   const { loader } = useProjectInbox();
   const { isMobile } = usePlatformOS();
+  // The description's selection bar and right-click menu both offer "Ask copilot" over the text.
+  const writingSelectionActions = useWritingSelectionActions();
 
   const { getIndex } = getTabIndex(ETabIndices.INTAKE_ISSUE_FORM, isMobile);
 
@@ -85,6 +88,7 @@ export const InboxIssueDescription = observer(function InboxIssueDescription(pro
         })
       }
       containerClassName={containerClassName}
+      selectionActions={writingSelectionActions}
       onEnterKeyPress={onEnterKeyPress}
       tabIndex={getIndex("description_html")}
       uploadFile={async (blockId, file) => {

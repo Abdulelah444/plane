@@ -14,9 +14,11 @@ import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 // local imports
 import { useAskCopilotMenuItem } from "./ask-copilot-menu-item";
+import { useAskCopilotOnSelection } from "./ask-copilot-selection";
 
 /**
- * The "Ask copilot" row of a writing surface's right-click menu.
+ * "Ask copilot" on a writing surface, through both entry points the editor offers:
+ * the row of its right-click menu and the button of its text-selection bar.
  *
  * The row itself is the one every other row menu gets from `useAskCopilotMenuItem` — same icon, same
  * label naming the entity on screen ("Ask copilot about OWNIT-12"), and the same switch that hides it
@@ -24,14 +26,18 @@ import { useAskCopilotMenuItem } from "./ask-copilot-menu-item";
  * the prompt asks about that text, and the text is captured as the copilot's text-selection context
  * before the panel opens: the ask is already about what the user right-clicked.
  *
+ * The bar's button receives the selection from the editor and captures it the same way. Both are built
+ * here so every surface carries one object and neither entry point is wired without the other.
+ *
  * Spread the result into a surface's `selectionActions`.
  */
-export function useWritingSelectionActions(): Pick<TEditorSelectionActions, "askCopilotMenuItem"> {
+export function useWritingSelectionActions(): Pick<TEditorSelectionActions, "askCopilotMenuItem" | "onAskCopilot"> {
   const { t } = useTranslation();
   const { focus } = useCopilot();
   const copilotContextStore = useCopilotContextStore();
   const selectionPrompt = useCallback(() => t("copilot.ask.about_selection"), [t]);
   const baseItem = useAskCopilotMenuItem(selectionPrompt);
+  const onAskCopilot = useAskCopilotOnSelection();
 
   const askCopilotMenuItem = useCallback((): TContextMenuItem | null => {
     if (!baseItem) return null;
@@ -45,5 +51,5 @@ export function useWritingSelectionActions(): Pick<TEditorSelectionActions, "ask
     };
   }, [baseItem, copilotContextStore, focus]);
 
-  return useMemo(() => ({ askCopilotMenuItem }), [askCopilotMenuItem]);
+  return useMemo(() => ({ askCopilotMenuItem, onAskCopilot }), [askCopilotMenuItem, onAskCopilot]);
 }

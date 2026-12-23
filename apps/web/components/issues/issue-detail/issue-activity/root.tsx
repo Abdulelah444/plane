@@ -16,6 +16,7 @@ import { useTranslation } from "@plane/i18n";
 //types
 import type { TFileSignedURLResponse, TIssueComment } from "@plane/types";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { CommentCreate } from "@/components/comments/comment-create";
 import {
   useOptionalCommentThreads,
@@ -115,6 +116,8 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
   const commentThreads = useOptionalCommentThreads();
   const pendingQuotes = commentThreads?.pendingQuotes ?? EMPTY_PENDING_QUOTES;
   const threadCount = commentThreads?.getThreads().length ?? 0;
+  // What the composer's selection bar offers besides the thread's Comment button.
+  const writingSelectionActions = useWritingSelectionActions();
 
   const project = getProjectById(projectId);
   const renderCommentCreationBox = useMemo(
@@ -147,9 +150,10 @@ export const IssueActivity = observer(function IssueActivity(props: TIssueActivi
           const comment = await commentThreads.submitAnchoredComment(data, anchors);
           return comment?.id as string | undefined;
         }}
+        selectionActions={writingSelectionActions}
       />
     ),
-    [workspaceSlug, issueId, activityOperations, projectId, pendingQuotes, commentThreads]
+    [workspaceSlug, issueId, activityOperations, projectId, pendingQuotes, commentThreads, writingSelectionActions]
   );
   if (!project) return <></>;
 
