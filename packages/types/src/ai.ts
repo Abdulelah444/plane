@@ -330,7 +330,9 @@ export type TCopilotPreviewDiff = {
     /** A cross-project move: each item's old → new identifier and what is dropped. */
     | "move_work_items_to_project"
     /** One template applied to many documents: one before/after row per document. */
-    | "apply_template_to_many";
+    | "apply_template_to_many"
+    /** A description revert: the current body against the saved version's body. */
+    | "restore_work_item_description";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
   items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
   count: number;

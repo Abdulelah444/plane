@@ -254,3 +254,112 @@ class TestPreviewDiff:
             )
             == {}
         )
+
+
+@pytest.mark.django_db
+class TestRestoreDescriptionPreview:
+    """A description revert previews as the same text diff as an update.
+
+    The card shows the live body against the saved version's body plus where
+    that version came from, so an overwrite is never approved unseen. A version
+    the restore itself would refuse gets no preview rather than a false one.
+    """
+
+    def _item(self, project, create_user, html="<p>Current body</p>"):
+        return Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Tenancy plan",
+            description_html=html,
+            description_stripped="Current body",
+            created_by=create_user,
+        )
+
+    def _version(self, project, item, create_user, html="<p>The old tenancy plan</p>"):
+        from plane.db.models import IssueDescriptionVersion
+
+        return IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html=html,
+        )
+
+    def test_revert_previews_the_current_body_against_the_version(self, project, create_user):
+        item = self._item(project, create_user)
+        version = self._version(project, item, create_user)
+
+        diff = preview_diff(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(version.id)},
+        )
+
+        assert diff["tool"] == "restore_work_item_description"
+        assert diff["count"] == 1
+        assert len(diff["items"]) == 1
+        # The item is named by its identifier, never its UUID.
+        assert diff["items"][0]["identifier"].startswith("CAP-")
+        assert str(item.id) not in diff["items"][0]["identifier"]
+
+        fields = {row["field"]: row for row in diff["items"][0]["fields"]}
+        # The prose row is a text diff: current body before, restored body after.
+        assert fields["description"]["is_text"] is True
+        assert fields["description"]["before"].strip() == "Current body"
+        assert fields["description"]["after"].strip() == "The old tenancy plan"
+        # The provenance row names who saved the version, and the card promises
+        # the current body is captured before the overwrite.
+        assert fields["restoring from"]["after"].startswith("version saved ")
+        assert fields["saved by"]["after"] == (create_user.display_name or create_user.email)
+        assert fields["current description"]["after"] == "saved as a new version first"
+
+    def test_a_version_of_another_item_gets_no_preview(self, project, create_user):
+        item = self._item(project, create_user)
+        other = Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Other",
+            created_by=create_user,
+        )
+        foreign = self._version(project, other, create_user, html="<p>Not your version</p>")
+
+        assert (
+            preview_diff(
+                create_user,
+                project.workspace.slug,
+                "restore_work_item_description",
+                {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(foreign.id)},
+            )
+            == {}
+        )
+
+    def test_a_missing_or_malformed_version_gets_no_preview(self, project, create_user):
+        item = self._item(project, create_user)
+        for version_id in ("not-a-uuid", "00000000-0000-0000-0000-000000000000"):
+            assert (
+                preview_diff(
+                    create_user,
+                    project.workspace.slug,
+                    "restore_work_item_description",
+                    {"project_id": str(project.id), "identifier": str(item.id), "version_id": version_id},
+                )
+                == {}
+            )
+
+    def test_the_preview_matches_what_the_restore_writes(self, project, create_user):
+        from plane.utils.ai_copilot import execute_action
+        from plane.utils.copilot_text import markdown_of_html
+
+        item = self._item(project, create_user)
+        version = self._version(project, item, create_user, html="<p>The <strong>old</strong> plan</p>")
+        args = {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(version.id)}
+
+        preview = preview_diff(create_user, project.workspace.slug, "restore_work_item_description", args)
+        promised = {row["field"]: row for row in preview["items"][0]["fields"]}["description"]["after"]
+
+        result = execute_action(create_user, project.workspace.slug, "restore_work_item_description", args)
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert markdown_of_html(item.description_html) == promised

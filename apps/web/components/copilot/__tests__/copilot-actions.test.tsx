@@ -340,6 +340,84 @@ describe("CopilotActions preview diff", () => {
   });
 });
 
+const restoreAction = (overrides: Partial<Action> = {}): Action =>
+  ({
+    id: "r1",
+    tool: "restore_work_item_description",
+    arguments: { project_id: "proj-1", identifier: "CAP-1", version_id: "v1" },
+    description: "Restore CAP-1 to description version v1 (overwrites the current description)",
+    status: "waiting",
+    proposed_at: new Date().toISOString(),
+    preview_diff: {
+      tool: "restore_work_item_description",
+      items: [
+        {
+          identifier: "CAP-1",
+          fields: [
+            {
+              field: "description",
+              before: "The body as it is now.",
+              after: "The body as it was.",
+              is_text: true,
+            },
+            { field: "restoring from", before: "", after: "version saved 2026-01-04T09:00:00+00:00" },
+            { field: "saved by", before: "", after: "Ada Lovelace" },
+            { field: "current description", before: "", after: "saved as a new version first" },
+          ],
+        },
+      ],
+      count: 1,
+    },
+    ...overrides,
+  }) as Action;
+
+describe("CopilotActions description revert", () => {
+  beforeEach(() => {
+    copilot.approve.mockClear();
+    copilot.reject.mockClear();
+    copilot.isApplyingDecision = false;
+    copilot.alwaysShowDiffs = true;
+  });
+
+  it("shows the before/after text diff instead of raw JSON", () => {
+    render(<CopilotActions workspaceSlug="acme" actions={[restoreAction()]} />);
+
+    // The prose renders through the word diff: only what changes is marked —
+    // the words going away and the words coming back — so the unchanged text is
+    // never repeated as "before → after".
+    expect(screen.getByText("isnow.")).toBeTruthy();
+    expect(screen.getByText("was.")).toBeTruthy();
+    expect(screen.queryByText(/→ The body as it was\./)).toBeNull();
+    // Where the version came from and the safety promise are on the card.
+    expect(screen.getByText(/version saved 2026-01-04T09:00:00\+00:00/)).toBeTruthy();
+    expect(screen.getByText(/Ada Lovelace/)).toBeTruthy();
+    expect(screen.getByText(/saved as a new version first/)).toBeTruthy();
+    // It is not the raw arguments dump.
+    expect(screen.queryByText(/"version_id"/)).toBeNull();
+  });
+
+  it("keeps the destructive warning and approves without an override", async () => {
+    const user = userEvent.setup();
+    render(<CopilotActions workspaceSlug="acme" actions={[restoreAction()]} />);
+
+    expect(screen.getByText("⚠")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Approve anyway" }));
+
+    // A revert names one version; there is nothing to edit, so no override is sent.
+    expect(copilot.approve).toHaveBeenCalledWith("acme", "r1");
+  });
+
+  it("falls back to the plain card when the server sent no preview", () => {
+    render(
+      <CopilotActions workspaceSlug="acme" actions={[restoreAction({ preview_diff: undefined } as Partial<Action>)]} />
+    );
+
+    // No diff to show, but the description and Approve are still there.
+    expect(screen.getByText(/Restore CAP-1 to description version v1/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve anyway" })).toBeTruthy();
+  });
+});
+
 const batchUpdateAction = (id: string, description: string, priority = "high"): Action =>
   ({
     id,

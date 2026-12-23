@@ -61,6 +61,7 @@ from plane.utils.copilot_registry import (
     page_queryset,
 )
 from django.db.models import Q
+from django.core.exceptions import ValidationError
 from plane.app.serializers import IssueCreateSerializer
 from crum import set_current_user
 
@@ -1319,13 +1320,27 @@ def _restored_description(version):
     )
 
 
+def _restore_payload_text(version):
+    """The readable description text a restore would write, or ``None``.
+
+    A card previews a revert by showing the text of the version it restores, so
+    it must read the version through the very conversion the write uses. ``None``
+    means the restore itself would refuse this version (malformed or stripped
+    HTML), and the preview has nothing honest to show.
+    """
+    payload, error = _restored_description(version)
+    if error or payload is None:
+        return None
+    return markdown_of_html(payload["description_html"])
+
+
 def _execute_restore_work_item_description(user, slug, args, project, project_id):
     issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
     if issue is None:
         return {"error": "Work item not found or access denied"}
     try:
         version = IssueDescriptionVersion.objects.filter(issue_id=issue.id, pk=args.get("version_id")).first()
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, ValidationError):
         # A malformed (non-UUID) version id is simply not a version of this item.
         version = None
     if version is None:

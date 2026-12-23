@@ -32,6 +32,9 @@ const DESTRUCTIVE_ACTIONS = new Set([
   "delete_module",
   "delete_view",
   "restore_page_version",
+  // A description revert overwrites the current body; it is saved first, but
+  // the card still warns before the overwrite.
+  "restore_work_item_description",
   "archive_page",
   "delete_page",
   "delete_sticky",
@@ -230,6 +233,14 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
             onReject={reject}
             disabled={disabled}
           />
+        ) : pending[0].tool === "restore_work_item_description" ? (
+          <RestoreDescriptionCard
+            workspaceSlug={workspaceSlug}
+            action={pending[0]}
+            onApprove={approve}
+            onReject={reject}
+            disabled={disabled}
+          />
         ) : (
           <SimpleActionCard
             workspaceSlug={workspaceSlug}
@@ -404,6 +415,56 @@ function RejectControl(props: { onReject: (note?: string) => void; disabled?: bo
   );
 }
 
+/**
+ * `restore_work_item_description` — a description revert. The whole card is the
+ * before/after text diff (the live body against the saved version's body, plus
+ * where the version came from), so nobody approves an overwrite they cannot
+ * read. There is nothing to edit: the proposal names one version to put back.
+ */
+const RestoreDescriptionCard = observer(function RestoreDescriptionCard(props: {
+  workspaceSlug: string;
+  action: Action;
+  onApprove: (workspaceSlug: string, actionId: string, argumentsOverride?: Record<string, unknown>) => void;
+  onReject: RejectHandler;
+  disabled?: boolean;
+}) {
+  const { workspaceSlug, action, onApprove, onReject, disabled } = props;
+  const { t } = useTranslation();
+  const { alwaysShowDiffs } = useCopilot();
+  const destructive = DESTRUCTIVE_ACTIONS.has(action.tool);
+
+  return (
+    <div
+      className={cn(
+        "w-full rounded-md border p-3",
+        destructive ? "border-danger-strong bg-danger-subtle/50" : "border-subtle"
+      )}
+    >
+      {destructive && (
+        <p className="mb-1 flex items-center gap-1.5 text-caption-md-medium text-danger-primary">
+          <span aria-hidden>⚠</span> {t("copilot.actions.this_cannot_be_undone")}
+        </p>
+      )}
+      <p className="text-body-sm-medium text-primary">{action.description}</p>
+      {action.preview_diff && alwaysShowDiffs && <PreviewDiff diff={action.preview_diff} />}
+      <div className="mt-2 flex items-center gap-2">
+        <Button
+          variant={destructive ? "danger" : "primary"}
+          size="md"
+          stretch="auto"
+          label={destructive ? t("copilot.actions.approve_anyway") : t("copilot.actions.approve")}
+          disabled={disabled}
+          onClick={() => void onApprove(workspaceSlug, action.id)}
+        />
+        <RejectControl disabled={disabled} onReject={(note) => onReject(workspaceSlug, action.id, note)} />
+      </div>
+      <div className="mt-1">
+        <Countdown proposedAt={action.proposed_at} />
+      </div>
+    </div>
+  );
+});
+
 function SimpleActionCard(props: {
   workspaceSlug: string;
   action: Action;
@@ -499,13 +560,14 @@ const BULK_DIFF_ITEM_CAP = 10;
 
 /**
  * Tools whose preview is about one thing, so the card shows that thing's
- * before/after rows directly: a single work item, a project's settings, or a
- * move of one item into another project.
+ * before/after rows directly: a single work item, a project's settings, a
+ * move of one item into another project, or one description revert.
  */
 const SINGLE_ITEM_DIFF_TOOLS = new Set<TCopilotPreviewDiff["tool"]>([
   "update_work_item",
   "update_project",
   "move_work_items_to_project",
+  "restore_work_item_description",
 ]);
 
 /**

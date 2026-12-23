@@ -13,6 +13,11 @@ module, cycle, parent, estimate), and emits one ``{field, before, after}`` row
 per real change. The description is emitted as a plain-text pair so the card can
 render a word diff.
 
+A description revert (``restore_work_item_description``) is previewed the same
+way: the live description's text against the saved version's text, plus the rows
+that say where the version came from and that the current body is captured
+first, so approving an overwrite is never approving an unseen change.
+
 The shape is JSON-safe and kept small: bulk updates cap the per-item list and
 carry a ``count`` so the card can show "priority: 14 items medium → high"
 without shipping 14 identical rows.
@@ -257,6 +262,69 @@ def _field_diff(issue, changed_fields: dict) -> list[dict]:
     # Drop rows where nothing actually changes (the model proposed the current
     # value, or an id did not resolve). Keeps the card honest about what will move.
     return [row for row in rows if row["before"] != row["after"]]
+
+
+def _restore_preview(user, slug: str, args: dict) -> dict:
+    """The before/after rows for a ``restore_work_item_description`` proposal.
+
+    A revert overwrites the whole description, so this is a text diff — the live
+    description against the saved version's text — rendered by the card's word
+    diff exactly like an ``update_work_item`` description change. It reads the
+    version the write itself would read (this item's version, decoded the same
+    way), so a card never previews text the restore would not put back. Rows that
+    show what else the restore touches (where the version came from, that the
+    current body is saved first) ride along in the same ``items[0].fields`` list.
+
+    An unresolvable item or version (a stale id, a version of another item, an
+    HTML the validator now rejects) yields ``{}``: the card falls back to its
+    plain summary rather than claiming a change that cannot happen.
+    """
+    from django.core.exceptions import ValidationError
+
+    from plane.db.models import IssueDescriptionVersion
+    from plane.utils.copilot.tools.work_items import _restore_payload_text
+
+    issue = _issue_by_identifier(user, slug, args.get("project_id"), args.get("identifier", ""))
+    if issue is None:
+        return {}
+    try:
+        version = (
+            IssueDescriptionVersion.objects.select_related("owned_by")
+            .filter(issue_id=issue.id, pk=args.get("version_id"))
+            .first()
+        )
+    except (ValueError, TypeError, ValidationError):
+        # A malformed (non-UUID) version id is simply not a version of this item.
+        return {}
+    if version is None:
+        return {}
+    restored_text = _restore_payload_text(version)
+    if restored_text is None:
+        return {}
+
+    identifier = _issue_identifier(issue)
+    rows: list[dict] = [
+        {
+            "field": "description",
+            "before": markdown_of_html(issue.description_html),
+            "after": restored_text,
+            "is_text": True,
+        }
+    ]
+
+    saved_at = version.last_saved_at.isoformat() if version.last_saved_at else ""
+    saved_by = ""
+    if version.owned_by is not None:
+        saved_by = version.owned_by.display_name or version.owned_by.email or ""
+    if saved_at:
+        rows.append({"field": "restoring from", "before": "", "after": f"version saved {saved_at}"})
+    if saved_by:
+        rows.append({"field": "saved by", "before": "", "after": saved_by})
+    # The restore captures the body it replaces as a new version first, which is
+    # why a destructive overwrite is itself reversible. Say so on the card.
+    rows.append({"field": "current description", "before": "", "after": "saved as a new version first"})
+
+    return {"tool": "restore_work_item_description", "items": [{"identifier": identifier, "fields": rows}], "count": 1}
 
 
 def _changed_fields(tool: str, args: dict) -> dict:
@@ -886,6 +954,10 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
     A template write gets a description preview (see :func:`_template_preview`):
     which sections are written, how many, and the plain-text before/after, so a
     card never hides what a section write does to a description.
+
+    A description revert gets the same text diff as an update (see
+    :func:`_restore_preview`), so the body now and the body coming back are both
+    on the card before anyone approves the overwrite.
     """
     if tool in _RULE_TOOLS:
         return _rule_preview(user, slug, tool, args)
@@ -904,6 +976,9 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
 
     if tool == "move_work_items_to_project":
         return _move_preview(user, slug, args)
+
+    if tool == "restore_work_item_description":
+        return _restore_preview(user, slug, args)
 
     if tool not in _UPDATE_DIFF_FIELDS:
         return {}
