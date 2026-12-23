@@ -233,6 +233,23 @@ class TestSystemPromptRules:
         assert "Let me first read" in self.PROMPT
         assert "just do it and answer" in self.PROMPT
 
+    def test_the_visual_rule_names_the_tool(self):
+        # A "draw me this" turn must reach for a visual, not prose; a prompt
+        # rewrite that drops the rule is a silent regression.
+        assert "insert_visual" in self.PROMPT
+
+    def test_the_visual_rule_picks_a_kind(self):
+        assert "mermaid" in self.PROMPT
+        assert "chart" in self.PROMPT
+        assert "html" in self.PROMPT
+        # The hard rule: a chart carries tool numbers only, never invented ones.
+        assert "never invented" in self.PROMPT
+
+    def test_the_visual_rule_keeps_the_source_out_of_the_reply(self):
+        assert "never paste its source" in self.PROMPT
+        # And it defers to keeping answers short: a bullet, not a second answer.
+        assert "A visual replaces a long list, never a short answer." in self.PROMPT
+
 
 @pytest.mark.unit
 class TestScreenHas:
