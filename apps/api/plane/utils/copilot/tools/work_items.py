@@ -2,7 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""work_items Copilot tools."""
+"""work_items Copilot tools.
+
+Visuals used to live here as ``insert_html_block``. They moved to the ``visuals``
+area, where ``insert_visual`` writes a Mermaid diagram, a chart or an HTML document
+into a work item, a page, a comment or a template section; ``insert_html_block``
+survives there as a thin deprecated alias. Both are now switchable with the same
+write settings as their neighbours.
+"""
 
 from plane.utils.copilot.base import Tool, registry
 from plane.db.models import (
@@ -1293,51 +1300,6 @@ def _run_list_deleted_work_items(user, slug, args):
     return result
 
 
-def _execute_insert_html_block(user, slug, args, project, project_id):
-    from plane.utils.content_validator import validate_html_content
-
-    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
-    if issue is None:
-        return {"error": "Work item not found or access denied"}
-    fragment = (args.get("html") or "").strip()
-    if not fragment:
-        return {"error": "There is no HTML to insert"}
-
-    # The block stores its source in the same shape the editor writes, so the
-    # editor can open and edit it later; the sandbox is what makes it safe.
-    import html as _html
-    import json as _json
-    import uuid as _uuid
-
-    # The caption is the block's readable fallback: exports, search and the
-    # assistant's own readers get one line about the visual, never its source.
-    caption = (args.get("caption") or "").strip()
-    payload_data = {"kind": "htmlBlock", "html": fragment}
-    if caption:
-        payload_data["caption"] = caption
-    payload = _json.dumps(payload_data)
-    escaped = _html.escape(payload, quote=True)
-    fallback = f"<p>{_html.escape(caption)}</p>" if caption else ""
-    block = (
-        f'<div data-block="true" data-block-kind="htmlBlock" '
-        f'data-block-id="blk-{_uuid.uuid4().hex[:10]}" data-block-data="{escaped}">'
-        f'{fallback}</div>'
-    )
-    existing = issue.description_html or "<p></p>"
-    combined = block if args.get("append") is False else f"{existing}{block}"
-    is_valid, message, clean_html = validate_html_content(combined)
-    if not is_valid:
-        return {"error": f"Description rejected: {message}"}
-
-    set_current_user(user)
-    try:
-        issue.description_html = clean_html or combined
-        issue.save(update_fields=["description_html", "updated_at"])
-    finally:
-        set_current_user(None)
-    return {"identifier": _issue_identifier(issue), "inserted": "html block"}
-
-
 def _execute_create_work_items_from_table(user, slug, args, project, project_id):
     from plane.utils.copilot_tasks_table import create_from_tasks_table
 
@@ -1509,10 +1471,6 @@ def _describe_list_archived_work_items(user, slug, args):
 
 def _describe_list_deleted_work_items(user, slug, args):
     return "Run list_deleted_work_items"
-
-
-def _describe_insert_html_block(user, slug, args):
-    return "Run insert_html_block"
 
 
 def _describe_create_work_items_from_table(user, slug, args):
@@ -2500,46 +2458,6 @@ TOOLS = [
         run=_run_list_deleted_work_items,
         describe=_describe_list_deleted_work_items,
         activity_line=_activity_list_deleted_work_items,
-    ),
-    Tool(
-        name='insert_html_block',
-        tier="mutating",
-        area='work_items',
-        schema={
-            "type": "function",
-            "function": {
-                "name": "insert_html_block",
-                "description": (
-                    "Write a visual into a work item: any HTML the assistant can produce (a flow "
-                    "chart, a diagram, a small UI sketch, a chart). It is stored as a sandboxed HTML "
-                    "block in the description, so scripts run only inside an isolated frame. Use it "
-                    "when asked to visualise something. Requires approval."
-                ),
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "project_id": {"type": "string"},
-                        "identifier": {"type": "string"},
-                        "html": {"type": "string", "description": "A self-contained HTML fragment"},
-                        "caption": {
-                            "type": "string",
-                            "description": (
-                                "One short line saying what the visual shows. It is what readers who "
-                                "cannot run the HTML (exports, search, the assistant re-reading this "
-                                "work item) see instead of the source, so always pass one."
-                            ),
-                        },
-                        "append": {
-                            "type": "boolean",
-                            "description": "Append to the description (default) or replace it",
-                        },
-                    },
-                    "required": ["project_id", "identifier", "html"],
-                },
-            },
-            },
-        execute=_execute_insert_html_block,
-        describe=_describe_insert_html_block,
     ),
     Tool(
         name='create_work_items_from_table',

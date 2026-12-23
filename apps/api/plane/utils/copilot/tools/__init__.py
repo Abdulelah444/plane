@@ -29,6 +29,7 @@ from plane.utils.copilot.tools import (  # noqa: F401
     templates,
     vault,
     views,
+    visuals,
     webhooks,
     work_items,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "templates",
     "vault",
     "views",
+    "visuals",
     "webhooks",
     "work_items",
 ]

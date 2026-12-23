@@ -346,6 +346,14 @@ WRITABLE_ENTITY_KEYS = tuple(key for key, ent in REGISTRY.items() if not ent.rea
 # disabled set (see ``disabled_tools_for`` in ai_copilot), on top of the
 # per-tool switches. Every mutating/destructive tool belongs to exactly one
 # entity, so an admin can reason at either granularity.
+#
+# ``insert_visual`` spans document bodies, comments and template sections — a
+# single tool, which the "exactly one entity" invariant forces into one set. It
+# is filed under work items: that is its default and most common target, and it
+# is the document whose description it writes first. A workspace that switches
+# work-item writes off therefore loses visuals everywhere, which is the safe
+# reading — a visual *is* a document write. (Comments and pages still keep their
+# own write tools for their own bodies.)
 ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
     "work_item": frozenset(
         {
@@ -362,6 +370,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "remove_work_item_reaction",
             "add_work_item_subscribers",
             "remove_work_item_subscribers",
+            "insert_visual",
             "insert_html_block",
             "restore_work_item",
             "archive_work_item",

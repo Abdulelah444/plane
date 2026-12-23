@@ -403,7 +403,11 @@ COPILOT_TOOL_CATALOGUE = {
     "add_comment_attachment": {"label": "Attach vault files to work item comments", "kind": "write"},
     "add_work_item_comment_reaction": {"label": "React to work item comments", "kind": "write"},
     "remove_work_item_comment_reaction": {"label": "Remove a reaction from a work item comment", "kind": "write"},
-    "insert_html_block": {"label": "Write HTML visuals into a work item", "kind": "write"},
+    "insert_visual": {"label": "Write Mermaid diagrams, charts and HTML visuals into documents", "kind": "write"},
+    "insert_html_block": {
+        "label": "Write HTML visuals into a work item (deprecated: use insert_visual)",
+        "kind": "write",
+    },
     "archive_work_item": {"label": "Archive work items (reversible)", "kind": "destructive"},
     "delete_work_item": {"label": "Delete work items", "kind": "destructive"},
     "archive_work_items": {"label": "Archive several work items at once (reversible)", "kind": "destructive"},

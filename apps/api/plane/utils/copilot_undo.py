@@ -1362,6 +1362,78 @@ def _inv_restore_document(args, before, result):
     return _plan(steps, summary)
 
 
+def _snap_insert_visual(user, slug, args, project, project_id):
+    """The exact description (or comment target) a visual write is about to change.
+
+    One snapshot serves all four targets, because the undo is one of two things:
+    put a document's previous description back, or delete the comment a visual
+    created. Which one is decided by ``target``; for ``insert_html_block`` the
+    target is always the work item.
+    """
+    from plane.utils.copilot._helpers import _resolve_issue, _resolve_page
+    from plane.utils.copilot.visuals import VISUAL_TARGETS
+
+    target = str(args.get("target") or "").strip().lower() or "work_item"
+    snapshot: dict = {"target": target if target in VISUAL_TARGETS else "work_item"}
+
+    if target == "comment":
+        if args.get("page_id") and not args.get("identifier"):
+            page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+            if page is not None:
+                snapshot.update({"page_comment": True, "document_id": str(page.id)})
+        else:
+            issue = _resolve_issue(user, slug, project_id, args.get("identifier") or "")
+            if issue is not None:
+                snapshot.update({"page_comment": False, "document_id": str(issue.id)})
+        return snapshot
+
+    # work_item, page and template_section all change a document's description.
+    if target == "page" or args.get("page_id"):
+        page = _resolve_page(user, slug, project_id, args.get("target_id") or args.get("page_id") or "")
+        if page is None:
+            return snapshot
+        snapshot.update(
+            {"document_kind": "page", "document_id": str(page.id), "html": page.description_html or ""}
+        )
+        return snapshot
+
+    issue = _resolve_issue(
+        user, slug, project_id, args.get("target_id") or args.get("identifier") or ""
+    )
+    if issue is None:
+        return snapshot
+    snapshot.update({"document_kind": "issue", "document_id": str(issue.id), "html": issue.description_html or ""})
+    return snapshot
+
+
+def _inv_restore_visual(args, before, result):
+    """Undo a visual write: restore the document, or delete the comment it created."""
+    if result.get("error"):
+        return _not_undoable("Nothing was written, so there is nothing to undo.")
+    target = before.get("target") or "work_item"
+
+    if target == "comment":
+        comment_id = result.get("id")
+        if not comment_id:
+            return _not_undoable("The comment was not created, so there is nothing to undo.")
+        op = "delete_page_comment" if before.get("page_comment") else "delete_comment"
+        return _plan([{"op": op, "id": str(comment_id)}], "Delete the comment holding the visual")
+
+    if not before.get("document_id"):
+        return _not_undoable("The document was not found, so its previous description cannot be restored.")
+    return _plan(
+        [
+            {
+                "op": "set_descriptions",
+                "target_kind": before.get("document_kind") or "issue",
+                "target_id": before.get("document_id"),
+                "html": before.get("html") or "",
+            }
+        ],
+        "Restore the document's previous description",
+    )
+
+
 def _snap_template_documents(user, slug, args, project, project_id):
     """Every document a bulk template write is about to change, with its description.
 
@@ -2724,7 +2796,6 @@ NOT_UNDOABLE: dict[str, str] = {
     "delete_work_item_comment": "Comments are deleted permanently and cannot be restored.",
     "delete_page_comment": "Comments are deleted permanently and cannot be restored.",
     "invite_project_members": "Invitations are sent by email and cannot be recalled.",
-    "insert_html_block": "This splices HTML into a description in place and cannot be reversed automatically.",
     "create_work_items_from_table": "The rows created from a table cannot be reversed as one unit.",
     "delete_module": "Modules are deleted permanently and cannot be restored.",
     "transfer_unfinished_work": (
@@ -2780,6 +2851,8 @@ SNAPSHOT: dict[str, Callable] = {
     "remove_work_item_subscribers": _snap_issue_keyed,
     "add_work_item_comment": _snap_create,
     "add_anchored_comment": _snap_create,
+    "insert_visual": _snap_insert_visual,
+    "insert_html_block": _snap_insert_visual,
     "resolve_thread": _snap_resolve_thread,
     "create_module": _snap_create,
     "create_modules": _snap_create,
@@ -2885,6 +2958,8 @@ INVERSE: dict[str, Callable] = {
     "remove_work_item_subscribers": _inv_add_subscribers,
     "add_work_item_comment": _inv_delete_comment,
     "add_anchored_comment": _inv_delete_comment,
+    "insert_visual": _inv_restore_visual,
+    "insert_html_block": _inv_restore_visual,
     "resolve_thread": _inv_resolve_thread,
     "create_module": _inv_create_module,
     "create_modules": _inv_create_modules,
