@@ -110,6 +110,11 @@ class TestToolRegistry:
         assert "restore_work_item" not in DESTRUCTIVE_TOOLS
         assert not is_destructive("restore_work_item")
 
+    def test_restoring_a_description_is_destructive(self):
+        assert "restore_work_item_description" in DESTRUCTIVE_TOOLS
+        assert "restore_work_item_description" in ALL_TOOLS
+        assert is_destructive("restore_work_item_description")
+
 
 @pytest.mark.contract
 class TestEstimateValue:
@@ -963,6 +968,101 @@ class TestReads:
             {"project_id": str(project.id), "identifier": str(uuid.uuid4())},
         )
         assert "error" in missing
+
+    @pytest.mark.django_db
+    def test_a_description_version_restores_the_description(self, project, item, create_user):
+        from django.utils import timezone
+
+        item.description_html = "<p>Current body</p>"
+        item.description_stripped = "Current body"
+        item.save()
+        older = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html="<p>The old tenancy plan</p>",
+            last_saved_at=timezone.now() - timezone.timedelta(days=1),
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(older.id)},
+        )
+        assert "error" not in result, result
+        assert result["restored"] is True
+        item.refresh_from_db()
+        assert item.description_html == "<p>The old tenancy plan</p>"
+        # The stripped text is re-derived when the version did not carry it.
+        assert item.description_stripped == "The old tenancy plan"
+
+        # The body that was replaced was captured as a new version first, so
+        # history is never destroyed and the restore can itself be reverted.
+        captured = IssueDescriptionVersion.objects.get(pk=result["previous_version_id"])
+        assert captured.description_html == "<p>Current body</p>"
+        assert captured.owned_by_id == create_user.id
+
+        again = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": captured.id},
+        )
+        assert "error" not in again, again
+        item.refresh_from_db()
+        assert item.description_html == "<p>Current body</p>"
+        assert IssueDescriptionVersion.objects.filter(issue=item).count() == 3
+
+    @pytest.mark.django_db
+    def test_a_version_from_another_item_is_refused(self, project, item, create_user):
+        other = _other_item(project, create_user, "Other")
+        foreign = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=other,
+            owned_by=create_user,
+            description_html="<p>Not your version</p>",
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(foreign.id)},
+        )
+        assert "error" in result
+        item.refresh_from_db()
+        assert "Not your version" not in item.description_html
+
+    @pytest.mark.django_db
+    def test_script_inside_a_version_is_stripped_on_restore(self, project, item, create_user):
+        hostile = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html="<p>Safe</p><script>alert(1)</script>",
+        )
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(hostile.id)},
+        )
+        assert "error" not in result, result
+        item.refresh_from_db()
+        assert "Safe" in item.description_html
+        assert "<script" not in item.description_html
+
+    @pytest.mark.django_db
+    def test_a_missing_version_is_refused(self, project, item, create_user):
+        result = execute_action(
+            create_user,
+            project.workspace.slug,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(uuid.uuid4())},
+        )
+        assert "error" in result
 
     @pytest.mark.django_db
     def test_archived_items_are_listed_and_paged(self, project, item, create_user):

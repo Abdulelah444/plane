@@ -212,6 +212,7 @@
       "read_activity_history": "讀取了活動紀錄",
       "read_version_history": "讀取了版本紀錄",
       "read_description_history": "讀取了描述紀錄",
+      "restored_a_description_version": "還原了描述版本",
       "listed_archived_work_items": "列出了已封存的工作項目",
       "listed_deleted_work_items": "列出了已刪除的工作項目",
       "listed_page_versions": "列出了頁面版本",

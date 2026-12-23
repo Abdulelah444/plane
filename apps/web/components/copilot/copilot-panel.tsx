@@ -166,6 +166,7 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   list_work_item_activity: "copilot.tools.read_activity_history",
   list_work_item_versions: "copilot.tools.read_version_history",
   list_work_item_description_versions: "copilot.tools.read_description_history",
+  restore_work_item_description: "copilot.tools.restored_a_description_version",
   list_archived_work_items: "copilot.tools.listed_archived_work_items",
   list_deleted_work_items: "copilot.tools.listed_deleted_work_items",
   list_page_versions: "copilot.tools.listed_page_versions",

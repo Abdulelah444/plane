@@ -212,6 +212,7 @@
       "read_activity_history": "アクティビティ履歴を読み取りました",
       "read_version_history": "バージョン履歴を読み取りました",
       "read_description_history": "説明の履歴を読み取りました",
+      "restored_a_description_version": "説明のバージョンを復元しました",
       "listed_archived_work_items": "アーカイブ済みの作業項目の一覧を取得しました",
       "listed_deleted_work_items": "削除済みの作業項目の一覧を取得しました",
       "listed_page_versions": "ページのバージョン一覧を取得しました",

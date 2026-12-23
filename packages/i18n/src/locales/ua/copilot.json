@@ -212,6 +212,7 @@
       "read_activity_history": "прочитав історію активності",
       "read_version_history": "прочитав історію версій",
       "read_description_history": "прочитав історію опису",
+      "restored_a_description_version": "відновив версію опису",
       "listed_archived_work_items": "вивів список архівних робочих елементів",
       "listed_deleted_work_items": "вивів список видалених робочих елементів",
       "listed_page_versions": "вивів список версій сторінки",

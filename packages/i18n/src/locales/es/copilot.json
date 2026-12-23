@@ -212,6 +212,7 @@
       "read_activity_history": "leyó el historial de actividad",
       "read_version_history": "leyó el historial de versiones",
       "read_description_history": "leyó el historial de la descripción",
+      "restored_a_description_version": "restauró una versión de la descripción",
       "listed_archived_work_items": "enumeró los elementos de trabajo archivados",
       "listed_deleted_work_items": "enumeró los elementos de trabajo eliminados",
       "listed_page_versions": "enumeró las versiones de página",

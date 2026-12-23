@@ -255,6 +255,15 @@ class TestScriptedWriteQuestions:
         ("Create a module named 'API'.", "create_module", {"project_id": "SCR", "name": "API"}),
         ("Create a sticky note 'Buy milk'.", "create_sticky", {"name": "Buy milk"}),
         ("Create a draft work item 'Explorations'.", "create_draft", {"name": "Explorations"}),
+        (
+            "Restore SCR-1's description to version 3f2b9c1e-0000-4000-8000-000000000000.",
+            "restore_work_item_description",
+            {
+                "project_id": "SCR",
+                "identifier": "SCR-1",
+                "version_id": "3f2b9c1e-0000-4000-8000-000000000000",
+            },
+        ),
     ]
 
     @pytest.mark.django_db

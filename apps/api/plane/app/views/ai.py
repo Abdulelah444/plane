@@ -415,6 +415,10 @@ COPILOT_TOOL_CATALOGUE = {
     "delete_work_items": {"label": "Delete several work items at once", "kind": "destructive"},
     "restore_work_item": {"label": "Restore archived work items", "kind": "write"},
     "update_work_items": {"label": "Bulk-edit several work items at once", "kind": "write"},
+    "restore_work_item_description": {
+        "label": "Restore an older description of a work item",
+        "kind": "destructive",
+    },
     "add_work_item_relation": {
         "label": "Relate work items (blocks, blocked by, duplicate, relates to)",
         "kind": "write",

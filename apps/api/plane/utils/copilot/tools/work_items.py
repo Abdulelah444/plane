@@ -1281,6 +1281,104 @@ def _run_list_work_item_description_versions(user, slug, args):
     return result
 
 
+def _restored_description(version):
+    """One version's description, made safe to write back onto a work item.
+
+    The stored HTML goes through the same validator a UI save uses, so a version
+    captured before a validator change cannot put stripped nodes back into an
+    item. The stripped text is re-derived from that HTML when it is missing; the
+    ProseMirror JSON is only kept when it is JSON, because a stale payload would
+    make the editor render something other than the HTML just restored.
+    Returns ``(payload, None)`` or ``(None, error message)``.
+    """
+    from plane.utils.content_validator import validate_binary_data, validate_html_content
+    from plane.utils.copilot_text import markdown_of_html
+
+    html = version.description_html or "<p></p>"
+    is_valid, message, clean_html = validate_html_content(html)
+    if not is_valid:
+        return None, f"Version rejected: {message}"
+    html = clean_html or html
+    stripped = version.description_stripped or markdown_of_html(html) or ""
+    json_payload = version.description_json
+    if not isinstance(json_payload, dict):
+        json_payload = {}
+    binary = bytes(version.description_binary) if version.description_binary else None
+    if binary:
+        is_valid, _ = validate_binary_data(binary)
+        if not is_valid:
+            binary = None
+    return (
+        {
+            "description_html": html,
+            "description_stripped": stripped,
+            "description_json": json_payload,
+            "description_binary": binary,
+        },
+        None,
+    )
+
+
+def _execute_restore_work_item_description(user, slug, args, project, project_id):
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {"error": "Work item not found or access denied"}
+    try:
+        version = IssueDescriptionVersion.objects.filter(issue_id=issue.id, pk=args.get("version_id")).first()
+    except (ValueError, TypeError):
+        # A malformed (non-UUID) version id is simply not a version of this item.
+        version = None
+    if version is None:
+        return {"error": "Version not found on this work item"}
+    payload, error = _restored_description(version)
+    if error:
+        return {"error": error}
+
+    from django.utils import timezone
+
+    issue_id = issue.id
+    identifier = _issue_identifier(issue)
+    previous_version_id = None
+
+    def write(_target):
+        nonlocal previous_version_id
+        # Capture the body being replaced *before* the overwrite. That new
+        # version is what makes this restore revertible, so history is never
+        # destroyed — every state the description passes through is saved.
+        captured = IssueDescriptionVersion.objects.create(
+            workspace_id=issue.workspace_id,
+            project_id=issue.project_id,
+            created_by_id=issue.created_by_id,
+            updated_by_id=issue.updated_by_id,
+            owned_by_id=user.id,
+            last_saved_at=timezone.now(),
+            issue_id=issue_id,
+            description_html=issue.description_html,
+            description_stripped=issue.description_stripped,
+            description_json=issue.description_json or {},
+            description_binary=issue.description_binary,
+        )
+        previous_version_id = str(captured.id)
+        updated = Issue.objects.filter(pk=issue_id).update(**payload, updated_at=timezone.now())
+        if not updated:
+            raise Issue.DoesNotExist("The work item no longer exists")
+
+    set_current_user(user)
+    try:
+        failure = bulk_apply([issue], write, lambda _target: identifier, "restore")
+    finally:
+        set_current_user(None)
+    if failure is not None:
+        return failure
+    return {
+        "id": str(issue_id),
+        "identifier": identifier,
+        "version_id": str(version.id),
+        "previous_version_id": previous_version_id,
+        "restored": True,
+    }
+
+
 def _run_list_archived_work_items(user, slug, args):
     project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
@@ -1514,6 +1612,13 @@ def _describe_list_work_item_description_versions(user, slug, args):
     return "Run list_work_item_description_versions"
 
 
+def _describe_restore_work_item_description(user, slug, args):
+    return (
+        f"Restore {args.get('identifier', 'work item')} to description version "
+        f"{args.get('version_id', '')} (overwrites the current description)"
+    )
+
+
 def _describe_list_archived_work_items(user, slug, args):
     return "Run list_archived_work_items"
 
@@ -1555,6 +1660,11 @@ def _activity_list_work_item_versions(args, index, total):
 
 def _activity_list_work_item_description_versions(args, index, total):
     return "Reading description history"
+
+
+def _activity_restore_work_item_description(args, index, total):
+    target = args.get("identifier") or "a work item"
+    return f"Restoring the description of {target}"
 
 
 def _activity_list_archived_work_items(args, index, total):
@@ -2500,6 +2610,39 @@ TOOLS = [
         run=_run_list_work_item_description_versions,
         describe=_describe_list_work_item_description_versions,
         activity_line=_activity_list_work_item_description_versions,
+    ),
+    Tool(
+        name='restore_work_item_description',
+        tier="destructive",
+        area='work_items',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "restore_work_item_description",
+                "description": (
+                    "Restore an older description of a work item: rewrites the description with the "
+                    "content of one saved description version (id from "
+                    "list_work_item_description_versions). The current description is saved as a new "
+                    "version first, so nothing is lost and the restore can itself be reverted. The "
+                    "current description is overwritten, so this needs a separate destructive approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "version_id": {
+                            "type": "string",
+                            "description": "Description version id from list_work_item_description_versions",
+                        },
+                    },
+                    "required": ["project_id", "identifier", "version_id"],
+                },
+            },
+        },
+        execute=_execute_restore_work_item_description,
+        describe=_describe_restore_work_item_description,
+        activity_line=_activity_restore_work_item_description,
     ),
     Tool(
         name='list_archived_work_items',

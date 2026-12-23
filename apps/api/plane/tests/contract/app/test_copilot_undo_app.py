@@ -80,6 +80,45 @@ class TestUndoFlow:
         assert item.priority == "low"
 
     @pytest.mark.django_db
+    def test_restoring_a_description_version_restores_it_and_is_undoable(
+        self, workspace, create_user, project
+    ):
+        from plane.db.models import IssueDescriptionVersion
+
+        item = _make_item(project, create_user)
+        item.description_html = "<p>Current body</p>"
+        item.description_stripped = "Current body"
+        item.save()
+        old = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html="<p>Older body</p>",
+            description_stripped="Older body",
+        )
+        proposal = _propose(
+            workspace,
+            create_user,
+            project,
+            "restore_work_item_description",
+            {"project_id": str(project.id), "identifier": str(item.id), "version_id": str(old.id)},
+        )
+        decided = _approve(create_user, workspace, proposal)
+        assert decided["status"] == "applied", decided
+        item.refresh_from_db()
+        assert item.description_html == "<p>Older body</p>"
+        assert item.description_stripped == "Older body"
+
+        proposal.refresh_from_db()
+        assert proposal.undo_plan.get("undoable") is True
+
+        result = ai_copilot.undo_proposal(create_user, workspace, str(proposal.id))
+        assert result["status"] == "undone", result
+        item.refresh_from_db()
+        assert item.description_html == "<p>Current body</p>"
+
+    @pytest.mark.django_db
     def test_create_undo_archives_the_created_item(self, workspace, create_user, project):
         proposal = _propose(
             workspace,

@@ -160,6 +160,30 @@ def _snap_update_work_items(user, slug, args, project, project_id):
     return {"project_id": project_id, "items": items}
 
 
+def _snap_work_item_description(user, slug, args, project, project_id):
+    """The description a restore overwrites, so undo can write it back.
+
+    Note the snapshot is shaped exactly like ``update_work_item``'s, which is
+    what ``_inv_restore_issues`` and ``set_issues`` already understand.
+    """
+    issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
+    if issue is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [
+            {
+                "id": str(issue.id),
+                "fields": {
+                    "description_html": issue.description_html,
+                    "description_stripped": issue.description_stripped,
+                    "description_json": issue.description_json or {},
+                },
+            }
+        ],
+    }
+
+
 def _snap_issue_id(user, slug, project_id, identifier):
     issue = _resolve_issue(user, slug, project_id, identifier, include_archived=True)
     if issue is None:
@@ -2836,6 +2860,7 @@ SNAPSHOT: dict[str, Callable] = {
     "edit_template_row": _snap_template_run,
     "update_work_item": _snap_update_work_item,
     "update_work_items": _snap_update_work_items,
+    "restore_work_item_description": _snap_work_item_description,
     "archive_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
     "delete_work_item": partial(_snap_single_archivable, identifier_key="identifier"),
     "archive_work_items": _snap_bulk_issues,
@@ -2945,6 +2970,7 @@ INVERSE: dict[str, Callable] = {
     "edit_template_row": _inv_restore_document,
     "update_work_item": _inv_restore_issues,
     "update_work_items": _inv_restore_issues,
+    "restore_work_item_description": _inv_restore_issues,
     "archive_work_item": _inv_restore_issues,
     "archive_work_items": _inv_restore_issues,
     "restore_work_item": _inv_archive_again,

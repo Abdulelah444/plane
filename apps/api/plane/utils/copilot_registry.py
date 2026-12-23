@@ -362,6 +362,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "create_work_items_from_table",
             "update_work_item",
             "update_work_items",
+            "restore_work_item_description",
             "add_work_item_relation",
             "remove_work_item_relation",
             "add_work_item_link",

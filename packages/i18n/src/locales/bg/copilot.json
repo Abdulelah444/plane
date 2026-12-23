@@ -212,6 +212,7 @@
       "read_activity_history": "прочете историята на активността",
       "read_version_history": "прочете историята на версиите",
       "read_description_history": "прочете историята на описанието",
+      "restored_a_description_version": "възстанови версия на описанието",
       "listed_archived_work_items": "изведе списъка с архивирани работени елементи",
       "listed_deleted_work_items": "изведе списъка с изтрити работени елементи",
       "listed_page_versions": "изведе списъка с версии на страницата",
