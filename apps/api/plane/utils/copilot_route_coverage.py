@@ -60,6 +60,9 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-inline-edit": "copilot",
     "copilot-work-item-suggestions": "copilot",
     "copilot-resume": "copilot",
+    # One pending ``insert_visual`` proposal for the app's own Place action: the
+    # visual the user saw and just approved by placing it (server-fixed tool).
+    "copilot-proposal-create": "copilot",
     "copilot-proposal-repropose": "copilot",
     "copilot-proposal-undo": "copilot",
     "copilot-proposal-redo": "copilot",
