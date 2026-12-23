@@ -103,6 +103,9 @@ REGISTERED_ROUTES: dict[str, str] = {
     "issue-meta": "entity:work_item",
     "sub-issues": "entity:work_item",
     "issue-versions": "entity:work_item",
+    # ``work-item-versions`` is the description-version route (``WorkItemDescriptionVersionEndpoint``)
+    # and is served by the ``list_work_item_description_versions`` tool, which reads
+    # ``IssueDescriptionVersion`` (description payload, saved_at, owned_by).
     "work-item-versions": "entity:work_item",
     "project-issue-history": "entity:work_item",
     "project-issue-dates": "entity:work_item",

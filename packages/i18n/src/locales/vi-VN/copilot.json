@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "đã đọc các lần gửi webhook",
       "read_activity_history": "đã đọc lịch sử hoạt động",
       "read_version_history": "đã đọc lịch sử phiên bản",
+      "read_description_history": "đã đọc lịch sử mô tả",
       "listed_archived_work_items": "đã liệt kê các mục công việc đã lưu trữ",
       "listed_deleted_work_items": "đã liệt kê các mục công việc đã xóa",
       "listed_page_versions": "đã liệt kê các phiên bản của trang",

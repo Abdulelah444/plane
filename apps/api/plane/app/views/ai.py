@@ -428,6 +428,10 @@ COPILOT_TOOL_CATALOGUE = {
     "remove_work_item_subscribers": {"label": "Unsubscribe members from work items", "kind": "write"},
     "list_work_item_activity": {"label": "Read a work item's activity history", "kind": "read"},
     "list_work_item_versions": {"label": "Read a work item's version history", "kind": "read"},
+    "list_work_item_description_versions": {
+        "label": "Read a work item's saved description versions",
+        "kind": "read",
+    },
     "list_archived_work_items": {"label": "List archived work items", "kind": "read"},
     "list_deleted_work_items": {"label": "List deleted (trashed) work items", "kind": "read"},
     "list_page_versions": {"label": "List a page's saved versions", "kind": "read"},

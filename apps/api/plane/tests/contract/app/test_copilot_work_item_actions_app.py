@@ -16,6 +16,7 @@ from plane.db.models import (
     EstimatePoint,
     FileAsset,
     Issue,
+    IssueDescriptionVersion,
     IssueRelation,
     IssueSubscriber,
     IssueVersion,
@@ -99,6 +100,7 @@ class TestToolRegistry:
         for tool in (
             "list_work_item_activity",
             "list_work_item_versions",
+            "list_work_item_description_versions",
             "list_archived_work_items",
             "list_deleted_work_items",
         ):
@@ -905,6 +907,62 @@ class TestReads:
         assert "error" not in result, result
         assert len(result["versions"]) == 1
         assert result["versions"][0]["name"] == "Tenancy plan"
+
+    @pytest.mark.django_db
+    def test_description_versions_are_listed(self, project, item, create_user):
+        from django.utils import timezone
+
+        older = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html="<p>The old tenancy plan</p>",
+            description_stripped="The old tenancy plan",
+            last_saved_at=timezone.now() - timezone.timedelta(days=1),
+        )
+        newer = IssueDescriptionVersion.objects.create(
+            project=project,
+            workspace=project.workspace,
+            issue=item,
+            owned_by=create_user,
+            description_html="<p>The new tenancy plan</p>",
+            description_stripped="The new tenancy plan",
+            last_saved_at=timezone.now(),
+        )
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_description_versions",
+            {"project_id": str(project.id), "identifier": str(item.id)},
+        )
+        assert "error" not in result, result
+        assert result["identifier"].startswith("CAP-")
+        assert result["count"] == 2
+        # Newest first, and the payload carries saved_at and owned_by.
+        assert [v["id"] for v in result["versions"]] == [str(newer.id), str(older.id)]
+        first = result["versions"][0]
+        assert first["description"] == "The new tenancy plan"
+        assert first["owned_by"] == create_user.email
+        assert first["saved_at"] is not None
+        # HTML is opt-in.
+        assert "description_html" not in first
+
+        with_html = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_description_versions",
+            {"project_id": str(project.id), "identifier": str(item.id), "include_html": True},
+        )
+        assert with_html["versions"][0]["description_html"] == "<p>The new tenancy plan</p>"
+
+        missing = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "list_work_item_description_versions",
+            {"project_id": str(project.id), "identifier": str(uuid.uuid4())},
+        )
+        assert "error" in missing
 
     @pytest.mark.django_db
     def test_archived_items_are_listed_and_paged(self, project, item, create_user):

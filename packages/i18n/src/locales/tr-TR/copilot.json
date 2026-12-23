@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "webhook teslimatlarını okudu",
       "read_activity_history": "aktivite geçmişini okudu",
       "read_version_history": "sürüm geçmişini okudu",
+      "read_description_history": "açıklama geçmişini okudu",
       "listed_archived_work_items": "arşivlenmiş iş öğelerini listeledi",
       "listed_deleted_work_items": "silinmiş iş öğelerini listeledi",
       "listed_page_versions": "sayfa sürümlerini listeledi",

@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "webhook-ის მიწოდებები წაიკითხა",
       "read_activity_history": "აქტივობის ისტორია წაიკითხა",
       "read_version_history": "ვერსიების ისტორია წაიკითხა",
+      "read_description_history": "აღწერის ისტორია წაიკითხა",
       "listed_archived_work_items": "დაარქივებული სამუშაო ელემენტები ჩამოთვალა",
       "listed_deleted_work_items": "წაშლილი სამუშაო ელემენტები ჩამოთვალა",
       "listed_page_versions": "გვერდის ვერსიები ჩამოთვალა",

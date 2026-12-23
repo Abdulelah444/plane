@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "读取了 Webhook 传送记录",
       "read_activity_history": "读取了活动历史",
       "read_version_history": "读取了版本历史",
+      "read_description_history": "读取了描述历史",
       "listed_archived_work_items": "列出了已归档的工作项",
       "listed_deleted_work_items": "列出了已删除的工作项",
       "listed_page_versions": "列出了页面版本",

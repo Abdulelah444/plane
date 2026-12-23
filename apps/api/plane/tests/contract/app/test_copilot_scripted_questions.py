@@ -185,6 +185,11 @@ class TestScriptedReadQuestions:
             {"project_id": "SCR", "identifier": "SCR-1"},
         ),
         (
+            "What did SCR-1's description say before the last edit?",
+            "list_work_item_description_versions",
+            {"project_id": "SCR", "identifier": "SCR-1"},
+        ),
+        (
             "List archived work items in this project.",
             "list_archived_work_items",
             {"project_id": "SCR"},

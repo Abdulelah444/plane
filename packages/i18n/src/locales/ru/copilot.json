@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "прочитал доставки вебхуков",
       "read_activity_history": "прочитал историю активности",
       "read_version_history": "прочитал историю версий",
+      "read_description_history": "прочитал историю описания",
       "listed_archived_work_items": "вывел список архивных рабочих элементов",
       "listed_deleted_work_items": "вывел список удалённых рабочих элементов",
       "listed_page_versions": "вывел список версий страницы",

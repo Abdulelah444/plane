@@ -165,6 +165,7 @@ const TOOL_LABEL_KEYS: Record<string, string> = {
   list_webhook_deliveries: "copilot.tools.read_webhook_deliveries",
   list_work_item_activity: "copilot.tools.read_activity_history",
   list_work_item_versions: "copilot.tools.read_version_history",
+  list_work_item_description_versions: "copilot.tools.read_description_history",
   list_archived_work_items: "copilot.tools.listed_archived_work_items",
   list_deleted_work_items: "copilot.tools.listed_deleted_work_items",
   list_page_versions: "copilot.tools.listed_page_versions",

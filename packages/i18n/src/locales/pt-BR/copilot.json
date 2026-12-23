@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "leu as entregas de webhook",
       "read_activity_history": "leu o histórico de atividades",
       "read_version_history": "leu o histórico de versões",
+      "read_description_history": "leu o histórico da descrição",
       "listed_archived_work_items": "listou os itens de trabalho arquivados",
       "listed_deleted_work_items": "listou os itens de trabalho excluídos",
       "listed_page_versions": "listou as versões da página",

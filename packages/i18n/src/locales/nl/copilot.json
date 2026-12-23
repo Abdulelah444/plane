@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "webhookleveringen gelezen",
       "read_activity_history": "de activiteitengeschiedenis gelezen",
       "read_version_history": "de versiegeschiedenis gelezen",
+      "read_description_history": "de beschrijvingsgeschiedenis gelezen",
       "listed_archived_work_items": "gearchiveerde werkitems weergegeven",
       "listed_deleted_work_items": "verwijderde werkitems weergegeven",
       "listed_page_versions": "paginaversies weergegeven",

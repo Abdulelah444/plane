@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "웹훅 전송 기록을 읽었습니다",
       "read_activity_history": "활동 기록을 읽었습니다",
       "read_version_history": "버전 기록을 읽었습니다",
+      "read_description_history": "설명 기록을 읽었습니다",
       "listed_archived_work_items": "아카이브된 작업 항목 목록을 조회했습니다",
       "listed_deleted_work_items": "삭제된 작업 항목 목록을 조회했습니다",
       "listed_page_versions": "페이지 버전 목록을 조회했습니다",

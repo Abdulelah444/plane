@@ -211,6 +211,7 @@
       "read_webhook_deliveries": "Webhook-Zustellungen gelesen",
       "read_activity_history": "den Aktivitätsverlauf gelesen",
       "read_version_history": "den Versionsverlauf gelesen",
+      "read_description_history": "den Beschreibungsverlauf gelesen",
       "listed_archived_work_items": "archivierte Arbeitselemente aufgelistet",
       "listed_deleted_work_items": "gelöschte Arbeitselemente aufgelistet",
       "listed_page_versions": "Seitenversionen aufgelistet",

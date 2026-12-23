@@ -19,6 +19,7 @@ from plane.db.models import (
     FileAsset,
     Issue,
     IssueActivity,
+    IssueDescriptionVersion,
     IssueLink,
     IssueReaction,
     IssueRelation,
@@ -1236,6 +1237,50 @@ def _run_list_work_item_versions(user, slug, args):
     return result
 
 
+def _run_list_work_item_description_versions(user, slug, args):
+    issue = _resolve_issue(user, slug, args.get("project_id"), args.get("identifier", ""))
+    if issue is None:
+        return {"error": "Work item not found or access denied"}
+    queryset = (
+        IssueDescriptionVersion.objects.filter(issue_id=issue.id)
+        .select_related("owned_by")
+        .order_by("-last_saved_at", "-created_at")
+    )
+    # The plain text is what the model reads; the HTML lives beside it and is
+    # only returned when a caller asks for it or the stripped text is missing.
+    include_html = bool(args.get("include_html"))
+    max_chars = args.get("max_chars")
+    if not isinstance(max_chars, int) or max_chars <= 0:
+        max_chars = 4000
+
+    def row(version):
+        text = version.description_stripped or ""
+        row_data = {
+            "id": str(version.id),
+            "saved_at": version.last_saved_at.isoformat() if version.last_saved_at else None,
+            "owned_by": version.owned_by.email if version.owned_by else None,
+            "description": text[:max_chars],
+            "description_truncated": len(text) > max_chars,
+        }
+        if include_html or not text:
+            html = version.description_html or ""
+            row_data["description_html"] = html[:max_chars]
+            row_data["description_html_truncated"] = len(html) > max_chars
+        return row_data
+
+    page = page_queryset(queryset, args.get("cursor"), row_mapper=row)
+    result = {
+        "identifier": _issue_identifier(issue),
+        "versions": page["page"],
+        "count": page["count"],
+        "truncated": page["truncated"],
+        "next_cursor": page["next_cursor"],
+    }
+    if page["truncated"]:
+        result["hint"] = "Pass `next_cursor` to page through the description versions."
+    return result
+
+
 def _run_list_archived_work_items(user, slug, args):
     project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
@@ -1465,6 +1510,10 @@ def _describe_list_work_item_versions(user, slug, args):
     return "Run list_work_item_versions"
 
 
+def _describe_list_work_item_description_versions(user, slug, args):
+    return "Run list_work_item_description_versions"
+
+
 def _describe_list_archived_work_items(user, slug, args):
     return "Run list_archived_work_items"
 
@@ -1502,6 +1551,10 @@ def _activity_list_work_item_activity(args, index, total):
 
 def _activity_list_work_item_versions(args, index, total):
     return "Reading version history"
+
+
+def _activity_list_work_item_description_versions(args, index, total):
+    return "Reading description history"
 
 
 def _activity_list_archived_work_items(args, index, total):
@@ -2410,6 +2463,43 @@ TOOLS = [
         run=_run_list_work_item_versions,
         describe=_describe_list_work_item_versions,
         activity_line=_activity_list_work_item_versions,
+    ),
+    Tool(
+        name='list_work_item_description_versions',
+        tier="read",
+        area='work_items',
+        schema={
+            "type": "function",
+            "function": {
+                "name": "list_work_item_description_versions",
+                "description": (
+                    "List the saved description versions of a work item (the description "
+                    "text captured before each edit), newest first, paged with next_cursor. "
+                    "Use this to see what a work item's description said at a point in time; "
+                    "list_work_item_versions holds the other fields (name, priority, dates)."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "identifier": {"type": "string"},
+                        "cursor": {"type": "string"},
+                        "include_html": {
+                            "type": "boolean",
+                            "description": "Also return each version's raw HTML. Defaults to false.",
+                        },
+                        "max_chars": {
+                            "type": "integer",
+                            "description": "Characters kept from each description (default 4000).",
+                        },
+                    },
+                    "required": ["project_id", "identifier"],
+                },
+            },
+            },
+        run=_run_list_work_item_description_versions,
+        describe=_describe_list_work_item_description_versions,
+        activity_line=_activity_list_work_item_description_versions,
     ),
     Tool(
         name='list_archived_work_items',
