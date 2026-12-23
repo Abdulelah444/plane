@@ -13,3 +13,6 @@ export * from "./coverage";
 export * from "./relations";
 export * from "./sandbox";
 export * from "./html-block";
+export * from "./mermaid-diagram";
+export * from "./mermaid";
+export * from "./chart";

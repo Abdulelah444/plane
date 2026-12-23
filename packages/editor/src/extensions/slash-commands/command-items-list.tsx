@@ -24,6 +24,7 @@ import {
   TableEditorOutline,
   TextOutline,
   ToDoOutline,
+  WorkgraphOutline,
 } from "@makeplane/propel/icons";
 // constants
 import { COLORS_LIST } from "@/constants/common";
@@ -67,7 +68,13 @@ export const getSlashCommandFilteredSections =
       onInlineEdit,
     } = args;
     // Data blocks are insertable by hand, not only through a template.
-    const dataBlockCommands: { kind: TDataBlockType; title: string; description: string; searchTerms: string[] }[] = [
+    const dataBlockCommands: {
+      kind: TDataBlockType;
+      title: string;
+      description: string;
+      searchTerms: string[];
+      icon?: React.ReactElement;
+    }[] = [
       {
         kind: "cards",
         title: "Cards",
@@ -107,8 +114,15 @@ export const getSlashCommandFilteredSections =
       {
         kind: "htmlBlock",
         title: "HTML block",
-        description: "Sandboxed HTML, shown in an isolated frame.",
-        searchTerms: ["html", "iframe", "embed"],
+        description: "A sandboxed HTML document, shown in an isolated frame.",
+        searchTerms: ["html", "iframe", "embed", "document"],
+      },
+      {
+        kind: "mermaid",
+        title: "Mermaid diagram",
+        description: "A flow chart or sequence diagram drawn from Mermaid text.",
+        searchTerms: ["mermaid", "diagram", "flow", "sequence", "chart"],
+        icon: <WorkgraphOutline className="size-3.5" />,
       },
     ];
 
@@ -161,7 +175,7 @@ export const getSlashCommandFilteredSections =
                 title: block.title,
                 description: block.description,
                 searchTerms: [...block.searchTerms, "block", "data"],
-                icon: <TableEditorOutline className="size-3.5" />,
+                icon: block.icon ?? <TableEditorOutline className="size-3.5" />,
                 badge: <span className="text-caption-sm-regular text-tertiary">Block</span>,
                 command: ({ editor, range }: CommandProps) => {
                   editor.chain().focus().deleteRange(range).insertDataBlock({ kind: block.kind }).run();

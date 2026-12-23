@@ -69,4 +69,21 @@ export {
   withShellMeta,
 } from "@/extensions/data-block/sandbox";
 export type { THtmlBlockFrameMessage, THtmlBlockHostMessage, THtmlBlockTheme } from "@/extensions/data-block/sandbox";
+export { setChartRenderer, getChartRenderer } from "@/extensions/data-block/chart";
+export type { TChartRenderer } from "@/extensions/data-block/chart";
+export {
+  DATA_BLOCK_TYPES,
+  visualKindOf,
+  emptyBlockData,
+  dataBlockToHtml,
+  dataBlockTitle,
+} from "@/extensions/data-block/types";
+export type {
+  TDataBlockData,
+  TDataBlockType,
+  THtmlBlockData,
+  TMermaidBlockData,
+  TChartBlockData,
+  TVisualKind,
+} from "@/extensions/data-block/types";
 export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";

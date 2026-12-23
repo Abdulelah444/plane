@@ -19,6 +19,9 @@
  *     lists), so a reader that does not know about blocks still gets the data.
  */
 
+// plane imports
+import type { TCopilotChart } from "@plane/types";
+
 export const DATA_BLOCK_TYPES = [
   "cards",
   "dataTable",
@@ -27,8 +30,22 @@ export const DATA_BLOCK_TYPES = [
   "openQuestions",
   "checks",
   "htmlBlock",
+  // A diagram drawable from a single Mermaid definition. Rendered in the host
+  // document (see ./mermaid), not in an iframe: Mermaid output is inert SVG once
+  // parsed, and it has to inherit the app's theme.
+  "mermaid",
 ] as const;
 
+/**
+ * Every block kind the *editor* understands.
+ *
+ * This is deliberately not the same list as `ALLOWED_BLOCK_TYPES` in
+ * `apps/api/plane/utils/template_blocks.py`: that one lists the kinds a
+ * *template section* may ask the model for ("prose", "list", "checklist",
+ * "table", "cards", "coverage", "relations", "open_items", "checks", "html"),
+ * while this one lists what a data block node can be in a document. They overlap
+ * but serve different contracts, so neither is derived from the other.
+ */
 export type TDataBlockType = (typeof DATA_BLOCK_TYPES)[number];
 
 /** One open question raised anywhere in a document. */
@@ -141,10 +158,33 @@ export type TDataBlockData =
   | ({ kind: "relations" } & { nodes: TRelationNode[]; edges: TRelationEdge[] })
   | ({ kind: "openQuestions" } & { items: TOpenMarker[] })
   | ({ kind: "checks" } & TFlagsPayload)
-  | THtmlBlockData;
+  | THtmlBlockData
+  | TMermaidBlockData
+  | TChartBlockData;
 
 /**
- * HTML the model or a person wrote, shown only inside the sandboxed iframe.
+ * The visual kinds an HTML-shaped block can hold.
+ *
+ * `htmlBlock` is one node type with three contents: a complete HTML document, a
+ * Mermaid definition, or a chart spec. Keeping them in one node (rather than
+ * three node types) means a block saved as one kind can be converted to another
+ * without the document losing its position, its id or its comment threads.
+ *
+ * `mermaid` is also a `TDataBlockType` (its own node kind, so the slash command
+ * and the serializer can name it); `chart` and `html` are only ever the `kind`
+ * of an `htmlBlock` payload.
+ */
+export type TVisualKind = "mermaid" | "chart" | "html";
+
+/**
+ * A complete HTML *document*: its own `<style>`, its own `<script>`, its own
+ * in-frame navigation.
+ *
+ * Not a fragment of markup to be dropped into the page. It is shown only inside
+ * the sandboxed iframe (see ./sandbox), where it owns its whole document — so it
+ * may set its own background, colours and layout, and it may keep state in
+ * memory for the life of the frame. It cannot see the app: the frame is an
+ * opaque origin.
  *
  * `caption` / `title` are the only part of the block a reader outside the editor
  * can be told about: the source itself is never handed to a reader (see
@@ -153,9 +193,51 @@ export type TDataBlockData =
 export type THtmlBlockData = {
   kind: "htmlBlock";
   html: string;
+  /**
+   * Which of the three contents this block holds. Optional for back-compat: a
+   * block stored before this field existed has only `html`, and is `"html"`.
+   * Never read it directly — use `visualKindOf`.
+   */
+  kindOf?: TVisualKind;
   sourceVisible?: boolean;
   caption?: string;
   title?: string;
+  /** Preferred frame height in px; the frame matches its content within it. */
+  height?: number;
+};
+
+/**
+ * The kind a visual block actually holds.
+ *
+ * The one place the back-compat rule lives: a stored block with only `html` and
+ * no `kindOf` is an HTML document. Everything else must call this rather than
+ * re-deriving it inline, so a future default change happens in one place.
+ */
+export const visualKindOf = (data: THtmlBlockData | null | undefined): TVisualKind => {
+  const kind = data?.kindOf;
+  return kind === "mermaid" || kind === "chart" || kind === "html" ? kind : "html";
+};
+
+/**
+ * A Mermaid definition. The editor renders it in the host document; the server
+ * never renders it and only ever emits a summary (see `dataBlockToHtml`).
+ */
+export type TMermaidBlockData = {
+  kind: "mermaid";
+  /** The Mermaid source, e.g. "flowchart TD\n  a --> b". */
+  diagram: string;
+  caption?: string;
+  title?: string;
+};
+
+/**
+ * A chart spec, the same `TCopilotChart` the copilot chat draws, so numbers the
+ * copilot produced can be dropped into a document unchanged.
+ */
+export type TChartBlockData = {
+  kind: "chart";
+  spec: TCopilotChart;
+  caption?: string;
 };
 
 export const isDataBlockData = (value: unknown): value is TDataBlockData =>
@@ -195,6 +277,41 @@ const rowsTable = (columns: string[], rows: string[][], rowIds?: string[]): stri
 export const htmlBlockFallbackText = (data: THtmlBlockData): string => {
   const label = typeof data.caption === "string" ? data.caption : typeof data.title === "string" ? data.title : "";
   return label.trim();
+};
+
+/** A one-line summary of a chart: its caption, else its title and metric. */
+export const chartSummaryText = (data: TChartBlockData): string => {
+  const caption = typeof data.caption === "string" ? data.caption.trim() : "";
+  if (caption) return caption;
+  const spec = data.spec as TCopilotChart | undefined;
+  const title = typeof spec?.title === "string" ? spec.title.trim() : "";
+  const metric = typeof spec?.metricLabel === "string" ? spec.metricLabel.trim() : "";
+  if (title && metric) return `${title} (${metric})`;
+  return title || metric;
+};
+
+/** A one-line summary of a Mermaid block: its caption, else its title. */
+export const mermaidSummaryText = (data: TMermaidBlockData): string => {
+  const label = typeof data.caption === "string" ? data.caption : typeof data.title === "string" ? data.title : "";
+  return label.trim();
+};
+
+/** What a visual block is called when it has no caption of its own. */
+const VISUAL_FALLBACK_LABEL: Record<TVisualKind, string> = {
+  mermaid: "A Mermaid diagram",
+  chart: "A chart",
+  html: "An interactive HTML document",
+};
+
+/**
+ * The reader-facing form of a visual block: a small table naming what it is,
+ * from its caption/title. Never the source — a Mermaid definition, a chart spec
+ * or an HTML document are all unreadable as text, and the server must never
+ * emit them as live markup.
+ */
+const visualFallbackHtml = (label: string, caption: string): string => {
+  const rows: string[][] = [[label, caption || "—"]];
+  return rowsTable(["Visual", "Caption"], rows);
 };
 
 /**
@@ -277,6 +394,12 @@ export const dataBlockToHtml = (data: TDataBlockData): string => {
       return label ? `<p>${escapeText(label)}</p>` : "";
     }
 
+    case "mermaid":
+      return visualFallbackHtml(VISUAL_FALLBACK_LABEL.mermaid, mermaidSummaryText(data));
+
+    case "chart":
+      return visualFallbackHtml(VISUAL_FALLBACK_LABEL.chart, chartSummaryText(data));
+
     default:
       return "<p></p>";
   }
@@ -299,6 +422,10 @@ export const dataBlockTitle = (data: TDataBlockData): string => {
       return "Checks";
     case "htmlBlock":
       return "HTML";
+    case "mermaid":
+      return data.title || "Mermaid diagram";
+    case "chart":
+      return data.spec?.title || "Chart";
     default:
       return "Block";
   }
@@ -339,10 +466,19 @@ export const emptyBlockData = (kind: TDataBlockType): TDataBlockData => {
     case "checks":
       return { kind: "checks", problems: [] };
     case "htmlBlock":
+      // Deliberately no `kindOf`: the stored shape of an HTML block is unchanged,
+      // and `visualKindOf` reads a missing kind as "html".
       return { kind: "htmlBlock", html: "" };
+    case "mermaid":
+      // A valid diagram, not an empty box: Mermaid needs at least one node to
+      // parse, and a parse error on a freshly inserted block would look broken.
+      return { kind: "mermaid", diagram: EMPTY_MERMAID_DIAGRAM };
     default:
       return { kind: "cards", cards: [] };
   }
 };
+
+/** The diagram a freshly inserted Mermaid block starts with: two nodes, one edge. */
+export const EMPTY_MERMAID_DIAGRAM = ["flowchart TD", "  start[Start] --> next[Next step]"].join("\n");
 
 export { escapeText as escapeBlockText, escapeAttr as escapeBlockAttr, cellText };

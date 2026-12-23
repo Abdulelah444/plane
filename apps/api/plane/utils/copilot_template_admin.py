@@ -99,6 +99,11 @@ _BLOCK_FIELDS = {
     "open_items": ("type", "title"),
     "checks": ("type", "title"),
     "html": ("type", "title", "enabled"),
+    # A mermaid or chart block is summarised from its caption/title on the
+    # server, so a title is all a descriptor may carry; it is never offered to
+    # the model (see CODE_BUILT_BLOCK_TYPES in template_blocks).
+    "mermaid": ("type", "title"),
+    "chart": ("type", "title"),
 }
 
 #: Column / card-field descriptor fields, by type.

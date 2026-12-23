@@ -373,7 +373,11 @@ def _normalize_markdown(value: str) -> str:
 # attribute is the block's source (JSON, sometimes holding a whole HTML
 # document), not text anybody should read: a reader gets the block's caption, or
 # a neutral placeholder — exactly the fallback the editor itself writes.
-_BLOCK_PLACEHOLDERS = {"htmlBlock": "an embedded HTML visual"}
+_BLOCK_PLACEHOLDERS = {
+    "htmlBlock": "an embedded HTML visual",
+    "mermaid": "a Mermaid diagram",
+    "chart": "a chart",
+}
 # Children a plain fallback is made of (text, a heading, a list, a table).
 _FALLBACK_TAGS = {"table", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "a", "p", "div", "span"}
 
@@ -383,6 +387,13 @@ def block_reader_text(kind: str, data: dict) -> str:
     caption = str(data.get("caption") or data.get("title") or "").strip()
     if caption:
         return caption
+    # A chart carries its title inside the spec; a reader should get it before
+    # the neutral placeholder.
+    spec = data.get("spec")
+    if isinstance(spec, dict):
+        title = str(spec.get("title") or "").strip()
+        if title:
+            return title
     return _BLOCK_PLACEHOLDERS.get(kind, "")
 
 

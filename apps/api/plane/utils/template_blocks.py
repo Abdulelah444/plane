@@ -38,7 +38,19 @@ ALLOWED_BLOCK_TYPES = (
     "open_items",
     "checks",
     "html",
+    "mermaid",
+    "chart",
 )
+# NOTE: this list is not ``DATA_BLOCK_TYPES`` in the editor
+# (``packages/editor/src/extensions/data-block/types.ts``). This one names the
+# kinds a *template section* may declare and have filled; that one names the
+# kinds a *data block node* can be in a document. They overlap but serve
+# different contracts — do not derive either from the other.
+#
+# ``mermaid`` and ``chart`` were added here so a template may ask for them and a
+# document holding them validates. The server never renders either: Mermaid is
+# rendered by the editor only, and both are emitted as a caption only (see
+# ``_render_visual_block``).
 
 _FENCE = re.compile(r"^\s*(?:```|~~~)(?:json)?\s*", re.I)
 
@@ -204,6 +216,30 @@ def _render_html_block(raw) -> str:
     return "<p>None.</p>"
 
 
+def _render_visual_block(kind: str, raw) -> str:
+    """The reader-facing fallback for a ``mermaid`` or ``chart`` block.
+
+    Same rule as the html block: a server-side renderer emits **text only**, the
+    block's caption/title, and never the source. The server never draws either
+    kind — Mermaid needs the editor's DOM and theme, and a chart needs the app's
+    chart components — so a summary is all it can honestly say. With no caption
+    there is still a neutral label: a reader should know a visual is there.
+    """
+    placeholder = "a Mermaid diagram" if kind == "mermaid" else "a chart"
+    if isinstance(raw, dict):
+        caption = str(raw.get("caption") or raw.get("title") or "").strip()
+        if not caption and kind == "chart":
+            spec = raw.get("spec")
+            if isinstance(spec, dict):
+                caption = str(spec.get("title") or "").strip()
+        return f"<p>{_html.escape(caption)}</p>" if caption else f"<p>{placeholder}</p>"
+    if isinstance(raw, str) and raw.strip():
+        # A bare definition or spec has no caption: show the placeholder, never
+        # the source.
+        return f"<p>{placeholder}</p>"
+    return "<p>None.</p>"
+
+
 def _render_open_items(rows) -> str:
     """The open-questions panel's plain form: a numbered list, or "None."."""
     if not isinstance(rows, list) or not rows:
@@ -307,6 +343,10 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
                 raw = payload
             out.append(_render_html_block(raw))
 
+        elif btype in ("mermaid", "chart"):
+            # Never rendered by the server: a summary only (see _render_visual_block).
+            out.append(_render_visual_block(btype, payload))
+
         elif btype == "open_items":
             from plane.utils.template_coverage import render_coverage  # noqa: F401
 
@@ -320,7 +360,13 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
 
 # Blocks our code fills (from refs or the rest of the document). The model is
 # never asked for them, so they must not be validated as model output.
-CODE_BUILT_BLOCK_TYPES = ("coverage", "relations", "open_items", "checks", "html")
+#
+# `mermaid` and `chart` are here for a different reason: the payload the model
+# would have to write (a valid Mermaid definition, a chart spec) cannot be
+# rendered or checked by the server, so a section that declares one gets its
+# caption only. Treating them as code-built keeps the model from being asked for
+# output we never render.
+CODE_BUILT_BLOCK_TYPES = ("coverage", "relations", "open_items", "checks", "html", "mermaid", "chart")
 
 
 def is_code_built(block) -> bool:

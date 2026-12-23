@@ -11,7 +11,7 @@ import { NodeViewWrapper } from "@tiptap/react";
 import { Button } from "@makeplane/propel/components/button";
 import { ArrowCollapseOutline, ArrowExpandOutline, WarningTriangleFilled } from "@makeplane/propel/icons";
 // local imports
-import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc, withShellMeta } from "./sandbox";
+import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc, readAppTheme, withShellMeta } from "./sandbox";
 import type { THtmlBlockTheme } from "./sandbox";
 import type { THtmlBlockData } from "./types";
 
@@ -34,16 +34,6 @@ export const HTML_BLOCK_MAX_HEIGHT = 1200;
 
 /** What the frame grows to when the reader lifts the cap for this block. */
 const EXPANDED_MAX_HEIGHT = 4000;
-
-/** Read the app's theme from the document, without tying the editor to the app's theme library. */
-const readAppTheme = (): THtmlBlockTheme => {
-  if (typeof document === "undefined") return "light";
-  const root = document.documentElement;
-  const attribute = root.getAttribute("data-theme") ?? "";
-  if (attribute.includes("dark")) return "dark";
-  if (attribute.includes("light")) return "light";
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-};
 
 /**
  * HTML block: model-written or hand-written HTML shown in the sandboxed iframe

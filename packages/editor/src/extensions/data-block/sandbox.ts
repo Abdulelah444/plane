@@ -52,6 +52,24 @@ export const HTML_BLOCK_THEME_COLORS: Record<THtmlBlockTheme, { backgroundColor:
 };
 
 /**
+ * The app's current theme, read from the document itself.
+ *
+ * next-themes writes `data-theme` on `<html>`; when it is absent (or names
+ * something else) the system preference decides. This is the one place that
+ * knows the channel, so every themed visual — the sandboxed HTML frame and the
+ * in-document Mermaid diagram — reads the same source.
+ */
+export const readAppTheme = (): THtmlBlockTheme => {
+  if (typeof document === "undefined") return "light";
+  const root = document.documentElement;
+  const attribute = root.getAttribute("data-theme") ?? "";
+  if (attribute.includes("dark")) return "dark";
+  if (attribute.includes("light")) return "light";
+  if (typeof window === "undefined") return "light";
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+};
+
+/**
  * In-memory stand-ins for `localStorage` / `sessionStorage`.
  *
  * Inside a sandboxed frame both throw `SecurityError` on every access, so a

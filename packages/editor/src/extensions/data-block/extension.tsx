@@ -10,13 +10,15 @@ import { NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import type { NodeViewProps } from "@tiptap/react";
 // types
 import { CardsBlockView } from "./cards";
+import { ChartBlock } from "./chart";
 import { DataTableBlockView } from "./data-table";
 import { CoverageBlockView } from "./coverage";
 import { HtmlBlockView } from "./html-block";
+import { MermaidDiagram, MermaidBlockView } from "./mermaid";
 import { RelationsBlockView } from "./relations";
 import { ChecksBlockView, OpenQuestionsBlockView } from "./questions-checks";
-import type { TDataBlockData, TDataBlockType } from "./types";
-import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId } from "./types";
+import type { TChartBlockData, TDataBlockData, TDataBlockType, THtmlBlockData, TMermaidBlockData } from "./types";
+import { dataBlockToHtml, emptyBlockData, escapeBlockAttr, newBlockId, visualKindOf } from "./types";
 
 export const DATA_BLOCK_ATTR = "data-block";
 export const BLOCK_KIND_ATTR = "data-block-kind";
@@ -69,6 +71,60 @@ export const dataFromFallbackElement = (element: HTMLElement): TDataBlockData | 
 };
 
 /**
+ * What an `htmlBlock` node holds. That node has always been one node with
+ * several contents (see `TVisualKind` in ./types); this maps the stored payload
+ * to the view that draws it, so a visual saved inside an `htmlBlock` draws with
+ * its own view even though it is not its own node kind.
+ */
+const HtmlBlockOrVisualView = (props: NodeViewProps) => {
+  const data = props.node.attrs.data as TDataBlockData | null;
+  if (data && data.kind === "htmlBlock") {
+    const visual = visualKindOf(data);
+    // The payload is still declared `kind: "htmlBlock"`; the visual content it
+    // carries is not part of that type, so read it through a shape that drops
+    // the discriminant rather than inventing a second payload type.
+    const visualData = data as unknown as Omit<THtmlBlockData, "kind"> &
+      Partial<Omit<TChartBlockData, "kind">> &
+      Partial<Omit<TMermaidBlockData, "kind">>;
+    const spec = visualData.spec;
+    const blockId = (props.node.attrs.blockId as string) || "";
+    const handlers = commentHandlersOf(props);
+    if (visual === "chart" && spec) {
+      return (
+        <ChartBlock
+          data={{ kind: "chart", spec, caption: data.caption }}
+          editable={false}
+          onDelete={props.deleteNode}
+          blockId={blockId}
+          threadCount={handlers?.getThreadCount?.(blockId) ?? 0}
+        />
+      );
+    }
+    if (visual === "mermaid") {
+      // Show the definition with the diagram view rather than handing it to the
+      // iframe, which would draw the raw Mermaid text.
+      const diagram = visualData.diagram ?? "";
+      return (
+        <MermaidDiagram
+          data={{ kind: "mermaid", diagram, caption: data.caption, title: data.title }}
+          editable={props.editor.isEditable}
+          onChange={(next) => props.updateAttributes({ data: { ...(data as object), ...next } })}
+          onDelete={props.deleteNode}
+          blockId={blockId}
+          threadCount={handlers?.getThreadCount?.(blockId) ?? 0}
+          onOpenThreads={handlers?.onOpenThreads ? () => handlers.onOpenThreads?.(blockId) : undefined}
+        />
+      );
+    }
+  }
+  return <HtmlBlockView {...props} />;
+};
+
+/** The host's comment plumbing, read off the extension's storage. */
+const commentHandlersOf = (props: NodeViewProps): TDataBlockCommentHandlers | undefined =>
+  (props.extension.storage as { handlers?: TDataBlockCommentHandlers } | undefined)?.handlers;
+
+/**
  * The component that draws each block kind. A kind with no entry falls back to
  * its plain HTML, so a new block type degrades instead of vanishing.
  */
@@ -79,7 +135,8 @@ const BLOCK_RENDERERS: Partial<Record<TDataBlockType, (props: NodeViewProps) => 
   checks: ChecksBlockView,
   coverage: CoverageBlockView,
   relations: RelationsBlockView,
-  htmlBlock: HtmlBlockView,
+  htmlBlock: HtmlBlockOrVisualView,
+  mermaid: MermaidBlockView,
 };
 
 /** Host-supplied comment plumbing for data blocks (count badge + open threads). */

@@ -14,6 +14,7 @@ import { AreaChart } from "@plane/blocks/charts/area-chart";
 import { BarChart } from "@plane/blocks/charts/bar-chart";
 import { LineChart } from "@plane/blocks/charts/line-chart";
 import { PieChart } from "@plane/blocks/charts/pie-chart";
+import { setChartRenderer } from "@plane/editor";
 import { Popover, PopoverContent, PopoverTrigger } from "@makeplane/propel/components/popover";
 import { cn } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
@@ -352,6 +353,13 @@ export function CopilotChartCard(props: { chart: TCopilotChart }) {
     </figure>
   );
 }
+
+/**
+ * The editor's chart data block draws with the app's chart components, not its
+ * own copy of a charting library. Registering the same card the chat uses means
+ * a chart in a document and the chart it came from look identical.
+ */
+setChartRenderer(({ chart }) => <CopilotChartCard chart={chart} />);
 
 /** One source row: a deep link when the entity has a route, a label otherwise. */
 function SourceRow(props: { source: TCopilotAnswerSource }) {

@@ -128,29 +128,12 @@ export function answerWorkItems(results: TAICopilotToolResult[]): TCopilotAnswer
   return items;
 }
 
-export type TCopilotChartKind = "bar" | "line" | "pie" | "burndown";
-
-/** One point of a chart spec. */
-export type TCopilotChartPoint = {
-  key: string;
-  name: string;
-  value: number;
-  /** For burndown: the ideal straight line at this point. */
-  ideal?: number;
-};
-
-/** A chart the answer can render with the app's own chart components. */
-export type TCopilotChart = {
-  kind: TCopilotChartKind;
-  title: string;
-  /** The metric the numbers represent, e.g. "Work items". */
-  metricLabel: string;
-  points: TCopilotChartPoint[];
-  /** A second series to draw on a line chart (created vs completed). */
-  comparison?: { label: string; points: TCopilotChartPoint[] };
-  /** Shown under a burndown: total, completed and remaining. */
-  summary?: { total: number; completed: number; remaining: number };
-};
+// The chart spec is shared with the editor's chart data block, which may not
+// import from this app. It lives in @plane/types; re-exported here so every
+// existing `import type { TCopilotChart } from "./copilot-answer"` keeps working
+// and there is exactly one definition.
+import type { TCopilotChart, TCopilotChartKind, TCopilotChartPoint } from "@plane/types";
+export type { TCopilotChart, TCopilotChartKind, TCopilotChartPoint } from "@plane/types";
 
 /** A short label for one aggregate tool, used as the chart title. */
 function aggregateTitle(tool: string, groupBy?: string): string {

@@ -11,7 +11,15 @@ import { Table, TableCell, TableHeader, TableRow } from "@/extensions/table";
 import { afterEach, describe, expect, it } from "vitest";
 // local imports
 import { DataBlockExtension } from "../data-block/extension";
-import { dataBlockToHtml, emptyBlockData, type TCardsData, type TDataTableData } from "../data-block/types";
+import {
+  DATA_BLOCK_TYPES,
+  dataBlockToHtml,
+  emptyBlockData,
+  visualKindOf,
+  type TCardsData,
+  type TDataTableData,
+  type THtmlBlockData,
+} from "../data-block/types";
 
 let editor: Editor | undefined;
 
@@ -241,20 +249,16 @@ describe("plain HTML fallback", () => {
     // data-block-data is written from the node's attrs, not from the fallback
     // text, so what the editor re-reads on reload is unchanged.
     expect(emptyBlockData("htmlBlock")).toEqual({ kind: "htmlBlock", html: "" });
+    // ...and an HTML block saved without a kind is still an HTML document.
+    expect(visualKindOf(emptyBlockData("htmlBlock") as THtmlBlockData)).toBe("html");
   });
 });
 
 describe("empty blocks", () => {
   it("gives every kind a valid empty payload", () => {
-    for (const kind of [
-      "cards",
-      "dataTable",
-      "coverage",
-      "relations",
-      "openQuestions",
-      "checks",
-      "htmlBlock",
-    ] as const) {
+    // Every kind DATA_BLOCK_TYPES names must empty cleanly: the slash command
+    // inserts one straight into a document.
+    for (const kind of DATA_BLOCK_TYPES) {
       const data = emptyBlockData(kind);
       expect(data.kind).toBe(kind);
       expect(() => dataBlockToHtml(data)).not.toThrow();
