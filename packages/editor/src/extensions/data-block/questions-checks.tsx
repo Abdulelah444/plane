@@ -45,9 +45,11 @@ export const collectOpenMarkers = (value: unknown): string[] => {
       return;
     }
     if (typeof node === "string") {
-      for (const line of node.split("\n")) {
+      // One "line" is one piece of text, so a marker is found whether the source has real
+      // newlines or the editor's HTML (a broken page's own text, say) puts it all on one.
+      for (const line of node.split(/\r?\n|(?=<[a-zA-Z])/)) {
         const match = OPEN_TEXT.exec(line);
-        if (match?.[1]?.trim()) found.push(match[1].trim());
+        if (match?.[1]?.trim()) found.push(match[1].trim().split("<")[0].trim());
       }
     }
   };

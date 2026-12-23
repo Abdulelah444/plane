@@ -98,6 +98,16 @@ class Handler(BaseHTTPRequestHandler):
                         ):
                             chosen = key
                             break
+            # A script key may also name a line of the last user message — the editor's
+            # selection suggestions say "The text is code.", so a script can answer per
+            # selection kind with one key that is not another key's substring.
+            if chosen is None and last_user:
+                for key, entry in self.script.items():
+                    if key == "default" or not isinstance(entry, dict) or "match" not in entry:
+                        continue
+                    if re.search(r"(?<!\w)" + re.escape(str(entry["match"])) + r"(?!\w)", last_user):
+                        chosen = key
+                        break
             body = self.script.get(chosen) or self.script.get("default") or self.script
             # Support messages as str (older test idiom) or dict.
             resp = body.get("choices") or [{"message": {"content": body}} if isinstance(body, str) else body]

@@ -399,6 +399,182 @@ class CopilotInlineEditEndpoint(BaseAPIView):
         return response
 
 
+def _suggestion_context(payload) -> dict:
+    """The selection's situation, as the editor sent it, trimmed to known fields.
+
+    Nothing here is trusted to be well-formed: it all belongs to a person who
+    is typing, and a suggestion must never fail because a field arrived odd.
+    """
+    if not isinstance(payload, dict):
+        return {}
+    cleaned: dict = {}
+    for key in (
+        "text_kind",
+        "document_type",
+        "document_title",
+        "surface",
+        "state",
+        "section_heading",
+        "section_key",
+        "block_type",
+        "column_label",
+        "row_label",
+        "card_field",
+        "card_label",
+        "selection_shape",
+        "near_text",
+    ):
+        value = payload.get(key)
+        if isinstance(value, (str, int, float)) and str(value).strip():
+            cleaned[key] = str(value)[:2000]
+    for key in ("outline", "open_markers", "flags", "comment_threads"):
+        value = payload.get(key)
+        if isinstance(value, list):
+            cleaned[key] = [str(item)[:500] for item in value if str(item).strip()][:32]
+    if payload.get("selection_has_open") is True:
+        cleaned["selection_has_open"] = True
+    return cleaned
+
+
+def _selection_suggestions_allowed(request) -> bool:
+    """Whether inferred suggestions are on for this person (their own switch)."""
+    from plane.db.models import UserCopilotSettings
+
+    row = UserCopilotSettings.objects.filter(user=request.user).only("selection_suggestions_enabled").first()
+    return row is None or row.selection_suggestions_enabled
+
+
+class CopilotSelectionSuggestionsEndpoint(BaseAPIView):
+    """What to do with the selected text: three to five actions for THIS selection.
+
+    One tool-free call on the user's ``suggestions`` provider (a small, quick
+    model when they pinned one), streamed as SSE so the dropdown fills in. An
+    ``instant`` list is computed by rule from the selection alone and sent before
+    the model is asked anything, so the dropdown is never empty and never waits.
+
+    A missing provider, a spent budget or a model failure is a soft empty
+    ``inferred`` list, never an error the editor has to handle: suggestions are a
+    convenience and the instant rules still answer.
+    """
+
+    renderer_classes = (ServerSentEventRenderer,)
+    content_negotiation_class = AlwaysEventStream
+
+    throttle_classes = [CopilotTurnRateThrottle]
+
+    def _instant_payload(self, selection: str, context: dict) -> dict:
+        from plane.utils.ai_selection_suggestions import instant_suggestions
+
+        return {"type": "instant", "items": instant_suggestions(selection, context)}
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        from plane.utils.ai_provider import AGENT_SUGGESTIONS_TASK_KEY
+        from plane.utils.ai_selection_suggestions import SUGGESTION_KINDS, stream_suggestions
+
+        selection = request.data.get("selection") if isinstance(request.data, dict) else None
+        selection = selection if isinstance(selection, str) else ""
+        context = _suggestion_context(request.data.get("context") if isinstance(request.data, dict) else None)
+
+        if not _selection_suggestions_allowed(request):
+            return Response(
+                {"error": "Selection suggestions are switched off.", "code": "disabled"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # A list the device kept from an earlier answer for this selection, offered when a
+        # transient failure means the model cannot answer right now (see stream_suggestions).
+        fallback = (
+            [
+                {key: item.get(key) for key in ("kind", "label", "instruction", "action") if item.get(key)}
+                for item in (request.data.get("cached") or [])[:5]
+                if isinstance(item, dict) and item.get("kind") in SUGGESTION_KINDS and item.get("label")
+            ]
+            if isinstance(request.data, dict)
+            else []
+        )
+
+        provider = None
+        disabled_reason = None
+        try:
+            provider = require_personal_provider(request.user, task=AGENT_SUGGESTIONS_TASK_KEY)
+        except AIProviderError as e:
+            disabled_reason = str(e)
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if provider is not None:
+            try:
+                check_token_budget(workspace, request.user)
+            except CopilotBudgetError as e:
+                provider = None
+                disabled_reason = str(e)
+
+        def event_stream():
+            yield f"data: {json.dumps(self._instant_payload(selection, context))}\n\n"
+            if provider is None:
+                yield (
+                    "data: "
+                    + json.dumps({"type": "suggestions", "items": [], "partial": False, "reason": disabled_reason})
+                    + "\n\n"
+                )
+                yield f"data: {json.dumps({'type': 'done', 'usage': None})}\n\n"
+                return
+            usage = None
+            try:
+                for event in stream_suggestions(provider, selection=selection, context=context, fallback=fallback):
+                    if event.get("type") == "done" and isinstance(event.get("usage"), dict):
+                        usage = event.get("usage")
+                    yield f"data: {json.dumps(event, default=str)}\n\n"
+                record_copilot_usage(workspace, request.user, usage, calls=(usage or {}).get("calls") or 1)
+            except Exception as e:  # noqa: BLE001 - a failed suggestion is an empty suggestion
+                log_exception(e)
+                yield (
+                    "data: "
+                    + json.dumps({"type": "error", "message": "The suggestions could not be generated."})
+                    + "\n\n"
+                )
+
+        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class CopilotSelectionPicksEndpoint(BaseAPIView):
+    """Record which kind of selection suggestion a person picked.
+
+    The dropdown ranks the kinds that work in a given context first. Only the
+    kind, the text kind and the templated section's key are stored — never the
+    text, the suggestion or its label — so learning never keeps anyone's words.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        from plane.db.models import CopilotSelectionPick
+        from plane.utils.ai_selection_suggestions import SUGGESTION_KINDS, TEXT_KINDS
+
+        data = request.data if isinstance(request.data, dict) else {}
+        kind = str(data.get("kind") or "").strip().lower()
+        if kind not in SUGGESTION_KINDS:
+            return Response(
+                {"error": f"kind must be one of: {', '.join(SUGGESTION_KINDS)}"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        text_kind = str(data.get("text_kind") or "").strip().lower()
+        if text_kind not in TEXT_KINDS:
+            text_kind = ""
+        section_key = str(data.get("section_key") or "").strip()[:255]
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        CopilotSelectionPick.objects.create(
+            workspace=workspace,
+            user=request.user,
+            kind=kind,
+            text_kind=text_kind,
+            section_key=section_key,
+        )
+        return Response({"ok": True}, status=status.HTTP_201_CREATED)
+
+
 class CopilotWorkItemSuggestionsEndpoint(BaseAPIView):
     """Suggest labels, an assignee, a priority and a module for a new work item.
 

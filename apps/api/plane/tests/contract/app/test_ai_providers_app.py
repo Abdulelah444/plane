@@ -401,6 +401,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            "selection_suggestions_enabled": True,
             **SURFACE_DEFAULTS,
         }
         # A read must not create a row.
@@ -419,6 +420,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            "selection_suggestions_enabled": True,
             **SURFACE_DEFAULTS,
         }
         assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
@@ -437,6 +439,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            "selection_suggestions_enabled": True,
             **SURFACE_DEFAULTS,
         }
 
@@ -465,6 +468,7 @@ class TestUserCopilotSettingsEndpoint:
             "always_show_diffs": True,
             "memory_enabled": True,
             "inline_edits_enabled": True,
+            "selection_suggestions_enabled": True,
             **SURFACE_DEFAULTS,
         }
 

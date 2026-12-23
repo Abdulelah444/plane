@@ -2,6 +2,85 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## AI actions on a selection — one button, suggestions inferred from the document
+
+Selecting text showed eight identical sparkle buttons doing a fixed list (shorten,
+translate, …), the same everywhere and rarely what anyone wanted. It is now one
+**AI** button that opens a dropdown: a text box, three to five actions written for
+_this_ selection, and a collapsed "More" with the old fixed actions.
+
+- **One entry point, two gestures.** The selection bar's single AI button and the
+  right-click menu's single "AI" row open the same dropdown. The row cannot anchor a
+  menu to the selection it was opened on, so it raises a counter
+  (`selectionActions.aiSelectRequests`) that the editor watches; the editor opens its
+  own dropdown on the live selection. A host that has one therefore has the other.
+- **The dropdown is the editor's, the facts are the app's.** The editor owns the
+  trigger, the timing, the cache and the rendering; the app supplies what it alone
+  knows through `aiHandler.selectionAI` (`useSelectionAI`): the document's type,
+  title and state, the endpoint, and what each kind does.
+  - `edit` streams through the app's review dialog (before/after, Accept, Discard,
+    Try again), never applied by itself.
+  - `answer` and `check` open the Copilot with the selection as its text context and
+    the question already written; the check prompt asks for a comparison and says
+    "Do not change anything".
+  - `do` asks the Copilot to propose the action on an approval card. On a work item
+    and a page the prompt asks for the comment's text, because those surfaces already
+    turn a comment into an anchored one.
+- **What the model is told is read from the rendered document**
+  (`packages/editor/src/helpers/selection-context.ts`): the text's kind (prose, code,
+  list, table cell, test name, task row), the paragraph or the table row and its
+  column header, the templated section's heading and key, the data block's kind, the
+  card and field, the document's outline, open markers and flags in the block, open
+  comment threads on the selection, and a one-line description of the selection's
+  shape. It is sent as fenced `<context>` data, so text that reads like an
+  instruction is never treated as one.
+- **Instant, then inferred.** Two rows are chosen by rule from the kind and the
+  place the selection sits (a table cell's rows/columns by name, a code block's
+  guards, a task row's blocker). When a selection has been _still for 400 ms_ — before
+  anyone opens the dropdown — the request goes out and its rows stream in behind a
+  skeleton. Opening renders the known rows in one paint; a reopen on the same
+  selection takes the cache, and a selection that keeps moving is never sent.
+- **The cache is by selection, not document version.** The prompt depends on the
+  selection and the document's title, not on the rest of the document, so an edit
+  elsewhere does not invalidate a list (the brief's "reopen is instant" needs that).
+- **A fast task.** `suggestions` is a provider task key, so a small quick model can be
+  pinned to it in Account settings → AI providers without touching the chat's model.
+  A selection longer than 2,000 characters (a slip of the mouse over the document) is
+  not inferred at all: the instant rows answer it.
+- **Never empty, never an error.** A missing provider, a spent budget or a model
+  failure leaves the instant rows and the text box. A transient failure falls back to
+  the last list this device saw for the same selection.
+- **Four quality rules live in the prompt**: only what can be done with what is on the
+  page; at least one edit and one non-edit; no near-duplicates; use the document's
+  structure (and resolve an open marker when the selection is inside one). The server
+  enforces the shape it can (six-word labels, de-duplication) and merges the rule-built
+  rows in as the safety net.
+- **Light learning, no text.** A pick is recorded once, per person and workspace: the
+  kind, the text kind and the template section's key — never the selection or the
+  label. The device also remembers (per document title) which kind was picked for a
+  selection, so the same selection offers it first next time.
+- **Keyboard and phone.** Cmd/Ctrl+J opens the dropdown on the current selection;
+  arrows move, Enter picks, Esc closes. Under 640px it is a bottom sheet.
+- **A setting turns inference off** (`selection_suggestions_enabled`, per person,
+  default on): the text box and "More" stay, and nothing is sent to a model.
+- **Block targets.** A cell, a card or a whole table gives the bubble menu nothing to
+  anchor to, so the same AI button also appears as a floating entry (top-right on a
+  desktop, above the bottom edge on a phone) whenever the selection resolves to one.
+- **A page body that is not a document is reported, not drawn.** During this work a
+  broken page body (a serialized payload saved by mistake) reached the editor as a
+  paragraph of source text, and an accepted edit saved it back. A body whose HTML is
+  JSON that is not an editor document now replaces the editor with a message; the body
+  is left exactly as it was.
+
+Verification: `docs/qa/selection-suggestions.spec.ts` (real app, stub model) — table
+cell, code, open marker, edit review, check, open <100 ms + 400 ms stillness + reopen
+without a new ask, phone sheet — 7 passed, screenshots `docs/qa/selection-ai-*-{1440,390}.png`.
+Unit/contract: `apps/api/plane/tests/unit/utils/test_ai_selection_suggestions.py`,
+`apps/api/plane/tests/contract/app/test_copilot_selection_suggestions_app.py`,
+`packages/editor/src/helpers/__tests__/selection-{suggestions,context}.test.ts`,
+`packages/editor/src/components/menus/__tests__/selection-ai-dropdown.test.tsx`,
+`apps/web/components/copilot/__tests__/selection-{ai,prompts}.test.*`.
+
 ## "Ask copilot" on every writing surface — one hook, two entry points
 
 The editor's selection bubble menu draws Comment + Ask copilot only when the
@@ -382,6 +461,9 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 ## Migration / rollback notes
 
+- 0187 `copilot_selection_picks`, 0188 `selection_suggestions_enabled`: additive. Reversing
+  0187 drops the learned-picks table (the ranking then starts from nothing — suggestions
+  still work), and 0188 drops the setting, which then reads as its default (on).
 - 0133 template_fields_extension + 0134 backfill section keys: additive; reversing 0133 drops
   the new columns (rules/description/blocks/key/placeholder/source) and the section-key
   constraint. 0134 (key backfill) is a no-op on reverse.

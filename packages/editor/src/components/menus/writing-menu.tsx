@@ -7,6 +7,9 @@
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // plane imports
+import type { TContextMenuItem } from "@plane/blocks/context-menu";
+import { AiStar1Outline } from "@makeplane/propel/icons";
+// plane imports
 import { getEditorWritingMenuItems, getWritingSurfaceState, WritingMenu } from "@plane/blocks/context-menu";
 import type { TWritingSurface } from "@plane/blocks/context-menu";
 // types
@@ -21,8 +24,8 @@ type Props = {
   selectionActions?: TEditorSelectionActions;
 };
 
-/** The four rows' labels, in their fixed order. */
-const LABELS = { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select all" };
+/** The four rows' labels, in their fixed order, plus the one AI row's. */
+const LABELS = { cut: "Cut", copy: "Copy", paste: "Paste", selectAll: "Select all", ai: "AI" };
 
 /** Whether the clipboard can be read at all: what decides if the Paste row may act. */
 const canReadClipboard = () => typeof navigator !== "undefined" && typeof navigator.clipboard?.readText === "function";
@@ -66,13 +69,29 @@ export function EditorWritingMenu(props: Props) {
     setSurface({ editor, ...getWritingSurfaceState(editor), canPaste: canReadClipboard() });
   }, [editor]);
 
+  // The one AI row: it names itself "AI" and reports the right-clicked selection to the
+  // host, which opens the same dropdown the selection bar's AI button opens.
+  const aiRow = useMemo<TContextMenuItem | null>(() => {
+    if (!selectionActions?.onAiSelect) return null;
+    return {
+      key: "ai-selection",
+      title: LABELS.ai,
+      icon: AiStar1Outline,
+      action: () =>
+        selectionActions.onAiSelect?.({
+          text: editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, "\n"),
+          source: "context-menu",
+        }),
+    };
+  }, [editor, selectionActions]);
+
   const items = useMemo(
     () =>
       getEditorWritingMenuItems(surface, {
         labels: LABELS,
-        extraItems: [selectionActions?.aiEditMenuItem?.(), selectionActions?.askCopilotMenuItem?.()],
+        extraItems: [aiRow ?? selectionActions?.aiEditMenuItem?.(), selectionActions?.askCopilotMenuItem?.()],
       }),
-    [selectionActions, surface]
+    [aiRow, selectionActions, surface]
   );
 
   return <WritingMenu parentRef={editorRef} items={items} onBeforeOpen={handleBeforeOpen} />;

@@ -363,6 +363,17 @@
       "run_in_background_title": "Send this to the Copilot and keep writing",
       "running": "Writing…"
     },
+    "selection": {
+      "shortcut": "Opens the AI actions for the selection ({shortcut})",
+      "placeholder": "Ask or tell the AI what to do with this...",
+      "more": "More",
+      "empty": "Type what you want, or open More for the usual actions.",
+      "kind_edit": "Edit",
+      "kind_answer": "Answer",
+      "kind_check": "Check",
+      "kind_do": "Do",
+      "suggestion_off": "AI suggestions on selected text are switched off for you."
+    },
     "ask": {
       "inline_improve": "Improve the text I am editing in {target} ({surface}). Give me the rewritten version only.",
       "inline_shorten": "Shorten the text I am editing in {target} ({surface}), keeping every fact. Give me the rewritten version only.",

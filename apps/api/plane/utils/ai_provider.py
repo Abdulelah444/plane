@@ -25,15 +25,22 @@ from plane.license.utils.encryption import decrypt_data
 
 # Task keys a provider can be pinned to. ``chat`` covers the copilot, ``agents``
 # covers every proactive background run (rules, digests, triage), and the others
-# back a specific generation flow. A task with no provider pinned to it falls
-# back to the user's default provider, then the instance key.
-AI_TASK_KEYS = ("chat", "description", "sections", "agents")
+# back a specific generation flow. ``suggestions`` is the fast task behind the
+# editor's selection dropdown — pin it to a small, quick model so an inferred
+# suggestion arrives in a blink while the chat keeps the strong one. A task with
+# no provider pinned to it falls back to the user's default provider, then the
+# instance key.
+AI_TASK_KEYS = ("chat", "description", "sections", "agents", "suggestions")
 
 # The task key every background agent run resolves with: the shipped built-ins
 # (weekly digest, stale work, blocked work, cycle report, intake triage,
 # duplicate guard) and any rule a person wrote. Kept as a named constant so the
 # runner, the safety rails and the rule card cannot drift apart on the string.
 AGENTS_TASK_KEY = "agents"
+
+# The task key the editor's selection dropdown resolves with: a fast task, so a
+# person can pin a small quick model to it and get suggestions in a blink.
+AGENT_SUGGESTIONS_TASK_KEY = "suggestions"
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
@@ -206,8 +213,7 @@ def require_personal_provider(user, task: str = "chat") -> ResolvedAIProvider:
     provider = _user_provider(user, task)
     if provider is None or not provider.is_configured():
         raise AIProviderError(
-            "Configure a personal AI provider to use the copilot. Add one in "
-            "Account settings → AI providers.",
+            "Configure a personal AI provider to use the copilot. Add one in Account settings → AI providers.",
             code="personal_provider_required",
         )
     return provider

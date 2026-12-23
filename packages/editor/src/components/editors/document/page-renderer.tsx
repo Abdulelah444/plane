@@ -117,6 +117,7 @@ export function PageRenderer(props: Props) {
                     flaggedExtensions={flaggedExtensions}
                     selectionActions={selectionActions}
                     onInlineEdit={aiHandler?.onInlineEdit}
+                    selectionAI={aiHandler?.selectionAI}
                   />
                 )}
                 {selectionActions?.onCommentThreadClick && (

@@ -14,6 +14,23 @@ import type { TDocumentPayload } from "@plane/types";
 import useAutoSave from "@/hooks/use-auto-save";
 import type { TPageInstance } from "@/store/pages/base-page";
 
+/**
+ * Whether a stored page body is something the editor can draw. A body that is not HTML at
+ * all (a serialized payload saved by mistake) used to reach the editor, which drew it as a
+ * paragraph of source text; editing that text then saved it back over the page.
+ */
+export const isRenderablePageHtml = (html: string | null | undefined): boolean => {
+  const trimmed = (html ?? "").trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      return Boolean(JSON.parse(trimmed)?.type === "doc");
+    } catch {
+      return false;
+    }
+  }
+  return true;
+};
+
 type TArgs = {
   editorRef: React.RefObject<EditorRefApi | null>;
   fetchPageDescription: () => Promise<ArrayBuffer>;

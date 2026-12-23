@@ -182,6 +182,7 @@ class UserCopilotSettingsSerializer(BaseSerializer):
             "always_show_diffs",
             "memory_enabled",
             "inline_edits_enabled",
+            "selection_suggestions_enabled",
             # "My agents": the personal switches card 52 adds. Per person, so
             # they live with the other Copilot preferences.
             "agents_enabled",

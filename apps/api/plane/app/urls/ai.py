@@ -26,6 +26,8 @@ from plane.app.views import (
     CopilotProposalReproposeEndpoint,
     CopilotProposalUndoEndpoint,
     CopilotResumeEndpoint,
+    CopilotSelectionPicksEndpoint,
+    CopilotSelectionSuggestionsEndpoint,
     CopilotStreamEndpoint,
     CopilotSuggestionDecideEndpoint,
     CopilotSuggestionsEndpoint,
@@ -205,6 +207,19 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/inline-edit/",
         CopilotInlineEditEndpoint.as_view(),
         name="copilot-inline-edit",
+    ),
+    # What to do with the selected text: instant + inferred suggestions for the
+    # editor's selection dropdown, streamed as they arrive.
+    path(
+        "workspaces/<str:slug>/ai/copilot/selection-suggestions/",
+        CopilotSelectionSuggestionsEndpoint.as_view(),
+        name="copilot-selection-suggestions",
+    ),
+    # Which kind of suggestion was picked (the light learning behind the ranking).
+    path(
+        "workspaces/<str:slug>/ai/copilot/selection-picks/",
+        CopilotSelectionPicksEndpoint.as_view(),
+        name="copilot-selection-picks",
     ),
     # Suggested labels / assignee / priority / module for the work-item create
     # form: a read-only, tool-free suggestion; nothing is written.

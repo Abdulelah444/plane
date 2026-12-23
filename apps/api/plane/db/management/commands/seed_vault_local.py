@@ -45,9 +45,7 @@ class Command(BaseCommand):
             slug="qa-workspace",
             defaults={"name": "QA Workspace", "owner": user},
         )
-        WorkspaceMember.objects.get_or_create(
-            workspace=workspace, member=user, defaults={"role": 20}
-        )
+        WorkspaceMember.objects.get_or_create(workspace=workspace, member=user, defaults={"role": 20})
 
         project, _ = Project.objects.get_or_create(
             workspace=workspace,
@@ -61,15 +59,12 @@ class Command(BaseCommand):
         folders = {}
         specs = ProjectVaultFolder.objects.filter(
             project=project, workspace=workspace, name="Specs", deleted_at__isnull=True
-        ).first() or ProjectVaultFolder.objects.create(
-            project=project, workspace=workspace, name="Specs"
-        )
+        ).first() or ProjectVaultFolder.objects.create(project=project, workspace=workspace, name="Specs")
         folders["Specs"] = specs
-        folders["Specs/Designs"] = (
-            ProjectVaultFolder.objects.filter(
-                project=project, workspace=workspace, name="Designs", parent=specs, deleted_at__isnull=True
-            ).first()
-            or ProjectVaultFolder.objects.create(project=project, workspace=workspace, name="Designs", parent=specs)
+        folders["Specs/Designs"] = ProjectVaultFolder.objects.filter(
+            project=project, workspace=workspace, name="Designs", parent=specs, deleted_at__isnull=True
+        ).first() or ProjectVaultFolder.objects.create(
+            project=project, workspace=workspace, name="Designs", parent=specs
         )
 
         for filename, kind in [
@@ -104,7 +99,11 @@ class Command(BaseCommand):
             # Import the shipped template verbatim: headings AND the typed blocks,
             # prompts, placeholders and coverage. A heading-only seed made every
             # section "free text", so generation returned model JSON as prose.
-            seed_file = Path(settings.BASE_DIR).parent.parent / "templates" / "module-design-document.json"
+            # The shipped starter lives with the web app that creates templates from it.
+            seed_file = (
+                Path(settings.BASE_DIR).parent.parent.parent
+                / "apps/web/components/project/templates/starters/module-design-document.json"
+            )
             payload = json.loads(seed_file.read_text(encoding="utf-8"))
             payload["is_default"] = True
             serializer = ProjectTemplateSerializer(data=payload, context={"project": project})

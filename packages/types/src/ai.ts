@@ -27,7 +27,7 @@ export type TAIProviderKind = "openai-compatible" | "openrouter" | "local";
  * `agents` covers every proactive background run (digests, stale work, rules);
  * a task with nothing pinned to it uses the default provider.
  */
-export type TAIProviderTask = "chat" | "description" | "sections" | "agents";
+export type TAIProviderTask = "chat" | "description" | "sections" | "agents" | "suggestions";
 
 export type TAIProvider = {
   id: string;
@@ -532,6 +532,43 @@ export type TAICopilotSuggestionDecision = {
   rule_paused?: boolean;
 };
 
+/**
+ * What a selection suggestion is for.
+ *
+ * - `edit` rewrites the selection (reviewed as a before/after, never applied alone),
+ * - `answer` opens the Copilot with the selection as context,
+ * - `check` compares the selection with the rest of the document and flags what
+ *   does not match, changing nothing,
+ * - `do` proposes an action on an approval card.
+ */
+export type TSelectionSuggestionKind = "edit" | "answer" | "check" | "do";
+
+/** One action the selection dropdown offers for the selected text. */
+export type TSelectionSuggestion = {
+  kind: TSelectionSuggestionKind;
+  /** A short verb phrase (at most six words) saying what will happen. */
+  label: string;
+  /** How to carry it out: the instruction the model would follow. */
+  instruction: string;
+  /** For a `do` suggestion: the approval action it proposes. */
+  action?: string;
+  /** Chosen by rule, before any model call. */
+  instant?: boolean;
+};
+
+/**
+ * One event of the selection-suggestion stream.
+ *
+ * `instant` arrives first, with no model call. `suggestions` arrives as the list
+ * is parsed (partial rows first, then the final list). `done` closes the stream;
+ * `error` means the inferred list failed, and the instant rows stand.
+ */
+export type TSelectionSuggestionStreamEvent =
+  | { type: "instant"; items: TSelectionSuggestion[] }
+  | { type: "suggestions"; items: TSelectionSuggestion[]; partial: boolean; reason?: string | null }
+  | { type: "done"; usage?: Record<string, number> | null; items?: TSelectionSuggestion[] }
+  | { type: "error"; message: string; code?: string };
+
 export type TAICopilotStreamEvent =
   | { type: "text_delta"; text: string }
   | {
@@ -625,6 +662,9 @@ export type TUserCopilotSettings = {
   memory_enabled?: boolean;
   /** Whether the inline AI surfaces (``/ai``, selection menu, Continue writing) are on (defaults true). */
   inline_edits_enabled?: boolean;
+  /** Whether the selection dropdown offers suggestions inferred from the selection
+   * and its document (defaults true). Off leaves the free-text ask and "More". */
+  selection_suggestions_enabled?: boolean;
   /** Whether this workspace's admins allow app-native answers: work-item cards and
    * charts rendered from tool results instead of plain text (defaults true). */
   rich_results_workspace_enabled?: boolean;

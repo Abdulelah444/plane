@@ -69,6 +69,7 @@ function RichTextEditor(props: IRichTextEditorProps) {
               flaggedExtensions={flaggedExtensions}
               selectionActions={selectionActions}
               onInlineEdit={aiHandler?.onInlineEdit}
+              selectionAI={aiHandler?.selectionAI}
             />
           )}
           <BlockMenu

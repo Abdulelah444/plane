@@ -26,6 +26,7 @@ import { RichTextEditor } from "@/components/editor/rich-text";
 // helpers
 // hooks
 import { useInlineEdit } from "@/hooks/use-inline-edit";
+import { useSelectionAI } from "@/hooks/use-selection-ai";
 import { useEditorAsset } from "@/hooks/store/use-editor-asset";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import useKeypress from "@/hooks/use-keypress";
@@ -83,6 +84,13 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   // inline AI edits (``/ai`` slash command + selection menu): one review dialog,
   // told where its draft goes so Accept / Run in background say what will change.
   const { onInlineEdit, dialogProps } = useInlineEdit(workspaceSlug?.toString() ?? "");
+  // The AI dropdown on a selection: inferred actions for this text, in this form.
+  const selectionAI = useSelectionAI({
+    workspaceSlug: workspaceSlug?.toString() ?? "",
+    document: { type: "work item", title: issueName ?? "New work item", surface: "the work item description" },
+    onInlineEdit: (params) =>
+      onInlineEdit({ ...params, allowBackground: true, targetLabel: "the work item description" }),
+  });
   // The description's selection bar and right-click menu both offer "Ask copilot" over the text.
   const writingSelectionActions = useWritingSelectionActions();
 
@@ -223,6 +231,7 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                   onPickTemplate: handlePickTemplate,
                   onInlineEdit: (params) =>
                     onInlineEdit({ ...params, allowBackground: true, targetLabel: "the work item description" }),
+                  selectionAI,
                 }}
                 onChange={(_description: object, description_html: string) => {
                   onChange(description_html);

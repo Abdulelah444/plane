@@ -5,6 +5,7 @@
  */
 
 export * from "./ai";
+export * from "./selection-ai";
 export * from "./asset";
 export * from "./collaboration";
 export * from "./config";

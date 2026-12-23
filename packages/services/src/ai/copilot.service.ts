@@ -30,6 +30,8 @@ import type {
   TAIProvider,
   TAIProviderInput,
   TAISectionGenerationResult,
+  TSelectionSuggestion,
+  TSelectionSuggestionStreamEvent,
   TCopilotAgentMonitor,
   TCopilotAgentRule,
   TCopilotVisual,
@@ -855,6 +857,89 @@ export class AICopilotService extends APIService {
         }
       }
     }
+  }
+
+  /**
+   * What to do with the selected text: three to five actions for *this*
+   * selection. Streams, so the dropdown can fill in: `onEvent` sees `instant`
+   * (the rows chosen by rule, before any model call), `suggestions` (partial,
+   * then complete) and `done`. A surface with no provider gets an empty
+   * `suggestions` event rather than an error.
+   */
+  async streamSelectionSuggestions(
+    workspaceSlug: string,
+    data: { selection: string; context?: Record<string, unknown>; cached?: TSelectionSuggestion[] },
+    handlers: {
+      onEvent: (event: TSelectionSuggestionStreamEvent) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<void> {
+    const response = await fetch(`${this.baseURL}/api/workspaces/${workspaceSlug}/ai/copilot/selection-suggestions/`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      signal: handlers.signal,
+    });
+
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw payload?.error ? payload : { error: "The suggestions could not start." };
+    }
+    // A switched-off setting answers a plain (non-streamed) refusal: nothing to read.
+    if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      const payload = await response.json().catch(() => ({}));
+      handlers.onEvent({
+        type: "suggestions",
+        items: [],
+        partial: false,
+        reason: payload?.error ?? "Suggestions are off.",
+      });
+      return;
+    }
+    if (!response.body) {
+      handlers.onEvent({
+        type: "suggestions",
+        items: [],
+        partial: false,
+        reason: "Streaming is not supported by this browser.",
+      });
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      // Sequential by nature: each chunk must be decoded before the next read.
+      // oxlint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      for (const chunk of chunks) {
+        const line = chunk.trim();
+        if (!line.startsWith("data:")) continue;
+        try {
+          handlers.onEvent(JSON.parse(line.slice(5).trim()) as TSelectionSuggestionStreamEvent);
+        } catch {
+          // A malformed event should not kill the stream.
+        }
+      }
+    }
+  }
+
+  /**
+   * Record which kind of suggestion was picked, so the ranking can favour the
+   * kinds that work in this context. Only the kind and the context are sent —
+   * never the text.
+   */
+  async recordSelectionPick(
+    workspaceSlug: string,
+    data: { kind: string; text_kind?: string; section_key?: string }
+  ): Promise<void> {
+    await this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/selection-picks/`, data);
   }
 
   /**

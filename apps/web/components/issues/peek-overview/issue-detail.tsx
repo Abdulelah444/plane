@@ -5,7 +5,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import type { EditorRefApi } from "@plane/editor";
@@ -18,6 +18,9 @@ import { DescriptionVersionsRoot } from "@/components/core/description-versions"
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useProject } from "@/hooks/store/use-project";
+import { useProjectState } from "@/hooks/store/use-project-state";
+import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { useMember } from "@/hooks/store/use-member";
 import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useUser } from "@/hooks/store/user";
@@ -57,7 +60,7 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
   // The peek's description gets the same inline AI review dialog as every other
   // writing surface, from its selection bar and its right-click menu.
   const {
-    aiHandler: descriptionAiHandler,
+    aiHandler: descriptionInlineAiHandler,
     selectionActions: descriptionAiSelectionActions,
     dialogProps: descriptionInlineDialogProps,
   } = useSurfaceInlineEdit({
@@ -67,6 +70,8 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
   });
   // store hooks
   const { data: currentUser } = useUser();
+  const { getProjectById } = useProject();
+  const { getStateById } = useProjectState();
   const {
     issue: { getIssueById },
   } = useIssueDetail();
@@ -88,6 +93,28 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
 
   // derived values
   const issue = issueId ? getIssueById(issueId) : undefined;
+  // An edit needs the surface's review dialog; an answer or a check needs no editor at all.
+  const inlineEditForPeek = useCallback(
+    (params: Parameters<NonNullable<typeof descriptionInlineAiHandler.onInlineEdit>>[0]) =>
+      descriptionInlineAiHandler.onInlineEdit?.(params) ?? Promise.resolve(null),
+    [descriptionInlineAiHandler]
+  );
+  // What to do with a selected passage, on this work item and in its state.
+  const peekSelectionAI = useSelectionAI({
+    workspaceSlug,
+    document: {
+      type: "work item",
+      title: issue
+        ? `${getProjectById(issue.project_id)?.identifier ?? ""}-${issue.sequence_id}`.replace(/^-/, "")
+        : "",
+      state: issue ? getStateById(issue.state_id)?.name : undefined,
+      surface: "the work item description",
+    },
+    onInlineEdit: inlineEditForPeek,
+  });
+  // The review dialog when the surface has one, and the dropdown either way.
+  const descriptionAiHandler = { ...descriptionInlineAiHandler, selectionAI: peekSelectionAI };
+  const { selectionActions: descriptionAiMenuActions } = useSelectionAIMenuItem(peekSelectionAI);
 
   if (!issue || !issue.project_id) return <></>;
 
@@ -151,7 +178,9 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
           initialValue={issueDescription}
           key={issue.id}
           selectionActions={
-            !disabled && !isArchived ? { ...writingSelectionActions, ...descriptionAiSelectionActions } : undefined
+            !disabled && !isArchived
+              ? { ...writingSelectionActions, ...descriptionAiSelectionActions, ...descriptionAiMenuActions }
+              : undefined
           }
           aiHandler={descriptionAiHandler}
           onSubmit={async (value, isMigrationUpdate) => {

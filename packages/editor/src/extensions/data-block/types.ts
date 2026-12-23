@@ -250,6 +250,13 @@ export type TChartBlockData = {
   caption?: string;
 };
 
+/**
+ * Whether a string carries an open marker — the `OPEN: question` text a weaker
+ * model writes where the typed `{question}` object belongs. One rule, so the
+ * collector, the AI dropdown and the checks all agree on what counts as open.
+ */
+export const isOpenMarkerText = (value: string): boolean => /\bOPEN:\s*\S/.test(value);
+
 export const isDataBlockData = (value: unknown): value is TDataBlockData =>
   typeof value === "object" && value !== null && "kind" in value;
 

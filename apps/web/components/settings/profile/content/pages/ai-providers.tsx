@@ -58,6 +58,11 @@ const TASK_OPTIONS: { value: TAIProviderTask; label: string; hint: string }[] = 
   { value: "description", label: "Work item descriptions", hint: "Generating a work item's description." },
   { value: "sections", label: "Document sections", hint: "Generating and regenerating template sections." },
   {
+    value: "suggestions",
+    label: "Selected-text suggestions",
+    hint: "What to do with the text someone selected in the editor. Point it at a small, quick model so suggestions appear in a blink while the chat keeps the strong one.",
+  },
+  {
     value: "agents",
     label: "Background agents",
     hint: "Digests, stale work, cycle reports, intake triage and any agent you write — so a cheap model can do the background work while your chat keeps the strong one.",
@@ -459,8 +464,15 @@ function ProviderForm(props: {
  * settings API after every save).
  */
 const CopilotMessageControlsSection = observer(function CopilotMessageControlsSection() {
-  const { surfaces, surfaceOverrides, loadWindowSettings, setSurfaceEnabled, setSurfaceWorkspaceEnabled } =
-    useCopilot();
+  const {
+    surfaces,
+    surfaceOverrides,
+    selectionSuggestionsEnabled,
+    setSelectionSuggestionsEnabled,
+    loadWindowSettings,
+    setSurfaceEnabled,
+    setSurfaceWorkspaceEnabled,
+  } = useCopilot();
   const { currentWorkspace } = useWorkspace();
   const { allowPermissions } = useUserPermissions();
   const workspaceSlug = currentWorkspace?.slug;
@@ -483,6 +495,8 @@ const CopilotMessageControlsSection = observer(function CopilotMessageControlsSe
       isWorkspaceAdmin={isWorkspaceAdmin}
       onTogglePersonal={setSurfaceEnabled}
       onToggleWorkspace={setSurfaceWorkspaceEnabled}
+      selectionSuggestionsEnabled={selectionSuggestionsEnabled}
+      onToggleSelectionSuggestions={setSelectionSuggestionsEnabled}
     />
   );
 });

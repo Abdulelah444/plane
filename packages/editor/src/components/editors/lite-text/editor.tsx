@@ -21,6 +21,7 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
     extendedEditorProps,
     flaggedExtensions,
     selectionActions,
+    aiHandler,
   } = props;
 
   const extensions = useMemo(() => {
@@ -36,7 +37,8 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
   // A comment body is plain text, so it gets a selection bar only when a caller
   // has something to offer on a selection (quote this text into a new comment).
   // Without that, the editor stays as lean as it was.
-  const hasSelectionActions = Boolean(selectionActions?.onCommentSelection);
+  // The AI button is one more thing a caller can offer on a selection.
+  const hasSelectionActions = Boolean(selectionActions?.onCommentSelection || aiHandler?.selectionAI);
 
   return (
     <EditorWrapper {...props} keepSelectionOnContextMenu extensions={extensions}>
@@ -50,6 +52,8 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
               extendedEditorProps={extendedEditorProps}
               flaggedExtensions={flaggedExtensions ?? []}
               selectionActions={selectionActions}
+              onInlineEdit={aiHandler?.onInlineEdit}
+              selectionAI={aiHandler?.selectionAI}
             />
           )}
           {selectionActions?.onCommentThreadClick && (

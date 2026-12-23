@@ -399,3 +399,56 @@ The commit is frozen into the web bundle at build time (`build-info-plugin.ts`
 injects `__BUILD_COMMIT__`; `APP_COMMIT_SHA`/`GIT_COMMIT` override git). It is
 shown in **Settings > About** (`/settings/about`) and in the help-menu version
 footer, so "is the fix live?" is answered by the running app.
+
+## AI actions on selected text (suggestions from the selection and its document)
+
+Selecting text in a work item description, a page or a comment now offers one **AI**
+button (and one "AI" row in the right-click menu) that opens a dropdown: an ask box,
+3–5 actions written for this selection, and a collapsed "More" with the old fixed
+actions. The two instant rows come from rules; the inferred ones stream in 400 ms
+after the selection is still. See DECISIONS.md for the design.
+
+Setup, once (the stack this README describes):
+
+```bash
+# the stub model, scripted for this spec (table cells, code, an open marker, a page sentence)
+python3 docs/qa/stub_provider.py --port 9099 --script docs/qa/selection-suggestions-script.json
+# the QA seed, then the documents/pages/work item the spec selects in
+cd apps/api && uv run python manage.py seed_vault_local && uv run python manage.py seed_selection_qa
+```
+
+The QA user's provider must point at the stub (`base_url` `http://127.0.0.1:9099/v1`,
+model `stub-model`, task `suggestions`). `seed_selection_qa` is idempotent and resets
+the two documents and the work item's description to the fixtures, so a run after an
+Edit or Check test starts from the same text (the live server keeps a page's
+collaborative binary: restart it before re-running, or the row reset wins only on a
+fresh load).
+
+```bash
+PLAPP_PASSWORD=… npx playwright test docs/qa/selection-suggestions.spec.ts
+```
+
+What it proves, one test per requirement: a table cell's suggestions name its row and
+column; code gets a code-specific action; a selection inside an open marker gets one
+that answers it; an Edit shows a before/after with Accept and Discard, and Discard
+leaves the text; a Check changes nothing; the dropdown opens in under 100 ms with the
+two instant rows after 400 ms of stillness, and reopening the same selection sends no
+new request; a phone gets the same button and a bottom sheet.
+
+Screenshots: `selection-ai-table-cell-{1440,390}.png`, `selection-ai-code-1440.png`,
+`selection-ai-open-marker-1440.png`, `selection-ai-edit-review-{1440,390}.png`,
+`selection-ai-sheet-390.png`.
+
+Unit and contract tests where the code lives:
+
+```bash
+cd apps/api && uv run pytest -m unit plane/tests/unit/utils/test_ai_selection_suggestions.py
+cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_copilot_selection_suggestions_app.py
+cd packages/editor && npx vitest run src/helpers/__tests__ src/components/menus/__tests__
+cd apps/web && npx vitest run components/copilot/__tests__
+```
+
+Two development-only notes, in `apps/web/vite.config.ts`: `.env.local` is read after
+`.env`, and `/api` + `/auth` are proxied to the local API so the session cookie belongs
+to the page's own origin (as it does behind the deployment's proxy) — a dev server
+talking to `:8000` cross-origin could not hold a session for the streaming calls.

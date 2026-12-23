@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useForm, Controller } from "react-hook-form";
 // plane imports
@@ -22,6 +22,7 @@ import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
 import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
+import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // services
@@ -98,7 +99,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   // background" for a long draft. A comment holds plain text, so an accepted draft
   // is inserted at the caret.
   const {
-    aiHandler: commentAiHandler,
+    aiHandler: commentInlineAiHandler,
     selectionActions: commentAiSelectionActions,
     dialogProps: commentInlineDialogProps,
   } = useSurfaceInlineEdit({
@@ -106,6 +107,21 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     targetLabel: "this comment",
     getDocument: () => editorRef.current?.getDocumentText() ?? null,
   });
+  // The comment body's AI dropdown: what to do with the text someone selected while
+  // writing it. No item state here — a draft comment is about nothing yet.
+  const inlineEditForComment = useCallback(
+    (params: Parameters<NonNullable<typeof commentInlineAiHandler.onInlineEdit>>[0]) =>
+      commentInlineAiHandler.onInlineEdit?.(params) ?? Promise.resolve(null),
+    [commentInlineAiHandler]
+  );
+  const commentSelectionAI = useSelectionAI({
+    workspaceSlug,
+    document: { type: "comment", title: "A new comment", surface: "this comment" },
+    onInlineEdit: inlineEditForComment,
+  });
+  // The review dialog when the surface has one, and the dropdown either way.
+  const commentAiHandler = { ...commentInlineAiHandler, selectionAI: commentSelectionAI };
+  const { selectionActions: commentAiMenuActions } = useSelectionAIMenuItem(commentSelectionAI);
   // derived values
   const workspaceId = workspaceStore.getWorkspaceBySlug(workspaceSlug)?.id as string;
   // form info
@@ -268,7 +284,12 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     variant="none"
                     parentClassName="w-full rounded-none border-0 p-0"
                     aiHandler={commentAiHandler}
-                    selectionActions={{ ...writingSelectionActions, ...selectionActions, ...commentAiSelectionActions }}
+                    selectionActions={{
+                      ...writingSelectionActions,
+                      ...selectionActions,
+                      ...commentAiSelectionActions,
+                      ...commentAiMenuActions,
+                    }}
                     displayConfig={{
                       fontSize: "small-font",
                     }}

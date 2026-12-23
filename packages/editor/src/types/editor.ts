@@ -81,6 +81,19 @@ export type TEditorSelectionActions = {
    * inline edit to offer, and the menu then shows no AI row.
    */
   aiEditMenuItem?: () => TContextMenuItem | null;
+  /**
+   * The one "AI" row of the right-click menu, on a surface that also carries the AI
+   * dropdown. The menu reports the click back here with the text it was opened on, so
+   * the host opens the dropdown on exactly that selection — one row, one dropdown,
+   * two entry points.
+   */
+  onAiSelect?: (selection: { text: string; source: "context-menu" }) => void;
+  /**
+   * Bumped each time the right-click menu's AI row is chosen. The editor watches it
+   * and opens its dropdown on the live selection, so the row and the AI button share
+   * one dropdown without the host having to reach into the editor.
+   */
+  aiSelectRequests?: number;
 };
 
 export type TEditorCommands =
@@ -337,6 +350,7 @@ export type ICollaborativeDocumentEditorProps = Omit<IEditorProps, "initialValue
   pageRestorationInProgress?: boolean;
   titleRef?: React.MutableRefObject<EditorTitleRefApi | null>;
   isFetchingFallbackBinary?: boolean;
+  /** Whether the document failed to load: its error is shown in place of the editor. */
 };
 
 export type IDocumentEditorProps = Omit<IEditorProps, "initialValue" | "onEnterKeyPress" | "value"> & {

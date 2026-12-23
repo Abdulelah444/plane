@@ -1,0 +1,73 @@
+{
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "[{\"kind\":\"edit\",\"label\":\"Make this an answerable envelope\",\"instruction\":\"Refused when is the refusal side of a request; every value here must name a condition. Draft the envelope the request describes.\"},{\"kind\":\"check\",\"label\":\"Check this row against Requests\",\"instruction\":\"Compare this row's values with the Requests cards and report every value that does not match.\"},{\"kind\":\"do\",\"label\":\"Create a work item from this row\",\"instruction\":\"Propose a work item for this request.\"}]"
+        }
+      }
+    ]
+  },
+  "code": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n[{\"kind\":\"edit\",\"label\":\"Reject a null member before the lookup\",\"instruction\":\"Add the guard for a null member and a missing email.\"},{\"kind\":\"check\",\"label\":\"Compare with the Requests table\",\"instruction\":\"Check that every refusal in the Requests table is enforced here.\"},{\"kind\":\"answer\",\"label\":\"What does canInvite actually protect?\",\"instruction\":\"Explain what this function protects and what would break without it.\"}]```"
+        }
+      }
+    ]
+  },
+  "expiry": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "[{\"kind\":\"edit\",\"label\":\"Answer the expiry question\",\"instruction\":\"Replace the open question with a concrete rule for extending an invitation's expiry.\"},{\"kind\":\"do\",\"label\":\"Write the decision into Requests\",\"instruction\":\"Propose the expiry rule as a refusal case on R5.\"}]"
+        }
+      }
+    ]
+  },
+  "Invitations expire": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "[{\"kind\":\"edit\",\"label\":\"State the exact expiry rule\",\"instruction\":\"Say exactly when an invitation expires and what happens then.\"},{\"kind\":\"check\",\"label\":\"Match expiry to the Requests table\",\"instruction\":\"Compare this sentence with the invitation requests.\"}]"
+        }
+      }
+    ]
+  },
+  "canInvite": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "```json\n[{\"kind\":\"edit\",\"label\":\"Reject a null member before the lookup\",\"instruction\":\"Add the guard for a null member and a missing email.\"},{\"kind\":\"check\",\"label\":\"Compare with the Requests table\",\"instruction\":\"Check that every refusal in the Requests table is enforced here.\"},{\"kind\":\"answer\",\"label\":\"What does canInvite actually protect?\",\"instruction\":\"Explain what this function protects and what would break without it.\"}]```"
+        }
+      }
+    ]
+  },
+  "Should an admin": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "[{\"kind\":\"edit\",\"label\":\"Answer the expiry question\",\"instruction\":\"Replace the open question with a concrete rule for extending an invitation's expiry.\"},{\"kind\":\"do\",\"label\":\"Write the decision into Requests\",\"instruction\":\"Propose the expiry rule as a refusal case on R5.\"}]"
+        }
+      }
+    ]
+  },
+  "code-selection": {
+    "match": "The text is code.",
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "[{\"kind\":\"edit\",\"label\":\"Reject a null member before the lookup\",\"instruction\":\"Add the guard for a null member and a missing email.\"},{\"kind\":\"check\",\"label\":\"Compare with the Requests table\",\"instruction\":\"Check that every refusal in the Requests table is enforced here.\"},{\"kind\":\"answer\",\"label\":\"What does canInvite actually protect?\",\"instruction\":\"Explain what this function protects and what would break without it.\"}]"
+        }
+      }
+    ]
+  }
+}

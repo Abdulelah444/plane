@@ -5,6 +5,7 @@
  */
 
 import type { TDataBlockCommentHandlers } from "@/extensions/data-block/extension";
+import type { TSelectionAI } from "@/types/selection-ai";
 
 export type TAIMenuProps = {
   isOpen: boolean;
@@ -60,6 +61,12 @@ export type TAIHandler = {
    * the Copilot instead) so the editor can insert it.
    */
   onInlineEdit?: (params: TInlineEditParams) => Promise<string | null>;
+  /**
+   * The AI dropdown on a selection: the app's facts about the document, its
+   * suggestion endpoints, and what each kind of suggestion does. Supplied by the
+   * host; without it the selection bar shows no AI button.
+   */
+  selectionAI?: TSelectionAI;
   /**
    * Handlers for the template-section node (regenerate/clear/placeholder).
    * The editor renders the node; the app owns the pipeline and the DB lookup.

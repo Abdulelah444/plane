@@ -291,6 +291,8 @@ from .ai_copilot import (
     CopilotProposalReproposeEndpoint,
     CopilotProposalUndoEndpoint,
     CopilotResumeEndpoint,
+    CopilotSelectionPicksEndpoint,
+    CopilotSelectionSuggestionsEndpoint,
     CopilotStreamEndpoint,
     CopilotTurnCancelEndpoint,
     CopilotTurnEventsEndpoint,

@@ -575,6 +575,17 @@
       "run_in_background": "Op de achtergrond uitvoeren",
       "run_in_background_title": "Naar de Copilot sturen en verder schrijven",
       "running": "Schrijven…"
+    },
+    "selection": {
+      "shortcut": "Opens the AI actions for the selection ({shortcut})",
+      "placeholder": "Ask or tell the AI what to do with this...",
+      "more": "More",
+      "empty": "Type what you want, or open More for the usual actions.",
+      "kind_edit": "Edit",
+      "kind_answer": "Answer",
+      "kind_check": "Check",
+      "kind_do": "Do",
+      "suggestion_off": "AI suggestions on selected text are switched off for you."
     }
   }
 }

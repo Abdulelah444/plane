@@ -189,6 +189,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "always_show_diffs": True,
                 "memory_enabled": True,
                 "inline_edits_enabled": True,
+                "selection_suggestions_enabled": True,
                 # One flat switch per inline surface, all ON for a new user.
                 **surface_payload(None),
             }
@@ -199,6 +200,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "always_show_diffs": settings_row.always_show_diffs,
                 "memory_enabled": settings_row.memory_enabled,
                 "inline_edits_enabled": settings_row.inline_edits_enabled,
+                "selection_suggestions_enabled": settings_row.selection_suggestions_enabled,
                 **surface_payload(settings_row),
             }
         return Response(payload, status=status.HTTP_200_OK)
@@ -215,6 +217,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                     "always_show_diffs": settings_row.always_show_diffs,
                     "memory_enabled": settings_row.memory_enabled,
                     "inline_edits_enabled": settings_row.inline_edits_enabled,
+                    "selection_suggestions_enabled": settings_row.selection_suggestions_enabled,
                     **surface_payload(settings_row),
                 },
                 status=status.HTTP_200_OK,

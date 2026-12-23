@@ -31,6 +31,9 @@ type Props = {
   isWorkspaceAdmin: boolean;
   onTogglePersonal: (surface: TCopilotMessageSurface, enabled: boolean) => Promise<void>;
   onToggleWorkspace: (surface: TCopilotMessageSurface, enabled: boolean) => Promise<void>;
+  /** The person's own switch for suggestions inferred from a selection (on by default). */
+  selectionSuggestionsEnabled?: boolean;
+  onToggleSelectionSuggestions?: (enabled: boolean) => Promise<void>;
 };
 
 type TSwitchProps = {
@@ -78,7 +81,15 @@ function SurfaceSwitch(props: TSwitchProps) {
 }
 
 export function CopilotMessageControlsSettings(props: Props) {
-  const { surfaces, personal, isWorkspaceAdmin, onTogglePersonal, onToggleWorkspace } = props;
+  const {
+    surfaces,
+    personal,
+    isWorkspaceAdmin,
+    onTogglePersonal,
+    onToggleWorkspace,
+    selectionSuggestionsEnabled = true,
+    onToggleSelectionSuggestions,
+  } = props;
   const [saving, setSaving] = useState<TCopilotMessageSurface | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
 
@@ -126,6 +137,13 @@ export function CopilotMessageControlsSettings(props: Props) {
           disabled={saving === "insertIntoPage"}
           testId="copilot-insert-into-page-switch"
           onChange={(next) => void save("insertIntoPage", next)}
+        />
+        <SurfaceSwitch
+          label="Suggestions on selected text"
+          description="In the editor, a selection offers a few actions written for it (edit, answer, check, do). Off leaves the ask box and the usual actions."
+          checked={selectionSuggestionsEnabled}
+          testId="copilot-selection-suggestions-switch"
+          onChange={(next) => void onToggleSelectionSuggestions?.(next)}
         />
         <SurfaceSwitch
           label="Copilot entry points"

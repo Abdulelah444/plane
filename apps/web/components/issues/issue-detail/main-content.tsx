@@ -5,7 +5,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
@@ -30,6 +30,9 @@ import { CommentThreadPanel } from "@/components/issues/issue-detail/comment-thr
 import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/issue-activity/helper";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useProject } from "@/hooks/store/use-project";
+import { useProjectState } from "@/hooks/store/use-project-state";
+import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useUser } from "@/hooks/store/user";
 import useReloadConfirmations from "@/hooks/use-reload-confirmation";
@@ -86,6 +89,8 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { t } = useTranslation();
   const windowSize = useSize();
   const { data: currentUser } = useUser();
+  const { getProjectById } = useProject();
+  const { getStateById } = useProjectState();
   const { selectionActions, setEditorRef } = useCommentThreads();
   const { isActive: isDescriptionHistoryOpen } = useDescriptionVersionHistory();
   // The description joins the thread actions with "Ask copilot" over the selection, through both the
@@ -95,7 +100,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   // The detail's description also gets the inline AI review dialog every writing
   // surface shares (selection bar + right-click "AI edit"), including "Run in background".
   const {
-    aiHandler: descriptionAiHandler,
+    aiHandler: descriptionInlineAiHandler,
     selectionActions: descriptionAiSelectionActions,
     dialogProps: descriptionInlineDialogProps,
   } = useSurfaceInlineEdit({
@@ -103,12 +108,6 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
     targetLabel: "the work item description",
     getDocument: () => editorRef.current?.getDocumentText() ?? null,
   });
-  const descriptionSelectionActions = {
-    ...selectionActions,
-    ...writingSelectionActions,
-    ...askCopilotSelectionAction,
-    ...descriptionAiSelectionActions,
-  };
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   // keep the provider's editor ref in sync so threads can be revealed/marked
   useEffect(() => {
@@ -121,6 +120,48 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { setShowAlert } = useReloadConfirmations(isSubmitting === "submitting");
   // derived values
   const issue = issueId ? getIssueById(issueId) : undefined;
+  // The project's identifier and a state's name, for the prompt only: the work item
+  // carries ids, and these are the words a person sees on screen.
+  const identifier = issue
+    ? `${getProjectById(issue.project_id ?? "")?.identifier ?? ""}-${issue.sequence_id}`.replace(/^-/, "")
+    : "";
+  const stateName = issue ? getStateById(issue.state_id ?? "")?.name : undefined;
+  // The AI dropdown on a selection: inferred actions for this text, on this work item,
+  // its own state included. It reuses the same review dialog as "AI edit".
+  // Editing needs the review dialog the surface already has; the dropdown is shown for
+  // its suggestions either way (an answer or a check needs no editor at all).
+  const inlineEditForDescription = useCallback(
+    (params: Parameters<NonNullable<typeof descriptionInlineAiHandler.onInlineEdit>>[0]) =>
+      descriptionInlineAiHandler.onInlineEdit?.(params) ?? Promise.resolve(null),
+    [descriptionInlineAiHandler]
+  );
+  const descriptionSelectionAI = useSelectionAI({
+    workspaceSlug,
+    document: {
+      type: "work item",
+      title: identifier || (issue?.name ?? ""),
+      state: stateName,
+      surface: "the work item description",
+    },
+    onInlineEdit: inlineEditForDescription,
+    // A "Do" suggestion is a draft comment, written first and quoted-and-anchored when
+    // it is committed: on a work item and a page the one comment flow does both.
+    writeCommentPrompt: (instruction) =>
+      `${instruction} Write only the comment text. I will add it as a comment on this work item, quoted on the selected text.`,
+  });
+  const { selectionActions: descriptionAiMenuActions } = useSelectionAIMenuItem(descriptionSelectionAI);
+  // The review dialog when the surface has one, and the dropdown either way: an answer or a
+  // check needs no editor, so switching the dialog off must not hide the button too.
+  const descriptionAiHandler = { ...descriptionInlineAiHandler, selectionAI: descriptionSelectionAI };
+  const descriptionSelectionActions = {
+    ...selectionActions,
+    ...writingSelectionActions,
+    ...askCopilotSelectionAction,
+    ...descriptionAiSelectionActions,
+    // The right-click menu's one AI row and the selection bar's one AI button open the
+    // same dropdown; a missing row on the host that has the dropdown would be a hole.
+    ...descriptionAiMenuActions,
+  };
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;

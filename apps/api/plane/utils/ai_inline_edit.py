@@ -56,8 +56,7 @@ _TASK_TEMPLATES = {
         "keeping the original meaning and facts intact."
     ),
     "shorten": (
-        "Rewrite the selection more concisely. Cut filler words while keeping "
-        "every fact, identifier, name and number."
+        "Rewrite the selection more concisely. Cut filler words while keeping every fact, identifier, name and number."
     ),
     "lengthen": (
         "Expand the selection with more detail and supporting structure, keeping its meaning and facts intact."
@@ -149,6 +148,16 @@ def build_messages(
     ]
 
 
+def inline_error_event(exc: BaseException, action: str = "The inline edit failed") -> dict:
+    """The ``error`` event for a failed inline request, with a bounded detail.
+
+    Shared by every tool-free editor flow (the inline edit, the selection
+    suggestions) so the editor's SSE handler sees one shape and one wording.
+    """
+    detail = " ".join(str(exc).split())[:200] or exc.__class__.__name__
+    return {"type": "error", "message": f"{action} ({exc.__class__.__name__}: {detail})."}
+
+
 def _client(provider: ResolvedAIProvider) -> OpenAI:
     return OpenAI(
         api_key=provider.api_key,
@@ -208,5 +217,4 @@ def stream_inline_edit(
         from plane.utils.exception_logger import log_exception
 
         log_exception(exc)
-        detail = " ".join(str(exc).split())[:200] or exc.__class__.__name__
-        yield {"type": "error", "message": f"The inline edit failed ({exc.__class__.__name__}: {detail})."}
+        yield inline_error_event(exc, "The inline edit failed")

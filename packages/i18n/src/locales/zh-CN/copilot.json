@@ -575,6 +575,17 @@
       "run_in_background": "在后台运行",
       "run_in_background_title": "发送给 Copilot 并继续写作",
       "running": "正在写作…"
+    },
+    "selection": {
+      "shortcut": "Opens the AI actions for the selection ({shortcut})",
+      "placeholder": "Ask or tell the AI what to do with this...",
+      "more": "More",
+      "empty": "Type what you want, or open More for the usual actions.",
+      "kind_edit": "Edit",
+      "kind_answer": "Answer",
+      "kind_check": "Check",
+      "kind_do": "Do",
+      "suggestion_off": "AI suggestions on selected text are switched off for you."
     }
   }
 }

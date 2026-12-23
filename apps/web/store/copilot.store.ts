@@ -383,6 +383,10 @@ export interface ICopilotStore {
   dockSide: TCopilotDockSide;
   /** Whether approval cards show before/after diffs by default. Server-backed. */
   alwaysShowDiffs: boolean;
+  /** Whether the selection dropdown offers inferred suggestions (server-backed, on by default). */
+  selectionSuggestionsEnabled: boolean;
+  /** Set whether the selection dropdown offers inferred suggestions (optimistic). */
+  setSelectionSuggestionsEnabled: (value: boolean) => Promise<void>;
   /** The effective on/off state of every inline surface (workspace allows AND
    * the person has not turned it off). Server-backed, on by default. */
   surfaces: TCopilotSurfaceState;
@@ -532,6 +536,7 @@ export class CopilotStore implements ICopilotStore {
   mode: TCopilotWindowMode = "docked";
   dockSide: TCopilotDockSide = "right";
   alwaysShowDiffs = true;
+  selectionSuggestionsEnabled = true;
   surfaces: TCopilotSurfaceState = readSurfaceState();
   /** The person's own switches when the settings last loaded, for the admin view. */
   surfaceOverrides: Record<TCopilotInlineSurface, boolean> = readPersonalSurfaceState();
@@ -596,6 +601,7 @@ export class CopilotStore implements ICopilotStore {
       mode: observable,
       dockSide: observable,
       alwaysShowDiffs: observable,
+      selectionSuggestionsEnabled: observable,
       surfaces: observable.ref,
       surfaceOverrides: observable.ref,
       minimised: observable,
@@ -637,6 +643,7 @@ export class CopilotStore implements ICopilotStore {
       setMode: action,
       setDockSide: action,
       setAlwaysShowDiffs: action,
+      setSelectionSuggestionsEnabled: action,
       minimise: action,
       restore: action,
       clearAttention: action,
@@ -771,6 +778,7 @@ export class CopilotStore implements ICopilotStore {
         this.mode = settings.mode ?? "docked";
         this.dockSide = settings.dock_side ?? "right";
         this.alwaysShowDiffs = settings.always_show_diffs ?? true;
+        this.selectionSuggestionsEnabled = settings.selection_suggestions_enabled ?? true;
         this.surfaces = readSurfaceState(surfaces);
         this.surfaceOverrides = readPersonalSurfaceState(surfaces);
       });
@@ -851,6 +859,21 @@ export class CopilotStore implements ICopilotStore {
       });
     } catch {
       // Keep the optimistic value.
+    }
+  };
+
+  /** Persist whether the selection dropdown offers inferred suggestions. */
+  setSelectionSuggestionsEnabled = async (value: boolean) => {
+    runInAction(() => {
+      this.selectionSuggestionsEnabled = value;
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({ selection_suggestions_enabled: value });
+      runInAction(() => {
+        this.selectionSuggestionsEnabled = saved.selection_suggestions_enabled ?? value;
+      });
+    } catch {
+      // Keep the optimistic value; a later loadWindowSettings reconciles.
     }
   };
 

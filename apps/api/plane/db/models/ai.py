@@ -170,6 +170,11 @@ class UserCopilotSettings(BaseModel):
         (DIGEST_EMAIL, "Email"),
     )
     digest_delivery = models.CharField(max_length=16, choices=DIGEST_CHOICES, default=DIGEST_INBOX)
+    # Whether the selection dropdown offers suggestions inferred from the
+    # selection and its document. On by default; switching it off leaves the
+    # free-text ask and the fixed "More" actions, and nothing is ever sent to
+    # the model for a selection.
+    selection_suggestions_enabled = models.BooleanField(default=True)
 
     class Meta:
         verbose_name = "User Copilot Settings"
@@ -1107,3 +1112,48 @@ class CopilotAgentRun(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.rule_id} <{self.status}> {self.created_at}"
+
+
+class CopilotSelectionPick(BaseModel):
+    """One recorded choice of an inferred selection suggestion.
+
+    The selection dropdown suggests what to do with the selected text. Which kind
+    of suggestion people pick depends on where they are (a templated section's
+    table vs. a free-text comment) and what the text is (prose, code, a table
+    cell), so the app learns to rank the kinds that work first.
+
+    Deliberately tiny and deliberate: **no text is stored here** — not the
+    selection, not the suggestion, not its label. Only the suggestion's *kind*
+    and the context it was offered in, which is what the ranking needs. A row per
+    pick, scoped to the person and workspace so it never leaks across accounts.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_selection_picks",
+    )
+    workspace = models.ForeignKey(
+        "db.WorkSpace",
+        on_delete=models.CASCADE,
+        related_name="copilot_selection_picks",
+    )
+    # The suggestion's kind: edit | answer | check | do.
+    kind = models.CharField(max_length=16)
+    # What the text was: prose | code | list | table_cell | test_name | task_row.
+    text_kind = models.CharField(max_length=32, blank=True, default="")
+    # The templated section's key the selection sat in, when it sat in one.
+    section_key = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        verbose_name = "Copilot Selection Pick"
+        verbose_name_plural = "Copilot Selection Picks"
+        db_table = "copilot_selection_picks"
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=["user", "workspace", "text_kind"], name="copick_user_ws_kind_idx"),
+            models.Index(fields=["user", "workspace", "section_key"], name="copick_user_ws_section_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user_id} <{self.kind}:{self.text_kind or '-'}:{self.section_key or '-'}>"

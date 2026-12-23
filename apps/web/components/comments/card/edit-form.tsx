@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useForm } from "react-hook-form";
 // plane imports
@@ -20,6 +20,7 @@ import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
 // hooks
+import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 
 type Props = {
@@ -49,7 +50,7 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
   const writingSelectionActions = useWritingSelectionActions();
   // The same inline AI review dialog as every other writing surface.
   const {
-    aiHandler: commentAiHandler,
+    aiHandler: commentInlineAiHandler,
     selectionActions: commentAiSelectionActions,
     dialogProps: commentInlineDialogProps,
   } = useSurfaceInlineEdit({
@@ -57,6 +58,20 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
     targetLabel: "this comment",
     getDocument: () => editorRef.current?.getDocumentText() ?? null,
   });
+  // The AI dropdown on a selection inside the comment being edited.
+  const inlineEditForComment = useCallback(
+    (params: Parameters<NonNullable<typeof commentInlineAiHandler.onInlineEdit>>[0]) =>
+      commentInlineAiHandler.onInlineEdit?.(params) ?? Promise.resolve(null),
+    [commentInlineAiHandler]
+  );
+  const commentSelectionAI = useSelectionAI({
+    workspaceSlug,
+    document: { type: "comment", title: "This comment", surface: "this comment" },
+    onInlineEdit: inlineEditForComment,
+  });
+  // The review dialog when the surface has one, and the dropdown either way.
+  const commentAiHandler = { ...commentInlineAiHandler, selectionAI: commentSelectionAI };
+  const { selectionActions: commentAiMenuActions } = useSelectionAIMenuItem(commentSelectionAI);
   // refs
   const editorRef = useRef<EditorRefApi>(null);
   // states
@@ -174,7 +189,7 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
             variant="none"
             parentClassName="w-full rounded-none border-0 p-0"
             aiHandler={commentAiHandler}
-            selectionActions={{ ...writingSelectionActions, ...commentAiSelectionActions }}
+            selectionActions={{ ...writingSelectionActions, ...commentAiSelectionActions, ...commentAiMenuActions }}
             displayConfig={{
               fontSize: "small-font",
             }}
