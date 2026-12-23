@@ -228,6 +228,22 @@
     "archived_banner": "Táto pracovná položka je archivovaná. Ak chcete vykonať zmeny, obnovte ju.",
     "updated_time_ago": "Aktualizované {time}",
     "description_load_failed": "Popis sa nepodarilo načítať.",
+    "description_versions": {
+      "history": "História",
+      "version_history": "História popisu",
+      "current_version": "Aktuálna verzia",
+      "current_version_description": "Toto je popis v súčasnej podobe. Vyberte uloženú verziu na náhľad a obnovenie.",
+      "restore_version": "Obnoviť verziu",
+      "restoring": "Obnovuje sa",
+      "restore_failed": "Túto verziu sa nepodarilo obnoviť. Skúste to znova.",
+      "load_error_description": "Túto verziu sa nepodarilo načítať. Skúste to znova.",
+      "list_error_description": "Históriu popisu sa nepodarilo načítať.",
+      "try_again": "Skúsiť znova",
+      "copied_markdown": "Markdown bol skopírovaný do schránky.",
+      "older_version": "Staršia verzia",
+      "newer_version": "Novšia verzia",
+      "back_to_description": "Späť na popis"
+    },
     "assignee_count": "{count, plural, one {# priradený} few {# priradení} many {# priradeného} other {# priradených}}",
     "relation": {
       "relates_to": "Súvisiace s",

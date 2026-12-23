@@ -228,6 +228,22 @@
     "archived_banner": "Tato pracovní položka je archivovaná. Pro provedení změn ji obnovte.",
     "updated_time_ago": "Aktualizováno {time}",
     "description_load_failed": "Popis se nepodařilo načíst.",
+    "description_versions": {
+      "history": "Historie",
+      "version_history": "Historie popisu",
+      "current_version": "Aktuální verze",
+      "current_version_description": "Toto je popis v současné podobě. Vyberte uloženou verzi pro náhled a obnovení.",
+      "restore_version": "Obnovit verzi",
+      "restoring": "Obnovuje se",
+      "restore_failed": "Tuto verzi se nepodařilo obnovit. Zkuste to znovu.",
+      "load_error_description": "Tuto verzi se nepodařilo načíst. Zkuste to znovu.",
+      "list_error_description": "Historii popisu se nepodařilo načíst.",
+      "try_again": "Zkusit znovu",
+      "copied_markdown": "Markdown byl zkopírován do schránky.",
+      "older_version": "Starší verze",
+      "newer_version": "Novější verze",
+      "back_to_description": "Zpět na popis"
+    },
     "assignee_count": "{count, plural, one {# přiřazený} few {# přiřazení} many {# přiřazeného} other {# přiřazených}}",
     "relation": {
       "relates_to": "Související s",

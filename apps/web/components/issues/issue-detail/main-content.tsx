@@ -18,7 +18,11 @@ import { EFileAssetType, EIssueServiceType } from "@plane/types";
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
-import { DescriptionVersionsRoot } from "@/components/core/description-versions";
+import {
+  IssueDescriptionVersionHistoryProvider,
+  useDescriptionVersionHistory,
+} from "@/components/issues/issue-detail/description-version-history/context";
+import { IssueDescriptionVersionHistoryPane } from "@/components/issues/issue-detail/description-version-history/pane";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
 import { CommentThreadsProvider, useCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
@@ -26,13 +30,11 @@ import { CommentThreadPanel } from "@/components/issues/issue-detail/comment-thr
 import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/issue-activity/helper";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
-import { useMember } from "@/hooks/store/use-member";
 import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useUser } from "@/hooks/store/user";
 import useReloadConfirmations from "@/hooks/use-reload-confirmation";
 import useSize from "@/hooks/use-window-size";
 // services
-import { WorkItemVersionService } from "@/services/issue";
 // local imports
 import { IssueDetailWidgets } from "../issue-detail-widgets";
 import { NameDescriptionUpdateStatus } from "../issue-update-status";
@@ -44,8 +46,6 @@ import { IssueActivity } from "./issue-activity";
 import { IssueParentDetail } from "./parent";
 import { IssueReaction } from "./reactions";
 import type { TIssueOperations } from "./root";
-// services init
-const workItemVersionService = new WorkItemVersionService();
 
 type Props = {
   workspaceSlug: string;
@@ -68,7 +68,9 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
       activityOperations={activityOperations}
       enabled={!isArchived && isEditable}
     >
-      <IssueMainContentInner {...props} />
+      <IssueDescriptionVersionHistoryProvider>
+        <IssueMainContentInner {...props} />
+      </IssueDescriptionVersionHistoryProvider>
     </CommentThreadsProvider>
   );
 });
@@ -84,8 +86,8 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { t } = useTranslation();
   const windowSize = useSize();
   const { data: currentUser } = useUser();
-  const { getUserDetails } = useMember();
   const { selectionActions, setEditorRef } = useCommentThreads();
+  const { isActive: isDescriptionHistoryOpen } = useDescriptionVersionHistory();
   // The description joins the thread actions with "Ask copilot" over the selection, through both the
   // selection bar's button and the right-click menu's row.
   const writingSelectionActions = useWritingSelectionActions();
@@ -199,7 +201,17 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
           disabled={isArchived || !isEditable}
         />
 
-        {descriptionState === "loading" ? (
+        {isDescriptionHistoryOpen ? (
+          <IssueDescriptionVersionHistoryPane
+            wrapperClassName="min-h-[420px]"
+            editorRef={editorRef}
+            isArchived={isArchived}
+            isEditable={isEditable}
+            issueId={issueId}
+            projectId={issue.project_id}
+            workspaceSlug={workspaceSlug}
+          />
+        ) : descriptionState === "loading" ? (
           <Loader className="space-y-2">
             <Loader.Item width="100%" height="14px" />
             <Loader.Item width="50%" height="14px" />
@@ -252,26 +264,6 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
               issueId={issueId}
               currentUser={currentUser}
               disabled={isArchived}
-            />
-          )}
-          {isEditable && (
-            <DescriptionVersionsRoot
-              className="shrink-0"
-              entityInformation={{
-                createdAt: issue.created_at ? new Date(issue.created_at) : new Date(),
-                createdByDisplayName: getUserDetails(issue.created_by ?? "")?.display_name ?? "",
-                id: issueId,
-                isRestoreDisabled: !isEditable || isArchived,
-              }}
-              fetchHandlers={{
-                listDescriptionVersions: (issueId) =>
-                  workItemVersionService.listDescriptionVersions(workspaceSlug, projectId, issueId),
-                retrieveDescriptionVersion: (issueId, versionId) =>
-                  workItemVersionService.retrieveDescriptionVersion(workspaceSlug, projectId, issueId, versionId),
-              }}
-              handleRestore={(descriptionHTML) => editorRef.current?.setEditorValue(descriptionHTML, true)}
-              projectId={projectId}
-              workspaceSlug={workspaceSlug}
             />
           )}
         </div>

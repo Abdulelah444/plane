@@ -228,6 +228,22 @@
     "archived_banner": "Ten element pracy jest zarchiwizowany. Aby wprowadzić zmiany, należy go przywrócić.",
     "updated_time_ago": "Zaktualizowano {time}",
     "description_load_failed": "Nie udało się wczytać opisu.",
+    "description_versions": {
+      "history": "Historia",
+      "version_history": "Historia opisu",
+      "current_version": "Bieżąca wersja",
+      "current_version_description": "To jest opis w obecnej postaci. Wybierz zapisaną wersję, aby ją podejrzeć i przywrócić.",
+      "restore_version": "Przywróć wersję",
+      "restoring": "Przywracanie",
+      "restore_failed": "Nie udało się przywrócić tej wersji. Spróbuj ponownie.",
+      "load_error_description": "Nie udało się wczytać tej wersji. Spróbuj ponownie.",
+      "list_error_description": "Nie udało się wczytać historii opisu.",
+      "try_again": "Spróbuj ponownie",
+      "copied_markdown": "Skopiowano Markdown do schowka.",
+      "older_version": "Starsza wersja",
+      "newer_version": "Nowsza wersja",
+      "back_to_description": "Wróć do opisu"
+    },
     "assignee_count": "{count, plural, one {# przypisana osoba} few {# przypisane osoby} many {# przypisanych osób} other {# przypisanej osoby}}",
     "relation": {
       "relates_to": "Powiązany z",

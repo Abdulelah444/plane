@@ -228,6 +228,22 @@
     "archived_banner": "Mục công việc này đã được lưu trữ. Hãy khôi phục để thực hiện thay đổi.",
     "updated_time_ago": "Đã cập nhật {time}",
     "description_load_failed": "Không thể tải mô tả.",
+    "description_versions": {
+      "history": "Lịch sử",
+      "version_history": "Lịch sử mô tả",
+      "current_version": "Phiên bản hiện tại",
+      "current_version_description": "Đây là mô tả ở trạng thái hiện tại. Chọn một phiên bản đã lưu để xem trước và khôi phục.",
+      "restore_version": "Khôi phục phiên bản",
+      "restoring": "Đang khôi phục",
+      "restore_failed": "Không thể khôi phục phiên bản này. Vui lòng thử lại.",
+      "load_error_description": "Không thể tải phiên bản này. Vui lòng thử lại.",
+      "list_error_description": "Không thể tải lịch sử mô tả.",
+      "try_again": "Thử lại",
+      "copied_markdown": "Đã sao chép Markdown vào bộ nhớ tạm.",
+      "older_version": "Phiên bản cũ hơn",
+      "newer_version": "Phiên bản mới hơn",
+      "back_to_description": "Quay lại mô tả"
+    },
     "assignee_count": "{count, plural, one {# người phụ trách} other {# người phụ trách}}",
     "relation": {
       "relates_to": "Liên quan đến",

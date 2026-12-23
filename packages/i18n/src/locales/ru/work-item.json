@@ -228,6 +228,22 @@
     "archived_banner": "Этот рабочий элемент архивирован. Восстановите его, чтобы внести изменения.",
     "updated_time_ago": "Обновлено {time}",
     "description_load_failed": "Не удалось загрузить описание.",
+    "description_versions": {
+      "history": "История",
+      "version_history": "История описания",
+      "current_version": "Текущая версия",
+      "current_version_description": "Это описание в текущем виде. Выберите сохранённую версию, чтобы просмотреть и восстановить её.",
+      "restore_version": "Восстановить версию",
+      "restoring": "Восстановление",
+      "restore_failed": "Не удалось восстановить эту версию. Попробуйте ещё раз.",
+      "load_error_description": "Не удалось загрузить эту версию. Попробуйте ещё раз.",
+      "list_error_description": "Не удалось загрузить историю описания.",
+      "try_again": "Попробовать снова",
+      "copied_markdown": "Markdown скопирован в буфер обмена.",
+      "older_version": "Более старая версия",
+      "newer_version": "Более новая версия",
+      "back_to_description": "Вернуться к описанию"
+    },
     "assignee_count": "{count, plural, one {# назначенный} few {# назначенных} many {# назначенных} other {# назначенного}}",
     "relation": {
       "relates_to": "Связан с",

@@ -228,6 +228,22 @@
     "archived_banner": "Cet élément de travail est archivé. Restaurez-le pour le modifier.",
     "updated_time_ago": "Mis à jour {time}",
     "description_load_failed": "Impossible de charger la description.",
+    "description_versions": {
+      "history": "Historique",
+      "version_history": "Historique de la description",
+      "current_version": "Version actuelle",
+      "current_version_description": "Voici la description dans son état actuel. Sélectionnez une version enregistrée pour la prévisualiser et la restaurer.",
+      "restore_version": "Restaurer la version",
+      "restoring": "Restauration",
+      "restore_failed": "Impossible de restaurer cette version. Veuillez réessayer.",
+      "load_error_description": "Impossible de charger cette version. Veuillez réessayer.",
+      "list_error_description": "Impossible de charger l'historique de la description.",
+      "try_again": "Réessayer",
+      "copied_markdown": "Markdown copié dans le presse-papiers.",
+      "older_version": "Version plus ancienne",
+      "newer_version": "Version plus récente",
+      "back_to_description": "Revenir à la description"
+    },
     "assignee_count": "{count, plural, one {# acteur} many {# acteurs} other {# acteurs}}",
     "relation": {
       "relates_to": "En relation avec",

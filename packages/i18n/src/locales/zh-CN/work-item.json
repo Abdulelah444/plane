@@ -228,6 +228,22 @@
     "archived_banner": "此工作项已归档。请恢复后再进行更改。",
     "updated_time_ago": "更新于 {time}",
     "description_load_failed": "无法加载描述。",
+    "description_versions": {
+      "history": "历史记录",
+      "version_history": "描述历史记录",
+      "current_version": "当前版本",
+      "current_version_description": "这是当前的描述内容。选择已保存的版本即可预览并恢复。",
+      "restore_version": "恢复版本",
+      "restoring": "正在恢复",
+      "restore_failed": "无法恢复此版本。请重试。",
+      "load_error_description": "无法加载此版本。请重试。",
+      "list_error_description": "无法加载描述历史记录。",
+      "try_again": "重试",
+      "copied_markdown": "Markdown 已复制到剪贴板。",
+      "older_version": "更早的版本",
+      "newer_version": "更新的版本",
+      "back_to_description": "返回描述"
+    },
     "assignee_count": "{count, plural, one {# 位负责人} other {# 位负责人}}",
     "relation": {
       "relates_to": "关联到",

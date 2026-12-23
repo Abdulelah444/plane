@@ -228,6 +228,22 @@
     "archived_banner": "This work item is archived. Restore it to make changes.",
     "updated_time_ago": "Updated {time}",
     "description_load_failed": "Couldn't load the description.",
+    "description_versions": {
+      "history": "History",
+      "version_history": "Description history",
+      "current_version": "Current version",
+      "current_version_description": "This is the description as it stands now. Pick a saved version to preview it and restore it.",
+      "restore_version": "Restore version",
+      "restoring": "Restoring",
+      "restore_failed": "Couldn't restore this version. Try again.",
+      "load_error_description": "This version couldn't be loaded. Please try again.",
+      "list_error_description": "The description history couldn't be loaded.",
+      "try_again": "Try again",
+      "copied_markdown": "Markdown copied to clipboard.",
+      "older_version": "Older version",
+      "newer_version": "Newer version",
+      "back_to_description": "Back to description"
+    },
     "assignee_count": "{count, plural, one {# assignee} other {# assignees}}",
     "relation": {
       "relates_to": "Relates to",

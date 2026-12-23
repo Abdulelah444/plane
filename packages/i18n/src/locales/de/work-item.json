@@ -228,6 +228,22 @@
     "archived_banner": "Dieses Arbeitselement ist archiviert. Zum Bearbeiten muss es wiederhergestellt werden.",
     "updated_time_ago": "Aktualisiert {time}",
     "description_load_failed": "Die Beschreibung konnte nicht geladen werden.",
+    "description_versions": {
+      "history": "Verlauf",
+      "version_history": "Versionsverlauf der Beschreibung",
+      "current_version": "Aktuelle Version",
+      "current_version_description": "Dies ist die Beschreibung im aktuellen Stand. Wähle eine gespeicherte Version, um sie in der Vorschau zu sehen und wiederherzustellen.",
+      "restore_version": "Version wiederherstellen",
+      "restoring": "Wird wiederhergestellt",
+      "restore_failed": "Diese Version konnte nicht wiederhergestellt werden. Bitte versuche es erneut.",
+      "load_error_description": "Diese Version konnte nicht geladen werden. Bitte versuche es erneut.",
+      "list_error_description": "Der Versionsverlauf der Beschreibung konnte nicht geladen werden.",
+      "try_again": "Erneut versuchen",
+      "copied_markdown": "Markdown in die Zwischenablage kopiert.",
+      "older_version": "Ältere Version",
+      "newer_version": "Neuere Version",
+      "back_to_description": "Zurück zur Beschreibung"
+    },
     "assignee_count": "{count, plural, one {# zugewiesene Person} other {# zugewiesene Personen}}",
     "relation": {
       "relates_to": "Steht in Beziehung zu",

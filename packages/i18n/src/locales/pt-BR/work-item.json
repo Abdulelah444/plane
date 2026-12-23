@@ -228,6 +228,22 @@
     "archived_banner": "Este item de trabalho está arquivado. Restaure-o para fazer alterações.",
     "updated_time_ago": "Atualizado {time}",
     "description_load_failed": "Não foi possível carregar a descrição.",
+    "description_versions": {
+      "history": "Histórico",
+      "version_history": "Histórico da descrição",
+      "current_version": "Versão atual",
+      "current_version_description": "Esta é a descrição como está agora. Selecione uma versão salva para visualizá-la e restaurá-la.",
+      "restore_version": "Restaurar versão",
+      "restoring": "Restaurando",
+      "restore_failed": "Não foi possível restaurar esta versão. Tente novamente.",
+      "load_error_description": "Não foi possível carregar esta versão. Tente novamente.",
+      "list_error_description": "Não foi possível carregar o histórico da descrição.",
+      "try_again": "Tentar novamente",
+      "copied_markdown": "Markdown copiado para a área de transferência.",
+      "older_version": "Versão mais antiga",
+      "newer_version": "Versão mais recente",
+      "back_to_description": "Voltar para a descrição"
+    },
     "assignee_count": "{count, plural, one {# responsável} many {# responsáveis} other {# responsáveis}}",
     "relation": {
       "relates_to": "Relacionado a",

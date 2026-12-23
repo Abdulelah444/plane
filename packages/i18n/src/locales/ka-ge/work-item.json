@@ -228,6 +228,22 @@
     "archived_banner": "ეს სამუშაო ელემენტი დაარქივებულია. ცვლილებების შესატანად აღადგინეთ იგი.",
     "updated_time_ago": "განახლდა {time}",
     "description_load_failed": "აღწერის ჩატვირთვა ვერ მოხერხდა.",
+    "description_versions": {
+      "history": "ისტორია",
+      "version_history": "აღწერის ისტორია",
+      "current_version": "მიმდინარე ვერსია",
+      "current_version_description": "ეს არის აღწერა მიმდინარე სახით. აირჩიეთ შენახული ვერსია გადასახედად და აღსადგენად.",
+      "restore_version": "ვერსიის აღდგენა",
+      "restoring": "მიმდინარეობს აღდგენა",
+      "restore_failed": "ამ ვერსიის აღდგენა ვერ მოხერხდა. სცადეთ ხელახლა.",
+      "load_error_description": "ამ ვერსიის ჩატვირთვა ვერ მოხერხდა. სცადეთ ხელახლა.",
+      "list_error_description": "აღწერის ისტორიის ჩატვირთვა ვერ მოხერხდა.",
+      "try_again": "ხელახლა ცდა",
+      "copied_markdown": "Markdown დაკოპირებულია ბუფერში.",
+      "older_version": "ძველი ვერსია",
+      "newer_version": "ახალი ვერსია",
+      "back_to_description": "აღწერაზე დაბრუნება"
+    },
     "assignee_count": "{count, plural, one {# მინიჭებული} other {# მინიჭებული}}",
     "relation": {
       "relates_to": "დაკავშირებულია",

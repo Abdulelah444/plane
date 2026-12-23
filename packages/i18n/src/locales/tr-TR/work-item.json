@@ -228,6 +228,22 @@
     "archived_banner": "Bu iş öğesi arşivlendi. Değişiklik yapmak için geri yükleyin.",
     "updated_time_ago": "{time} güncellendi",
     "description_load_failed": "Açıklama yüklenemedi.",
+    "description_versions": {
+      "history": "Geçmiş",
+      "version_history": "Açıklama geçmişi",
+      "current_version": "Geçerli sürüm",
+      "current_version_description": "Bu, açıklamanın şu anki hâlidir. Önizlemek ve geri yüklemek için kayıtlı bir sürüm seçin.",
+      "restore_version": "Sürümü geri yükle",
+      "restoring": "Geri yükleniyor",
+      "restore_failed": "Bu sürüm geri yüklenemedi. Tekrar deneyin.",
+      "load_error_description": "Bu sürüm yüklenemedi. Tekrar deneyin.",
+      "list_error_description": "Açıklama geçmişi yüklenemedi.",
+      "try_again": "Tekrar dene",
+      "copied_markdown": "Markdown panoya kopyalandı.",
+      "older_version": "Daha eski sürüm",
+      "newer_version": "Daha yeni sürüm",
+      "back_to_description": "Açıklamaya dön"
+    },
     "assignee_count": "{count, plural, one {# atanan} other {# atanan}}",
     "relation": {
       "relates_to": "İlişkili",

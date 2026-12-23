@@ -228,6 +228,22 @@
     "archived_banner": "Dit werkitem is gearchiveerd. Herstel het om wijzigingen aan te brengen.",
     "updated_time_ago": "Bijgewerkt {time}",
     "description_load_failed": "Kan de omschrijving niet laden.",
+    "description_versions": {
+      "history": "Geschiedenis",
+      "version_history": "Versiegeschiedenis van de beschrijving",
+      "current_version": "Huidige versie",
+      "current_version_description": "Dit is de beschrijving zoals die nu is. Kies een opgeslagen versie om deze te bekijken en te herstellen.",
+      "restore_version": "Versie herstellen",
+      "restoring": "Bezig met herstellen",
+      "restore_failed": "Deze versie kon niet worden hersteld. Probeer het opnieuw.",
+      "load_error_description": "Deze versie kon niet worden geladen. Probeer het opnieuw.",
+      "list_error_description": "De versiegeschiedenis van de beschrijving kon niet worden geladen.",
+      "try_again": "Opnieuw proberen",
+      "copied_markdown": "Markdown naar het klembord gekopieerd.",
+      "older_version": "Oudere versie",
+      "newer_version": "Nieuwere versie",
+      "back_to_description": "Terug naar beschrijving"
+    },
     "assignee_count": "{count, plural, one {# toegewezene} other {# toegewezenen}}",
     "relation": {
       "relates_to": "Gerelateerd aan",

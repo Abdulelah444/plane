@@ -228,6 +228,22 @@
     "archived_banner": "Този работен елемент е архивиран. Възстановете го, за да правите промени.",
     "updated_time_ago": "Обновено {time}",
     "description_load_failed": "Описанието не можа да се зареди.",
+    "description_versions": {
+      "history": "История",
+      "version_history": "История на описанието",
+      "current_version": "Текуща версия",
+      "current_version_description": "Това е описанието в момента. Изберете запазена версия, за да я прегледате и възстановите.",
+      "restore_version": "Възстановяване на версията",
+      "restoring": "Възстановяване",
+      "restore_failed": "Версията не можа да бъде възстановена. Опитайте отново.",
+      "load_error_description": "Версията не можа да бъде заредена. Опитайте отново.",
+      "list_error_description": "Историята на описанието не можа да бъде заредена.",
+      "try_again": "Опитайте отново",
+      "copied_markdown": "Markdown е копиран в клипборда.",
+      "older_version": "По-стара версия",
+      "newer_version": "По-нова версия",
+      "back_to_description": "Обратно към описанието"
+    },
     "assignee_count": "{count, plural, one {# изпълнител} other {# изпълнителя}}",
     "relation": {
       "relates_to": "Свързан с",

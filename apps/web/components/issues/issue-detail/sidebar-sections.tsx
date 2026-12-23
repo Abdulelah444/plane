@@ -34,6 +34,7 @@ import { IssueLabel } from "./label";
 import { IssueModuleSelect } from "./module-select";
 import type { TIssueOperations } from "./root";
 import { IssueDetailSidebarGroup } from "./sidebar-group";
+import { IssueDetailSidebarHistorySection } from "./sidebar-history-section";
 
 type Props = {
   workspaceSlug: string;
@@ -189,6 +190,9 @@ export const IssueDetailSidebarSections = observer(function IssueDetailSidebarSe
           ))}
         </div>
       )}
+
+      {/* the way into the description's saved versions, where pages keep their history row */}
+      {!disabled && <IssueDetailSidebarHistorySection />}
     </div>
   );
 });

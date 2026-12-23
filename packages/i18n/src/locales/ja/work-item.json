@@ -228,6 +228,22 @@
     "archived_banner": "この作業項目はアーカイブされています。変更するには復元してください。",
     "updated_time_ago": "{time}に更新",
     "description_load_failed": "説明を読み込めませんでした。",
+    "description_versions": {
+      "history": "履歴",
+      "version_history": "説明の履歴",
+      "current_version": "現在のバージョン",
+      "current_version_description": "これは現在の説明です。保存済みのバージョンを選ぶとプレビューでき、復元できます。",
+      "restore_version": "バージョンを復元",
+      "restoring": "復元中",
+      "restore_failed": "このバージョンを復元できませんでした。もう一度お試しください。",
+      "load_error_description": "このバージョンを読み込めませんでした。もう一度お試しください。",
+      "list_error_description": "説明の履歴を読み込めませんでした。",
+      "try_again": "もう一度試す",
+      "copied_markdown": "Markdown をクリップボードにコピーしました。",
+      "older_version": "古いバージョン",
+      "newer_version": "新しいバージョン",
+      "back_to_description": "説明に戻る"
+    },
     "assignee_count": "{count, plural, one {担当者 #人} other {担当者 #人}}",
     "relation": {
       "relates_to": "関連する",

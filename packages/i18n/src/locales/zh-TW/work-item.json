@@ -228,6 +228,22 @@
     "archived_banner": "此工作事項已封存。請還原後再進行變更。",
     "updated_time_ago": "更新於 {time}",
     "description_load_failed": "無法載入描述。",
+    "description_versions": {
+      "history": "歷史記錄",
+      "version_history": "描述歷史記錄",
+      "current_version": "目前版本",
+      "current_version_description": "這是目前的描述內容。選擇已儲存的版本即可預覽並還原。",
+      "restore_version": "還原版本",
+      "restoring": "正在還原",
+      "restore_failed": "無法還原此版本。請再試一次。",
+      "load_error_description": "無法載入此版本。請再試一次。",
+      "list_error_description": "無法載入描述歷史記錄。",
+      "try_again": "再試一次",
+      "copied_markdown": "Markdown 已複製到剪貼簿。",
+      "older_version": "較舊的版本",
+      "newer_version": "較新的版本",
+      "back_to_description": "返回描述"
+    },
     "assignee_count": "{count, plural, one {# 位指派對象} other {# 位指派對象}}",
     "relation": {
       "relates_to": "與此相關",

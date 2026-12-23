@@ -228,6 +228,22 @@
     "archived_banner": "Această activitate este arhivată. Restaurați-o pentru a face modificări.",
     "updated_time_ago": "Actualizat {time}",
     "description_load_failed": "Descrierea nu a putut fi încărcată.",
+    "description_versions": {
+      "history": "Istoric",
+      "version_history": "Istoricul descrierii",
+      "current_version": "Versiunea curentă",
+      "current_version_description": "Aceasta este descrierea în forma actuală. Alege o versiune salvată pentru a o previzualiza și a o restaura.",
+      "restore_version": "Restaurează versiunea",
+      "restoring": "Se restaurează",
+      "restore_failed": "Această versiune nu a putut fi restaurată. Încearcă din nou.",
+      "load_error_description": "Această versiune nu a putut fi încărcată. Încearcă din nou.",
+      "list_error_description": "Istoricul descrierii nu a putut fi încărcat.",
+      "try_again": "Încearcă din nou",
+      "copied_markdown": "Markdown copiat în clipboard.",
+      "older_version": "Versiune mai veche",
+      "newer_version": "Versiune mai nouă",
+      "back_to_description": "Înapoi la descriere"
+    },
     "assignee_count": "{count, plural, one {# responsabil} few {# responsabili} other {# de responsabili}}",
     "relation": {
       "relates_to": "Este legată de",

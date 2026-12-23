@@ -228,6 +228,22 @@
     "archived_banner": "Цю робочу одиницю заархівовано. Відновіть її, щоб унести зміни.",
     "updated_time_ago": "Оновлено {time}",
     "description_load_failed": "Не вдалося завантажити опис.",
+    "description_versions": {
+      "history": "Історія",
+      "version_history": "Історія опису",
+      "current_version": "Поточна версія",
+      "current_version_description": "Це опис у поточному вигляді. Виберіть збережену версію, щоб переглянути й відновити її.",
+      "restore_version": "Відновити версію",
+      "restoring": "Відновлення",
+      "restore_failed": "Не вдалося відновити цю версію. Спробуйте ще раз.",
+      "load_error_description": "Не вдалося завантажити цю версію. Спробуйте ще раз.",
+      "list_error_description": "Не вдалося завантажити історію опису.",
+      "try_again": "Спробувати знову",
+      "copied_markdown": "Markdown скопійовано в буфер обміну.",
+      "older_version": "Старіша версія",
+      "newer_version": "Новіша версія",
+      "back_to_description": "Повернутися до опису"
+    },
     "assignee_count": "{count, plural, one {# призначений} few {# призначені} many {# призначених} other {# призначеного}}",
     "relation": {
       "relates_to": "Пов'язана з",
