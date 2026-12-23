@@ -347,7 +347,16 @@
       "applied": "Aplicado",
       "assignee": "Responsable",
       "module": "Módulo",
-      "state": "Estado"
+      "state": "Estado",
+      "inline_improve": "Mejora el texto que estoy editando en {target} ({surface}). Dame solo la versión reescrita.",
+      "inline_shorten": "Acorta el texto que estoy editando en {target} ({surface}) conservando todos los datos. Dame solo la versión reescrita.",
+      "inline_lengthen": "Amplía el texto que estoy editando en {target} ({surface}) con más detalle. Dame solo la versión reescrita.",
+      "inline_fix": "Corrige la ortografía y la gramática del texto que estoy editando en {target} ({surface}). Dame solo la versión corregida.",
+      "inline_tone": "Reescribe el texto que estoy editando en {target} ({surface}) con un tono profesional. Dame solo la versión reescrita.",
+      "inline_translate": "Traduce al español el texto que estoy editando en {target} ({surface}). Dame solo la traducción.",
+      "inline_summarise": "Resume el texto que estoy editando en {target} ({surface}). Dame solo el resumen.",
+      "inline_continue": "Sigue escribiendo {surface} en {target} desde donde termina, con el mismo estilo.",
+      "inline_draft": "Escribe un borrador para {surface} en {target} a partir del texto de mi contexto. Dame solo el borrador."
     },
     "inbox": {
       "title": "Sugerencias de los agentes",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Sin cambios durante",
       "ready_stale_days_suffix": "días",
       "ready_blocked_admin": "Un administrador del espacio de trabajo lo ha desactivado."
+    },
+    "inline_dialog": {
+      "dialog_label": "Borrador de IA",
+      "menu_item": "Editar con IA",
+      "title_improve": "Mejorar el texto",
+      "title_shorten": "Acortar",
+      "title_lengthen": "Ampliar",
+      "title_fix": "Corregir ortografía y gramática",
+      "title_tone": "Cambiar el tono",
+      "title_translate": "Traducir",
+      "title_summarise": "Resumir",
+      "title_continue": "Seguir escribiendo",
+      "title_custom": "Escribir con IA",
+      "target_replaces": "Sustituye el texto en {target}",
+      "target_appends": "Se añade a {target}",
+      "before": "Antes",
+      "after": "Después",
+      "change": "Cambio",
+      "empty_original": "No hay selección: el borrador será texto nuevo.",
+      "prompt_placeholder": "Describe lo que quieres escribir…",
+      "prompt_label": "¿Qué debe escribir la IA?",
+      "improve_placeholder": "Dile a la IA qué cambiar y vuelve a intentarlo…",
+      "generate": "Generar",
+      "cancel": "Cancelar",
+      "try_again": "Reintentar",
+      "try_again_hint": "Volver a ejecutar la misma solicitud",
+      "discard": "Descartar",
+      "accept": "Aceptar",
+      "accept_edit": "Usar mi edición",
+      "run_in_background": "Ejecutar en segundo plano",
+      "run_in_background_title": "Enviar al Copilot y seguir escribiendo",
+      "running": "Escribiendo…"
     }
   }
 }

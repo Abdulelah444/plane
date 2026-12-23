@@ -347,7 +347,16 @@
       "applied": "Diterapkan",
       "assignee": "Penerima tugas",
       "module": "Modul",
-      "state": "Status"
+      "state": "Status",
+      "inline_improve": "Perbaiki teks yang saya sunting di {target} ({surface}). Beri hanya versi yang ditulis ulang.",
+      "inline_shorten": "Ringkas teks yang saya sunting di {target} ({surface}) dengan mempertahankan semua fakta. Beri hanya versi yang ditulis ulang.",
+      "inline_lengthen": "Perluas teks yang saya sunting di {target} ({surface}) dengan lebih banyak detail. Beri hanya versi yang ditulis ulang.",
+      "inline_fix": "Perbaiki ejaan dan tata bahasa teks yang saya sunting di {target} ({surface}). Beri hanya versi yang diperbaiki.",
+      "inline_tone": "Tulis ulang teks yang saya sunting di {target} ({surface}) dengan nada profesional. Beri hanya versi yang ditulis ulang.",
+      "inline_translate": "Terjemahkan teks yang saya sunting di {target} ({surface}) ke bahasa Indonesia. Beri hanya terjemahannya.",
+      "inline_summarise": "Ringkas teks yang saya sunting di {target} ({surface}). Beri hanya ringkasannya.",
+      "inline_continue": "Lanjutkan menulis {surface} di {target} dari akhirnya, dengan gaya yang sama.",
+      "inline_draft": "Tulis draf untuk {surface} di {target} berdasarkan teks dalam konteks saya. Beri hanya drafnya."
     },
     "inbox": {
       "title": "Saran agen",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Tanpa perubahan selama",
       "ready_stale_days_suffix": "hari",
       "ready_blocked_admin": "Admin ruang kerja mematikan ini."
+    },
+    "inline_dialog": {
+      "dialog_label": "Draf AI",
+      "menu_item": "Edit dengan AI",
+      "title_improve": "Perbaiki tulisan",
+      "title_shorten": "Ringkas",
+      "title_lengthen": "Perluas",
+      "title_fix": "Perbaiki ejaan dan tata bahasa",
+      "title_tone": "Ubah nada",
+      "title_translate": "Terjemahkan",
+      "title_summarise": "Ringkas jadi inti",
+      "title_continue": "Lanjutkan menulis",
+      "title_custom": "Menulis dengan AI",
+      "target_replaces": "Menggantikan teks di {target}",
+      "target_appends": "Ditambahkan ke {target}",
+      "before": "Sebelum",
+      "after": "Sesudah",
+      "change": "Perubahan",
+      "empty_original": "Tidak ada yang dipilih — draf akan menjadi teks baru.",
+      "prompt_placeholder": "Jelaskan apa yang ingin Anda tulis…",
+      "prompt_label": "Apa yang harus ditulis AI?",
+      "improve_placeholder": "Beri tahu AI apa yang perlu diubah, lalu coba lagi…",
+      "generate": "Buat",
+      "cancel": "Batal",
+      "try_again": "Coba lagi",
+      "try_again_hint": "Jalankan permintaan yang sama lagi",
+      "discard": "Buang",
+      "accept": "Terima",
+      "accept_edit": "Gunakan suntingan saya",
+      "run_in_background": "Jalankan di latar belakang",
+      "run_in_background_title": "Kirim ke Copilot dan lanjutkan menulis",
+      "running": "Menulis…"
     }
   }
 }

@@ -347,7 +347,16 @@
       "applied": "Uygulandı",
       "assignee": "Atanan",
       "module": "Modül",
-      "state": "Durum"
+      "state": "Durum",
+      "inline_improve": "{target} ({surface}) içinde düzenlediğim metni iyileştir. Yalnızca yeniden yazılmış sürümü ver.",
+      "inline_shorten": "{target} ({surface}) içinde düzenlediğim metni, tüm olguları koruyarak kısalt. Yalnızca yeniden yazılmış sürümü ver.",
+      "inline_lengthen": "{target} ({surface}) içinde düzenlediğim metni daha fazla ayrıntıyla genişlet. Yalnızca yeniden yazılmış sürümü ver.",
+      "inline_fix": "{target} ({surface}) içinde düzenlediğim metnin yazımını ve dil bilgisini düzelt. Yalnızca düzeltilmiş sürümü ver.",
+      "inline_tone": "{target} ({surface}) içinde düzenlediğim metni profesyonel bir tonla yeniden yaz. Yalnızca yeniden yazılmış sürümü ver.",
+      "inline_translate": "{target} ({surface}) içinde düzenlediğim metni Türkçeye çevir. Yalnızca çeviriyi ver.",
+      "inline_summarise": "{target} ({surface}) içinde düzenlediğim metni özetle. Yalnızca özeti ver.",
+      "inline_continue": "{target} içinde {surface} bittiği yerden aynı üslupla devam et.",
+      "inline_draft": "Bağlamımdaki metne dayanarak {target} içinde {surface} için bir taslak yaz. Yalnızca taslağı ver."
     },
     "inbox": {
       "title": "Ajan önerileri",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Değişmediği süre",
       "ready_stale_days_suffix": "gün",
       "ready_blocked_admin": "Bir çalışma alanı yöneticisi bunu kapattı."
+    },
+    "inline_dialog": {
+      "dialog_label": "AI taslağı",
+      "menu_item": "AI ile düzenle",
+      "title_improve": "Metni iyileştir",
+      "title_shorten": "Kısalt",
+      "title_lengthen": "Genişlet",
+      "title_fix": "Yazım ve dil bilgisini düzelt",
+      "title_tone": "Tonu değiştir",
+      "title_translate": "Çevir",
+      "title_summarise": "Özetle",
+      "title_continue": "Yazmaya devam et",
+      "title_custom": "AI ile yaz",
+      "target_replaces": "{target} içindeki metni değiştirir",
+      "target_appends": "{target} konumuna eklenir",
+      "before": "Önce",
+      "after": "Sonra",
+      "change": "Değişiklik",
+      "empty_original": "Seçim yok — taslak yeni metin olacak.",
+      "prompt_placeholder": "Ne yazmak istediğinizi açıklayın…",
+      "prompt_label": "AI ne yazmalı?",
+      "improve_placeholder": "AI'ya neyi değiştireceğini söyleyin, sonra yeniden deneyin…",
+      "generate": "Oluştur",
+      "cancel": "İptal",
+      "try_again": "Yeniden dene",
+      "try_again_hint": "Aynı isteği yeniden çalıştır",
+      "discard": "Vazgeç",
+      "accept": "Kabul et",
+      "accept_edit": "Düzenlememi kullan",
+      "run_in_background": "Arka planda çalıştır",
+      "run_in_background_title": "Copilot'a gönder ve yazmaya devam et",
+      "running": "Yazıyor…"
     }
   }
 }

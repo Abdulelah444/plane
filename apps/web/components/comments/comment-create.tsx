@@ -17,10 +17,12 @@ import { isCommentEmpty } from "@plane/utils";
 import { CloseOutline } from "@makeplane/propel/icons";
 // components
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
+import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
 import { QuoteChip } from "@/components/comments/quote-chip";
 // hooks
+import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // services
 import { FileService } from "@/services/file.service";
@@ -91,6 +93,19 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   const workspaceStore = useWorkspace();
   // The comment body's right-click menu offers "Ask copilot" about the text it opened on.
   const writingSelectionActions = useWritingSelectionActions();
+  // The comment body's own inline AI edits: the same review dialog as every other
+  // writing surface, from the selection bar and the right-click menu, with "Run in
+  // background" for a long draft. A comment holds plain text, so an accepted draft
+  // is inserted at the caret.
+  const {
+    aiHandler: commentAiHandler,
+    selectionActions: commentAiSelectionActions,
+    dialogProps: commentInlineDialogProps,
+  } = useSurfaceInlineEdit({
+    workspaceSlug,
+    targetLabel: "this comment",
+    getDocument: () => editorRef.current?.getDocumentText() ?? null,
+  });
   // derived values
   const workspaceId = workspaceStore.getWorkspaceBySlug(workspaceSlug)?.id as string;
   // form info
@@ -252,7 +267,8 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     }}
                     variant="none"
                     parentClassName="w-full rounded-none border-0 p-0"
-                    selectionActions={{ ...writingSelectionActions, ...selectionActions }}
+                    aiHandler={commentAiHandler}
+                    selectionActions={{ ...writingSelectionActions, ...selectionActions, ...commentAiSelectionActions }}
                     displayConfig={{
                       fontSize: "small-font",
                     }}
@@ -263,6 +279,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
           />
         )}
       />
+      <InlineEditDialog {...commentInlineDialogProps} />
     </div>
   );
 });

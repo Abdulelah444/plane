@@ -522,6 +522,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     };
     contextStore.clearRemoved();
     contextStore.clearTextSelection();
+    // A draft that was sent here from an editor ("Run in background") travels as
+    // its own context layer and is done with once this message goes.
+    contextStore.clearWritingSurface();
     setAttachments([]);
     setMentions([]);
     setAttachmentError(null);

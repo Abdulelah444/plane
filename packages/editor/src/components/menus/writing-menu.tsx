@@ -15,8 +15,8 @@ import type { TEditorSelectionActions } from "@/types";
 type Props = {
   editor: Editor;
   /**
-   * The surface's selection actions. The "Ask copilot" row is built by the host app (it owns the
-   * copilot, what is on screen, and the labels), so this menu never guesses any of it.
+   * The surface's selection actions. The "AI edit" and "Ask copilot" rows are built by the host app
+   * (it owns the copilot, what is on screen, and the labels); a missing row is simply not shown.
    */
   selectionActions?: TEditorSelectionActions;
 };
@@ -29,8 +29,8 @@ const canReadClipboard = () => typeof navigator !== "undefined" && typeof naviga
 
 /**
  * The right-click menu every writing surface shows in place of the browser's own: Cut, Copy, Paste
- * and Select all over a Plane-themed menu, plus one "Ask copilot" row when the host offers a selection
- * action and the copilot's inline entry points are on.
+ * and Select all over a Plane-themed menu, plus the host's own rows ("AI edit", "Ask copilot") when it
+ * offers them and the copilot's inline entry points are on.
  *
  * Attached to the editor's DOM node, so it covers the body, its embeds and the blocks drawn inside
  * it. Its rows are rebuilt against the editor's live state on every change and again as the menu
@@ -68,7 +68,10 @@ export function EditorWritingMenu(props: Props) {
 
   const items = useMemo(
     () =>
-      getEditorWritingMenuItems(surface, { labels: LABELS, extraItems: [selectionActions?.askCopilotMenuItem?.()] }),
+      getEditorWritingMenuItems(surface, {
+        labels: LABELS,
+        extraItems: [selectionActions?.aiEditMenuItem?.(), selectionActions?.askCopilotMenuItem?.()],
+      }),
     [selectionActions, surface]
   );
 

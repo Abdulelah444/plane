@@ -347,7 +347,16 @@
       "applied": "適用済み",
       "assignee": "担当者",
       "module": "モジュール",
-      "state": "ステータス"
+      "state": "ステータス",
+      "inline_improve": "{target}（{surface}）で編集中のテキストを改善してください。書き直した版だけを返してください。",
+      "inline_shorten": "{target}（{surface}）で編集中のテキストを、事実をすべて保ったまま短くしてください。書き直した版だけを返してください。",
+      "inline_lengthen": "{target}（{surface}）で編集中のテキストを、詳細を加えて詳しくしてください。書き直した版だけを返してください。",
+      "inline_fix": "{target}（{surface}）で編集中のテキストのスペルと文法を修正してください。修正した版だけを返してください。",
+      "inline_tone": "{target}（{surface}）で編集中のテキストを、プロフェッショナルなトーンで書き直してください。書き直した版だけを返してください。",
+      "inline_translate": "{target}（{surface}）で編集中のテキストを日本語に翻訳してください。翻訳だけを返してください。",
+      "inline_summarise": "{target}（{surface}）で編集中のテキストを要約してください。要約だけを返してください。",
+      "inline_continue": "{target} の {surface} の続きを、同じスタイルで書き続けてください。",
+      "inline_draft": "私のコンテキストのテキストをもとに、{target} の {surface} の下書きを書いてください。下書きだけを返してください。"
     },
     "inbox": {
       "title": "エージェントの提案",
@@ -532,6 +541,38 @@
       "ready_stale_after": "更新なしの期間",
       "ready_stale_days_suffix": "日",
       "ready_blocked_admin": "ワークスペースの管理者がこれをオフにしています。"
+    },
+    "inline_dialog": {
+      "dialog_label": "AI の下書き",
+      "menu_item": "AI で編集",
+      "title_improve": "文章を改善",
+      "title_shorten": "短くする",
+      "title_lengthen": "詳しくする",
+      "title_fix": "スペルと文法を修正",
+      "title_tone": "トーンを変更",
+      "title_translate": "翻訳",
+      "title_summarise": "要約",
+      "title_continue": "続きを書く",
+      "title_custom": "AI で書く",
+      "target_replaces": "{target} のテキストを置き換えます",
+      "target_appends": "{target} に追加されます",
+      "before": "変更前",
+      "after": "変更後",
+      "change": "変更",
+      "empty_original": "選択がありません — 下書きが新しいテキストになります。",
+      "prompt_placeholder": "書きたい内容を説明してください…",
+      "prompt_label": "AI に何を書かせますか?",
+      "improve_placeholder": "AI に変更内容を伝えて、もう一度お試しください…",
+      "generate": "生成",
+      "cancel": "キャンセル",
+      "try_again": "再試行",
+      "try_again_hint": "同じリクエストをもう一度実行します",
+      "discard": "破棄",
+      "accept": "適用",
+      "accept_edit": "自分の編集を使う",
+      "run_in_background": "バックグラウンドで実行",
+      "run_in_background_title": "Copilot に送信して書き続ける",
+      "running": "作成中…"
     }
   }
 }

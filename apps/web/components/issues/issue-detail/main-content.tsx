@@ -17,6 +17,7 @@ import { EFileAssetType, EIssueServiceType } from "@plane/types";
 // components
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
+import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
@@ -26,6 +27,7 @@ import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/i
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
+import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useUser } from "@/hooks/store/user";
 import useReloadConfirmations from "@/hooks/use-reload-confirmation";
 import useSize from "@/hooks/use-window-size";
@@ -88,10 +90,22 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   // selection bar's button and the right-click menu's row.
   const writingSelectionActions = useWritingSelectionActions();
   const askCopilotSelectionAction = useAskCopilotSelectionAction();
+  // The detail's description also gets the inline AI review dialog every writing
+  // surface shares (selection bar + right-click "AI edit"), including "Run in background".
+  const {
+    aiHandler: descriptionAiHandler,
+    selectionActions: descriptionAiSelectionActions,
+    dialogProps: descriptionInlineDialogProps,
+  } = useSurfaceInlineEdit({
+    workspaceSlug,
+    targetLabel: "the work item description",
+    getDocument: () => editorRef.current?.getDocumentText() ?? null,
+  });
   const descriptionSelectionActions = {
     ...selectionActions,
     ...writingSelectionActions,
     ...askCopilotSelectionAction,
+    ...descriptionAiSelectionActions,
   };
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   // keep the provider's editor ref in sync so threads can be revealed/marked
@@ -213,6 +227,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
               initialValue={issue.description_html}
               key={issue.id}
               selectionActions={isEditable && !isArchived ? descriptionSelectionActions : undefined}
+              aiHandler={isEditable && !isArchived ? descriptionAiHandler : undefined}
               onSubmit={async (value, isMigrationUpdate) => {
                 if (!issue.id || !issue.project_id) return;
                 await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {
@@ -226,6 +241,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
             />
           </DescriptionOverflow>
         )}
+        <InlineEditDialog {...descriptionInlineDialogProps} />
 
         <div className="flex items-center justify-between gap-2">
           {currentUser && (

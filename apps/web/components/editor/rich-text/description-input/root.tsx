@@ -11,9 +11,9 @@ import { Controller, useForm } from "react-hook-form";
 // plane imports
 import type {
   EditorRefApi,
+  TAIHandler,
   TEditorSelectionActions,
   TExtensions,
-  TAIHandler,
   TDataBlockCommentHandlers,
 } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
@@ -111,6 +111,11 @@ type Props = {
    * editor's text-selection bar.
    */
   selectionActions?: TEditorSelectionActions;
+  /**
+   * The description's inline AI edits (the same review dialog every writing
+   * surface shares). The host owns the editor ref, so it passes the handler in.
+   */
+  aiHandler?: Partial<TAIHandler>;
 };
 
 /**
@@ -132,6 +137,7 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
     projectId,
     setIsSubmitting,
     selectionActions,
+    aiHandler,
     swrDescription,
     workspaceSlug,
   } = props;
@@ -178,8 +184,11 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
     return {
       templateSectionHandlers: commentThreads ? { getThreadCount, onOpenThreads } : undefined,
       dataBlockCommentHandlers,
+      // The host's own inline AI edits (the one review dialog) ride along with the
+      // comment plumbing, so a description keeps its "Ask AI" and selection actions.
+      ...(aiHandler?.onInlineEdit ? { onInlineEdit: aiHandler.onInlineEdit } : {}),
     } satisfies Partial<TAIHandler>;
-  }, [commentThreads]);
+  }, [commentThreads, aiHandler?.onInlineEdit]);
   // translation
   const { t } = useTranslation();
   // form info

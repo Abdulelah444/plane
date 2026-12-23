@@ -347,7 +347,16 @@
       "applied": "적용됨",
       "assignee": "담당자",
       "module": "모듈",
-      "state": "상태"
+      "state": "상태",
+      "inline_improve": "{target}({surface})에서 편집 중인 텍스트를 다듬어 주세요. 다시 쓴 버전만 주세요.",
+      "inline_shorten": "{target}({surface})에서 편집 중인 텍스트를 모든 사실을 유지한 채 줄여 주세요. 다시 쓴 버전만 주세요.",
+      "inline_lengthen": "{target}({surface})에서 편집 중인 텍스트를 더 자세히 늘려 주세요. 다시 쓴 버전만 주세요.",
+      "inline_fix": "{target}({surface})에서 편집 중인 텍스트의 맞춤법과 문법을 고쳐 주세요. 수정한 버전만 주세요.",
+      "inline_tone": "{target}({surface})에서 편집 중인 텍스트를 전문적인 어조로 다시 써 주세요. 다시 쓴 버전만 주세요.",
+      "inline_translate": "{target}({surface})에서 편집 중인 텍스트를 한국어로 번역해 주세요. 번역만 주세요.",
+      "inline_summarise": "{target}({surface})에서 편집 중인 텍스트를 요약해 주세요. 요약만 주세요.",
+      "inline_continue": "{target}의 {surface} 끝에서부터 같은 스타일로 이어 써 주세요.",
+      "inline_draft": "내 컨텍스트의 텍스트를 바탕으로 {target}의 {surface} 초안을 써 주세요. 초안만 주세요."
     },
     "inbox": {
       "title": "에이전트 제안",
@@ -532,6 +541,38 @@
       "ready_stale_after": "변동 없는 기간",
       "ready_stale_days_suffix": "일",
       "ready_blocked_admin": "워크스페이스 관리자가 이를 껐습니다."
+    },
+    "inline_dialog": {
+      "dialog_label": "AI 초안",
+      "menu_item": "AI로 편집",
+      "title_improve": "글 다듬기",
+      "title_shorten": "줄이기",
+      "title_lengthen": "늘리기",
+      "title_fix": "맞춤법과 문법 수정",
+      "title_tone": "어조 바꾸기",
+      "title_translate": "번역",
+      "title_summarise": "요약",
+      "title_continue": "이어 쓰기",
+      "title_custom": "AI로 쓰기",
+      "target_replaces": "{target}의 텍스트를 바꿉니다",
+      "target_appends": "{target}에 추가됩니다",
+      "before": "변경 전",
+      "after": "변경 후",
+      "change": "변경",
+      "empty_original": "선택된 내용이 없습니다 — 초안이 새 텍스트가 됩니다.",
+      "prompt_placeholder": "무엇을 쓰고 싶은지 설명해 주세요…",
+      "prompt_label": "AI가 무엇을 써야 하나요?",
+      "improve_placeholder": "AI에 무엇을 바꿀지 알려 주고 다시 시도하세요…",
+      "generate": "생성",
+      "cancel": "취소",
+      "try_again": "다시 시도",
+      "try_again_hint": "같은 요청을 다시 실행합니다",
+      "discard": "버리기",
+      "accept": "적용",
+      "accept_edit": "내 수정 사용",
+      "run_in_background": "백그라운드에서 실행",
+      "run_in_background_title": "Copilot으로 보내고 계속 쓰기",
+      "running": "작성 중…"
     }
   }
 }

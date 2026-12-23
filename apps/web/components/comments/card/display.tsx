@@ -28,6 +28,7 @@ import { CommentCardEditForm } from "./edit-form";
 import { QuoteChip } from "../quote-chip";
 import { EmojiReactionButton, EmojiReactionPicker } from "@plane/blocks/emoji-reaction";
 import { useMember } from "@/hooks/store/use-member";
+import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useOptionalCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
 import { useOptionalPageCommentThreads } from "@/components/pages/editor/comment-threads/provider";
 
@@ -81,6 +82,13 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
   const writingSelectionActions = useWritingSelectionActions();
   // The selection bar's "Ask copilot" button sits beside the thread's Comment button.
   const askCopilotSelectionAction = useAskCopilotSelectionAction();
+  // A comment's own inline AI edits: nothing to edit in a read-only comment, so
+  // only the right-click menu's "Ask copilot" row travels from it below.
+  const { selectionActions: commentAiSelectionActions } = useSurfaceInlineEdit({
+    workspaceSlug,
+    targetLabel: "this comment",
+    getDocument: () => readOnlyEditorRef.current?.getDocumentText() ?? null,
+  });
   // derived values
   const userDetails = getUserDetails(comment?.actor);
   const displayName = comment?.actor_detail?.is_bot
@@ -218,6 +226,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
                     onCommentThreadClick: (threadId) => commentThreads.openThread(threadId),
                     ...writingSelectionActions,
                     ...askCopilotSelectionAction,
+                    ...commentAiSelectionActions,
                   }
                 : undefined
             }

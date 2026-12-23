@@ -347,7 +347,16 @@
       "applied": "Appliqué",
       "assignee": "Responsable",
       "module": "Module",
-      "state": "État"
+      "state": "État",
+      "inline_improve": "Améliore le texte que je suis en train de modifier dans {target} ({surface}). Donne-moi uniquement la version réécrite.",
+      "inline_shorten": "Raccourcis le texte que je modifie dans {target} ({surface}) en conservant tous les faits. Donne-moi uniquement la version réécrite.",
+      "inline_lengthen": "Développe le texte que je modifie dans {target} ({surface}) avec plus de détails. Donne-moi uniquement la version réécrite.",
+      "inline_fix": "Corrige l'orthographe et la grammaire du texte que je modifie dans {target} ({surface}). Donne-moi uniquement la version corrigée.",
+      "inline_tone": "Réécris le texte que je modifie dans {target} ({surface}) sur un ton professionnel. Donne-moi uniquement la version réécrite.",
+      "inline_translate": "Traduis en français le texte que je modifie dans {target} ({surface}). Donne-moi uniquement la traduction.",
+      "inline_summarise": "Résume le texte que je modifie dans {target} ({surface}). Donne-moi uniquement le résumé.",
+      "inline_continue": "Continue à écrire {surface} dans {target} à partir de la fin, dans le même style.",
+      "inline_draft": "Rédige un brouillon pour {surface} dans {target} à partir du texte de mon contexte. Donne-moi uniquement le brouillon."
     },
     "inbox": {
       "title": "Suggestions des agents",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Sans changement pendant",
       "ready_stale_days_suffix": "jours",
       "ready_blocked_admin": "Un administrateur de l'espace de travail a désactivé ceci."
+    },
+    "inline_dialog": {
+      "dialog_label": "Brouillon IA",
+      "menu_item": "Modifier avec l'IA",
+      "title_improve": "Améliorer le texte",
+      "title_shorten": "Raccourcir",
+      "title_lengthen": "Développer",
+      "title_fix": "Corriger l'orthographe et la grammaire",
+      "title_tone": "Changer le ton",
+      "title_translate": "Traduire",
+      "title_summarise": "Résumer",
+      "title_continue": "Continuer à écrire",
+      "title_custom": "Écrire avec l'IA",
+      "target_replaces": "Remplace le texte dans {target}",
+      "target_appends": "Ajouté à {target}",
+      "before": "Avant",
+      "after": "Après",
+      "change": "Modification",
+      "empty_original": "Aucune sélection — le brouillon sera un nouveau texte.",
+      "prompt_placeholder": "Décrivez ce que vous voulez écrire…",
+      "prompt_label": "Qu'est-ce que l'IA doit écrire ?",
+      "improve_placeholder": "Dites à l'IA quoi modifier, puis réessayez…",
+      "generate": "Générer",
+      "cancel": "Annuler",
+      "try_again": "Réessayer",
+      "try_again_hint": "Relancer la même demande",
+      "discard": "Abandonner",
+      "accept": "Accepter",
+      "accept_edit": "Utiliser ma modification",
+      "run_in_background": "Exécuter en arrière-plan",
+      "run_in_background_title": "Envoyer au Copilot et continuer à écrire",
+      "running": "Rédaction…"
     }
   }
 }

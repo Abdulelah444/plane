@@ -16,8 +16,11 @@ import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { isCommentEmpty } from "@plane/utils";
 // components
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
+import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
+// hooks
+import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 
 type Props = {
   activityOperations: TCommentsOperations;
@@ -44,6 +47,16 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
   const { t } = useTranslation();
   // The draft's right-click menu offers "Ask copilot" about the text it opened on.
   const writingSelectionActions = useWritingSelectionActions();
+  // The same inline AI review dialog as every other writing surface.
+  const {
+    aiHandler: commentAiHandler,
+    selectionActions: commentAiSelectionActions,
+    dialogProps: commentInlineDialogProps,
+  } = useSurfaceInlineEdit({
+    workspaceSlug,
+    targetLabel: "this comment",
+    getDocument: () => editorRef.current?.getDocumentText() ?? null,
+  });
   // refs
   const editorRef = useRef<EditorRefApi>(null);
   // states
@@ -160,11 +173,13 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
             containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-y-contain"
             variant="none"
             parentClassName="w-full rounded-none border-0 p-0"
-            selectionActions={writingSelectionActions}
+            aiHandler={commentAiHandler}
+            selectionActions={{ ...writingSelectionActions, ...commentAiSelectionActions }}
             displayConfig={{
               fontSize: "small-font",
             }}
           />
+          <InlineEditDialog {...commentInlineDialogProps} />
         </div>
       }
     />

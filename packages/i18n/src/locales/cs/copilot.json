@@ -347,7 +347,16 @@
       "applied": "Použito",
       "assignee": "Řešitel",
       "module": "Modul",
-      "state": "Stav"
+      "state": "Stav",
+      "inline_improve": "Vylepši text, který upravuji v {target} ({surface}). Vrať jen přepsanou verzi.",
+      "inline_shorten": "Zkrať text, který upravuji v {target} ({surface}), a zachovej všechna fakta. Vrať jen přepsanou verzi.",
+      "inline_lengthen": "Rozšiř text, který upravuji v {target} ({surface}), o další podrobnosti. Vrať jen přepsanou verzi.",
+      "inline_fix": "Oprav pravopis a gramatiku textu, který upravuji v {target} ({surface}). Vrať jen opravenou verzi.",
+      "inline_tone": "Přepiš text, který upravuji v {target} ({surface}), profesionálním tónem. Vrať jen přepsanou verzi.",
+      "inline_translate": "Přelož do češtiny text, který upravuji v {target} ({surface}). Vrať jen překlad.",
+      "inline_summarise": "Shrň text, který upravuji v {target} ({surface}). Vrať jen shrnutí.",
+      "inline_continue": "Pokračuj v psaní {surface} v {target} od konce, ve stejném stylu.",
+      "inline_draft": "Napiš návrh pro {surface} v {target} na základě textu v mém kontextu. Vrať jen návrh."
     },
     "inbox": {
       "title": "Návrhy agentů",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Beze změny",
       "ready_stale_days_suffix": "dní",
       "ready_blocked_admin": "Správce pracovního prostoru to vypnul."
+    },
+    "inline_dialog": {
+      "dialog_label": "Návrh AI",
+      "menu_item": "Upravit s AI",
+      "title_improve": "Vylepšit text",
+      "title_shorten": "Zkrátit",
+      "title_lengthen": "Rozšířit",
+      "title_fix": "Opravit pravopis a gramatiku",
+      "title_tone": "Změnit tón",
+      "title_translate": "Přeložit",
+      "title_summarise": "Shrnout",
+      "title_continue": "Pokračovat v psaní",
+      "title_custom": "Psát s AI",
+      "target_replaces": "Nahradí text v {target}",
+      "target_appends": "Přidá se k {target}",
+      "before": "Před",
+      "after": "Po",
+      "change": "Změna",
+      "empty_original": "Nic není vybráno – návrh bude nový text.",
+      "prompt_placeholder": "Popište, co chcete napsat…",
+      "prompt_label": "Co má AI napsat?",
+      "improve_placeholder": "Řekněte AI, co změnit, a zkuste to znovu…",
+      "generate": "Vygenerovat",
+      "cancel": "Zrušit",
+      "try_again": "Zkusit znovu",
+      "try_again_hint": "Znovu spustit stejný požadavek",
+      "discard": "Zahodit",
+      "accept": "Přijmout",
+      "accept_edit": "Použít mou úpravu",
+      "run_in_background": "Spustit na pozadí",
+      "run_in_background_title": "Odeslat Copilotovi a pokračovat v psaní",
+      "running": "Píše se…"
     }
   }
 }

@@ -347,7 +347,16 @@
       "applied": "Aplicat",
       "assignee": "Responsabil",
       "module": "Modul",
-      "state": "Stare"
+      "state": "Stare",
+      "inline_improve": "Îmbunătățește textul pe care îl editez în {target} ({surface}). Dă-mi doar versiunea rescrisă.",
+      "inline_shorten": "Scurtează textul pe care îl editez în {target} ({surface}), păstrând toate faptele. Dă-mi doar versiunea rescrisă.",
+      "inline_lengthen": "Extinde textul pe care îl editez în {target} ({surface}) cu mai multe detalii. Dă-mi doar versiunea rescrisă.",
+      "inline_fix": "Corectează ortografia și gramatica textului pe care îl editez în {target} ({surface}). Dă-mi doar versiunea corectată.",
+      "inline_tone": "Rescrie textul pe care îl editez în {target} ({surface}) într-un ton profesionist. Dă-mi doar versiunea rescrisă.",
+      "inline_translate": "Tradu în română textul pe care îl editez în {target} ({surface}). Dă-mi doar traducerea.",
+      "inline_summarise": "Rezumă textul pe care îl editez în {target} ({surface}). Dă-mi doar rezumatul.",
+      "inline_continue": "Continuă să scrii {surface} în {target} de unde se termină, în același stil.",
+      "inline_draft": "Scrie o schiță pentru {surface} în {target} pe baza textului din contextul meu. Dă-mi doar schița."
     },
     "inbox": {
       "title": "Sugestiile agenților",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Neschimbat de",
       "ready_stale_days_suffix": "zile",
       "ready_blocked_admin": "Un administrator al spațiului de lucru a dezactivat asta."
+    },
+    "inline_dialog": {
+      "dialog_label": "Schiță AI",
+      "menu_item": "Editează cu AI",
+      "title_improve": "Îmbunătățește textul",
+      "title_shorten": "Scurtează",
+      "title_lengthen": "Extinde",
+      "title_fix": "Corectează ortografia și gramatica",
+      "title_tone": "Schimbă tonul",
+      "title_translate": "Tradu",
+      "title_summarise": "Rezumă",
+      "title_continue": "Continuă să scrii",
+      "title_custom": "Scrie cu AI",
+      "target_replaces": "Înlocuiește textul din {target}",
+      "target_appends": "Adăugat la {target}",
+      "before": "Înainte",
+      "after": "După",
+      "change": "Modificare",
+      "empty_original": "Nicio selecție — schița va fi text nou.",
+      "prompt_placeholder": "Descrie ce vrei să scrii…",
+      "prompt_label": "Ce ar trebui să scrie AI-ul?",
+      "improve_placeholder": "Spune-i AI-ului ce să schimbe, apoi încearcă din nou…",
+      "generate": "Generează",
+      "cancel": "Anulează",
+      "try_again": "Încearcă din nou",
+      "try_again_hint": "Rulează din nou aceeași solicitare",
+      "discard": "Renunță",
+      "accept": "Acceptă",
+      "accept_edit": "Folosește modificarea mea",
+      "run_in_background": "Rulează în fundal",
+      "run_in_background_title": "Trimite la Copilot și continuă să scrii",
+      "running": "Se scrie…"
     }
   }
 }

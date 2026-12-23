@@ -52,10 +52,12 @@ export type TAIHandler = {
    */
   onPickTemplate?: () => Promise<string | null>;
   /**
-   * The ``/ai`` slash command and the selection bubble menu. The host app owns
-   * the streaming request; the editor hands it the task, the selection and the
-   * surrounding document, and receives the streamed draft back. Returns the
-   * final HTML (or null to cancel) so the editor can insert it.
+   * The ``/ai`` slash command, the selection bubble menu and the "AI edit" row
+   * of the right-click menu. The host app owns the streaming request and the one
+   * review dialog every writing surface shares; the editor hands it the task,
+   * the selection and the surrounding document, and receives the accepted HTML
+   * back. Returns that HTML (or null when the user discarded it, or sent it to
+   * the Copilot instead) so the editor can insert it.
    */
   onInlineEdit?: (params: TInlineEditParams) => Promise<string | null>;
   /**
@@ -91,4 +93,22 @@ export type TInlineEditParams = {
   tone?: string;
   /** The target language, for the ``translate`` task. */
   language?: string;
+  /**
+   * Whether the request may be handed to the Copilot panel instead of waiting
+   * in the editor ("Run in background"). The host shows that choice only when
+   * it can honour it: the host owns the panel, the editor never does.
+   */
+  allowBackground?: boolean;
+  /**
+   * Where an accepted draft goes, as a short human label ("work item
+   * description", "page body", "a comment"). Shown in the review dialog and in
+   * the follow-up the Copilot posts for a background request.
+   */
+  targetLabel?: string;
+  /**
+   * The text the draft will replace, as plain text. The review dialog diffs it
+   * against the streamed draft, so review is a before/after, not just a
+   * preview. Absent for ``continue``, which appends rather than replaces.
+   */
+  original?: string;
 };

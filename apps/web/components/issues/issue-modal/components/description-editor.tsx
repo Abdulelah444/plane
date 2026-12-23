@@ -80,7 +80,8 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
   const { uploadEditorAsset, duplicateEditorAsset } = useEditorAsset();
   // platform
   const { isMobile } = usePlatformOS();
-  // inline AI edits (``/ai`` slash command + selection menu)
+  // inline AI edits (``/ai`` slash command + selection menu): one review dialog,
+  // told where its draft goes so Accept / Run in background say what will change.
   const { onInlineEdit, dialogProps } = useInlineEdit(workspaceSlug?.toString() ?? "");
   // The description's selection bar and right-click menu both offer "Ask copilot" over the text.
   const writingSelectionActions = useWritingSelectionActions();
@@ -220,7 +221,8 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 aiHandler={{
                   onRegenerateSection: handleRegenerateSection,
                   onPickTemplate: handlePickTemplate,
-                  onInlineEdit,
+                  onInlineEdit: (params) =>
+                    onInlineEdit({ ...params, allowBackground: true, targetLabel: "the work item description" }),
                 }}
                 onChange={(_description: object, description_html: string) => {
                   onChange(description_html);

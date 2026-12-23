@@ -347,7 +347,16 @@
       "applied": "已套用",
       "assignee": "負責人",
       "module": "模組",
-      "state": "狀態"
+      "state": "狀態",
+      "inline_improve": "潤飾我正在{target}（{surface}）中編輯的文字。只回傳改寫後的版本。",
+      "inline_shorten": "精簡我正在{target}（{surface}）中編輯的文字，保留所有事實。只回傳改寫後的版本。",
+      "inline_lengthen": "擴寫我正在{target}（{surface}）中編輯的文字，補充更多細節。只回傳改寫後的版本。",
+      "inline_fix": "修正我正在{target}（{surface}）中編輯文字的拼字與文法。只回傳修正後的版本。",
+      "inline_tone": "以專業的語氣改寫我正在{target}（{surface}）中編輯的文字。只回傳改寫後的版本。",
+      "inline_translate": "將我正在{target}（{surface}）中編輯的文字翻譯成中文。只回傳譯文。",
+      "inline_summarise": "為我在{target}（{surface}）中編輯的文字寫摘要。只回傳摘要。",
+      "inline_continue": "從{target}中{surface}的結尾處繼續寫，保持相同的風格。",
+      "inline_draft": "根據我上下文中的文字，為{target}中的{surface}寫一份草稿。只回傳草稿。"
     },
     "inbox": {
       "title": "代理程式建議",
@@ -532,6 +541,38 @@
       "ready_stale_after": "保持不變的時長",
       "ready_stale_days_suffix": "天",
       "ready_blocked_admin": "工作空間管理員已關閉此項。"
+    },
+    "inline_dialog": {
+      "dialog_label": "AI 草稿",
+      "menu_item": "AI 編輯",
+      "title_improve": "潤飾文字",
+      "title_shorten": "精簡",
+      "title_lengthen": "擴寫",
+      "title_fix": "修正拼字與文法",
+      "title_tone": "調整語氣",
+      "title_translate": "翻譯",
+      "title_summarise": "摘要",
+      "title_continue": "繼續寫作",
+      "title_custom": "用 AI 寫作",
+      "target_replaces": "將取代{target}中的文字",
+      "target_appends": "將加入{target}",
+      "before": "修改前",
+      "after": "修改後",
+      "change": "變更",
+      "empty_original": "未選取內容——草稿將成為新文字。",
+      "prompt_placeholder": "描述你想寫的內容…",
+      "prompt_label": "AI 應該寫什麼？",
+      "improve_placeholder": "告訴 AI 要改什麼，然後重試…",
+      "generate": "產生",
+      "cancel": "取消",
+      "try_again": "重試",
+      "try_again_hint": "重新執行同一請求",
+      "discard": "捨棄",
+      "accept": "採用",
+      "accept_edit": "使用我的修改",
+      "run_in_background": "在背景執行",
+      "run_in_background_title": "傳送給 Copilot 並繼續寫作",
+      "running": "正在寫作…"
     }
   }
 }

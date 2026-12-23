@@ -377,7 +377,10 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
               onRefreshSection: handleRefreshSection,
               onPickTemplate: handlePickTemplate,
               onRegenerateSection: handleRegenerateSection,
-              onInlineEdit,
+              // The page body names itself, so the review dialog says where an
+              // accepted draft lands and can hand a long ask to the Copilot.
+              onInlineEdit: (params) =>
+                onInlineEdit({ ...params, allowBackground: true, targetLabel: "the page body" }),
             }}
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}

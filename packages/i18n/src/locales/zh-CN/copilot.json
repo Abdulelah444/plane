@@ -347,7 +347,16 @@
       "applied": "已应用",
       "assignee": "负责人",
       "module": "模块",
-      "state": "状态"
+      "state": "状态",
+      "inline_improve": "润色我正在{target}（{surface}）中编辑的文字。只返回改写后的版本。",
+      "inline_shorten": "精简我正在{target}（{surface}）中编辑的文字，保留所有事实。只返回改写后的版本。",
+      "inline_lengthen": "扩写我正在{target}（{surface}）中编辑的文字，补充更多细节。只返回改写后的版本。",
+      "inline_fix": "修正我正在{target}（{surface}）中编辑文字的拼写和语法。只返回修正后的版本。",
+      "inline_tone": "用专业的语气改写我正在{target}（{surface}）中编辑的文字。只返回改写后的版本。",
+      "inline_translate": "将我正在{target}（{surface}）中编辑的文字翻译成中文。只返回译文。",
+      "inline_summarise": "为我在{target}（{surface}）中编辑的文字写摘要。只返回摘要。",
+      "inline_continue": "从{target}中{surface}的结尾处继续写，保持相同的风格。",
+      "inline_draft": "根据我上下文中的文字，为{target}中的{surface}写一份草稿。只返回草稿。"
     },
     "inbox": {
       "title": "智能体建议",
@@ -532,6 +541,38 @@
       "ready_stale_after": "保持不变的时长",
       "ready_stale_days_suffix": "天",
       "ready_blocked_admin": "工作空间管理员已关闭此项。"
+    },
+    "inline_dialog": {
+      "dialog_label": "AI 草稿",
+      "menu_item": "AI 编辑",
+      "title_improve": "润色文字",
+      "title_shorten": "精简",
+      "title_lengthen": "扩写",
+      "title_fix": "修正拼写和语法",
+      "title_tone": "调整语气",
+      "title_translate": "翻译",
+      "title_summarise": "摘要",
+      "title_continue": "继续写作",
+      "title_custom": "用 AI 写作",
+      "target_replaces": "将替换{target}中的文字",
+      "target_appends": "将添加到{target}",
+      "before": "修改前",
+      "after": "修改后",
+      "change": "变更",
+      "empty_original": "未选择内容——草稿将成为新文字。",
+      "prompt_placeholder": "描述你想写的内容…",
+      "prompt_label": "AI 应该写什么？",
+      "improve_placeholder": "告诉 AI 要改什么，然后重试…",
+      "generate": "生成",
+      "cancel": "取消",
+      "try_again": "重试",
+      "try_again_hint": "重新执行同一请求",
+      "discard": "丢弃",
+      "accept": "采纳",
+      "accept_edit": "使用我的修改",
+      "run_in_background": "在后台运行",
+      "run_in_background_title": "发送给 Copilot 并继续写作",
+      "running": "正在写作…"
     }
   }
 }

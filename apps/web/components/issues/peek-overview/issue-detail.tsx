@@ -13,11 +13,13 @@ import { EFileAssetType } from "@plane/types";
 import type { TNameDescriptionLoader } from "@plane/types";
 // components
 import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
+import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
+import { useSurfaceInlineEdit } from "@/hooks/use-surface-inline-edit";
 import { useUser } from "@/hooks/store/user";
 import useReloadConfirmations from "@/hooks/use-reload-confirmation";
 // plane web components
@@ -52,6 +54,17 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
     props;
   // The peeked description's right-click menu offers "Ask copilot" about the text it opened on.
   const writingSelectionActions = useWritingSelectionActions();
+  // The peek's description gets the same inline AI review dialog as every other
+  // writing surface, from its selection bar and its right-click menu.
+  const {
+    aiHandler: descriptionAiHandler,
+    selectionActions: descriptionAiSelectionActions,
+    dialogProps: descriptionInlineDialogProps,
+  } = useSurfaceInlineEdit({
+    workspaceSlug,
+    targetLabel: "the work item description",
+    getDocument: () => editorRef.current?.getDocumentText() ?? null,
+  });
   // store hooks
   const { data: currentUser } = useUser();
   const {
@@ -137,7 +150,10 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
           fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
           initialValue={issueDescription}
           key={issue.id}
-          selectionActions={!disabled && !isArchived ? writingSelectionActions : undefined}
+          selectionActions={
+            !disabled && !isArchived ? { ...writingSelectionActions, ...descriptionAiSelectionActions } : undefined
+          }
+          aiHandler={descriptionAiHandler}
           onSubmit={async (value, isMigrationUpdate) => {
             if (!issue.id || !issue.project_id) return;
             await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {
@@ -192,6 +208,7 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
           />
         )}
       </div>
+      <InlineEditDialog {...descriptionInlineDialogProps} />
     </div>
   );
 });

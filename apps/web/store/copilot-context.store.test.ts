@@ -198,6 +198,36 @@ describe("CopilotContextStore", () => {
     store.register(workItem());
     expect(store.payload.screen.map((item) => item.type)).toEqual(["work_item"]);
   });
+
+  it("carries a background AI draft as its own layer, ahead of the rest", () => {
+    store.register(project());
+    store.setWritingSurface({
+      label: "the page body",
+      task: "improve",
+      original: "the lease runs out in March",
+      document: "Renewal notes",
+    });
+
+    const [first] = store.payload.screen;
+    expect(first.type).toBe("writing_surface");
+    expect(first.title).toBe("the page body");
+    expect(first.summary).toMatchObject({
+      target: "the page body",
+      task: "improve",
+      original: "the lease runs out in March",
+    });
+    // It is a chip the user can remove like any other layer.
+    expect(store.chips.some((chip) => chip.key === "writing_surface:draft")).toBe(true);
+
+    store.clearWritingSurface();
+    expect(store.payload.screen.some((item) => item.type === "writing_surface")).toBe(false);
+  });
+
+  it("never lets a later hand-made selection hijack a waiting AI draft", () => {
+    store.setWritingSurface({ label: "the page body", task: "shorten", original: "shorten me" });
+    store.setTextSelection("something else I clicked");
+    expect(store.payload.screen.map((item) => item.type)).toEqual(["writing_surface"]);
+  });
 });
 
 describe("mergeScreenContext", () => {

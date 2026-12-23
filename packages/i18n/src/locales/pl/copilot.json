@@ -347,7 +347,16 @@
       "applied": "Zastosowano",
       "assignee": "Przypisany",
       "module": "Moduł",
-      "state": "Stan"
+      "state": "Stan",
+      "inline_improve": "Popraw tekst, który edytuję w {target} ({surface}). Podaj tylko przepisaną wersję.",
+      "inline_shorten": "Skróć tekst, który edytuję w {target} ({surface}), zachowując wszystkie fakty. Podaj tylko przepisaną wersję.",
+      "inline_lengthen": "Rozwiń tekst, który edytuję w {target} ({surface}), dodając więcej szczegółów. Podaj tylko przepisaną wersję.",
+      "inline_fix": "Popraw pisownię i gramatykę tekstu, który edytuję w {target} ({surface}). Podaj tylko poprawioną wersję.",
+      "inline_tone": "Przepisz tekst, który edytuję w {target} ({surface}), w profesjonalnym tonie. Podaj tylko przepisaną wersję.",
+      "inline_translate": "Przetłumacz na polski tekst, który edytuję w {target} ({surface}). Podaj tylko tłumaczenie.",
+      "inline_summarise": "Streść tekst, który edytuję w {target} ({surface}). Podaj tylko streszczenie.",
+      "inline_continue": "Pisz dalej {surface} w {target} od miejsca, w którym się kończy, w tym samym stylu.",
+      "inline_draft": "Napisz szkic {surface} w {target} na podstawie tekstu z mojego kontekstu. Podaj tylko szkic."
     },
     "inbox": {
       "title": "Sugestie agentów",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Bez zmian przez",
       "ready_stale_days_suffix": "dni",
       "ready_blocked_admin": "Administrator obszaru roboczego to wyłączył."
+    },
+    "inline_dialog": {
+      "dialog_label": "Szkic AI",
+      "menu_item": "Edytuj z AI",
+      "title_improve": "Popraw tekst",
+      "title_shorten": "Skróć",
+      "title_lengthen": "Rozwiń",
+      "title_fix": "Popraw pisownię i gramatykę",
+      "title_tone": "Zmień ton",
+      "title_translate": "Przetłumacz",
+      "title_summarise": "Streść",
+      "title_continue": "Pisz dalej",
+      "title_custom": "Pisz z AI",
+      "target_replaces": "Zastępuje tekst w {target}",
+      "target_appends": "Dodane do {target}",
+      "before": "Przed",
+      "after": "Po",
+      "change": "Zmiana",
+      "empty_original": "Nic nie zaznaczono — szkic będzie nowym tekstem.",
+      "prompt_placeholder": "Opisz, co chcesz napisać…",
+      "prompt_label": "Co ma napisać AI?",
+      "improve_placeholder": "Powiedz AI, co zmienić, i spróbuj ponownie…",
+      "generate": "Wygeneruj",
+      "cancel": "Anuluj",
+      "try_again": "Spróbuj ponownie",
+      "try_again_hint": "Uruchom to samo żądanie ponownie",
+      "discard": "Odrzuć",
+      "accept": "Akceptuj",
+      "accept_edit": "Użyj mojej edycji",
+      "run_in_background": "Uruchom w tle",
+      "run_in_background_title": "Wyślij do Copilota i pisz dalej",
+      "running": "Pisanie…"
     }
   }
 }

@@ -347,7 +347,16 @@
       "applied": "Applicato",
       "assignee": "Assegnatario",
       "module": "Modulo",
-      "state": "Stato"
+      "state": "Stato",
+      "inline_improve": "Migliora il testo che sto modificando in {target} ({surface}). Restituisci solo la versione riscritta.",
+      "inline_shorten": "Accorcia il testo che sto modificando in {target} ({surface}) mantenendo tutti i fatti. Restituisci solo la versione riscritta.",
+      "inline_lengthen": "Amplia il testo che sto modificando in {target} ({surface}) con più dettagli. Restituisci solo la versione riscritta.",
+      "inline_fix": "Correggi ortografia e grammatica del testo che sto modificando in {target} ({surface}). Restituisci solo la versione corretta.",
+      "inline_tone": "Riscrivi il testo che sto modificando in {target} ({surface}) con un tono professionale. Restituisci solo la versione riscritta.",
+      "inline_translate": "Traduci in italiano il testo che sto modificando in {target} ({surface}). Restituisci solo la traduzione.",
+      "inline_summarise": "Riassumi il testo che sto modificando in {target} ({surface}). Restituisci solo il riassunto.",
+      "inline_continue": "Continua a scrivere {surface} in {target} da dove finisce, con lo stesso stile.",
+      "inline_draft": "Scrivi una bozza per {surface} in {target} basandoti sul testo nel mio contesto. Restituisci solo la bozza."
     },
     "inbox": {
       "title": "Suggerimenti degli agenti",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Fermo da",
       "ready_stale_days_suffix": "giorni",
       "ready_blocked_admin": "Un amministratore dello spazio di lavoro l'ha disattivato."
+    },
+    "inline_dialog": {
+      "dialog_label": "Bozza IA",
+      "menu_item": "Modifica con l'IA",
+      "title_improve": "Migliora il testo",
+      "title_shorten": "Accorcia",
+      "title_lengthen": "Amplia",
+      "title_fix": "Correggi ortografia e grammatica",
+      "title_tone": "Cambia il tono",
+      "title_translate": "Traduci",
+      "title_summarise": "Riassumi",
+      "title_continue": "Continua a scrivere",
+      "title_custom": "Scrivi con l'IA",
+      "target_replaces": "Sostituisce il testo in {target}",
+      "target_appends": "Aggiunto a {target}",
+      "before": "Prima",
+      "after": "Dopo",
+      "change": "Modifica",
+      "empty_original": "Nessuna selezione: la bozza sarà testo nuovo.",
+      "prompt_placeholder": "Descrivi cosa vuoi scrivere…",
+      "prompt_label": "Cosa deve scrivere l'IA?",
+      "improve_placeholder": "Di' all'IA cosa cambiare, poi riprova…",
+      "generate": "Genera",
+      "cancel": "Annulla",
+      "try_again": "Riprova",
+      "try_again_hint": "Esegui di nuovo la stessa richiesta",
+      "discard": "Scarta",
+      "accept": "Accetta",
+      "accept_edit": "Usa la mia modifica",
+      "run_in_background": "Esegui in background",
+      "run_in_background_title": "Invia al Copilot e continua a scrivere",
+      "running": "Scrittura…"
     }
   }
 }

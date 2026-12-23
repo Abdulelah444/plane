@@ -347,7 +347,16 @@
       "applied": "Đã áp dụng",
       "assignee": "Người phụ trách",
       "module": "Mô-đun",
-      "state": "Trạng thái"
+      "state": "Trạng thái",
+      "inline_improve": "Cải thiện văn bản tôi đang sửa trong {target} ({surface}). Chỉ trả về bản đã viết lại.",
+      "inline_shorten": "Rút gọn văn bản tôi đang sửa trong {target} ({surface}) mà vẫn giữ mọi dữ kiện. Chỉ trả về bản đã viết lại.",
+      "inline_lengthen": "Mở rộng văn bản tôi đang sửa trong {target} ({surface}) với nhiều chi tiết hơn. Chỉ trả về bản đã viết lại.",
+      "inline_fix": "Sửa chính tả và ngữ pháp của văn bản tôi đang sửa trong {target} ({surface}). Chỉ trả về bản đã sửa.",
+      "inline_tone": "Viết lại văn bản tôi đang sửa trong {target} ({surface}) với giọng điệu chuyên nghiệp. Chỉ trả về bản đã viết lại.",
+      "inline_translate": "Dịch sang tiếng Việt văn bản tôi đang sửa trong {target} ({surface}). Chỉ trả về bản dịch.",
+      "inline_summarise": "Tóm tắt văn bản tôi đang sửa trong {target} ({surface}). Chỉ trả về bản tóm tắt.",
+      "inline_continue": "Viết tiếp {surface} trong {target} từ chỗ kết thúc, cùng phong cách.",
+      "inline_draft": "Viết bản nháp cho {surface} trong {target} dựa trên văn bản trong ngữ cảnh của tôi. Chỉ trả về bản nháp."
     },
     "inbox": {
       "title": "Đề xuất của tác nhân",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Không thay đổi trong",
       "ready_stale_days_suffix": "ngày",
       "ready_blocked_admin": "Quản trị viên không gian làm việc đã tắt mục này."
+    },
+    "inline_dialog": {
+      "dialog_label": "Bản nháp AI",
+      "menu_item": "Chỉnh sửa bằng AI",
+      "title_improve": "Cải thiện văn bản",
+      "title_shorten": "Rút ngắn",
+      "title_lengthen": "Mở rộng",
+      "title_fix": "Sửa chính tả và ngữ pháp",
+      "title_tone": "Đổi giọng điệu",
+      "title_translate": "Dịch",
+      "title_summarise": "Tóm tắt",
+      "title_continue": "Viết tiếp",
+      "title_custom": "Viết với AI",
+      "target_replaces": "Thay thế văn bản trong {target}",
+      "target_appends": "Được thêm vào {target}",
+      "before": "Trước",
+      "after": "Sau",
+      "change": "Thay đổi",
+      "empty_original": "Chưa chọn gì — bản nháp sẽ là văn bản mới.",
+      "prompt_placeholder": "Mô tả nội dung bạn muốn viết…",
+      "prompt_label": "AI nên viết gì?",
+      "improve_placeholder": "Cho AI biết cần thay đổi gì, rồi thử lại…",
+      "generate": "Tạo",
+      "cancel": "Hủy",
+      "try_again": "Thử lại",
+      "try_again_hint": "Chạy lại cùng yêu cầu",
+      "discard": "Bỏ",
+      "accept": "Chấp nhận",
+      "accept_edit": "Dùng bản chỉnh sửa của tôi",
+      "run_in_background": "Chạy nền",
+      "run_in_background_title": "Gửi tới Copilot và tiếp tục viết",
+      "running": "Đang viết…"
     }
   }
 }

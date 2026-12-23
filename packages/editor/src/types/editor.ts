@@ -74,6 +74,13 @@ export type TEditorSelectionActions = {
    * button: the two entry points share one intent but not one label.
    */
   askCopilotMenuItem?: () => TContextMenuItem | null;
+  /**
+   * The "AI edit" row of the editor's right-click menu, already built by the
+   * host around its own `onInlineEdit`: the same review dialog the selection bar
+   * opens, told where the text came from. Returns `null` when the host has no
+   * inline edit to offer, and the menu then shows no AI row.
+   */
+  aiEditMenuItem?: () => TContextMenuItem | null;
 };
 
 export type TEditorCommands =

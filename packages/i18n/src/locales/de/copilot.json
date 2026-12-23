@@ -347,7 +347,16 @@
       "applied": "Übernommen",
       "assignee": "Zugewiesene Person",
       "module": "Modul",
-      "state": "Status"
+      "state": "Status",
+      "inline_improve": "Verbessere den Text, den ich in {target} ({surface}) bearbeite. Gib mir nur die überarbeitete Version.",
+      "inline_shorten": "Kürze den Text, den ich in {target} ({surface}) bearbeite, und behalte alle Fakten bei. Gib mir nur die überarbeitete Version.",
+      "inline_lengthen": "Erweitere den Text, den ich in {target} ({surface}) bearbeite, mit mehr Details. Gib mir nur die überarbeitete Version.",
+      "inline_fix": "Korrigiere Rechtschreibung und Grammatik des Texts, den ich in {target} ({surface}) bearbeite. Gib mir nur die korrigierte Version.",
+      "inline_tone": "Schreibe den Text, den ich in {target} ({surface}) bearbeite, in einem professionellen Tonfall um. Gib mir nur die überarbeitete Version.",
+      "inline_translate": "Übersetze den Text, den ich in {target} ({surface}) bearbeite, ins Deutsche. Gib mir nur die Übersetzung.",
+      "inline_summarise": "Fasse den Text zusammen, den ich in {target} ({surface}) bearbeite. Gib mir nur die Zusammenfassung.",
+      "inline_continue": "Schreibe {surface} in {target} ab dem Ende im selben Stil weiter.",
+      "inline_draft": "Schreibe einen Entwurf für {surface} in {target} auf Basis des Texts in meinem Kontext. Gib mir nur den Entwurf."
     },
     "inbox": {
       "title": "Vorschläge der Agenten",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Unverändert seit",
       "ready_stale_days_suffix": "Tage",
       "ready_blocked_admin": "Ein Workspace-Administrator hat dies ausgeschaltet."
+    },
+    "inline_dialog": {
+      "dialog_label": "KI-Entwurf",
+      "menu_item": "Mit KI bearbeiten",
+      "title_improve": "Text verbessern",
+      "title_shorten": "Kürzen",
+      "title_lengthen": "Erweitern",
+      "title_fix": "Rechtschreibung und Grammatik korrigieren",
+      "title_tone": "Tonfall ändern",
+      "title_translate": "Übersetzen",
+      "title_summarise": "Zusammenfassen",
+      "title_continue": "Weiterschreiben",
+      "title_custom": "Mit KI schreiben",
+      "target_replaces": "Ersetzt den Text in {target}",
+      "target_appends": "Wird zu {target} hinzugefügt",
+      "before": "Vorher",
+      "after": "Nachher",
+      "change": "Änderung",
+      "empty_original": "Nichts ausgewählt – der Entwurf ist neuer Text.",
+      "prompt_placeholder": "Beschreiben Sie, was Sie schreiben möchten…",
+      "prompt_label": "Was soll die KI schreiben?",
+      "improve_placeholder": "Sagen Sie der KI, was geändert werden soll, und versuchen Sie es erneut…",
+      "generate": "Erzeugen",
+      "cancel": "Abbrechen",
+      "try_again": "Erneut versuchen",
+      "try_again_hint": "Dieselbe Anfrage erneut ausführen",
+      "discard": "Verwerfen",
+      "accept": "Übernehmen",
+      "accept_edit": "Meine Änderung übernehmen",
+      "run_in_background": "Im Hintergrund ausführen",
+      "run_in_background_title": "An den Copilot senden und weiterschreiben",
+      "running": "Schreibt…"
     }
   }
 }

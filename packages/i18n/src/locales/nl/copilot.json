@@ -347,7 +347,16 @@
       "applied": "Toegepast",
       "assignee": "Toegewezen aan",
       "module": "Module",
-      "state": "Status"
+      "state": "Status",
+      "inline_improve": "Verbeter de tekst die ik in {target} ({surface}) bewerk. Geef me alleen de herschreven versie.",
+      "inline_shorten": "Kort de tekst die ik in {target} ({surface}) bewerk in, met behoud van alle feiten. Geef me alleen de herschreven versie.",
+      "inline_lengthen": "Breid de tekst die ik in {target} ({surface}) bewerk uit met meer detail. Geef me alleen de herschreven versie.",
+      "inline_fix": "Corrigeer de spelling en grammatica van de tekst die ik in {target} ({surface}) bewerk. Geef me alleen de gecorrigeerde versie.",
+      "inline_tone": "Herschrijf de tekst die ik in {target} ({surface}) bewerk in een professionele toon. Geef me alleen de herschreven versie.",
+      "inline_translate": "Vertaal de tekst die ik in {target} ({surface}) bewerk naar het Nederlands. Geef me alleen de vertaling.",
+      "inline_summarise": "Vat de tekst die ik in {target} ({surface}) bewerk samen. Geef me alleen de samenvatting.",
+      "inline_continue": "Schrijf {surface} in {target} verder vanaf het einde, in dezelfde stijl.",
+      "inline_draft": "Schrijf een concept voor {surface} in {target} op basis van de tekst in mijn context. Geef me alleen het concept."
     },
     "inbox": {
       "title": "Suggesties van agents",
@@ -532,6 +541,38 @@
       "ready_stale_after": "Ongewijzigd sinds",
       "ready_stale_days_suffix": "dagen",
       "ready_blocked_admin": "Een workspace-beheerder heeft dit uitgezet."
+    },
+    "inline_dialog": {
+      "dialog_label": "AI-concept",
+      "menu_item": "Bewerken met AI",
+      "title_improve": "Tekst verbeteren",
+      "title_shorten": "Inkorten",
+      "title_lengthen": "Uitbreiden",
+      "title_fix": "Spelling en grammatica corrigeren",
+      "title_tone": "Toon wijzigen",
+      "title_translate": "Vertalen",
+      "title_summarise": "Samenvatten",
+      "title_continue": "Verder schrijven",
+      "title_custom": "Schrijven met AI",
+      "target_replaces": "Vervangt de tekst in {target}",
+      "target_appends": "Toegevoegd aan {target}",
+      "before": "Voor",
+      "after": "Na",
+      "change": "Wijziging",
+      "empty_original": "Niets geselecteerd — het concept wordt nieuwe tekst.",
+      "prompt_placeholder": "Beschrijf wat je wilt schrijven…",
+      "prompt_label": "Wat moet de AI schrijven?",
+      "improve_placeholder": "Vertel de AI wat er moet veranderen en probeer het opnieuw…",
+      "generate": "Genereren",
+      "cancel": "Annuleren",
+      "try_again": "Opnieuw proberen",
+      "try_again_hint": "Hetzelfde verzoek opnieuw uitvoeren",
+      "discard": "Verwerpen",
+      "accept": "Overnemen",
+      "accept_edit": "Mijn bewerking gebruiken",
+      "run_in_background": "Op de achtergrond uitvoeren",
+      "run_in_background_title": "Naar de Copilot sturen en verder schrijven",
+      "running": "Schrijven…"
     }
   }
 }

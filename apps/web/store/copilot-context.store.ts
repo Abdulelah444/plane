@@ -18,6 +18,7 @@ import { action, computed, makeObservable, observable } from "mobx";
  */
 
 export type TCopilotContextType =
+  | "writing_surface"
   | "text_selection"
   | "selected_rows"
   | "comment_thread"
@@ -44,26 +45,27 @@ export type TCopilotContextType =
  * before a higher one. The least specific layer — the project — is always last.
  */
 export const COPILOT_CONTEXT_ORDER: Record<TCopilotContextType, number> = {
-  text_selection: 0,
-  selected_rows: 1,
-  comment_thread: 2,
-  intake_item: 3,
-  work_item: 4,
-  page: 5,
-  module: 6,
-  cycle: 7,
-  view: 8,
-  list: 9,
-  cycles: 10,
-  analytics: 11,
-  vault_file: 12,
-  vault_folder: 13,
-  templates: 14,
-  sticky_board: 15,
-  notifications: 16,
-  projects_list: 17,
-  project: 18,
-  member: 19,
+  writing_surface: 0,
+  text_selection: 1,
+  selected_rows: 2,
+  comment_thread: 3,
+  intake_item: 4,
+  work_item: 5,
+  page: 6,
+  module: 7,
+  cycle: 8,
+  view: 9,
+  list: 10,
+  cycles: 11,
+  analytics: 12,
+  vault_file: 13,
+  vault_folder: 14,
+  templates: 15,
+  sticky_board: 16,
+  notifications: 17,
+  projects_list: 18,
+  project: 19,
+  member: 20,
 };
 
 /**
@@ -226,6 +228,33 @@ const trimToBudget = (item: TCopilotContextItem, budget: number): TCopilotContex
     }
   }
 
+  // A background AI draft keeps its target and its task — the two fields the
+  // Copilot needs to say "rewrite this for a work item description" — and sheds
+  // the document window first, then its own text from the end, so even a huge
+  // selection still travels as a request the model can act on.
+  if (item.type === "writing_surface") {
+    const summary: Record<string, unknown> = {};
+    let used = JSON.stringify(base).length;
+    for (const key of ["target", "task", "instruction"]) {
+      const value = item.summary[key];
+      if (typeof value !== "string" || value.length === 0) continue;
+      if (used + JSON.stringify({ [key]: value }).length > budget) continue;
+      summary[key] = value;
+      used = JSON.stringify({ ...base, ...summary }).length;
+    }
+    for (const key of ["original", "document"]) {
+      const value = item.summary[key];
+      if (typeof value !== "string" || value.length === 0) continue;
+      const suffix = JSON.stringify({ [key]: "" }).length;
+      const room = Math.max(0, budget - used - suffix - 2);
+      if (room > 0) {
+        summary[key] = value.slice(0, room);
+        used = JSON.stringify({ ...base, ...summary }).length;
+      }
+    }
+    return { ...item, summary };
+  }
+
   // A pinned document (vault_file) keeps its paging fields — path, project id,
   // outline — and sheds only the first-page text when the budget is tight, so a
   // pinned file stays addressable even when its text cannot all ship.
@@ -277,10 +306,35 @@ const trimToBudget = (item: TCopilotContextItem, budget: number): TCopilotContex
   return { ...item, summary };
 };
 
+/**
+ * The one-shot "run in background" context: the text an inline-AI draft was
+ * asked to replace, in the place it was asked about. Captured by the review
+ * dialog when the user sends the request to the Copilot instead of waiting in
+ * the editor, and picked up by the panel at send time.
+ *
+ * It is its own layer, never the free-form text selection: a selection made by
+ * hand while the panel is open must not hijack a background request that is
+ * still waiting in the input.
+ */
+export type TCopilotWritingSurface = {
+  /** Where the draft goes when accepted: "work item description", "page body", "a comment". */
+  label: string;
+  /** The inline-edit task the request came from (``improve``, ``custom``, …). */
+  task: string;
+  /** The user's own instruction, for the ``/ai`` free-form task. */
+  prompt?: string;
+  /** The text the draft will replace, as plain text (absent for ``continue``). */
+  original?: string;
+  /** The nearby document text, so the Copilot can match the writing around it. */
+  document?: string;
+};
+
 export interface ICopilotContextStore {
   removed: string[];
   pinned: Record<string, TCopilotContextItem>;
   textSelection: string;
+  /** A background inline-AI request waiting to be sent from the panel, if any. */
+  writingSurface: TCopilotWritingSurface | null;
 
   register: (input: TCopilotContextInput) => void;
   update: (key: string, input: TCopilotContextInput) => void;
@@ -289,6 +343,10 @@ export interface ICopilotContextStore {
   pinItem: (key: string) => void;
   unpinItem: (key: string) => void;
   setTextSelection: (text: string) => void;
+  /** Hold a background inline-AI request until the panel sends it. */
+  setWritingSurface: (surface: TCopilotWritingSurface | null) => void;
+  /** Drop the background request after it has been sent (or abandoned). */
+  clearWritingSurface: () => void;
   /** Capture the live DOM selection before a click collapses it. */
   captureTextSelection: () => void;
   /** Drop one-shot chip removals after a message was sent. */
@@ -313,6 +371,8 @@ export class CopilotContextStore implements ICopilotContextStore {
   removed: string[] = [];
   /** The user's current text selection on the page (mirrored by a provider). */
   textSelection = "";
+  /** A background inline-AI request waiting for the panel's next send. */
+  writingSurface: TCopilotWritingSurface | null = null;
 
   constructor() {
     makeObservable(this, {
@@ -322,6 +382,7 @@ export class CopilotContextStore implements ICopilotContextStore {
       pinnedAt: observable,
       removed: observable,
       textSelection: observable,
+      writingSurface: observable.ref,
       register: action,
       update: action,
       unregister: action,
@@ -329,6 +390,8 @@ export class CopilotContextStore implements ICopilotContextStore {
       pinItem: action,
       unpinItem: action,
       setTextSelection: action,
+      setWritingSurface: action,
+      clearWritingSurface: action,
       captureTextSelection: action,
       clearRemoved: action,
       clearTextSelection: action,
@@ -382,6 +445,14 @@ export class CopilotContextStore implements ICopilotContextStore {
     this.textSelection = text;
   };
 
+  setWritingSurface = (surface: TCopilotWritingSurface | null) => {
+    this.writingSurface = surface;
+  };
+
+  clearWritingSurface = () => {
+    this.writingSurface = null;
+  };
+
   captureTextSelection = () => {
     if (typeof window === "undefined") return;
     const selection = window.getSelection()?.toString() ?? "";
@@ -397,17 +468,36 @@ export class CopilotContextStore implements ICopilotContextStore {
   };
 
   /**
-   * The items to send — and to show as chips — most specific first. Live
-   * registrations win over pinned snapshots for the same entity, the user's
-   * current text selection is prepended, one-shot removals are excluded, and
-   * the least specific items are dropped first under the token budget.
+   * The items to send — and to show as chips — most specific first. A
+   * background inline-AI request is prepended in place of the text selection
+   * (it names the text it would replace), then the user's current text
+   * selection, then live registrations (which win over pinned snapshots for the
+   * same entity); one-shot removals are excluded and the least specific items
+   * are dropped first under the token budget.
    */
   get activeItems(): TCopilotContextItem[] {
     const merged = new Map<string, TCopilotContextItem>();
     for (const [key, item] of Object.entries(this.pinned)) merged.set(key, item);
     for (const [key, item] of Object.entries(this.liveItems)) merged.set(key, item);
 
-    if (this.textSelection.trim()) {
+    if (this.writingSurface) {
+      const { label, task, prompt, original, document } = this.writingSurface;
+      merged.set("writing_surface:draft", {
+        type: "writing_surface",
+        id: "draft",
+        title: label,
+        summary: {
+          target: label,
+          task,
+          ...(prompt ? { instruction: prompt } : {}),
+          ...(original ? { original: original.slice(0, 4000) } : {}),
+          ...(document ? { document: document.slice(0, 2400) } : {}),
+        },
+      });
+    }
+    // A background draft names its own text; a hand-made selection on top of it
+    // would name a second, unrelated one, so the draft wins.
+    if (this.textSelection.trim() && !this.writingSurface) {
       merged.set("text_selection:selection", {
         type: "text_selection",
         id: "selection",
