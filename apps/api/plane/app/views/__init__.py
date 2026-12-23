@@ -286,6 +286,7 @@ from .ai_copilot import (
     CopilotInlineEditEndpoint,
     CopilotWorkItemSuggestionsEndpoint,
     CopilotPlanUndoEndpoint,
+    CopilotProposalCreateEndpoint,
     CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
     CopilotProposalUndoEndpoint,

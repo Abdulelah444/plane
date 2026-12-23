@@ -6,7 +6,8 @@
 
 import type { ReactNode } from "react";
 // local imports
-import { MermaidPreview } from "./mermaid-preview";
+import { VisualPreview } from "@/components/visuals/visual-preview";
+import type { TVisualPreviewData } from "@/components/visuals/visual-preview";
 import { VisualFrame } from "./visual-frame";
 
 /** The visual kinds a template block can produce (see `template_blocks.py`). */
@@ -40,18 +41,25 @@ type Props = {
  * One visual from a generated section, drawn for a person to look at.
  *
  * This is the preview half of a template's visual block (plan 2d): a returned
- * `data-block` is shown through the shared sandbox module rather than injected
- * as raw HTML. A Mermaid diagram is drawn in the sandboxed frame (see
- * `MermaidPreview`); a document is shown in that same frame (`VisualFrame`),
- * which is the only place its scripts run and the only way an author can tell
- * whether an interactive document works. A chart is drawn by `renderChart` when
- * the surface has one, and otherwise names itself.
+ * `data-block` is shown through the shared viewers rather than injected as raw
+ * HTML. A Mermaid diagram goes through the *same* renderer the editor's Mermaid
+ * node view uses (`MermaidDiagramView`, plan 3/8) — never a second copy — so a
+ * diagram looks the same before it is accepted as after. A document is shown in
+ * the sandboxed frame (`VisualFrame`), the only place its scripts run and the
+ * only way an author can tell whether an interactive document works. A chart is
+ * drawn by `renderChart` when the surface has one, and otherwise by the app's
+ * own chart card.
  */
 export const VisualBlockPreview = (props: Props) => {
   const { block, renderChart, className } = props;
   if (block.kind === "chart" && renderChart) return <>{renderChart(block)}</>;
   if (block.kind === "mermaid" && block.diagram) {
-    return <MermaidPreview diagram={block.diagram} caption={block.caption} className={className} />;
+    const visual: TVisualPreviewData = {
+      kind: "mermaid",
+      diagram: block.diagram,
+      caption: block.caption,
+    };
+    return <VisualPreview visual={visual} mermaidHeight={block.minHeight ?? 160} className={className} />;
   }
   if (block.kind === "html" && block.html) {
     return <VisualFrame source={block.html} minHeight={block.minHeight} title={block.caption} className={className} />;

@@ -5,6 +5,7 @@
  */
 
 import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 // local imports
 import { visualBlocksIn } from "../section-visuals";
@@ -16,6 +17,10 @@ vi.mock("@plane/editor", () => ({
   HTML_BLOCK_SANDBOX: "allow-scripts allow-forms allow-popups",
   HTML_BLOCK_MESSAGE_KEY: "__planeHtmlBlock",
   buildSrcDoc: (html: string) => `<html>${html}</html>`,
+  // The diagram renderer is the editor's own; the real one loads Mermaid, which
+  // is exercised by the editor package's tests. Here its presence is what matters.
+  MermaidDiagramView: ({ diagram }: { diagram: string }): ReactNode => <div data-mermaid-source={diagram} />,
+  readAppTheme: () => "light",
 }));
 
 const escapeAttribute = (value: string) =>
@@ -66,16 +71,15 @@ describe("visualBlocksIn", () => {
 });
 
 describe("VisualBlockPreview", () => {
-  it("renders a mermaid block through the sandboxed viewer, not as raw HTML", () => {
+  it("renders a mermaid block with the editor's own diagram renderer, not raw HTML", () => {
     const { container } = render(
       <VisualBlockPreview block={{ kind: "mermaid", caption: "The flow", diagram: "flowchart TD\n  a --> b" }} />
     );
-    const frame = container.querySelector("iframe");
-    expect(frame).not.toBeNull();
-    // The opaque-origin guarantee: scripts run, same-origin never.
-    expect(frame?.getAttribute("sandbox")).toContain("allow-scripts");
-    expect(frame?.getAttribute("sandbox")).not.toContain("allow-same-origin");
-    expect(frame?.getAttribute("srcdoc")).toContain("flowchart TD");
+    // The same host-document renderer the editor's Mermaid node view uses: no
+    // frame, and the source is never dumped as markup.
+    expect(screen.getByTestId("visual-preview-mermaid")).toBeTruthy();
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(screen.queryByText(/flowchart TD/)).toBeNull();
     expect(screen.getByText("The flow")).toBeTruthy();
   });
 

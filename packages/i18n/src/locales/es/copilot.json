@@ -110,6 +110,17 @@
       "insert_failed": "No se pudo insertar en el elemento de trabajo.",
       "page_fallback_title": "Respuesta del copiloto"
     },
+    "visual": {
+      "place": "Colocar",
+      "placing": "Colocando…",
+      "caption_label": "Leyenda",
+      "caption_placeholder": "Una línea que indique qué muestra",
+      "into_work_item": "En {name}",
+      "into_current_work_item": "En el elemento de trabajo abierto",
+      "into_new_page": "En una página nueva",
+      "save_to_vault": "Guardar en la bóveda",
+      "open_page": "Abrir página"
+    },
     "actions": {
       "approved_and_applied": "Aprobado y aplicado.",
       "rejected": "Rechazado.",

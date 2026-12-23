@@ -110,6 +110,17 @@
       "insert_failed": "无法插入到工作项。",
       "page_fallback_title": "Copilot 回答"
     },
+    "visual": {
+      "place": "放置",
+      "placing": "正在放置…",
+      "caption_label": "说明",
+      "caption_placeholder": "一行说明它展示了什么",
+      "into_work_item": "放入 {name}",
+      "into_current_work_item": "放入当前打开的工作项",
+      "into_new_page": "放入新页面",
+      "save_to_vault": "保存到 Vault",
+      "open_page": "打开页面"
+    },
     "actions": {
       "approved_and_applied": "已批准并应用。",
       "rejected": "已拒绝。",

@@ -110,6 +110,17 @@
       "insert_failed": "Не можа да се вмъкне в работния елемент.",
       "page_fallback_title": "Отговор от Copilot"
     },
+    "visual": {
+      "place": "Постави",
+      "placing": "Поставяне…",
+      "caption_label": "Надпис",
+      "caption_placeholder": "Един ред, който казва какво показва",
+      "into_work_item": "В {name}",
+      "into_current_work_item": "В отворения работен елемент",
+      "into_new_page": "В нова страница",
+      "save_to_vault": "Запази в трезора",
+      "open_page": "Отвори страницата"
+    },
     "actions": {
       "approved_and_applied": "Одобрено и приложено.",
       "rejected": "Отхвърлено.",

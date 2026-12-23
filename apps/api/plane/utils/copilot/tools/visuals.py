@@ -29,10 +29,12 @@ from plane.utils.copilot._helpers import (
     _resolve_page,
 )
 from plane.utils.copilot.visuals import (
+    PREPARE_MODE,
     VISUAL_TARGETS,
     VisualError,
     block_end_index,
     build_payload,
+    kind_of_visual,
     render_visual_block,
     summary_of_payload,
 )
@@ -68,15 +70,13 @@ def _resolve_anchor(anchor) -> tuple[str, str | None]:
             return _REPLACE, None
         if text.startswith("blk-"):
             return _AFTER_BLOCK, text
-        raise VisualError(
-            "`anchor` must be \"append\", \"replace\", or {\"after_block\": \"<blockId>\"}."
-        )
+        raise VisualError('`anchor` must be "append", "replace", or {"after_block": "<blockId>"}.')
     if isinstance(anchor, dict):
         block_id = str(anchor.get("after_block") or "").strip()
         if not block_id:
             raise VisualError('`anchor.after_block` needs the id of an existing block (e.g. "blk-1a2b3c4d5e").')
         return _AFTER_BLOCK, block_id
-    raise VisualError("`anchor` must be \"append\", \"replace\", or {\"after_block\": \"<blockId>\"}.")
+    raise VisualError('`anchor` must be "append", "replace", or {"after_block": "<blockId>"}.')
 
 
 def _splice(existing: str, block: str, mode: str, block_id: str | None) -> str:
@@ -89,7 +89,7 @@ def _splice(existing: str, block: str, mode: str, block_id: str | None) -> str:
         if end is None:
             raise VisualError(
                 f"There is no block with id “{block_id}” in this document. "
-                "Read the document first to find its block ids, or use anchor \"append\"."
+                'Read the document first to find its block ids, or use anchor "append".'
             )
         return f"{existing[:end]}{block}{existing[end:]}"
     return f"{existing}{block}"
@@ -256,7 +256,12 @@ def _resolve_target(args) -> tuple[str, str]:
 
 
 def _execute_insert_visual(user, slug, args, project, project_id):
-    """Write one visual into one of the four targets, at the requested anchor."""
+    """Write one visual into one of the targets, at the requested anchor.
+
+    With ``mode: "prepare"`` it writes nothing and returns the block instead (see
+    ``PREPARE_MODE``); that is the only path that does not touch a document.
+    """
+    from plane.utils.copilot.document_storage import store_document
     from plane.utils.copilot.tools.templates import _admin_problem
 
     target, problem = _resolve_target(args)
@@ -281,7 +286,45 @@ def _execute_insert_visual(user, slug, args, project, project_id):
 
     summary = summary_of_payload(payload)
 
+    # "place, then know the bytes": the chat's Place action asks for the block and
+    # writes it with the app's own issue store, so one builder still produces it.
+    if str(args.get("mode") or "").strip().lower() == PREPARE_MODE:
+        return {
+            "kind": kind_of_visual(payload),
+            "block": block,
+            "visual": summary,
+            "target": target,
+            "prepared": True,
+        }
+
     try:
+        if target == "vault":
+            # The document is already stored when it was too large to inline (see
+            # ``render_visual_block`` -> ``split_large_document``). A document small
+            # enough to live in its block is stored here, so "Save to Vault" saves
+            # it whatever its size — and no block is written anywhere.
+            ref = payload.get("ref")
+            name = ""
+            if not ref:
+                if kind_of_visual(payload) != "html":
+                    return {"error": "Only an HTML document can be saved to the Vault on its own."}
+                stored = store_document(
+                    project,
+                    str(payload.get("html") or ""),
+                    title=str(payload.get("caption") or payload.get("title") or "A visual from the copilot"),
+                    user=user,
+                )
+                if "error" in stored:
+                    return {"error": stored["error"]}
+                ref, name = stored["ref"], stored.get("name") or ""
+            return {
+                "ref": ref,
+                "name": name,
+                "target": "vault",
+                "visual": summary,
+                "saved": True,
+            }
+
         if target == "work_item":
             issue = _resolve_issue(user, slug, project_id, args.get("target_id") or args.get("identifier") or "")
             if issue is None:
@@ -362,6 +405,8 @@ def _execute_insert_html_block(user, slug, args, project, project_id):
 
 def _target_label(args) -> str:
     target = str(args.get("target") or "").strip()
+    if target == "vault":
+        return "the project Vault"
     if target == "work_item":
         return f"work item {args.get('target_id') or args.get('identifier') or ''}".strip()
     if target == "page":
@@ -385,6 +430,10 @@ def _visual_kind_label(args) -> str:
 
 
 def _describe_insert_visual(user, slug, args):
+    if str(args.get("mode") or "").strip().lower() == PREPARE_MODE:
+        caption = (args.get("caption") or "").strip()
+        what = _visual_kind_label(args)
+        return f"Place {what.lower()}{f' “{caption}”' if caption else ''} in {_target_label(args)}"
     caption = (args.get("caption") or "").strip()
     what = _visual_kind_label(args)
     if caption:
@@ -428,8 +477,8 @@ _ANCHOR_SCHEMA = {
         },
     ],
     "description": (
-        "Where to place a work_item or page visual: \"append\" (default), \"replace\" the whole "
-        "body, or {\"after_block\": \"<blockId>\"} to insert just after an existing block. "
+        'Where to place a work_item or page visual: "append" (default), "replace" the whole '
+        'body, or {"after_block": "<blockId>"} to insert just after an existing block. '
         "A comment holds only the visual, and a template_section places it in that section's body."
     ),
 }
@@ -440,11 +489,11 @@ _VISUAL_SCHEMA = {
         "name": "insert_visual",
         "description": (
             "Write a visual into a work item, a page, a comment, or a template section. "
-            "Pick `target`: \"work_item\" or \"page\" write the document body (description_html); "
-            "\"comment\" posts the visual as a new comment (on a work item, or on a page with "
-            "`page_id`); \"template_section\" places it inside one section of a template applied to "
+            'Pick `target`: "work_item" or "page" write the document body (description_html); '
+            '"comment" posts the visual as a new comment (on a work item, or on a page with '
+            '`page_id`); "template_section" places it inside one section of a template applied to '
             "a document. Pick `kind` and pass exactly the matching source: "
-            "`mermaid` (a Mermaid diagram definition — \"flowchart TD\", \"sequenceDiagram\", …), "
+            '`mermaid` (a Mermaid diagram definition — "flowchart TD", "sequenceDiagram", …), '
             "`chart` (a chart spec the app draws: kind bar/line/pie/burndown, title, points), or "
             "`html` (a full interactive HTML document: its own styles, scripts and layout, shown in "
             "an isolated sandboxed frame, so a complete self-contained document is allowed and "
@@ -461,7 +510,10 @@ _VISUAL_SCHEMA = {
                 "target": {
                     "type": "string",
                     "enum": list(TARGETS),
-                    "description": "work_item | page | comment | template_section",
+                    "description": (
+                        "work_item | page | comment | template_section | vault (vault saves an HTML "
+                        "document to the project Vault and writes no document)"
+                    ),
                 },
                 "target_id": {
                     "type": "string",
@@ -495,6 +547,14 @@ _VISUAL_SCHEMA = {
                 },
                 "title": {"type": "string", "description": "Optional heading for the block (mermaid/html)."},
                 "anchor": _ANCHOR_SCHEMA,
+                "mode": {
+                    "type": "string",
+                    "enum": [PREPARE_MODE],
+                    "description": (
+                        "Only for the app's own place action: return the document block and write "
+                        "nothing. The model never needs it."
+                    ),
+                },
                 "identifier": {
                     "type": "string",
                     "description": "For target work_item/comment/template_section: the work item UUID or PROJ-12.",
@@ -526,7 +586,7 @@ _HTML_BLOCK_SCHEMA = {
     "function": {
         "name": "insert_html_block",
         "description": (
-            "Deprecated: use insert_visual with kind \"html\" (which also writes Mermaid diagrams "
+            'Deprecated: use insert_visual with kind "html" (which also writes Mermaid diagrams '
             "and charts, into pages, comments and template sections). Write an HTML visual into a "
             "work item's description: any self-contained HTML the assistant can produce (a flow "
             "chart, a diagram, a small UI sketch), stored as a sandboxed block so scripts run only "

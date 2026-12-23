@@ -110,6 +110,17 @@
       "insert_failed": "Impossible d’insérer dans l’élément de travail.",
       "page_fallback_title": "Réponse du copilote"
     },
+    "visual": {
+      "place": "Placer",
+      "placing": "Placement…",
+      "caption_label": "Légende",
+      "caption_placeholder": "Une ligne indiquant ce qui est affiché",
+      "into_work_item": "Dans {name}",
+      "into_current_work_item": "Dans l'élément de travail ouvert",
+      "into_new_page": "Dans une nouvelle page",
+      "save_to_vault": "Enregistrer dans le coffre",
+      "open_page": "Ouvrir la page"
+    },
     "actions": {
       "approved_and_applied": "Approuvé et appliqué.",
       "rejected": "Rejeté.",

@@ -10,6 +10,7 @@ import { observer } from "mobx-react";
 import { VaultService } from "@plane/services";
 import type { TVaultFile } from "@plane/types";
 // local imports
+import { VisualFrame } from "@/components/copilot/visual-frame";
 import { useElementSize } from "./use-element-size";
 
 const vaultService = new VaultService();
@@ -64,6 +65,11 @@ function Toggle(props: { options: string[]; value: number; onChange: (i: number)
  *   stand-in (see ``plane/utils/vault_preview.py``): storage access *throws* in
  *   a sandboxed frame, which otherwise kills every script in the document.
  *
+ * The frame itself is the shared one (`VisualFrame`): the same sandbox tokens,
+ * the same error strip and the same theme channel as the editor's HTML block and
+ * the chat's preview. The server supplies this document's shell, so `src` is
+ * passed and the frame builds no `srcDoc`.
+ *
  * The sandbox keeps the frame on an opaque origin and denies top navigation, so
  * nothing inside it can change the parent page's URL or trigger the app's
  * router. No ``<base>`` is injected.
@@ -83,14 +89,14 @@ export const HtmlPreview = observer(function HtmlPreview(props: Props) {
   // cached copy when a file is replaced in place.
   const documentUrl = `${vaultService.documentUrl(workspaceSlug, projectId, file.id)}?v=${encodeURIComponent(file.updated_at)}`;
 
-  const iframeStyle: React.CSSProperties = effectiveFit
+  const frameStyle: React.CSSProperties = effectiveFit
     ? {
         width: VIRTUAL_WIDTH,
-        height: height > 0 ? Math.ceil(height / scale) : "100%",
+        minHeight: height > 0 ? Math.ceil(height / scale) : "100%",
         transform: `scale(${scale})`,
         transformOrigin: "0 0",
       }
-    : { width: width > 0 ? width : "100%", height: "100%" };
+    : { width: width > 0 ? width : "100%", minHeight: "100%" };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -109,20 +115,15 @@ export const HtmlPreview = observer(function HtmlPreview(props: Props) {
           <code>{source}</code>
         </pre>
       ) : (
-        <div ref={ref} className="min-h-0 grow bg-white">
-          <iframe
-            key={documentUrl}
-            title="HTML preview"
-            // Scripts and forms run; links to another site open in a real new
-            // tab via allow-popups + allow-popups-to-escape-sandbox. No
-            // allow-same-origin (the frame keeps an opaque origin) and no
-            // allow-top-navigation, so nothing inside the frame can change the
-            // parent page's URL or trigger the app's router.
-            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-            src={documentUrl}
-            className="h-full w-full border-0"
-            style={iframeStyle}
-          />
+        <div ref={ref} className="min-h-0 grow overflow-auto bg-white">
+          {/*
+            The shared frame, pointed at the served document. Its own height
+            messaging is not wanted here — the vault pane is a fixed viewport
+            that scrolls — so `fill` hands the size to the pane instead.
+          */}
+          <div style={frameStyle}>
+            <VisualFrame src={documentUrl} fill />
+          </div>
         </div>
       )}
     </div>

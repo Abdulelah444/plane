@@ -29,6 +29,7 @@ export type TEditorHookProps = TCoreHookProps &
     | "aiHandler"
     | "autofocus"
     | "documentSource"
+    | "visualPlace"
     | "fileHandler"
     | "forwardedRef"
     | "id"
@@ -52,6 +53,7 @@ export type TCollaborativeEditorHookProps = TCoreHookProps &
     TEditorHookProps,
     | "aiHandler"
     | "documentSource"
+    | "visualPlace"
     | "editable"
     | "fileHandler"
     | "forwardedRef"

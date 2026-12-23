@@ -67,10 +67,27 @@ export {
   buildSrcDoc,
   withInitialTheme,
   withShellMeta,
+  readAppTheme,
 } from "@/extensions/data-block/sandbox";
 export type { THtmlBlockFrameMessage, THtmlBlockHostMessage, THtmlBlockTheme } from "@/extensions/data-block/sandbox";
 export { setChartRenderer, getChartRenderer } from "@/extensions/data-block/chart";
 export type { TChartRenderer } from "@/extensions/data-block/chart";
+// The one Mermaid renderer: the editor's block and every preview share it.
+export { MermaidDiagramView, renderMermaidDiagram } from "@/extensions/data-block/mermaid-view";
+export type { TMermaidRenderState } from "@/extensions/data-block/mermaid-view";
+export { parseMermaid, hasDiagramSource, mermaidErrorMessage } from "@/extensions/data-block/mermaid-diagram";
+// Where a Vault reference becomes the document's served URL (fragment navigation
+// works there, which is what the Vault preview and the editor block both use).
+export { vaultDocumentUrl } from "@/extensions/data-block/document-url";
+export type { TDocumentSource } from "@/extensions/data-block/document-url";
+// How a preview hands "place this in a work item" back to the host app.
+export { HtmlBlockPlace } from "@/extensions/data-block/html-block-place";
+export type {
+  IPlaceIssueStore,
+  IVisualPlacePort,
+  TPlaceSourceResult,
+  TPlaceSourceTarget,
+} from "@/extensions/data-block/place-port";
 export {
   DATA_BLOCK_TYPES,
   visualKindOf,

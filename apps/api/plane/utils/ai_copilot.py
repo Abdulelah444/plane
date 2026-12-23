@@ -2190,6 +2190,7 @@ def resume_turn(
     decision: Optional[dict] = None,
     session_attachments: Optional[list[dict]] = None,
     summary: Optional[str] = None,
+    imported_visuals: Optional[list[dict]] = None,
 ) -> Generator[dict, None, None]:
     """Continue a turn after the user acted on an approval card.
 
@@ -2234,6 +2235,7 @@ def _resume_turn(
     session_attachments: Optional[list[dict]],
     summary: Optional[str],
     cap: int,
+    imported_visuals: Optional[list[dict]] = None,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
     disabled_tools = disabled_tools or set()

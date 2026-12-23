@@ -31,6 +31,8 @@ import { useTitleEditor } from "./use-title-editor";
 
 type UseCollaborativeEditorArgs = Omit<TCollaborativeEditorHookProps, "realtimeConfig" | "serverHandler" | "user"> & {
   provider: HocuspocusProvider;
+  /** How the app places an HTML block's document elsewhere (see IEditorProps). */
+  visualPlace?: TCollaborativeEditorHookProps["visualPlace"];
   user: TCollaborativeEditorHookProps["user"];
   actions: {
     signalForcedClose: (value: boolean) => void;
@@ -46,6 +48,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
     onTransaction,
     disabledExtensions,
     documentSource,
+    visualPlace,
     editable,
     editorClassName = "",
     editorProps = {},
@@ -83,7 +86,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       // editor: template sections and typed data blocks. Without these a page
       // containing one would open them as plain HTML.
       TemplateSectionExtension(aiHandler?.templateSectionHandlers),
-      DataBlockExtension({ handlers: aiHandler?.dataBlockCommentHandlers, documentSource }),
+      DataBlockExtension({ handlers: aiHandler?.dataBlockCommentHandlers, documentSource, place: visualPlace }),
       Collaboration.configure({
         document: provider.document,
         field: "default",
@@ -106,6 +109,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       provider,
       disabledExtensions,
       documentSource,
+      visualPlace,
       dragDropEnabled,
       extensions,
       extendedEditorProps,

@@ -110,6 +110,17 @@
       "insert_failed": "Konnte nicht in das Arbeitselement eingefügt werden.",
       "page_fallback_title": "Copilot-Antwort"
     },
+    "visual": {
+      "place": "Platzieren",
+      "placing": "Wird platziert…",
+      "caption_label": "Beschriftung",
+      "caption_placeholder": "Eine Zeile, die zeigt, was dargestellt wird",
+      "into_work_item": "In {name}",
+      "into_current_work_item": "In das geöffnete Arbeitselement",
+      "into_new_page": "In eine neue Seite",
+      "save_to_vault": "Im Tresor speichern",
+      "open_page": "Seite öffnen"
+    },
     "actions": {
       "approved_and_applied": "Genehmigt und angewendet.",
       "rejected": "Abgelehnt.",

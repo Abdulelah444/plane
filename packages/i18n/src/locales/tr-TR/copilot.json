@@ -110,6 +110,17 @@
       "insert_failed": "İş öğesine eklenemedi.",
       "page_fallback_title": "Copilot yanıtı"
     },
+    "visual": {
+      "place": "Yerleştir",
+      "placing": "Yerleştiriliyor…",
+      "caption_label": "Başlık",
+      "caption_placeholder": "Ne gösterdiğini anlatan tek satır",
+      "into_work_item": "{name} içine",
+      "into_current_work_item": "Açık iş öğesinin içine",
+      "into_new_page": "Yeni bir sayfaya",
+      "save_to_vault": "Kasaya kaydet",
+      "open_page": "Sayfayı aç"
+    },
     "actions": {
       "approved_and_applied": "Onaylandı ve uygulandı.",
       "rejected": "Reddedildi.",

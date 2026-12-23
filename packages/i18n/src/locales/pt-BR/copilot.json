@@ -110,6 +110,17 @@
       "insert_failed": "Não foi possível inserir no item de trabalho.",
       "page_fallback_title": "Resposta do copiloto"
     },
+    "visual": {
+      "place": "Colocar",
+      "placing": "Colocando…",
+      "caption_label": "Legenda",
+      "caption_placeholder": "Uma linha dizendo o que é exibido",
+      "into_work_item": "Em {name}",
+      "into_current_work_item": "No item de trabalho aberto",
+      "into_new_page": "Em uma nova página",
+      "save_to_vault": "Salvar no cofre",
+      "open_page": "Abrir página"
+    },
     "actions": {
       "approved_and_applied": "Aprovado e aplicado.",
       "rejected": "Rejeitado.",

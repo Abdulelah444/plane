@@ -52,6 +52,7 @@ import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useIssues } from "@/hooks/store/use-issues";
 import { useProject } from "@/hooks/store/use-project";
+import { useRouterParams } from "@/hooks/store/use-router-params";
 import { useUserPermissions } from "@/hooks/store/user";
 import { downloadText } from "@/components/issues/description/export-document";
 
@@ -239,8 +240,12 @@ function useIsMobile(): boolean {
 export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { workspaceSlug } = props;
   const { t } = useTranslation();
+  const copilot = useCopilot();
   const {
     isOpen,
+    setIssueStore,
+    setRouteProjectId,
+    setRoot,
     toggle,
     mode,
     dockSide,
@@ -293,8 +298,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const projectStore = useProject();
-  // The project issue store, so a card's inline state change updates the app.
+  // The project issue store, so a card's inline state change updates the app —
+  // and so a visual placed from the chat is written through the same store.
   const { issues: projectIssues } = useIssues(EIssuesStoreType.PROJECT);
+  useEffect(() => {
+    setIssueStore(projectIssues);
+    return () => setIssueStore(null);
+  }, [projectIssues, setIssueStore]);
+  // The copilot store is a singleton, so tell it which instance is live: a save
+  // queued by a replaced one then reads this one's session version.
+  useEffect(() => {
+    setRoot({ copilot });
+  }, [copilot, setRoot]);
+  // A page a Place saved is opened from the notice: the route knows its project.
+  const routeProjectId = useRouterParams().projectId;
+  useEffect(() => {
+    setRouteProjectId(() => routeProjectId);
+    return () => setRouteProjectId(null);
+  }, [routeProjectId, setRouteProjectId]);
   // Project identifiers in this workspace, used to linkify PROJ-12-style
   // mentions in answers. Kept to the current workspace so identifiers from other
   // workspaces never become links.
@@ -1489,6 +1510,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                               }
                               workspaceSlug={workspaceSlug}
                               projectIdentifiers={projectIdentifiers}
+                              // A visual drawn in the answer places into the work items the
+                              // answer read; a reloaded message uses the server's record of
+                              // which fences are visuals.
+                              results={turn.toolResults}
+                              visuals={turn.visuals}
                             />
                           </div>
                         ) : (

@@ -110,6 +110,17 @@
       "insert_failed": "Не вдалося вставити в робочий елемент.",
       "page_fallback_title": "Відповідь Copilot"
     },
+    "visual": {
+      "place": "Розмістити",
+      "placing": "Розміщення…",
+      "caption_label": "Підпис",
+      "caption_placeholder": "Один рядок про те, що показано",
+      "into_work_item": "У {name}",
+      "into_current_work_item": "У відкриту задачу",
+      "into_new_page": "На нову сторінку",
+      "save_to_vault": "Зберегти у сховище",
+      "open_page": "Відкрити сторінку"
+    },
     "actions": {
       "approved_and_applied": "Схвалено та застосовано.",
       "rejected": "Відхилено.",

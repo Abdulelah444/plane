@@ -110,6 +110,17 @@
       "insert_failed": "Không thể chèn vào mục công việc.",
       "page_fallback_title": "Câu trả lời của copilot"
     },
+    "visual": {
+      "place": "Đặt",
+      "placing": "Đang đặt…",
+      "caption_label": "Chú thích",
+      "caption_placeholder": "Một dòng nói rõ nội dung hiển thị",
+      "into_work_item": "Vào {name}",
+      "into_current_work_item": "Vào mục công việc đang mở",
+      "into_new_page": "Vào một trang mới",
+      "save_to_vault": "Lưu vào Kho lưu trữ",
+      "open_page": "Mở trang"
+    },
     "actions": {
       "approved_and_applied": "Đã phê duyệt và áp dụng.",
       "rejected": "Đã từ chối.",

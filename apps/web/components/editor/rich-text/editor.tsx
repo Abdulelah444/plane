@@ -14,6 +14,7 @@ import { cn } from "@plane/utils";
 import { EditorMentionsRoot } from "@/components/editor/embeds/mentions";
 // hooks
 import { useEditorConfig, useEditorMention } from "@/hooks/editor";
+import { useVisualPlacePort } from "@/hooks/store/use-visual-place";
 import { useMember } from "@/hooks/store/use-member";
 import { useParseEditorContent } from "@/hooks/use-parse-editor-content";
 // plane web hooks
@@ -54,6 +55,9 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
   } = props;
   // store hooks
   const { getUserDetails } = useMember();
+  // An HTML block's document can be placed elsewhere from its own preview: the
+  // write belongs to the app (the same one the chat's Place menu runs).
+  const visualPlace = useVisualPlacePort();
   // editor flaggings
   const { richText: richTextEditorExtensions } = useEditorFlagging({
     workspaceSlug,
@@ -101,6 +105,7 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
       // too large to store in its block lives in this project's vault. `rest`
       // can still override it for a surface that shows another project.
       documentSource={projectId ? { workspaceSlug, projectId } : undefined}
+      visualPlace={visualPlace}
       {...rest}
       containerClassName={cn("relative pb-3 pl-3", containerClassName)}
     />

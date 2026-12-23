@@ -5,19 +5,33 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { observer } from "mobx-react";
 // plane imports
-import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc } from "@plane/editor";
+import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc, readAppTheme } from "@plane/editor";
 import type { THtmlBlockTheme } from "@plane/editor";
 import { cn } from "@plane/utils";
 
 type Props = {
   /** The block's document: a complete HTML document, or a fragment. */
-  source: string;
+  source?: string;
+  /**
+   * A document served from its own URL instead of `source` — a Vault document,
+   * where the server supplies the shell and the frame navigates its own
+   * `#fragment`. A frame with a `src` ignores `srcDoc`, so exactly one is used.
+   */
+  src?: string | null;
   /** The block's own frame height, when it has one, in px. */
   minHeight?: number;
   /** What the frame holds. It is the block's caption, shown above the frame. */
   title?: string;
+  /** Controls the host puts on the title line (a Place menu, say). */
+  actions?: ReactNode;
+  /**
+   * Let the host own the frame's size — a fixed viewport that scrolls, rather
+   * than a block that grows to fit its document.
+   */
+  fill?: boolean;
   className?: string;
 };
 
@@ -31,23 +45,6 @@ const MAX_HEIGHT = 1200;
 const EXPANDED_MAX_HEIGHT = 4000;
 
 /**
- * The app's current theme, read from the document itself.
- *
- * The same channel the editor's sandbox module reads (`readAppTheme` in
- * `@plane/editor`): next-themes writes `data-theme` on `<html>`, and when that
- * names neither theme the system preference decides. It is mirrored here
- * because the editor's copy is not part of its built output.
- */
-const currentTheme = (): THtmlBlockTheme => {
-  if (typeof document === "undefined") return "light";
-  const attribute = document.documentElement.getAttribute("data-theme") ?? "";
-  if (attribute.includes("dark")) return "dark";
-  if (attribute.includes("light")) return "light";
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-};
-
-/**
  * One sandboxed frame for a visual, on every surface outside the editor.
  *
  * The editor's HTML block, the Copilot's template-generation preview and any
@@ -59,8 +56,10 @@ const currentTheme = (): THtmlBlockTheme => {
  * instead of a blank box.
  */
 export const VisualFrame = observer(function VisualFrame(props: Props) {
-  const { source, minHeight, title, className } = props;
-  const [theme, setTheme] = useState<THtmlBlockTheme>(() => currentTheme());
+  const { source, src, minHeight, title, actions, fill = false, className } = props;
+  // The theme comes from the one channel `@plane/editor` owns (`readAppTheme`),
+  // so a frame and a Mermaid diagram never disagree about it.
+  const [theme, setTheme] = useState<THtmlBlockTheme>(() => readAppTheme());
   const [height, setHeight] = useState(INITIAL_HEIGHT);
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +70,7 @@ export const VisualFrame = observer(function VisualFrame(props: Props) {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const sync = () => setTheme(currentTheme());
+    const sync = () => setTheme(readAppTheme());
     const themeWatch = new MutationObserver(sync);
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -104,7 +103,7 @@ export const VisualFrame = observer(function VisualFrame(props: Props) {
   useEffect(() => {
     setError(null);
     setHeight(INITIAL_HEIGHT);
-  }, [source]);
+  }, [source, src]);
 
   // Push the theme into the live frame when it changes; a fresh srcDoc already
   // starts with it.
@@ -118,17 +117,22 @@ export const VisualFrame = observer(function VisualFrame(props: Props) {
     }
   }, [theme]);
 
-  const srcDoc = useMemo(() => buildSrcDoc(source, theme), [source, theme]);
+  const srcDoc = useMemo(() => (src ? "" : buildSrcDoc(source ?? "", theme)), [source, src, theme]);
   const capped = Math.max(minHeight ?? 0, Math.min(height, cap));
-  const overflow = height > cap;
+  const overflow = !fill && height > cap;
 
-  if (!source.trim()) {
+  if (!src && !(source ?? "").trim()) {
     return <p className="p-2 text-caption-sm-regular text-tertiary">No document yet.</p>;
   }
 
   return (
-    <div className={cn("min-w-0", className)}>
-      {title && <p className="mb-1 text-caption-sm-regular text-tertiary">{title}</p>}
+    <div className={cn("min-w-0", fill && "h-full", className)}>
+      {(title || actions) && (
+        <div className="mb-1 flex flex-wrap items-center gap-1.5 text-caption-sm-regular text-tertiary">
+          {title && <span className="min-w-0 truncate">{title}</span>}
+          {actions && <span className="ml-auto flex items-center gap-1">{actions}</span>}
+        </div>
+      )}
       {error && (
         <div
           role="status"
@@ -138,16 +142,16 @@ export const VisualFrame = observer(function VisualFrame(props: Props) {
           <span className="font-mono break-words">{error}</span>
         </div>
       )}
-      <div className="relative">
+      <div className={fill ? "relative h-full" : "relative"}>
         <iframe
           ref={frameRef}
           title="Visual"
           // Never add allow-same-origin: that would hand the app's origin to the
           // document. See the sandbox module in @plane/editor.
           sandbox={HTML_BLOCK_SANDBOX}
-          srcDoc={srcDoc}
+          {...(src ? { src, key: src } : { srcDoc })}
           className="block w-full border-0 bg-surface-1"
-          style={{ height: capped }}
+          style={fill ? { height: "100%", minHeight: minHeight ?? "100%" } : { height: capped }}
         />
         {overflow && !expanded && (
           <button

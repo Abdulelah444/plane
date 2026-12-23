@@ -99,6 +99,7 @@ class TestCopilotResumeEndpoint:
             decision=None,
             session_attachments=None,
             summary=None,
+            imported_visuals=None,
         ):
             recorder["resume"] = {"turn": turn, "decision": decision, "summary": summary}
             yield {"type": "text_delta", "text": "Done."}
@@ -339,6 +340,46 @@ class TestCopilotResumeEndpoint:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "outcomes" in response.data.get("error", "")
+
+    @pytest.mark.django_db
+    def test_the_conversation_s_visuals_survive_the_resume(self, session_client, create_user, workspace, monkeypatch):
+        """This message keeps the visuals the answer above it drew.
+
+        A resume is stored as its own assistant message. The panel sends the
+        conversation's visuals with it, so approving one Place card does not
+        erase the diagram the answer showed — and a malformed entry is dropped
+        rather than stored.
+        """
+        recorder = self._patch(monkeypatch)
+        captured = {}
+
+        def fake_resume_turn(_provider, _user, _slug, _messages, **kwargs):
+            captured.update(kwargs)
+            yield {"type": "text_delta", "text": "Done."}
+            yield {"type": "done", "proposed": []}
+
+        monkeypatch.setattr(view_module, "resume_turn", fake_resume_turn)
+
+        ids = _make_proposals(workspace, create_user, [ACTIONS[0]])
+        response = session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {
+                "messages": [{"role": "user", "content": "draw it"}],
+                "turn": {"id": "assistant-1", "content": "", "actions": [], "tool_results": []},
+                "decision": {"outcomes": [{"id": ids[0], "approved": True}]},
+                "imported_visuals": [
+                    {"kind": "mermaid", "diagram": "flowchart TD\n  a --> b", "caption": "Flow"},
+                    {"kind": "mermaid", "diagram": "this is prose"},
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert list(response.streaming_content)
+        assert captured["imported_visuals"] == [
+            {"kind": "mermaid", "diagram": "flowchart TD\n  a --> b", "caption": "Flow"}
+        ]
+        assert recorder["executed"]
 
     @pytest.mark.django_db
     def test_resend_of_same_decision_does_not_re_execute(self, session_client, create_user, workspace, monkeypatch):

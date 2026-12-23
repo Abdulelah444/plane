@@ -32,6 +32,7 @@ import type {
   TAISectionGenerationResult,
   TCopilotAgentMonitor,
   TCopilotAgentRule,
+  TCopilotVisual,
   TCopilotAgentRulesPayload,
   TCopilotAgentRunNow,
   TCopilotAttachment,
@@ -747,6 +748,8 @@ export class AICopilotService extends APIService {
       read_memory?: { tool: string; result: Record<string, unknown> }[];
       turn: Record<string, unknown>;
       decision: TAICopilotDecision;
+      /** The conversation's visuals, so the continuation's message keeps them. */
+      imported_visuals?: TCopilotVisual[];
     },
     handlers: {
       onEvent: (event: TAICopilotStreamEvent) => void;
@@ -877,6 +880,22 @@ export class AICopilotService extends APIService {
       });
   }
 
+  /**
+   * Mint one pending proposal for a write the app itself asks for on the user's
+   * click — a visual placed from the chat. The server fixes the tool and still
+   * applies the workspace's switches and the approval it always applies.
+   */
+  async createCopilotProposal(
+    workspaceSlug: string,
+    data: { tool: string; arguments: Record<string, unknown>; messages?: TAICopilotMessage[] }
+  ): Promise<TAICopilotProposalRepropose> {
+    return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The proposal could not be created." };
+      });
+  }
+
   /** Re-present an expired proposal as a fresh pending one (new server id). */
   async reproposeProposal(workspaceSlug: string, proposalId: string): Promise<TAICopilotProposalRepropose> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/proposals/${proposalId}/repropose/`, {})
@@ -922,6 +941,12 @@ export class AICopilotService extends APIService {
       messages: TAICopilotMessage[];
       context?: Record<string, unknown>;
       read_memory?: { tool: string; result: Record<string, unknown> }[];
+      /**
+       * The visuals the conversation already shows, sent back so the assistant
+       * message that this turn stores can render them — a reload and a stream
+       * draw the same diagram.
+       */
+      imported_visuals?: TCopilotVisual[];
     }
   ): Promise<{ turn_id: string }> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, data)

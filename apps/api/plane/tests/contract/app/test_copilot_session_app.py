@@ -173,6 +173,29 @@ class TestCopilotSessionEndpoint:
         assert read.data["messages"] == messages
 
     @pytest.mark.django_db
+    def test_a_reloaded_answer_knows_which_fences_are_visuals(
+        self, session_client, create_user, workspace, session_url
+    ):
+        """A reload draws the same diagram the stream did.
+
+        The fence layout is derived from the answer's own content, so nothing is
+        stored twice and a plain answer round-trips exactly (the previous test).
+        Only an assistant message carries it; a user's pasted code never does.
+        """
+        session_client.force_authenticate(user=create_user)
+        answer = "Here is the flow.\n\n**The happy path**\n\n```mermaid\nflowchart TD\n  a --> b\n```"
+        messages = [
+            {"role": "user", "content": "```html\n<p>pasted</p>\n```"},
+            {"role": "assistant", "content": answer},
+        ]
+        saved = session_client.put(session_url, {"messages": messages}, format="json")
+        assert saved.status_code == status.HTTP_200_OK
+        user_message, assistant_message = saved.data["messages"]
+        assert "visuals" not in user_message
+        assert assistant_message["content"] == answer
+        assert assistant_message["visuals"] == [{"kind": "mermaid", "index": 0, "caption": "The happy path"}]
+
+    @pytest.mark.django_db
     def test_save_replaces_previous_messages(self, session_client, create_user, workspace, session_url):
         session_client.force_authenticate(user=create_user)
         session_client.put(session_url, {"messages": [{"role": "user", "content": "one"}]}, format="json")

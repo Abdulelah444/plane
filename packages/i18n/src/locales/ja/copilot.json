@@ -110,6 +110,17 @@
       "insert_failed": "作業項目に挿入できませんでした。",
       "page_fallback_title": "Copilot の回答"
     },
+    "visual": {
+      "place": "配置",
+      "placing": "配置中…",
+      "caption_label": "キャプション",
+      "caption_placeholder": "何を表示しているかを1行で入力",
+      "into_work_item": "{name} に配置",
+      "into_current_work_item": "開いている作業項目に配置",
+      "into_new_page": "新しいページに配置",
+      "save_to_vault": "Vault に保存",
+      "open_page": "ページを開く"
+    },
     "actions": {
       "approved_and_applied": "承認して適用しました。",
       "rejected": "却下しました。",

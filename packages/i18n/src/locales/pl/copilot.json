@@ -110,6 +110,17 @@
       "insert_failed": "Nie udało się wstawić do elementu pracy.",
       "page_fallback_title": "Odpowiedź Copilota"
     },
+    "visual": {
+      "place": "Umieść",
+      "placing": "Umieszczanie…",
+      "caption_label": "Podpis",
+      "caption_placeholder": "Jeden wiersz opisujący, co pokazuje",
+      "into_work_item": "W {name}",
+      "into_current_work_item": "W otwartym elemencie pracy",
+      "into_new_page": "W nowej stronie",
+      "save_to_vault": "Zapisz w skarbcu",
+      "open_page": "Otwórz stronę"
+    },
     "actions": {
       "approved_and_applied": "Zatwierdzono i zastosowano.",
       "rejected": "Odrzucono.",

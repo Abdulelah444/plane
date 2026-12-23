@@ -110,6 +110,17 @@
       "insert_failed": "Не удалось вставить в задачу.",
       "page_fallback_title": "Ответ Copilot"
     },
+    "visual": {
+      "place": "Разместить",
+      "placing": "Размещение…",
+      "caption_label": "Подпись",
+      "caption_placeholder": "Одна строка о том, что показано",
+      "into_work_item": "В {name}",
+      "into_current_work_item": "В открытую задачу",
+      "into_new_page": "На новую страницу",
+      "save_to_vault": "Сохранить в хранилище",
+      "open_page": "Открыть страницу"
+    },
     "actions": {
       "approved_and_applied": "Одобрено и применено.",
       "rejected": "Отклонено.",

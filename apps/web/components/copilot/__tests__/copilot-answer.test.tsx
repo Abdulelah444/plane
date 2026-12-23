@@ -10,7 +10,8 @@ import { MemoryRouter } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TAICopilotToolResult } from "@plane/types";
-import { CopilotAnswer, CopilotChartCard, CopilotWorkItemCard } from "../copilot-answer-view";
+import { CopilotAnswer, CopilotWorkItemCard } from "../copilot-answer-view";
+import { CopilotChartCard } from "../copilot-chart-card";
 
 vi.mock("@plane/i18n", async () => await import("./test-i18n").then((module) => module.default));
 

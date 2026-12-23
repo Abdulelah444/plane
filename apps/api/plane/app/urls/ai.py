@@ -21,6 +21,7 @@ from plane.app.views import (
     CopilotFeedbackSubmitEndpoint,
     CopilotInlineEditEndpoint,
     CopilotPlanUndoEndpoint,
+    CopilotProposalCreateEndpoint,
     CopilotProposalRedoEndpoint,
     CopilotProposalReproposeEndpoint,
     CopilotProposalUndoEndpoint,
@@ -227,6 +228,13 @@ urlpatterns = [
         "workspaces/<str:slug>/ai/copilot/resume/",
         CopilotResumeEndpoint.as_view(),
         name="copilot-resume",
+    ),
+    # One pending proposal for a write the app itself asks for on the user's
+    # click (a visual placed from the chat); the tool is fixed server-side.
+    path(
+        "workspaces/<str:slug>/ai/copilot/proposals/",
+        CopilotProposalCreateEndpoint.as_view(),
+        name="copilot-proposal-create",
     ),
     # Re-present an expired proposal as a fresh pending one (new server id).
     path(

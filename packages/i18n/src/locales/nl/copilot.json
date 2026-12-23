@@ -110,6 +110,17 @@
       "insert_failed": "Kon niet in het werkitem invoegen.",
       "page_fallback_title": "Copilot-antwoord"
     },
+    "visual": {
+      "place": "Plaatsen",
+      "placing": "Plaatsen…",
+      "caption_label": "Bijschrift",
+      "caption_placeholder": "Eén regel die zegt wat het toont",
+      "into_work_item": "In {name}",
+      "into_current_work_item": "In het geopende werkitem",
+      "into_new_page": "In een nieuwe pagina",
+      "save_to_vault": "Opslaan in de kluis",
+      "open_page": "Pagina openen"
+    },
     "actions": {
       "approved_and_applied": "Goedgekeurd en toegepast.",
       "rejected": "Afgewezen.",

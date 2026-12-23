@@ -110,6 +110,17 @@
       "insert_failed": "სამუშაო ერთეულში ჩასმა ვერ მოხერხდა.",
       "page_fallback_title": "Copilot-ის პასუხი"
     },
+    "visual": {
+      "place": "განთავსება",
+      "placing": "განთავსება…",
+      "caption_label": "წარწერა",
+      "caption_placeholder": "ერთი სტრიქონი, რომელიც აჩვენებს, რა არის გამოსახული",
+      "into_work_item": "{name}-ში",
+      "into_current_work_item": "გახსნილ სამუშაო ერთეულში",
+      "into_new_page": "ახალ გვერდში",
+      "save_to_vault": "Vault-ში შენახვა",
+      "open_page": "გვერდის გახსნა"
+    },
     "actions": {
       "approved_and_applied": "დადასტურდა და გამოიყენა.",
       "rejected": "უარყოფილია.",

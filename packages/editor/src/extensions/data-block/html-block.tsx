@@ -13,6 +13,8 @@ import { ArrowCollapseOutline, ArrowExpandOutline, WarningTriangleFilled } from 
 // local imports
 import { vaultDocumentUrl } from "./document-url";
 import type { TDocumentSource } from "./document-url";
+import { HtmlBlockPlace } from "./html-block-place";
+import type { IVisualPlacePort } from "./place-port";
 import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc, readAppTheme, withShellMeta } from "./sandbox";
 import type { THtmlBlockTheme } from "./sandbox";
 import type { THtmlBlockData } from "./types";
@@ -31,6 +33,14 @@ type Props = {
    * for an inline document, which needs nothing).
    */
   documentSource?: TDocumentSource;
+  /**
+   * How to place this document elsewhere (another work item, a page, the Vault).
+   * Supplied by the app; absent in a surface that cannot write, which then
+   * simply shows no Place action.
+   */
+  place?: IVisualPlacePort;
+  /** The work item this block lives in (``PROJ-12``), when the host knows it. */
+  identifier?: string;
 };
 
 /**
@@ -49,7 +59,7 @@ const EXPANDED_MAX_HEIGHT = 4000;
  * app, an error strip that never unmounts the frame, and a View source toggle.
  */
 export const HtmlBlock = (props: Props) => {
-  const { data, editable, onChange, onDelete, documentSource } = props;
+  const { data, editable, onChange, onDelete, documentSource, place, identifier } = props;
   const [viewSource, setViewSource] = useState(false);
   const [height, setHeight] = useState(160);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -121,6 +131,21 @@ export const HtmlBlock = (props: Props) => {
   // (storage shim, height, error and theme reporting) is added to a served
   // document by the server (`plane/utils/vault_preview.py`), so `srcDoc` is not
   // built for it.
+  //
+  // What still differs between the two (plan 3c, deliberately not converged yet):
+  //
+  // * A served document gets the shell from the SERVER (`vault_preview.py`), a
+  //   `srcDoc` one from `buildSrcDoc` here. The two shims and shells are copies
+  //   that must stay in step; a page served for a Vault file cannot be an inline
+  //   document, because only a URL lets the document navigate its own `#fragment`.
+  // * Height: the Vault pane is a fixed viewport that scrolls; a block grows to
+  //   fit its document up to the cap. The Vault's own preview now shares this
+  //   component's frame (`VisualFrame` with `src` and `fill`), so the sandbox
+  //   tokens and the error strip are the same on both; the sizing is not.
+  // * A served document is theme-painted during the server's render, so a theme
+  //   flip reaches it by message only; `srcDoc` starts right on first paint.
+  // Everything else — the sandbox tokens, the error strip, Mermaid's renderer and
+  // the screenshot/reader fallbacks — is already one implementation.
   const refUrl = useMemo(
     () => (data.ref ? vaultDocumentUrl(documentSource as TDocumentSource, data.ref, documentSource?.version) : null),
     [data.ref, documentSource]
@@ -259,30 +284,37 @@ export const HtmlBlock = (props: Props) => {
           <p className="p-3 text-caption-sm-regular text-tertiary">No HTML yet. Use View source to add some.</p>
         )}
 
-        <div className="flex items-center justify-end gap-2 p-1.5">
-          {confirmDelete ? (
-            <>
-              <span className="mr-auto text-caption-sm-regular text-danger-primary">Delete this HTML block?</span>
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label="Cancel"
-                onClick={() => setConfirmDelete(false)}
-              />
-              <Button variant="danger" size="sm" stretch="auto" label="Delete" onClick={onDelete} />
-            </>
-          ) : (
-            editable && (
-              <Button
-                variant="secondary"
-                size="sm"
-                stretch="auto"
-                label="Delete block"
-                onClick={() => setConfirmDelete(true)}
-              />
-            )
+        <div className="flex flex-wrap items-center gap-2 p-1.5">
+          {/* The document is placed from here without copying its source: the
+              same write the chat offers, through the app's own port. */}
+          {!viewSource && (
+            <HtmlBlockPlace html={data.html} caption={data.caption} place={place} identifier={identifier} />
           )}
+          <div className="ml-auto flex items-center gap-2">
+            {confirmDelete ? (
+              <>
+                <span className="mr-auto text-caption-sm-regular text-danger-primary">Delete this HTML block?</span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Cancel"
+                  onClick={() => setConfirmDelete(false)}
+                />
+                <Button variant="danger" size="sm" stretch="auto" label="Delete" onClick={onDelete} />
+              </>
+            ) : (
+              editable && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  stretch="auto"
+                  label="Delete block"
+                  onClick={() => setConfirmDelete(true)}
+                />
+              )
+            )}
+          </div>
         </div>
       </div>
     </NodeViewWrapper>
@@ -292,10 +324,13 @@ export const HtmlBlock = (props: Props) => {
 /**
  * The tiptap node view for an HTML block.
  *
- * `documentSource` is not a tiptap prop: the extension reads it from its own
- * storage and passes it in (see ./extension), which is why it is optional here.
+ * `documentSource` and `place` are not tiptap props: the extension reads them from
+ * its own storage and passes them in (see ./extension), which is why they are
+ * optional here.
  */
-export const HtmlBlockView = (props: NodeViewProps & { documentSource?: TDocumentSource }) => {
+export const HtmlBlockView = (
+  props: NodeViewProps & { documentSource?: TDocumentSource; place?: IVisualPlacePort }
+) => {
   const data = (props.node.attrs.data as THtmlBlockData | null) ?? { kind: "htmlBlock", html: "" };
   return (
     <HtmlBlock
@@ -304,6 +339,7 @@ export const HtmlBlockView = (props: NodeViewProps & { documentSource?: TDocumen
       onChange={(next) => props.updateAttributes({ data: next })}
       onDelete={props.deleteNode}
       documentSource={props.documentSource}
+      place={props.place}
     />
   );
 };

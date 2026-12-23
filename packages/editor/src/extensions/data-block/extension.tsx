@@ -14,6 +14,7 @@ import { ChartBlock } from "./chart";
 import { DataTableBlockView } from "./data-table";
 import { CoverageBlockView } from "./coverage";
 import type { TDocumentSource } from "./document-url";
+import type { IVisualPlacePort } from "./place-port";
 import { HtmlBlockView } from "./html-block";
 import { MermaidDiagram, MermaidBlockView } from "./mermaid";
 import { RelationsBlockView } from "./relations";
@@ -118,7 +119,7 @@ const HtmlBlockOrVisualView = (props: NodeViewProps) => {
       );
     }
   }
-  return <HtmlBlockView {...props} documentSource={documentSourceOf(props)} />;
+  return <HtmlBlockView {...props} documentSource={documentSourceOf(props)} place={placePortOf(props)} />;
 };
 
 /** The host's comment plumbing, read off the extension's storage. */
@@ -128,6 +129,10 @@ const commentHandlersOf = (props: NodeViewProps): TDataBlockCommentHandlers | un
 /** The workspace / project this editor shows, read off the extension's storage. */
 const documentSourceOf = (props: NodeViewProps): TDocumentSource | undefined =>
   (props.extension.storage as { documentSource?: TDocumentSource } | undefined)?.documentSource;
+
+/** How the host places a document elsewhere, read off the extension's storage. */
+const placePortOf = (props: NodeViewProps): IVisualPlacePort | undefined =>
+  (props.extension.storage as { place?: IVisualPlacePort } | undefined)?.place;
 
 /**
  * The component that draws each block kind. A kind with no entry falls back to
@@ -162,6 +167,12 @@ export type TDataBlockCommentHandlers = {
 export type TDataBlockExtensionOptions = {
   handlers?: TDataBlockCommentHandlers;
   documentSource?: TDocumentSource;
+  /**
+   * How the app places an HTML block's document elsewhere (another work item, a
+   * page, the Vault). An editor written by a surface that cannot write leaves it
+   * out, and its blocks then simply offer no Place action.
+   */
+  place?: IVisualPlacePort;
 };
 
 /** The options, in either shape: `{ handlers, documentSource }` or bare handlers. */
@@ -176,7 +187,8 @@ export const DataBlockExtension = (options?: TDataBlockExtensionArgs) =>
 
 /** Whether a call passed `{ handlers, documentSource }` rather than bare handlers. */
 const isOptionsObject = (value?: TDataBlockExtensionArgs): value is TDataBlockExtensionOptions =>
-  Boolean(value) && ("handlers" in (value as object) || "documentSource" in (value as object));
+  Boolean(value) &&
+  ("handlers" in (value as object) || "documentSource" in (value as object) || "place" in (value as object));
 
 const createDataBlockNode = (options: TDataBlockExtensionOptions) =>
   Node.create({
@@ -191,9 +203,10 @@ const createDataBlockNode = (options: TDataBlockExtensionOptions) =>
     isolating: false,
 
     addStorage() {
-      return { handlers: options.handlers, documentSource: options.documentSource } as {
+      return { handlers: options.handlers, documentSource: options.documentSource, place: options.place } as {
         handlers?: TDataBlockCommentHandlers;
         documentSource?: TDocumentSource;
+        place?: IVisualPlacePort;
       };
     },
 

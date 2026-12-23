@@ -10,11 +10,6 @@ import { Link } from "react-router";
 // plane imports
 import { useTranslation } from "@plane/i18n";
 import { STATE_GROUPS } from "@plane/constants";
-import { AreaChart } from "@plane/blocks/charts/area-chart";
-import { BarChart } from "@plane/blocks/charts/bar-chart";
-import { LineChart } from "@plane/blocks/charts/line-chart";
-import { PieChart } from "@plane/blocks/charts/pie-chart";
-import { setChartRenderer } from "@plane/editor";
 import { Popover, PopoverContent, PopoverTrigger } from "@makeplane/propel/components/popover";
 import { cn } from "@plane/utils";
 import type { TAICopilotToolResult } from "@plane/types";
@@ -28,13 +23,13 @@ import { useRouterParams } from "@/hooks/store/use-router-params";
 import {
   type TCopilotAnswerSource,
   type TCopilotAnswerWorkItem,
-  type TCopilotChart,
   type TCopilotKeyValue,
   answerCharts,
   answerSources,
   answerWorkItems,
   resultKeyValues,
 } from "./copilot-answer";
+import { CopilotChartCard } from "./copilot-chart-card";
 import { chipHref, readResultEntities, resolveProjectId } from "./copilot-result-utils";
 
 /**
@@ -46,9 +41,6 @@ import { chipHref, readResultEntities, resolveProjectId } from "./copilot-result
  * (``richResults``, ``sources``); when a surface is off the answer stays plain
  * text and its components do not render.
  */
-
-/** A stable palette for pie slices and series, drawn from the app's state colours. */
-const CHART_COLORS = ["#3f76ff", "#f59e0b", "#16a34a", "#dc2626", "#8b5cf6", "#0891b2", "#d9d9d9"];
 
 const STATE_GROUP_COLOR: Record<string, string> = Object.fromEntries(
   Object.values(STATE_GROUPS).map((group) => [group.key, group.color])
@@ -197,169 +189,6 @@ export const CopilotWorkItemCard = observer(function CopilotWorkItemCard(props: 
     </div>
   );
 });
-
-/** A chart drawn from an aggregate tool result with the app's chart components. */
-export function CopilotChartCard(props: { chart: TCopilotChart }) {
-  const { chart } = props;
-  const { t } = useTranslation();
-
-  const renderChart = () => {
-    if (chart.kind === "pie") {
-      return (
-        <PieChart
-          className="size-full"
-          dataKey="value"
-          data={chart.points.map((point) => ({ key: point.key, name: point.name, value: point.value }))}
-          cells={chart.points.map((point, index) => ({
-            key: point.key,
-            fill: CHART_COLORS[index % CHART_COLORS.length],
-          }))}
-          showTooltip
-          tooltipLabel={chart.metricLabel}
-          paddingAngle={2}
-          cornerRadius={4}
-          innerRadius="50%"
-          showLabel={false}
-        />
-      );
-    }
-    if (chart.kind === "line") {
-      const comparison = chart.comparison?.points;
-      const data = chart.points.map((point, index) => ({
-        key: point.key,
-        name: point.name,
-        value: point.value,
-        ...(comparison ? { comparison: comparison[index]?.value ?? 0 } : {}),
-      }));
-      return (
-        <LineChart
-          className="size-full"
-          data={data}
-          lines={[
-            {
-              key: "value",
-              label: chart.metricLabel,
-              stroke: CHART_COLORS[0],
-              fill: CHART_COLORS[0],
-              dashedLine: false,
-              showDot: true,
-              smoothCurves: false,
-            },
-            ...(chart.comparison
-              ? [
-                  {
-                    key: "comparison",
-                    label: chart.comparison.label,
-                    stroke: CHART_COLORS[2],
-                    fill: CHART_COLORS[2],
-                    dashedLine: false,
-                    showDot: true,
-                    smoothCurves: false,
-                  },
-                ]
-              : []),
-          ]}
-          xAxis={{ key: "name" }}
-          yAxis={{ key: "value" }}
-          showTooltip
-        />
-      );
-    }
-    if (chart.kind === "burndown") {
-      // Remaining work as a filled area with the ideal straight line over it.
-      return (
-        <AreaChart
-          className="size-full"
-          data={chart.points.map((point) => ({
-            key: point.key,
-            name: point.name,
-            value: point.value,
-            ideal: point.ideal ?? 0,
-          }))}
-          areas={[
-            {
-              key: "value",
-              label: chart.metricLabel,
-              stackId: "one",
-              fill: CHART_COLORS[0],
-              strokeColor: CHART_COLORS[0],
-              fillOpacity: 0.25,
-              strokeOpacity: 1,
-              showDot: false,
-              smoothCurves: false,
-            },
-          ]}
-          comparisonLine={{ dashedLine: true, strokeColor: "#9ca3af" }}
-          xAxis={{ key: "name" }}
-          yAxis={{ key: "value" }}
-          showTooltip
-        />
-      );
-    }
-    return (
-      <BarChart
-        className="size-full"
-        data={chart.points.map((point) => ({ key: point.key, name: point.name, value: point.value }))}
-        bars={[
-          {
-            key: "value",
-            label: chart.metricLabel,
-            stackId: "one",
-            fill: CHART_COLORS[0],
-            textClassName: "",
-            showTopBorderRadius: () => true,
-            showBottomBorderRadius: () => true,
-          },
-        ]}
-        xAxis={{ key: "name" }}
-        yAxis={{ key: "value" }}
-        barSize={20}
-        showTooltip
-      />
-    );
-  };
-
-  return (
-    <figure
-      className="flex w-full flex-col gap-1 rounded-md border border-subtle bg-layer-1 p-2"
-      data-testid="copilot-chart"
-      data-chart-kind={chart.kind}
-    >
-      <figcaption className="flex items-center justify-between gap-2">
-        <span className="truncate text-caption-sm-medium text-secondary">{chart.title}</span>
-        {chart.summary && (
-          <span className="shrink-0 text-caption-sm-regular text-tertiary" data-testid="copilot-chart-summary">
-            {t("copilot.answer.burndown_summary", {
-              total: chart.summary.total,
-              completed: chart.summary.completed,
-              remaining: chart.summary.remaining,
-            })}
-          </span>
-        )}
-      </figcaption>
-      <div className="h-[220px] w-full">{renderChart()}</div>
-      {/* The numbers stay readable when the chart cannot paint (and to screen readers). */}
-      <table className="sr-only">
-        <caption>{chart.title}</caption>
-        <tbody>
-          {chart.points.map((point) => (
-            <tr key={point.key}>
-              <th scope="row">{point.name}</th>
-              <td>{point.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </figure>
-  );
-}
-
-/**
- * The editor's chart data block draws with the app's chart components, not its
- * own copy of a charting library. Registering the same card the chat uses means
- * a chart in a document and the chart it came from look identical.
- */
-setChartRenderer(({ chart }) => <CopilotChartCard chart={chart} />);
 
 /** One source row: a deep link when the entity has a route, a label otherwise. */
 function SourceRow(props: { source: TCopilotAnswerSource }) {

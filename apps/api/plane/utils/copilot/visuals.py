@@ -41,8 +41,16 @@ KINDS = ("mermaid", "chart", "html")
 
 #: The surfaces a visual can be written into (``insert_visual``'s ``target``).
 #: ``comment`` and ``template_section`` are their own targets; ``work_item`` and
-#: ``page`` write a document body.
-VISUAL_TARGETS = ("work_item", "page", "comment", "template_section")
+#: ``page`` write a document body. ``vault`` stores an HTML document in the
+#: project Vault and writes no document at all, which is what the chat's "Save to
+#: Vault" uses.
+VISUAL_TARGETS = ("work_item", "page", "comment", "template_section", "vault")
+
+#: ``insert_visual``'s ``mode`` for the chat's "place" action: build the block and
+#: return it, writing nothing. The client then writes the description the way
+#: the app writes it (through its own issue store), using this exact block — one
+#: builder, so a placed visual is byte-identical to a written one.
+PREPARE_MODE = "prepare"
 
 #: The block's ``data-block-kind`` per visual kind.
 _KIND_ATTR = {"mermaid": "mermaid", "chart": "chart", "html": "htmlBlock"}
@@ -214,8 +222,16 @@ def validate_chart(chart) -> dict:
     return spec
 
 
-def build_payload(kind: str, *, mermaid: Optional[str] = None, chart=None, html: Optional[str] = None,
-                  caption: str = "", title: str = "", ref: Optional[str] = None) -> dict:
+def build_payload(
+    kind: str,
+    *,
+    mermaid: Optional[str] = None,
+    chart=None,
+    html: Optional[str] = None,
+    caption: str = "",
+    title: str = "",
+    ref: Optional[str] = None,
+) -> dict:
     """The ``data-block-data`` payload for one visual, validated and normalised.
 
     Exactly one source is required and it must match ``kind``. The payload is the
@@ -492,6 +508,15 @@ def visual_kind_of_payload(payload) -> str:
         kind_of = payload.get("kindOf")
         return kind_of if kind_of in KINDS else "html"
     return ""
+
+
+def kind_of_visual(payload) -> str:
+    """The visual kind (``mermaid`` / ``chart`` / ``html``) a payload holds.
+
+    The public name for :func:`visual_kind_of_payload`; kept beside it so a
+    caller reading a tool's result does not have to know the payload shapes.
+    """
+    return visual_kind_of_payload(payload)
 
 
 def summary_of_payload(payload) -> str:

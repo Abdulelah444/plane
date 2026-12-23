@@ -110,6 +110,17 @@
       "insert_failed": "Do pracovnej položky sa nepodarilo vložiť.",
       "page_fallback_title": "Odpoveď Copilota"
     },
+    "visual": {
+      "place": "Umiestniť",
+      "placing": "Umiestňovanie…",
+      "caption_label": "Popis",
+      "caption_placeholder": "Jeden riadok, ktorý hovorí, čo zobrazuje",
+      "into_work_item": "Do {name}",
+      "into_current_work_item": "Do otvorenej pracovnej položky",
+      "into_new_page": "Do novej stránky",
+      "save_to_vault": "Uložiť do trezora",
+      "open_page": "Otvoriť stránku"
+    },
     "actions": {
       "approved_and_applied": "Schválené a aplikované.",
       "rejected": "Zamietnuté.",

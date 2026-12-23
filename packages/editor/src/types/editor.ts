@@ -17,6 +17,7 @@ import type { TCommentThreadLocation } from "@/helpers/comment-thread";
 // extension types
 import type { TTextAlign } from "@/extensions";
 import type { TDocumentSource } from "@/extensions/data-block/document-url";
+import type { IVisualPlacePort } from "@/extensions/data-block/place-port";
 // plane editor imports
 import type {
   IEditorPropsExtended,
@@ -258,6 +259,12 @@ export type IEditorProps = {
    * only a reference says it cannot be loaded rather than showing a blank frame.
    */
   documentSource?: TDocumentSource;
+  /**
+   * How the app places an HTML block's document elsewhere — into another work
+   * item, a new page, or the Vault. The editor cannot write by itself, so the
+   * app supplies this; without it a block shows no Place action.
+   */
+  visualPlace?: IVisualPlacePort;
   editable: boolean;
   editorClassName?: string;
   editorProps?: EditorProps;

@@ -110,6 +110,17 @@
       "insert_failed": "작업 항목에 삽입할 수 없습니다.",
       "page_fallback_title": "Copilot 답변"
     },
+    "visual": {
+      "place": "배치",
+      "placing": "배치 중…",
+      "caption_label": "설명",
+      "caption_placeholder": "무엇을 보여주는지 한 줄로 입력",
+      "into_work_item": "{name}에 배치",
+      "into_current_work_item": "열려 있는 작업 항목에 배치",
+      "into_new_page": "새 페이지에 배치",
+      "save_to_vault": "Vault에 저장",
+      "open_page": "페이지 열기"
+    },
     "actions": {
       "approved_and_applied": "승인 후 적용했습니다.",
       "rejected": "거절했습니다.",

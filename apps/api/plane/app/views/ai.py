@@ -33,6 +33,7 @@ from plane.license.utils.encryption import decrypt_data
 from plane.utils.ai_copilot import describe_action, proposal_card_status
 from plane.utils.ai_provider_check import discover_models, test_provider
 from plane.utils import copilot_embedding
+from plane.utils.copilot.visual_fences import visual_fences
 from plane.utils.copilot_surfaces import surface_payload
 from plane.utils.copilot_transcript import format_session_transcript
 from plane.utils.copilot_usage import USER_TOKEN_BUDGET_KEY, WORKSPACE_TOKEN_BUDGET_KEY
@@ -1052,6 +1053,11 @@ class CopilotSessionView(BaseAPIView):
             # ``error`` key unless the turn actually failed.
             if message.error:
                 entry["error"] = message.error
+            # The assistant message's own fence layout is recomputed from its
+            # content: the chat draws a ```mermaid or ```html fence inline on a
+            # reload exactly as it did while streaming. Nothing is stored twice.
+            if message.role == CopilotMessage.ROLE_ASSISTANT and "```" in message.content:
+                entry["visuals"] = visual_fences(message.content)
             messages.append(entry)
         return messages
 

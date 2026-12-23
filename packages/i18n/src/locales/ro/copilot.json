@@ -110,6 +110,17 @@
       "insert_failed": "Nu s-a putut insera în elementul de lucru.",
       "page_fallback_title": "Răspuns Copilot"
     },
+    "visual": {
+      "place": "Plasează",
+      "placing": "Se plasează…",
+      "caption_label": "Legendă",
+      "caption_placeholder": "O linie care spune ce afișează",
+      "into_work_item": "În {name}",
+      "into_current_work_item": "În elementul de lucru deschis",
+      "into_new_page": "Într-o pagină nouă",
+      "save_to_vault": "Salvează în seif",
+      "open_page": "Deschide pagina"
+    },
     "actions": {
       "approved_and_applied": "Aprobat și aplicat.",
       "rejected": "Respins.",

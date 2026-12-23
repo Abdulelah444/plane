@@ -110,6 +110,17 @@
       "insert_failed": "Impossibile inserire nell’elemento di lavoro.",
       "page_fallback_title": "Risposta del copilot"
     },
+    "visual": {
+      "place": "Posiziona",
+      "placing": "Posizionamento…",
+      "caption_label": "Didascalia",
+      "caption_placeholder": "Una riga che spiega cosa mostra",
+      "into_work_item": "In {name}",
+      "into_current_work_item": "Nell'elemento di lavoro aperto",
+      "into_new_page": "In una nuova pagina",
+      "save_to_vault": "Salva nel caveau",
+      "open_page": "Apri pagina"
+    },
     "actions": {
       "approved_and_applied": "Approvato e applicato.",
       "rejected": "Rifiutato.",

@@ -4,6 +4,7 @@
 
 import json
 import time
+from typing import Optional
 
 from django.db import transaction
 from django.http import StreamingHttpResponse
@@ -24,6 +25,7 @@ from plane.db.models import (
 from plane.throttles.copilot import CopilotTurnRateThrottle
 from plane.utils.ai_copilot import (
     active_copilot_session,
+    create_proposal,
     decide_plan,
     decide_proposal,
     describe_action,
@@ -125,6 +127,133 @@ def _enqueue_turn(request, slug, kind, payload) -> CopilotTurn:
     return turn
 
 
+#: The most visuals a turn may hand over to the user's own place action.
+MAX_IMPORTED_VISUALS = 8
+
+#: The largest visual source a turn may hand over. A diagram or a chart is a few
+#: kilobytes; a document over this is the model shipping a whole page through the
+#: chat instead of writing it with `insert_visual`, which also decides Vault
+#: storage. Refusing here keeps the turn's stored payload small.
+MAX_IMPORTED_VISUAL_CHARS = 512 * 1024
+
+_MERMAID_KEYWORDS = {
+    "graph",
+    "flowchart",
+    "sequenceDiagram",
+    "classDiagram",
+    "stateDiagram",
+    "stateDiagram-v2",
+    "erDiagram",
+    "gantt",
+    "pie",
+    "journey",
+    "mindmap",
+    "timeline",
+    "quadrantChart",
+    "requirementDiagram",
+    "gitGraph",
+    "C4Context",
+    "sankey-beta",
+    "xychart-beta",
+    "block-beta",
+    "packet-beta",
+    "architecture-beta",
+}
+
+_CHART_KINDS = ("bar", "line", "pie", "burndown")
+
+
+def _imported_visual(raw) -> Optional[dict]:
+    """One visual the turn hands to the chat's place action, or ``None``.
+
+    The chat draws a visual the model shows before it is stored (the same thing
+    it shows in a ```mermaid or ```html fence), and placing it is the user's own
+    approved write. The list is a *copy of what the conversation already shows*,
+    not a hidden extra payload: it is validated to exactly the shape
+    ``insert_visual`` accepts, so a place action sends arguments the tool would
+    have accepted from the model itself.
+
+    Deliberately strict and silent: anything malformed is dropped, never
+    corrected. Nothing here is executed — it only rides back in the transcript
+    so the card can render it.
+    """
+    if not isinstance(raw, dict):
+        return None
+    kind = str(raw.get("kind") or "").strip().lower()
+    caption = raw.get("caption")
+    caption = caption.strip()[:200] if isinstance(caption, str) else ""
+    title = raw.get("title")
+    title = title.strip()[:200] if isinstance(title, str) else ""
+    if kind == "mermaid":
+        diagram = raw.get("diagram")
+        if not isinstance(diagram, str) or not diagram.strip() or len(diagram) > MAX_IMPORTED_VISUAL_CHARS:
+            return None
+        first = next(
+            (line.strip() for line in diagram.splitlines() if line.strip() and not line.strip().startswith("%%")), ""
+        )
+        if (first.split()[0] if first else "") not in _MERMAID_KEYWORDS:
+            return None
+        visual = {"kind": "mermaid", "diagram": diagram.strip()}
+    elif kind == "chart":
+        from plane.utils.copilot.visuals import VisualError, validate_chart
+
+        try:
+            chart = validate_chart(raw.get("chart"))
+        except VisualError:
+            return None
+        visual = {"kind": "chart", "chart": chart}
+    elif kind == "html":
+        source = raw.get("html")
+        if not isinstance(source, str) or not source.strip() or len(source) > MAX_IMPORTED_VISUAL_CHARS:
+            return None
+        visual = {"kind": "html", "html": source}
+    else:
+        return None
+    if caption:
+        visual["caption"] = caption
+    if title and kind != "chart":
+        visual["title"] = title
+    return visual
+
+
+def _sanitize_imported_visuals(raw) -> list[dict]:
+    """The bounded, validated list of visuals a turn carries to the chat."""
+    if not isinstance(raw, list):
+        return []
+    visuals = []
+    for entry in raw:
+        if len(visuals) >= MAX_IMPORTED_VISUALS:
+            break
+        visual = _imported_visual(entry)
+        if visual is not None:
+            visuals.append(visual)
+    return visuals
+
+
+def _merge_imported_visuals(previous, current) -> list[dict]:
+    """The visuals a resumed turn shows: this turn's, plus any earlier one not repeated.
+
+    The chat carries the whole conversation's visuals on every turn. A resume
+    stores its own message, so it takes only the ones its propose turn did not
+    already hold — otherwise approving one Place card would erase the visual the
+    answer showed above it.
+    """
+    kept = list(previous or [])
+    seen = {_visual_key(visual) for visual in kept}
+    for visual in current or []:
+        key = _visual_key(visual)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(visual)
+    return kept[:MAX_IMPORTED_VISUALS]
+
+
+def _visual_key(visual: dict) -> tuple:
+    """A visual's identity, so a resent copy never renders twice."""
+    return (visual.get("kind"), visual.get("diagram") or visual.get("html") or str(visual.get("chart") or ""))
+
+
 class CopilotStreamEndpoint(BaseAPIView):
     """Start one copilot turn as a background job.
 
@@ -178,6 +307,9 @@ class CopilotStreamEndpoint(BaseAPIView):
                 "context": context,
                 "read_memory": memory,
                 "session_attachments": attachments,
+                # The visuals the assistant already showed in the conversation,
+                # carried back so its message can render them (and offer Place).
+                "imported_visuals": _sanitize_imported_visuals(request.data.get("imported_visuals")),
             },
         )
         return Response({"turn_id": str(turn.id)}, status=status.HTTP_201_CREATED)
@@ -460,6 +592,11 @@ class CopilotResumeEndpoint(BaseAPIView):
         memory = _sanitize_read_memory(request.data.get("read_memory"))
         attachments = session_attachments(user, slug)
 
+        # A resume is stored as its own assistant message, so it carries the visuals
+        # the conversation already shows — otherwise approving one Place card would
+        # erase the visual the answer above it drew.
+        imported_visuals = _sanitize_imported_visuals(request.data.get("imported_visuals"))
+
         # The continuation reuses the session's running summary (built by a prior
         # propose turn in the background), so the model still recalls the earlier
         # turns even though the resume only re-sends the recent transcript.
@@ -573,6 +710,19 @@ class CopilotResumeEndpoint(BaseAPIView):
             "tool_results": turn.get("tool_results") if isinstance(turn, dict) else [],
         }
 
+        # This message must keep the visuals the conversation already shows: the
+        # client sent them, and a continuation's model round is a separate message
+        # that cannot add to them. No event carries visuals in or out here.
+        outcome_decision = decision
+        merged_visuals = list(imported_visuals)
+
+        # The chat's Place action approves a proposal it minted itself, which
+        # belongs to no card of the turn being continued. The write has already
+        # run above; there is nothing for the model to finish, so the stream
+        # ends after the per-card outcome. Running a continuation anyway would
+        # make a free model call — and could propose a write nobody asked for.
+        continue_with_model = bool(reconstructed_actions)
+
         def event_stream():
             usage = None
             try:
@@ -580,6 +730,9 @@ class CopilotResumeEndpoint(BaseAPIView):
                 # failed write is visible on the card, not buried in the prose.
                 for event in card_status_events:
                     yield f"data: {json.dumps(event, default=str)}\n\n"
+                if not continue_with_model:
+                    yield f"data: {json.dumps({'type': 'done', 'proposed': []})}\n\n"
+                    return
                 for event in resume_turn(
                     provider,
                     user,
@@ -589,9 +742,10 @@ class CopilotResumeEndpoint(BaseAPIView):
                     disabled_tools=disabled_tools,
                     memory=memory,
                     turn=resume_turn_payload,
-                    decision=decision,
+                    decision=outcome_decision,
                     session_attachments=attachments,
                     summary=summary,
+                    imported_visuals=merged_visuals,
                 ):
                     # The turn loop aggregates usage and emits it on the ``done``
                     # event; record it so a resume's model call counts too.
@@ -617,6 +771,70 @@ class CopilotResumeEndpoint(BaseAPIView):
         response["Cache-Control"] = "no-cache"
         response["X-Accel-Buffering"] = "no"
         return response
+
+
+class CopilotProposalCreateEndpoint(BaseAPIView):
+    """Mint one pending proposal for a write the app itself asks for.
+
+    The chat's Place action is the user's own approved write: they saw the visual
+    and chose where it goes, so the app asks for the same ``insert_visual``
+    proposal the model would have proposed and approves it at once. Minting it
+    here — with the server's own builder, guards and undo — is what keeps a
+    placed visual identical to a written one.
+
+    The tool is fixed: this is not a general "propose anything" door. Only a
+    write a surface of the app performs on the user's click is accepted, and the
+    workspace's disabled tools still apply.
+    """
+
+    #: The writes a surface of the app may mint for itself, and why each is safe:
+    #: each is a visual the person just approved by placing it.
+    APP_PROPOSABLE_TOOLS = frozenset({"insert_visual"})
+
+    MAX_ARGS_BYTES = 600 * 1024
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
+    def post(self, request, slug):
+        tool = str(request.data.get("tool") or "").strip()
+        arguments = request.data.get("arguments")
+        if tool not in self.APP_PROPOSABLE_TOOLS:
+            return Response({"error": "That write cannot be requested this way."}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(arguments, dict):
+            return Response({"error": "arguments must be an object"}, status=status.HTTP_400_BAD_REQUEST)
+        if len(json.dumps(arguments, default=str).encode("utf-8")) > self.MAX_ARGS_BYTES:
+            return Response(
+                {"error": "This visual is too large to place from the chat."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        workspace = Workspace.objects.filter(slug=slug).first()
+        if workspace is None:
+            return Response({"error": "Workspace not found"}, status=status.HTTP_404_NOT_FOUND)
+        if tool in disabled_tools_for(workspace):
+            return Response({"error": "This action is turned off in this workspace."}, status=status.HTTP_403_FORBIDDEN)
+
+        # The conversation a minted proposal belongs to is the user's live one:
+        # ``create_proposal`` resolves it (and is a no-op without it), so a
+        # proposal is never orphaned from the chat that shows its result.
+        session = active_copilot_session(request.user, slug)
+        if session is None:
+            return Response(
+                {"error": "There is no copilot conversation to place into."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        proposal = create_proposal(request.user, slug, tool, arguments)
+        if proposal is None:
+            return Response({"error": "The proposal could not be created."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {
+                "id": str(proposal.id),
+                "tool": proposal.tool,
+                "arguments": proposal.arguments,
+                "proposed_at": proposal.created_at.isoformat(),
+                "expires_at": proposal.expires_at.isoformat(),
+                "editable_fields": [],
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class CopilotProposalReproposeEndpoint(BaseAPIView):
@@ -703,9 +921,11 @@ class CopilotProposalUndoEndpoint(BaseAPIView):
 
         if result.get("status") == "conflict":
             return Response(
-                {"error": result.get("error") or "These fields were changed after the copilot's edit.",
-                 "code": "conflict",
-                 "changed_fields": result.get("changed_fields") or []},
+                {
+                    "error": result.get("error") or "These fields were changed after the copilot's edit.",
+                    "code": "conflict",
+                    "changed_fields": result.get("changed_fields") or [],
+                },
                 status=status.HTTP_409_CONFLICT,
             )
         if result.get("status") == "not_undoable":

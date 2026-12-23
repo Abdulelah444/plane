@@ -110,6 +110,17 @@
       "insert_failed": "Could not insert into the work item.",
       "page_fallback_title": "Copilot answer"
     },
+    "visual": {
+      "place": "Place",
+      "placing": "Placing…",
+      "caption_label": "Caption",
+      "caption_placeholder": "One line saying what it shows",
+      "into_work_item": "Into {name}",
+      "into_current_work_item": "Into the work item you have open",
+      "into_new_page": "Into a new page",
+      "save_to_vault": "Save to the Vault",
+      "open_page": "Open page"
+    },
     "actions": {
       "approved_and_applied": "Approved and applied.",
       "rejected": "Rejected.",

@@ -23,10 +23,22 @@ import type {
   TCopilotDockSide,
   TCopilotPlan,
   TCopilotSessionAttachment,
+  TCopilotVisual,
+  TCopilotVisualFence,
   TCopilotWindowMode,
   TUserCopilotSettingsUpdate as TCopilotUserCopilotSettingsUpdate,
 } from "@plane/types";
+import type { IPlaceIssueStore } from "@plane/editor";
 import { copilotFollowUps, type TCopilotSuggestionInput } from "@/components/copilot/copilot-follow-ups";
+import {
+  insertVisualArguments,
+  visualFences,
+  visualFromFence,
+  visualPageName,
+  type TPlaceOutcome,
+  type TPlaceVisualArgs,
+} from "@/components/copilot/copilot-visual-place";
+import { placeStore, visualKey } from "@/store/place.store";
 
 const copilotService = new AICopilotService();
 
@@ -280,10 +292,22 @@ export type TCopilotTurn = TAICopilotMessage & {
   feedback?: TAICopilotMessageFeedback;
   /** The 2–3 one-tap follow-up prompts offered under a settled answer. */
   followUps?: string[];
+  /** The fenced visuals this answer shows, as the server recorded them on load. */
+  visuals?: TCopilotVisualFence[];
 };
 
 /** How long a proposed card stays actionable before it expires. */
 export const CARD_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+/** How many of the conversation's visuals go back with each turn. Matches the
+ * server's own cap (``MAX_IMPORTED_VISUALS``). */
+export const MAX_HISTORY_VISUALS = 8;
+
+/** The screen-context layers of a turn, most specific first (empty when none). */
+const screenLayers = (context: Record<string, unknown> | undefined): { type?: string; id?: string }[] => {
+  const screen = context?.screen;
+  return Array.isArray(screen) ? (screen as { type?: string; id?: string }[]) : [];
+};
 
 /** A turn id unique within this page load. Two turns sent in the same
  * millisecond (a fast Regenerate or Resend) must still have distinct ids, or
@@ -428,6 +452,26 @@ export interface ICopilotStore {
   setSurfaceWorkspaceEnabled: (surface: TCopilotInlineSurface, enabled: boolean) => Promise<void>;
   loadSession: (workspaceSlug: string) => Promise<void>;
   newChat: (workspaceSlug: string) => Promise<void>;
+  /**
+   * Place a visual shown in the conversation: into a work item, into a new page,
+   * or saved to the Vault.
+   *
+   * Every target runs the server's own ``insert_visual`` proposal and approves it
+   * at once — placing *is* the approval, and the write stays undoable like any
+   * other. The visual is drawn for free; only this call writes anything.
+   */
+  placeVisual: (workspaceSlug: string, args: TPlaceVisualArgs) => Promise<TPlaceOutcome>;
+  /**
+   * The issue store a placed visual is written through (set once by the panel's
+   * host); until then a Place that needs it says what is missing.
+   */
+  setIssueStore: (store: IPlaceIssueStore | null) => void;
+  /** The work item the chat is on, or was last on, as a Place target. */
+  rememberWorkItem: (context?: Record<string, unknown>) => void;
+  /** How a saved page's notice links back to it (the route's project). */
+  setRouteProjectId: (read: (() => string | undefined) | null) => void;
+  /** The host's root store, so the store itself is known to be the live one. */
+  setRoot: (root: { copilot: { sessionVersion: number } }) => void;
   /** Load the first page of the chat history list for the workspace (optionally searched). */
   listHistory: (workspaceSlug: string, search?: string) => Promise<void>;
   /** Load the next page of history and append it (infinite scroll). */
@@ -504,6 +548,23 @@ export class CopilotStore implements ICopilotStore {
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
+  /** The work item last looked at, so a Place with none open still has a target. */
+  private lastWorkItemIdentifier: string | undefined = undefined;
+  /** The issue store the panel's host supplied, for writing a placed visual. */
+  private issues: IPlaceIssueStore | null = null;
+  /**
+   * Where a Place opens the page it saved. Supplied by the panel's host (it knows
+   * the route's project); absent elsewhere, which only means the notice says
+   * "Saved as a page" with no link.
+   */
+  private routeProjectId: (() => string | undefined) | null = null;
+  /**
+   * The app's root store, so a queued save reads the session version *when it
+   * runs*. This store is a singleton, so a test or a second mount gets a fresh
+   * `CopilotStore` while a message from the previous one may still be queued:
+   * reading `this.sessionVersion` would then be stale and the save 409s.
+   */
+  private root: { copilot: { sessionVersion: number } } | null = null;
   /** The server id of the in-flight background turn, so Stop can cancel it. */
   private activeTurnId: string | null = null;
   /** The workspace the in-flight turn belongs to. */
@@ -918,6 +979,35 @@ export class CopilotStore implements ICopilotStore {
       .filter((turn) => turn.role === "assistant" && turn.state === "complete")
       .flatMap((turn) => turn.toolResults.map((entry) => ({ tool: entry.tool, result: entry.result })));
 
+  /**
+   * The conversation's visuals, deduplicated by content.
+   *
+   * They go back with every turn so the assistant message the server stores can
+   * render them: showing a diagram costs nothing, and placing it is the user's
+   * own approved write (see ``placeVisual``).
+   */
+  private visualHistory = (): TCopilotVisual[] => {
+    const seen = new Set<string>();
+    const visuals: TCopilotVisual[] = [];
+    for (const turn of this.turns) {
+      if (turn.role !== "assistant") continue;
+      for (const fence of visualFences(turn.content)) {
+        const visual = visualFromFence(fence.code, fence.language, fence.caption);
+        if (!visual) continue;
+        const key = visualKey(visual);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        visuals.push(visual);
+      }
+    }
+    return visuals.slice(-MAX_HISTORY_VISUALS);
+  };
+
+  /** The project the chat runs in: the last turn's screen context, else the route. */
+  private projectId = (): string | undefined =>
+    screenLayers(this.lastContext).find((layer) => layer?.type === "project" && layer.id)?.id ??
+    this.routeProjectId?.();
+
   /** The translation function the follow-up chips use (registered by the panel). */
   setTranslator = (translate?: (key: string, params?: Record<string, unknown>) => string) => {
     if (!translate) return;
@@ -1041,6 +1131,163 @@ export class CopilotStore implements ICopilotStore {
     }
   };
 
+  setIssueStore = (store: IPlaceIssueStore | null) => {
+    runInAction(() => {
+      this.issues = store;
+    });
+  };
+
+  setRouteProjectId = (read: (() => string | undefined) | null) => {
+    this.routeProjectId = read;
+  };
+
+  /** The panel's host tells the store which instance is the live one. */
+  setRoot = (root: { copilot: { sessionVersion: number } }) => {
+    this.root = root;
+  };
+
+  /**
+   * Remember which work item (and project) the chat is looking at. The screen
+   * context lists its layers most-specific first, so a work-item layer is the
+   * one the person has open right now; with none, the last one seen stands.
+   */
+  rememberWorkItem = (context?: Record<string, unknown>) => {
+    // A Place right after a turn reads the same context the turn recorded.
+    if (context && context !== this.lastContext) this.lastContext = context;
+    const open = screenLayers(context).find((layer) => layer?.type === "work_item" && layer.id);
+    if (open?.id) this.lastWorkItemIdentifier = open.id;
+  };
+
+  /**
+   * Run one Place request: a fresh ``insert_visual`` proposal, the conversation
+   * it belongs to, and the approval that runs it.
+   *
+   * The proposal is minted by the server exactly as it would be for the model,
+   * which is what makes a placed visual identical to a written one — and what
+   * makes the write appear in the change history and undo like any other. It is
+   * approved immediately: placing is the approval, so no second card appears.
+   */
+  private runPlaceProposal = async (
+    workspaceSlug: string,
+    args: Record<string, unknown>
+  ): Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; error: string }> => {
+    let proposalId: string;
+    try {
+      const proposal = await copilotService.createCopilotProposal(workspaceSlug, {
+        tool: "insert_visual",
+        arguments: args,
+        messages: this.history(),
+      });
+      proposalId = String(proposal?.id ?? "");
+      if (!proposalId) return { ok: false, error: "The visual could not be prepared." };
+    } catch (caught) {
+      return { ok: false, error: this.errorMessage(caught, "The visual could not be prepared.") };
+    }
+
+    let applied: Record<string, unknown> | null = null;
+    let failure = "";
+    try {
+      await copilotService.resumeCopilotTurn(
+        workspaceSlug,
+        {
+          messages: this.history(),
+          turn: { id: `place-${proposalId}`, content: "", actions: [], tool_results: [] },
+          decision: { outcomes: [{ id: proposalId, approved: true }] },
+          imported_visuals: this.visualHistory(),
+        },
+        {
+          onEvent: (event) => {
+            if (event.type !== "card_status" || event.id !== proposalId) return;
+            if (event.status === "applied") applied = event.result as Record<string, unknown>;
+            if (event.status === "failed") failure = event.error;
+          },
+        }
+      );
+    } catch (caught) {
+      return { ok: false, error: this.errorMessage(caught, "The visual could not be placed.") };
+    }
+    if (failure) return { ok: false, error: failure };
+    if (applied === null) return { ok: false, error: "The visual could not be placed." };
+    const error = (applied as { error?: unknown }).error;
+    if (typeof error === "string" && error) return { ok: false, error };
+    return { ok: true, result: applied };
+  };
+
+  placeVisual = async (workspaceSlug: string, args: TPlaceVisualArgs): Promise<TPlaceOutcome> => {
+    const outcome = await this.placeVisualNow(workspaceSlug, args);
+    // The place menu's state lives here too, so two menus for the same visual and
+    // a re-render all read one answer: working, placed, or why it failed.
+    placeStore.set(visualKey(args.source), { busy: null, notice: outcome.message, failed: !outcome.ok });
+    return outcome;
+  };
+
+  private placeVisualNow = async (workspaceSlug: string, args: TPlaceVisualArgs): Promise<TPlaceOutcome> => {
+    const { source, target, caption } = args;
+    const projectId = this.projectId();
+
+    if (target === "work_item") {
+      this.rememberWorkItem(this.lastContext);
+      const identifier = args.identifier?.trim() || this.lastWorkItemIdentifier;
+      if (!identifier) return { ok: false, message: "Open a work item, then place the visual in it." };
+      // The block is the copilot's own (``mode: "prepare"`` returns it and writes
+      // nothing), so a placed visual is byte-identical to one the model wrote.
+      const prepared = await this.runPlaceProposal(workspaceSlug, {
+        ...insertVisualArguments(source, identifier, caption),
+        project_id: projectId,
+        mode: "prepare",
+      });
+      if (!prepared.ok) return { ok: false, message: prepared.error };
+      const block = typeof prepared.result.block === "string" ? prepared.result.block : "";
+      if (!block) return { ok: false, message: "The visual could not be prepared." };
+
+      const issues = this.issues;
+      if (!issues || !projectId) return { ok: false, message: "The copilot cannot reach the issue store here." };
+      const issue = issues.getIssueByIdentifier?.(identifier);
+      if (!issue?.id) {
+        return { ok: false, message: `Could not find ${identifier} in this project. Open it, then place it again.` };
+      }
+      try {
+        // The one way the app writes a description: the issue store updates the
+        // item it has loaded and patches it, so the screen behind the chat refreshes.
+        await issues.updateIssue(workspaceSlug, projectId, issue.id, {
+          description_html: `${issue.description_html ?? "<p></p>"}${block}`,
+        });
+      } catch (caught) {
+        return { ok: false, message: this.errorMessage(caught, "The visual could not be placed.") };
+      }
+      return { ok: true, message: `Placed in ${identifier}. Undo it from the copilot change history.` };
+    }
+
+    const common = {
+      kind: source.kind,
+      project_id: projectId,
+      caption: caption?.trim() || source.caption,
+      ...(source.kind === "mermaid" ? { mermaid: source.diagram } : {}),
+      ...(source.kind === "chart" ? { chart: source.chart } : {}),
+      ...(source.kind === "html" ? { html: source.html } : {}),
+    };
+
+    if (target === "page") {
+      const placed = await this.runPlaceProposal(workspaceSlug, {
+        ...common,
+        target: "page",
+        name: visualPageName(source),
+      });
+      if (!placed.ok) return { ok: false, message: placed.error };
+      const id = typeof placed.result.id === "string" ? placed.result.id : "";
+      this.refreshPages(workspaceSlug);
+      // A route, not a Markdown link: the notice renders it as a real link.
+      const href = id && projectId ? `/${workspaceSlug}/projects/${projectId}/pages/${id}` : "";
+      return { ok: true, message: href ? `Saved as a page. Open it here. ${href}` : "Saved as a page." };
+    }
+
+    // The Vault: the server's own storage writer (`store_document`) decides where
+    // the file goes, so a document saved here is the same file a too-large inline
+    // visual becomes — one writer, never a second copy of the markup.
+    const saved = await this.runPlaceProposal(workspaceSlug, { ...common, target: "vault" });
+    return saved.ok ? { ok: true, message: "Saved to the project Vault." } : { ok: false, message: saved.error };
+  };
+
   send = async (workspaceSlug: string, content: string, context?: Record<string, unknown>) => {
     const attachments = Array.isArray(context?.attachments) ? (context.attachments as unknown[]) : [];
     const message = content.trim() || "Read the attached file(s) and tell me what they say.";
@@ -1058,6 +1305,7 @@ export class CopilotStore implements ICopilotStore {
     };
     const history = [...this.history(), { role: "user" as const, content: message }];
     const read_memory = this.readMemory();
+    this.rememberWorkItem(context);
 
     // A new question retires the previous answer's follow-up chips, so only the
     // newest answer ever offers them.
@@ -1136,7 +1384,12 @@ export class CopilotStore implements ICopilotStore {
     try {
       // Start the turn in the background, then stream its events from Redis so a
       // dropped connection, reload or closed tab resumes instead of losing it.
-      const { turn_id } = await copilotService.startCopilotTurn(workspaceSlug, { messages, context, read_memory });
+      const { turn_id } = await copilotService.startCopilotTurn(workspaceSlug, {
+        messages,
+        context,
+        read_memory,
+        imported_visuals: this.visualHistory(),
+      });
       this.activeTurnId = turn_id;
       this.activeTurnSlug = workspaceSlug;
       await copilotService.streamCopilotTurnEvents(workspaceSlug, turn_id, {
@@ -1283,6 +1536,7 @@ export class CopilotStore implements ICopilotStore {
         {
           messages: history,
           read_memory,
+          imported_visuals: this.visualHistory(),
           turn: {
             id: turn.id,
             content: turn.content,
@@ -1671,6 +1925,9 @@ export class CopilotStore implements ICopilotStore {
       error: typeof message.error === "string" ? message.error : undefined,
       traceId: typeof message.trace_id === "string" ? message.trace_id : undefined,
       feedback: message.feedback,
+      // Which fences are drawn as visuals: the server's record, so a reload draws
+      // exactly what the stream did.
+      visuals: Array.isArray(message.visuals) ? message.visuals : undefined,
       actions: (message.cards ?? []).map((card) => {
         const c = card as Record<string, unknown>;
         return {
@@ -1765,7 +2022,10 @@ export class CopilotStore implements ICopilotStore {
 
   /** One queued snapshot save, carrying the version current when it runs. */
   private saveSnapshot = async (workspaceSlug: string, snapshot: TAICopilotSessionMessage[]) => {
-    const version = this.sessionVersion;
+    // The live store's version, read now — not the one this (possibly replaced)
+    // instance held when the snapshot was queued.
+    const live = this.root?.copilot ?? this;
+    const version = live.sessionVersion;
     try {
       const saved = await copilotService.saveCopilotSession(workspaceSlug, { messages: snapshot, version });
       runInAction(() => {

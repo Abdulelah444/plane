@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import type { TCopilotChart } from "./charts/copilot";
 import type { IProjectLite } from "./project";
 import type { IWorkspaceLite } from "./workspace";
 
@@ -163,6 +164,16 @@ export type TAICopilotMessage = {
   content: string;
 };
 
+/**
+ * A visual the conversation shows: a Mermaid diagram, a chart spec or an HTML
+ * document. It is the same content `insert_visual` accepts, so showing one costs
+ * nothing and placing it is the approved write.
+ */
+export type TCopilotVisual =
+  | { kind: "mermaid"; diagram: string; caption?: string; title?: string }
+  | { kind: "chart"; chart: TCopilotChart; caption?: string }
+  | { kind: "html"; html: string; caption?: string; title?: string };
+
 /** A file the user dropped into the Copilot chat, as returned by the upload endpoint. */
 export type TCopilotAttachment = {
   attachment_id: string;
@@ -214,7 +225,18 @@ export type TAICopilotSessionMessage = TAICopilotMessage & {
   tool_results?: unknown[];
   trace_id?: string;
   feedback?: TAICopilotMessageFeedback;
+  /**
+   * The fenced visuals an assistant answer shows (`{kind, index, caption?}`), in
+   * fence order. Derived from the content, so a reload draws the same diagram.
+   */
+  visuals?: TCopilotVisualFence[];
 };
+
+/**
+ * Which fenced code blocks in an answer are drawn as visuals. `index` counts
+ * fenced blocks from zero, in the order they appear.
+ */
+export type TCopilotVisualFence = { kind: "mermaid" | "html"; index: number; caption?: string };
 
 /** The serialised shape of one copilot conversation from the session endpoints. */
 export type TAICopilotSessionPayload = {

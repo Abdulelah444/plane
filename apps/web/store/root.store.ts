@@ -22,6 +22,8 @@ import type { ICopilotContextStore } from "@/store/copilot-context.store";
 import { CopilotContextStore } from "@/store/copilot-context.store";
 import type { ICopilotSelectionStore } from "@/store/copilot-selection.store";
 import { CopilotSelectionStore } from "@/store/copilot-selection.store";
+import type { PlaceStore as TPlaceStore } from "@/store/place.store";
+import { placeStore } from "@/store/place.store";
 import type { ICommandPaletteStore } from "@/store/base-command-palette.store";
 import { CommandPaletteStore } from "@/store/base-command-palette.store";
 import { WorkspaceRootStore } from "@/store/workspace";
@@ -112,6 +114,8 @@ export class CoreRootStore {
   copilot: ICopilotStore;
   copilotContext: ICopilotContextStore;
   copilotSelection: ICopilotSelectionStore;
+  /** Where a visual from the chat is being placed, while the write runs. */
+  place: TPlaceStore;
 
   constructor() {
     this.router = new RouterStore();
@@ -147,6 +151,7 @@ export class CoreRootStore {
     this.copilot = new CopilotStore();
     this.copilotContext = new CopilotContextStore();
     this.copilotSelection = new CopilotSelectionStore();
+    this.place = placeStore;
   }
 
   resetOnSignOut() {
@@ -184,6 +189,7 @@ export class CoreRootStore {
     this.copilot = new CopilotStore();
     this.copilotContext = new CopilotContextStore();
     this.copilotSelection = new CopilotSelectionStore();
+    this.place = placeStore;
   }
 }
 

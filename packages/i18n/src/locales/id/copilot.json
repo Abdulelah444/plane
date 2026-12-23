@@ -110,6 +110,17 @@
       "insert_failed": "Tidak dapat menyisipkan ke item kerja.",
       "page_fallback_title": "Jawaban copilot"
     },
+    "visual": {
+      "place": "Tempatkan",
+      "placing": "Menempatkan…",
+      "caption_label": "Keterangan",
+      "caption_placeholder": "Satu baris yang menjelaskan isinya",
+      "into_work_item": "Ke {name}",
+      "into_current_work_item": "Ke item kerja yang Anda buka",
+      "into_new_page": "Ke halaman baru",
+      "save_to_vault": "Simpan ke Vault",
+      "open_page": "Buka halaman"
+    },
     "actions": {
       "approved_and_applied": "Disetujui dan diterapkan.",
       "rejected": "Ditolak.",
