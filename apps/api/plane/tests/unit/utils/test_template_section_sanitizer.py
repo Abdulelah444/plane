@@ -157,61 +157,74 @@ class TestHtmlDocumentInAttribute:
 
 @pytest.mark.unit
 class TestHtmlBlockFallback:
-    """A server-side render must never emit a visual's source as reader text."""
+    """A server-side render never emits a visual's source as reader text.
+
+    The source is what the block carries (the editor draws it in the sandboxed
+    frame); the readable children are the block's caption, and nothing else.
+    """
 
     SOURCE = '<div class="chart"><button onclick="go()">Next</button></div>'
+
+    def _readable(self, out: str) -> str:
+        """What a plain-HTML reader sees: the block's children, not its data."""
+        return BeautifulSoup(out, "html.parser").find("div").decode_contents()
 
     def test_the_source_is_no_longer_wrapped_in_pre_code(self):
         from plane.utils.template_blocks import _render_html_block
 
-        out = _render_html_block(self.SOURCE)
+        out = _render_html_block({"type": "html", "kind": "html"}, {"html": self.SOURCE})
         assert "<pre>" not in out
         assert "<code>" not in out
-        assert "class=" not in out
-        assert "onclick" not in out
+        assert "onclick" not in self._readable(out)
+        assert "Next" not in self._readable(out)
 
-    def test_a_bare_source_becomes_a_neutral_placeholder(self):
+    def test_a_block_with_no_caption_has_no_reader_text(self):
         from plane.utils.template_blocks import _render_html_block
 
-        out = _render_html_block(self.SOURCE)
-        assert out == "<p>an embedded HTML visual</p>"
+        out = _render_html_block({"type": "html", "kind": "html"}, {"html": self.SOURCE})
+        assert self._readable(out) == ""
 
     def test_a_caption_is_what_the_reader_sees(self):
         from plane.utils.template_blocks import _render_html_block
 
-        out = _render_html_block({"html": self.SOURCE, "caption": "Signup flow"})
-        assert out == "<p>Signup flow</p>"
+        out = _render_html_block({"type": "html", "kind": "html"}, {"html": self.SOURCE, "caption": "Signup flow"})
+        assert self._readable(out) == "<p>Signup flow</p>"
 
     def test_the_blocks_own_title_is_the_caption_when_the_payload_has_none(self):
         from plane.utils.template_blocks import render_blocks
 
-        html = render_blocks([{"type": "html", "title": "Renewal diagram"}], {"0": {"html": self.SOURCE}})
-        assert html == "<p>Renewal diagram</p>"
+        html = render_blocks(
+            [{"type": "html", "kind": "html", "title": "Renewal diagram"}], {"0": {"html": self.SOURCE}}
+        )
+        assert self._readable(html) == "<p>Renewal diagram</p>"
 
     def test_a_caption_is_escaped_text_not_markup(self):
         from plane.utils.template_blocks import _render_html_block
 
-        out = _render_html_block({"html": self.SOURCE, "caption": "<img src=x onerror=alert(1)>"})
-        assert out == "<p>&lt;img src=x onerror=alert(1)&gt;</p>"
-        assert "<img" not in out
+        out = _render_html_block(
+            {"type": "html", "kind": "html"}, {"html": self.SOURCE, "caption": "<img src=x onerror=alert(1)>"}
+        )
+        assert "<img" not in self._readable(out)
+        assert "&lt;img" in out
 
-    def test_the_rendered_block_keeps_its_shape_without_the_source(self):
+    def test_the_rendered_block_keeps_its_shape(self):
         from plane.utils.template_blocks import render_blocks
 
-        blocks = [{"type": "html"}]
+        blocks = [{"type": "html", "kind": "html"}]
         data = {"0": {"html": self.SOURCE, "caption": "A flow"}}
         html = render_blocks(blocks, data)
 
-        assert html == "<p>A flow</p>"
-        assert "onclick" not in html
-        # The payload stays in the block; only the reader-facing text changes.
+        assert 'data-block-kind="htmlBlock"' in html
+        assert self._readable(html) == "<p>A flow</p>"
+        # The source stays in the block, where the editor reads it.
         assert data["0"]["html"] == self.SOURCE
+        assert BeautifulSoup(html, "html.parser").find("div")["data-block-data"]
 
     def test_an_empty_block_still_says_none(self):
         from plane.utils.template_blocks import _render_html_block
 
-        assert _render_html_block("") == "<p>None.</p>"
-        assert _render_html_block(None) == "<p>None.</p>"
+        assert _render_html_block({"type": "html", "kind": "html"}, {"html": ""}) == "<p>None.</p>"
+        assert _render_html_block({"type": "html", "kind": "html"}, {}) == "<p>None.</p>"
 
 
 @pytest.mark.unit

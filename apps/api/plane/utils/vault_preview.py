@@ -63,10 +63,19 @@ _SHIM_TAG = f"<script>{STORAGE_SHIM}</script>"
 _CHARSET_RE = re.compile(r"<meta[^>]+charset=", re.IGNORECASE)
 _HEAD_OPEN_RE = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
 
-# The preview document is served on its own origin. It may fetch nothing from
-# anywhere and cannot frame the app, so even a hostile document has no path to
-# the parent, its cookies or its URL. ``frame-ancestors`` is the one part that is
-# filled in per request: only the web app's own origin may embed it.
+# The preview document is served on its own origin. By default it may fetch
+# nothing from anywhere and cannot frame the app, so even a hostile document has
+# no path to the parent, its cookies or its URL. ``frame-ancestors`` is filled in
+# per request: only the web app's own origin may embed it.
+#
+# THE ONE NETWORK GRANT (plan 2e, the browser half): ``connect-src`` is added
+# only for a block that sets ``allow_api``, and only for the app's own origin —
+# never a wildcard, never a third party. That grant is half the boundary; the
+# other half is the middleware (``plane.middleware.preview_token``), which
+# accepts the document's short-lived read-only token for a fixed list of read
+# routes and refuses everything else before a view runs. A block without
+# ``allow_api`` keeps ``default-src 'none'``: no ``connect-src`` at all, so no
+# request leaves the frame whatever the document tries.
 PREVIEW_CSP = (
     "default-src 'none'; "
     "style-src 'unsafe-inline'; "
@@ -76,13 +85,20 @@ PREVIEW_CSP = (
     "font-src data:; "
     "form-action 'none'; "
     "base-uri 'none'; "
-    "frame-ancestors {ancestors}"
+    "frame-ancestors {ancestors}{connect}"
 )
 
 
-def preview_csp(allowed_ancestors: list[str]) -> str:
-    """The document's CSP, frameable by ``allowed_ancestors`` and nothing else."""
-    return PREVIEW_CSP.format(ancestors=" ".join(allowed_ancestors) or "'none'")
+def preview_csp(allowed_ancestors: list[str], api_origin: str = "") -> str:
+    """The document's CSP, frameable by ``allowed_ancestors`` and nothing else.
+
+    ``api_origin`` is the one origin the document may call (``connect-src``) —
+    pass it only for a block whose ``allow_api`` is set; an empty string keeps
+    the frame offline, which is the default.
+    """
+    origin = (api_origin or "").strip().rstrip("/")
+    connect = f"; connect-src {origin}" if origin else ""
+    return PREVIEW_CSP.format(ancestors=" ".join(allowed_ancestors) or "'none'", connect=connect)
 
 
 def _inject(html: str, fragment: str) -> str:

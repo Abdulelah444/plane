@@ -390,6 +390,39 @@ def _html_summary(payload: dict) -> str:
     return str(payload.get("caption") or payload.get("title") or "").strip()
 
 
+#: The frame settings a template block adds to a visual payload (see THE VISUAL
+#: BLOCK CONTRACT in ``plane.utils.template_blocks``). They belong to the block,
+#: not to what it shows, so they are stripped before a document is drawn — the
+#: editor's payloads are fixed shapes, and they must behave identically whether
+#: they came from a template or from ``insert_visual``.
+FRAME_FIELDS = ("minHeight", "frame")
+
+
+def visual_payload(visual) -> dict:
+    """A stored visual payload with the block's frame settings removed."""
+    if not isinstance(visual, dict):
+        raise VisualError("A visual payload must be an object.")
+    return {key: value for key, value in visual.items() if key not in FRAME_FIELDS}
+
+
+def frame_of(payload) -> dict:
+    """The frame settings a template block asked for.
+
+    ``allowApi`` is closed unless the block turned it on — a block is the only
+    place that grants it, and a payload without a ``frame`` was never written by
+    a template block.
+    """
+    frame = (payload or {}).get("frame") if isinstance(payload, dict) else None
+    frame = frame if isinstance(frame, dict) else {}
+    return {"allowApi": bool(frame.get("allowApi"))}
+
+
+def min_height_of(payload) -> Optional[int]:
+    """The frame height a payload asks for, in px, or ``None``."""
+    value = (payload or {}).get("minHeight") if isinstance(payload, dict) else None
+    return value if isinstance(value, int) and value > 0 else None
+
+
 def fallback_html(kind: str, payload: dict) -> str:
     """The block's readable children — what every reader outside the editor sees.
 
@@ -397,6 +430,10 @@ def fallback_html(kind: str, payload: dict) -> str:
     only (empty with none); mermaid and chart show a small "Visual / Caption"
     table with a neutral label when there is no caption. The source is never
     emitted, so a plain-HTML reader never gets a wall of markup.
+
+    A template block's payload also carries its frame settings (``minHeight``,
+    ``allowScripts``, ``allowApi``); those are attributes of the block, never
+    reader-facing text, so they are not part of the fallback.
     """
     if kind == "html":
         label = _html_summary(payload)
@@ -426,13 +463,20 @@ def render_visual_block(payload, *, block_id: Optional[str] = None, project=None
         raise VisualError(f"Unsupported visual kind: “{kind or 'nothing'}”.")
     payload = split_large_document(payload, block_id=block_id or new_block_id(), project=project, user=user)
     _check_size(payload, visual_kind)
+    # Frame settings stay in `data-block-data`: the editor drops the key it does
+    # not know, while the preview (which reads the block before any editor) can
+    # tell whether this document may scripts and call the API (plan 2e).
+    height = min_height_of(payload)
+    if visual_kind == "html":
+        payload.setdefault("frame", frame_of(payload))
 
     data = _html.escape(json.dumps(payload), quote=True)
     block_kind = _KIND_ATTR[visual_kind]
     block = block_id if block_id and block_id.startswith(BLOCK_ID_PREFIX) else new_block_id()
+    height_attr = f' data-block-min-height="{height}"' if height else ""
     return (
         f'<div data-block="true" data-block-kind="{block_kind}" '
-        f'data-block-id="{_escape(block)}" data-block-data="{data}">'
+        f'data-block-id="{_escape(block)}"{height_attr} data-block-data="{data}">'
         f"{fallback_html(visual_kind, payload)}</div>"
     )
 

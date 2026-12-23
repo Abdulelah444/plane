@@ -86,6 +86,12 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-user-memory": "copilot",
     "copilot-user-memory-clear": "copilot",
     "copilot-user-memory-detail": "copilot",
+    # An interactive document's read-only API (plan 2e): the token a preview
+    # frame acts with, and the one count route it needs. The frame's token is
+    # accepted by plane.middleware.preview_token for GET/HEAD on the allowlist in
+    # plane.utils.preview_token only — these two routes are the mint and the read.
+    "project-vault-file-preview-token": "copilot",
+    "copilot-preview-work-items-aggregate": "entity:work_item",
     # Work items.
     "project-issue": "entity:work_item",
     "project-issues-paginated": "entity:work_item",

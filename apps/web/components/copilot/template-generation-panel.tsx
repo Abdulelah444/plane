@@ -14,8 +14,31 @@ import type { TGenerationRun, TGenerationSection } from "@plane/services";
 import { cn } from "@plane/utils";
 // store
 import { generationTracker } from "@/store/generation-tracker.store";
+import { visualBlocksIn } from "./section-visuals";
+import { VisualBlockPreview } from "./visual-block-preview";
 
 const generationService = new TemplateGenerationService();
+
+/**
+ * A generated section's draft, as a person can look at it.
+ *
+ * The renderer's own HTML (tables, task lists, callouts) is shown as it was
+ * written; a returned visual block — a Mermaid diagram, a chart, an interactive
+ * document — is drawn through the shared sandbox viewer instead of being
+ * injected, because for an interactive document a preview is the only way an
+ * author can tell whether it works (plan 2d).
+ */
+const SectionDraft = ({ html }: { html: string }) => {
+  const { visuals, rest } = visualBlocksIn(html);
+  return (
+    <div className="preview mt-1 flex max-h-64 flex-col gap-2 overflow-auto rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary">
+      {visuals.map(({ id, visual }) => (
+        <VisualBlockPreview key={id} block={visual} />
+      ))}
+      {rest.trim() && <div dangerouslySetInnerHTML={{ __html: rest }} />}
+    </div>
+  );
+};
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
@@ -451,11 +474,9 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                         {revealed[section.key] ? "Hide the draft" : "Show the draft"}
                       </summary>
                       {revealed[section.key] && (
-                        <div
-                          className="preview mt-1 max-h-64 overflow-auto rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary"
-                          // Our renderer's own HTML: tables, task lists, escaped values.
-                          dangerouslySetInnerHTML={{ __html: section.html }}
-                        />
+                        // Our renderer's own HTML: tables, task lists, escaped
+                        // values — and its visual blocks, drawn by the viewer.
+                        <SectionDraft html={section.html} />
                       )}
                     </details>
                   )}

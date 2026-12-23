@@ -288,6 +288,122 @@ class TestCreateTemplate:
 
 
 # ---------------------------------------------------------------------------
+# The visual block contract (plan 2b)
+# ---------------------------------------------------------------------------
+
+VISUAL_BLOCK = {
+    "type": "html",
+    "kind": "html",
+    "title": "Delivery dashboard",
+    "prompt": "A dashboard of this cycle's work items by state, with a tab per area.",
+    "allow_scripts": True,
+    "allow_api": True,
+    "min_height": 480,
+}
+
+
+@pytest.mark.contract
+class TestVisualBlockContract:
+    """A visual block says what it is and what it shows; both survive a write."""
+
+    @pytest.mark.django_db
+    def test_kind_prompt_and_flags_survive_create(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {"name": "Visual doc", "sections": [{"heading": "Dashboard", "blocks": [VISUAL_BLOCK]}]},
+        )
+        assert "error" not in result, result
+        stored = ProjectTemplateSection.objects.get(template_id=result["id"])
+        assert stored.blocks[0] == VISUAL_BLOCK
+
+    @pytest.mark.django_db
+    def test_kind_prompt_and_flags_survive_update(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {"template_id": str(template.id), "section_id": "notes", "blocks": [VISUAL_BLOCK]},
+        )
+        assert "error" not in result, result
+        section = ProjectTemplateSection.objects.get(template=template, key="notes")
+        assert section.blocks == [VISUAL_BLOCK]
+        assert result["section"]["blocks"][0]["prompt"].startswith("A dashboard")
+
+    @pytest.mark.django_db
+    def test_a_mermaid_block_takes_a_prompt_but_no_kind(self, project, create_user, template):
+        ok = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {
+                "template_id": str(template.id),
+                "section_id": "notes",
+                "blocks": [{"type": "mermaid", "prompt": "The request flow", "min_height": 300}],
+            },
+        )
+        assert "error" not in ok, ok
+
+        wrong = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {
+                "template_id": str(template.id),
+                "section_id": "notes",
+                "blocks": [{"type": "mermaid", "kind": "chart", "prompt": "x"}],
+            },
+        )
+        assert "leave kind out" in wrong["error"]
+
+    @pytest.mark.django_db
+    def test_an_unknown_kind_is_rejected_with_the_choices(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {
+                "template_id": str(template.id),
+                "section_id": "notes",
+                "blocks": [{"type": "html", "kind": "webgl", "prompt": "x"}],
+            },
+        )
+        assert "kind must be one of" in result["error"]
+        assert "html" in result["error"] and "mermaid" in result["error"]
+
+    @pytest.mark.django_db
+    def test_a_flag_that_is_not_a_boolean_is_rejected(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {
+                "template_id": str(template.id),
+                "section_id": "notes",
+                "blocks": [{"type": "html", "kind": "html", "prompt": "x", "allow_api": "yes"}],
+            },
+        )
+        assert "allow_api must be true or false" in result["error"]
+
+    @pytest.mark.django_db
+    def test_the_generation_pipeline_offers_the_block_to_the_model(self, project, create_user, template):
+        from plane.utils.template_generation import _schema_for_model
+
+        _template(
+            create_user,
+            project,
+            "update_template_section",
+            {"template_id": str(template.id), "section_id": "notes", "blocks": [VISUAL_BLOCK]},
+        )
+        section = ProjectTemplateSection.objects.get(template=template, key="notes")
+        schema = _schema_for_model({"blocks": section.blocks})
+        assert '"kind": "html"' in schema
+        assert "A dashboard of this cycle" in schema
+        assert '"allow_api": true' in schema
+
+
+# ---------------------------------------------------------------------------
 # update_template
 # ---------------------------------------------------------------------------
 

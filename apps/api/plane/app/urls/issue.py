@@ -33,9 +33,18 @@ from plane.app.views import (
     WorkItemDescriptionVersionEndpoint,
     IssueMetaEndpoint,
     IssueDetailIdentifierEndpoint,
+    PreviewWorkItemsAggregateEndpoint,
 )
 
 urlpatterns = [
+    # Counts over a project's work items, for an interactive document's chart
+    # (plan 2e, the one read tool with no REST route of its own). A GET that
+    # writes nothing; signed-in sessions use it too.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/aggregate/",
+        PreviewWorkItemsAggregateEndpoint.as_view(),
+        name="copilot-preview-work-items-aggregate",
+    ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/list/",
         IssueListEndpoint.as_view(),

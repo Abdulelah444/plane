@@ -312,8 +312,11 @@ from .ai_agents import (
     ProjectAgentSettingsEndpoint,
 )
 
+from .preview import PreviewWorkItemsAggregateEndpoint
+
 from .vault import (
     ProjectVaultActivityEndpoint,
+    ProjectVaultDocumentTokenEndpoint,
     ProjectVaultBatchEndpoint,
     ProjectVaultContentEndpoint,
     ProjectVaultHtmlDocumentEndpoint,

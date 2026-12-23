@@ -107,6 +107,53 @@ class TestRegisteredValuesAreValid:
 
 
 @pytest.mark.contract
+class TestPreviewTokenRoutes:
+    """An interactive document's read-only API is a closed list (plan 2e).
+
+    Every route a preview token may reach must be a registered route, and each
+    must serve its read tool over ``GET``/``HEAD`` — so the allowlist can never
+    name a route that does not exist, nor a write route. The mint endpoint is the
+    one route that hands the credential out, and it is a ``POST`` nothing on the
+    preview list can reach.
+    """
+
+    def test_every_allowlisted_route_is_registered(self, routed_names):
+        from plane.utils.preview_token import READ_ROUTES
+
+        assert READ_ROUTES <= routed_names, f"Unknown preview read routes: {READ_ROUTES - routed_names}"
+
+    def test_every_allowlisted_route_serves_a_get(self):
+        # A route that serves no GET could not back a read tool. Several of these
+        # do *also* accept writes (the app's own list/create route); that is
+        # exactly why the middleware, not the route's method table, is what
+        # admits a preview token: it lets GET/HEAD through and refuses the rest.
+        from plane.utils.preview_token import READ_API
+
+        for tool, name in READ_API.items():
+            methods = set()
+            for pattern in _flatten(urlpatterns):
+                if getattr(pattern, "name", None) != name:
+                    continue
+                actions = getattr(getattr(pattern.callback, "actions", None), "items", None)
+                methods |= {method.lower() for method, view in (actions() if actions else []) if view}
+                if not actions:
+                    methods.add("get")
+            assert "get" in methods, f"{tool} ({name}) has no GET to serve"
+
+    def test_a_preview_token_never_reaches_a_write_method(self):
+        from plane.utils.preview_token import READ_METHODS
+
+        # The rule the middleware applies, stated once here: a token is a read.
+        assert READ_METHODS == {"GET", "HEAD"}
+
+    def test_the_token_mint_is_a_post_that_no_preview_route_matches(self):
+        from plane.utils.preview_token import READ_ROUTES
+
+        assert "project-vault-file-preview-token" not in READ_ROUTES
+        assert REGISTERED_ROUTES["project-vault-file-preview-token"] == "copilot"
+
+
+@pytest.mark.contract
 class TestMandatedExclusionsPresent:
     def test_mandated_exclusion_categories_are_written(self):
         """The spec lists categories the exclusion list must start with."""

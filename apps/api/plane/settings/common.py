@@ -124,6 +124,10 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "plane.authentication.middleware.session.SessionMiddleware",
+    # An interactive document's read-only credential (plan 2e): refuses every
+    # request that carries a preview token except an allowlisted read, before
+    # any session or API-token authentication runs. See plane.utils.preview_token.
+    "plane.middleware.preview_token.PreviewTokenMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",

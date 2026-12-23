@@ -167,6 +167,9 @@ ATTRIBUTES = {
         "data-block-data",
         "data-block-label",
         "data-block-title",
+        # A template's visual block asks for a frame height; the editor reads it
+        # from here (see THE VISUAL BLOCK CONTRACT in template_blocks).
+        "data-block-min-height",
     },
     "section": {
         "data-template-section",

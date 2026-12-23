@@ -25,6 +25,7 @@ from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.exception_logger import log_exception
 from plane.utils.markdown_free_text import markdown_to_editor_html
 from plane.utils.template_blocks import (
+    VISUAL_BLOCK_TYPES,
     collect_open_items_across,
     parse_model_json,
     render_blocks,
@@ -39,28 +40,72 @@ def _client(provider: ResolvedAIProvider) -> OpenAI:
     return OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
 
+#: What the model must return for each visual kind, in the words it is sent.
+#: The shapes are the editor's own payloads (see THE VISUAL BLOCK CONTRACT in
+#: ``template_blocks``), so what the model writes is what the frame draws.
+VISUAL_OUTPUT_SHAPES = {
+    "mermaid": (
+        '{"diagram": "<mermaid source>"} — one complete Mermaid definition, starting with its '
+        'keyword ("flowchart TD", "sequenceDiagram", …). No fences, no prose around it.'
+    ),
+    "chart": (
+        "{\"kind\": \"bar\" | \"line\" | \"pie\" | \"burndown\", \"title\": \"…\", "
+        '"metricLabel": "…", "points": [{"key": "…", "name": "…", "value": 0}], '
+        '"comparison"?: {"label": "…", "points": [...]}, "summary"?: {"total": 0, "completed": 0, '
+        '"remaining": 0}} — one chart spec, the same shape the app draws in a chat.'
+    ),
+    "html": (
+        '{"html": "<!doctype html> …</html>"} — a COMPLETE, self-contained HTML document: start it '
+        "with <!doctype html>, put its styles in its own <style> element and its behaviour in its "
+        "own <script> element, and implement any navigation between its views in-frame (show and "
+        "hide its own sections). It runs in an isolated frame: no imports from the page, no "
+        "external scripts or stylesheets, no images from the network. Never a fragment, never a "
+        "code fence, never Markdown."
+    ),
+}
+
+
+def _visual_block_for_model(block: dict) -> dict:
+    """The block as the model sees it: its shape plus what to put in it."""
+    from plane.utils.template_blocks import VISUAL_KINDS, visual_kind_of_block
+
+    kind = visual_kind_of_block(block)
+    described = {"type": block.get("type"), "kind": kind}
+    for field in ("title", "prompt", "caption"):
+        value = str(block.get(field) or "").strip()
+        if value:
+            described[field] = value
+    if kind == "html":
+        described["allow_scripts"] = True if block.get("allow_scripts") is None else bool(block.get("allow_scripts"))
+        described["allow_api"] = bool(block.get("allow_api"))
+    described["return"] = VISUAL_OUTPUT_SHAPES[kind if kind in VISUAL_KINDS else "html"]
+    return described
+
+
 def _schema_for_model(section: dict) -> str:
     """A short, concrete description of the section's blocks, sent to the model.
 
-    An ``html`` block is off by default per template: unless the template marks
-    the block ``enabled`` (or the section sets ``allow_html``), it is dropped from
-    the schema, so the model is never invited to write HTML for a document that
-    did not ask for it.
+    An ``html`` block authored without a ``kind`` or a ``prompt`` is off by
+    default: unless the template marks the block ``enabled`` (or the section sets
+    ``allow_html``), it is dropped, so the model is never invited to write HTML
+    for a document that did not ask for it. A block that names its ``kind`` or
+    says what the visual must show is meant — its author added it — so it is
+    always offered, with the kind, the prompt and the exact output shape.
     """
-    from plane.utils.template_blocks import is_code_built
+    from plane.utils.template_blocks import VISUAL_BLOCK_TYPES, is_code_built
 
     blocks = []
     for block in section.get("blocks") or []:
         if not isinstance(block, dict):
             continue
-        # Code-built blocks are filled from refs or the rest of the document,
-        # so the model is never asked for them. An html block is off unless the
-        # template enabled it.
-        if block.get("type") == "html":
-            if not (block.get("enabled") or section.get("allow_html")):
+        if block.get("type") in VISUAL_BLOCK_TYPES:
+            stated = str(block.get("kind") or "").strip() or str(block.get("prompt") or "").strip()
+            if not (stated or block.get("enabled") or section.get("allow_html")):
                 continue
-            blocks.append(block)
+            blocks.append(_visual_block_for_model(block))
             continue
+        # Code-built blocks are filled from refs or the rest of the document,
+        # so the model is never asked for them.
         if is_code_built(block):
             continue
         blocks.append(block)
@@ -79,6 +124,18 @@ def build_messages(rules: str, section: dict, source: str, earlier: dict | None)
         '{"open": "your question"} instead of inventing.\n'
         f"Section: {heading}\nSchema (a list of blocks):\n{schema_json}\n"
     )
+    declared = section.get("blocks") or []
+    if any(isinstance(block, dict) and block.get("type") in VISUAL_BLOCK_TYPES for block in declared):
+        # A visual's value carries an exact shape; a bare string is not one. Say
+        # all three shapes once, explicitly, so the model never guesses (and
+        # never wraps a document in a code fence).
+        system += (
+            "\nVisual blocks in the schema declare `kind` and `return`. Return the value in "
+            "exactly that shape — an object, never a bare string, never a code fence:\n"
+            + "".join(f"- {kind}: {shape}\n" for kind, shape in VISUAL_OUTPUT_SHAPES.items())
+            + "Follow the block's `prompt` for what the visual must show, and take every fact in "
+            "it from the source document.\n"
+        )
     if rules:
         system += f"\nTemplate rules (apply to this section too):\n{rules}\n"
 

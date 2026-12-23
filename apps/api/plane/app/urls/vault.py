@@ -8,6 +8,7 @@ from plane.app.views import (
     ProjectVaultActivityEndpoint,
     ProjectVaultBatchEndpoint,
     ProjectVaultContentEndpoint,
+    ProjectVaultDocumentTokenEndpoint,
     ProjectVaultDownloadEndpoint,
     ProjectVaultDownloadZipEndpoint,
     ProjectVaultDuplicateEndpoint,
@@ -65,6 +66,13 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/document/",
         ProjectVaultHtmlDocumentEndpoint.as_view(),
         name="project-vault-file-document",
+    ),
+    # The read-only token an interactive document's frame acts with (plan 2e).
+    # Minted per view and handed to the frame over postMessage, never in a URL.
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/vault/files/<uuid:file_id>/preview-token/",
+        ProjectVaultDocumentTokenEndpoint.as_view(),
+        name="project-vault-file-preview-token",
     ),
     # Batch move/rename/delete (atomic)
     path(

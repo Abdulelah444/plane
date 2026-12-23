@@ -842,9 +842,20 @@ SECTION_FIELDS = {
             "(fixed_items); table (columns: [{key,label,ref?}], min_rows?, row_id_prefix?); "
             "cards (id_prefix?, title_label?, fields: [{key,label,kind: text|list|table,ref?}]); "
             "coverage (from_column, to_column, source_block?); relations (needs_column, "
-            "gives_column, what_column); open_items and checks (built by code); html (enabled). "
+            "gives_column, what_column); open_items and checks (built by code); and the three "
+            "visual blocks html / mermaid / chart. "
             'A `ref` points at another section as \\"<key>.<field>\\". An empty list means free '
-            "text (Markdown)."
+            "text (Markdown).\n"
+            "A VISUAL block says what the picture is, so the generator can draw it: "
+            "{type: \\\"html\\\", title?, kind: \\\"html\\\"|\\\"mermaid\\\"|\\\"chart\\\", prompt: "
+            "\\\"what the visual must show, in words\\\", allow_scripts?, allow_api?, min_height?, "
+            "enabled?}. `kind` picks what the model writes — an interactive document, a Mermaid "
+            "diagram or a chart — and `prompt` is the instruction it gets (a block with neither is "
+            "ignored unless `enabled` is true). For kind html: `allow_scripts` defaults to true "
+            "(the document runs in a sandboxed frame, never same-origin), `allow_api` defaults to "
+            "false and grants READ-ONLY, allow-listed API access, and `min_height` is the frame's "
+            "starting height in px. A mermaid or chart block takes the same fields except `kind` "
+            "(its type is its kind)."
         ),
         "items": {"type": "object"},
     },

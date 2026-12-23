@@ -11,6 +11,8 @@ Cross-section ``ref`` resolution and the ``open_items`` collector also live here
 (both are deterministic, done by code, never by the model).
 
 DATA CONTRACT (one entry per declared block, in order):
+    html / mermaid / chart
+              -> the visual's own payload (see THE VISUAL BLOCK CONTRACT below)
     prose     -> {"paragraphs": ["...", ...]}
     list      -> {"items": ["...", ...]}
     checklist -> {"items": ["...", ...]}          (fixed_items prepended by us)
@@ -48,9 +50,59 @@ ALLOWED_BLOCK_TYPES = (
 # different contracts — do not derive either from the other.
 #
 # ``mermaid`` and ``chart`` were added here so a template may ask for them and a
-# document holding them validates. The server never renders either: Mermaid is
-# rendered by the editor only, and both are emitted as a caption only (see
-# ``_render_visual_block``).
+# document holding them validates. The server never draws either — Mermaid needs
+# the editor's DOM and theme, a chart the app's chart components — so both are
+# emitted as a ``data-block`` the editor draws, with a caption-only fallback for
+# every reader outside it (see ``_render_visual_block``).
+#
+# THE VISUAL BLOCK CONTRACT (the ``html`` block, plus ``mermaid`` and ``chart``):
+#
+#     type          "html" | "mermaid" | "chart"
+#     title         optional heading for the block
+#     kind          "mermaid" | "chart" | "html" — what the visual actually is.
+#                   On an ``html`` block this is what the model is asked for; a
+#                   ``mermaid``/``chart`` block's kind is fixed by its type.
+#     prompt        what the visual must show, in the author's words. This is the
+#                   instruction the model gets; without it the model has a block
+#                   shape and nothing to put in it.
+#     allow_scripts default TRUE for ``kind: html``: the document may run its own
+#                   scripts (it always runs in the sandboxed, never-same-origin
+#                   frame). ``false`` only marks a document that needs none.
+#     allow_api     default FALSE: the document may call Plane's API, READ ONLY,
+#                   under the short-lived preview token (see ``preview_token``
+#                   and card 2e). Never a write path.
+#     min_height    the frame's minimum height in px (the block grows past it).
+#     enabled       kept for templates authored before ``kind`` existed: an html
+#                   block that names a ``kind`` or ``prompt`` is meant even when
+#                   this is absent or false.
+#
+# The model's output for these blocks is never a bare string. It is the visual's
+# own payload shape — ``{"diagram": …}`` for mermaid, a chart spec for chart, a
+# complete HTML *document* for html — and our renderer turns it into the same
+# ``<div data-block>`` the editor writes (``copilot.visuals.render_visual_block``).
+
+#: The visual kinds an ``html`` block may name (``copilot.visuals.KINDS``).
+VISUAL_KINDS = ("mermaid", "chart", "html")
+
+#: The block types that hold a visual, on both sides of the contract.
+VISUAL_BLOCK_TYPES = ("html", "mermaid", "chart")
+
+# NOTE: a visual block is *not* in ``CODE_BUILT_BLOCK_TYPES`` below. It was added
+# there when the server could only summarise one from its caption; now it emits
+# the editor's block from the model's own output, so the model — not code — is
+# what fills it.
+
+#: The client-side frame height a generated document gets when it names none.
+DEFAULT_MIN_HEIGHT = 320
+
+#: What each visual kind's value must be, for the validation message that tells
+#: a model its answer was the wrong shape (the full description is the one the
+#: model is sent: ``template_generation.VISUAL_OUTPUT_SHAPES``).
+VISUAL_OUTPUT_HINTS = {
+    "mermaid": '{"diagram": "<mermaid source>"}',
+    "chart": '{"kind": "bar", "title": "…", "metricLabel": "…", "points": [{"key": "…", "name": "…", "value": 0}]}',
+    "html": '{"html": "<!doctype html> …</html>"} — a complete, self-contained document',
+}
 
 _FENCE = re.compile(r"^\s*(?:```|~~~)(?:json)?\s*", re.I)
 
@@ -191,41 +243,116 @@ def _render_cards(card_block: dict, payload: dict) -> str:
     return "".join(out)
 
 
-def _render_html_block(raw) -> str:
-    """The html block's reader-facing fallback: its caption/title, never its source.
+def visual_kind_of_block(block: dict) -> str:
+    """The visual kind a block describes: its ``kind``, else its own type.
 
-    A server-side renderer must never emit executable markup into an exported
-    document, and it must never dump the source either: escaped source reaches
-    every reader as one wall of ``<div class=…>``, which is exactly what makes an
-    exported or re-read document look broken. What is emitted here is **text** —
-    the block's caption or title if it has one, otherwise a neutral placeholder.
-    The real picture is the block's snapshot, added separately; this is the
-    fallback for a reader that has none.
+    A ``mermaid``/``chart`` block is that kind by definition. An ``html`` block
+    holds whichever of the three an author named (an interactive document by
+    default), and the same field tells the model what to write.
     """
-    if isinstance(raw, dict):
-        source = raw.get("html")
-        has_source = isinstance(source, str) and source.strip()
-        caption = str(raw.get("caption") or raw.get("title") or "").strip()
-        if not has_source and not caption:
+    stated = str((block or {}).get("kind") or "").strip().lower()
+    if stated in VISUAL_KINDS:
+        return stated
+    btype = str((block or {}).get("type") or "").strip().lower()
+    return "html" if btype not in VISUAL_KINDS else btype
+
+
+def build_visual_payload(kind: str, raw, *, title: str = "") -> dict:
+    """One block's model output as the visual payload the editor draws.
+
+    ``raw`` is what the model returned for the block — the documented shape for
+    the kind (``{"diagram": …}``, a chart spec, a document string) — and this
+    reduces it to the editor's payload (``copilot.visuals.build_payload``), whose
+    validation is the only validator that matters: a payload it refuses would
+    not open in the editor either. A payload that is already a reference (a
+    document too large to inline, stored by the run before rendering) is kept as
+    one.
+
+    Raises :class:`~plane.utils.copilot.visuals.VisualError` when the output is
+    not a usable visual; the caller decides whether that is a reader fallback.
+    """
+    from plane.utils.copilot import visuals
+
+    payload = raw if isinstance(raw, dict) else {}
+    caption = str(payload.get("caption") or (raw.get("title") if isinstance(raw, dict) else "") or title or "").strip()
+    if kind == "mermaid":
+        source = payload.get("diagram") if isinstance(payload, dict) else None
+        if source is None and isinstance(raw, str):
+            source = raw
+        return visuals.build_payload("mermaid", mermaid=source, caption=caption)
+    if kind == "chart":
+        # A chart spec may be the payload's ``spec`` or the payload itself.
+        spec = payload.get("spec")
+        if not isinstance(spec, dict):
+            spec = {key: value for key, value in payload.items() if key not in ("caption", "spec")}
+        return visuals.build_payload("chart", chart=spec, caption=caption)
+
+    if payload.get("ref"):
+        return visuals.build_payload("html", ref=payload.get("ref"), caption=caption)
+    if isinstance(raw, str):
+        # A bare string payload is the document itself (the pre-contract shape).
+        return visuals.build_payload("html", html=raw, caption=caption)
+    document = payload.get("html")
+    return visuals.build_payload("html", html=document if isinstance(document, str) else "", caption=caption)
+
+
+def _render_html_block(block: dict, payload) -> str:
+    """A visual block's output as the ``data-block`` the editor draws.
+
+    The output is turned into the editor's visual payload and rendered by the
+    one builder every visual writer uses
+    (:func:`plane.utils.copilot.visuals.render_visual_block`), so a template's
+    document is byte-identical to one ``insert_visual`` wrote. The block's
+    document is never emitted here: ``render_visual_block`` stores it inline, or
+    in the project Vault above the inline limit, and emits the editor's
+    caption-only fallback for readers outside the editor — never a ``<pre><code>``
+    wall of source.
+
+    The frame height is ``min_height`` (or the default) and the block's
+    ``allow_scripts`` / ``allow_api`` flags ride in the payload, so the frame and
+    the preview token policy read the author's intent from the block itself.
+    """
+    from plane.utils.copilot.visuals import VisualError, render_visual_block
+
+    kind = visual_kind_of_block(block)
+    min_height = block.get("min_height")
+    if not isinstance(min_height, int) or min_height <= 0:
+        min_height = DEFAULT_MIN_HEIGHT
+    try:
+        visual = build_visual_payload(kind, payload, title=str(block.get("title") or ""))
+    except VisualError:
+        # Output that would not open in the editor is not shown as markup or as
+        # source: the reader is told, in words, that a visual belongs here. A
+        # block with no output at all says so.
+        raw = payload if isinstance(payload, (dict, str)) else ""
+        if not raw or (isinstance(raw, dict) and not any(raw.get(key) for key in ("html", "ref", "diagram", "spec"))):
             return "<p>None.</p>"
-        return f"<p>{_html.escape(caption)}</p>" if caption else "<p>an embedded HTML visual</p>"
-    if isinstance(raw, str) and raw.strip():
-        # A bare string payload has no caption to show, only source. Show the
-        # placeholder: the source itself is never reader-facing text.
-        return "<p>an embedded HTML visual</p>"
-    return "<p>None.</p>"
+        return _render_visual_block(kind, raw)
+
+    # `minHeight` is a number the editor may ignore; the two switches ride in the
+    # `frame` key it does not know and drops, so the frame and the token policy
+    # read the author's intent while the document decides nothing itself.
+    visual["minHeight"] = min_height
+    if kind == "html":
+        # `allow_scripts` is the author's note on what the document needs; the
+        # frame itself always runs with `allow-scripts` and never with
+        # `allow-same-origin` (see the editor's sandbox module), so this never
+        # widens what a document may do. `allow_api` is the one real grant, and
+        # the preview CSP and the token mint both read it.
+        visual["frame"] = {"allowApi": bool(block.get("allow_api"))}
+    return render_visual_block(visual)
 
 
 def _render_visual_block(kind: str, raw) -> str:
-    """The reader-facing fallback for a ``mermaid`` or ``chart`` block.
+    """The reader-facing fallback for a visual whose output could not be drawn.
 
-    Same rule as the html block: a server-side renderer emits **text only**, the
-    block's caption/title, and never the source. The server never draws either
-    kind — Mermaid needs the editor's DOM and theme, and a chart needs the app's
-    chart components — so a summary is all it can honestly say. With no caption
-    there is still a neutral label: a reader should know a visual is there.
+    A server-side renderer emits **text only** — the block's caption/title — and
+    never the source: a reader outside the editor gets a sentence naming the
+    visual and what it should show, not a wall of markup. This is the answer for
+    output the editor would refuse (a diagram with no keyword, an empty
+    document), so the section still says a visual belongs there.
     """
-    placeholder = "a Mermaid diagram" if kind == "mermaid" else "a chart"
+    placeholder = {"mermaid": "a Mermaid diagram", "chart": "a chart"}.get(kind, "an embedded HTML visual")
     if isinstance(raw, dict):
         caption = str(raw.get("caption") or raw.get("title") or "").strip()
         if not caption and kind == "chart":
@@ -327,25 +454,14 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
                     if isinstance(e, dict)
                 )
                 out.append("<ul>" + items + "</ul>")
-        elif btype == "html":
-            # The model may write HTML only here, and only when the template
+        elif btype in VISUAL_BLOCK_TYPES:
+            # The model may write a visual only here, and only when the template
             # asked for this block. It is never executed by our renderer: the
-            # block stores it and the editor shows it in a sandboxed iframe.
-            # A payload may be the bare source (the model's contract) or the
-            # block shape with a caption; only the caption is reader-facing.
-            if isinstance(payload, dict):
-                raw = {
-                    "html": payload.get("html"),
-                    "caption": payload.get("caption"),
-                    "title": payload.get("title") or block.get("title"),
-                }
-            else:
-                raw = payload
-            out.append(_render_html_block(raw))
-
-        elif btype in ("mermaid", "chart"):
-            # Never rendered by the server: a summary only (see _render_visual_block).
-            out.append(_render_visual_block(btype, payload))
+            # block carries it and the editor shows it in the sandboxed frame.
+            # The block's own caption/title covers output the editor would refuse.
+            if isinstance(payload, dict) and block.get("title") and not payload.get("caption"):
+                payload = {**payload, "title": block.get("title")}
+            out.append(_render_html_block(block, payload))
 
         elif btype == "open_items":
             from plane.utils.template_coverage import render_coverage  # noqa: F401
@@ -359,14 +475,13 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
 
 
 # Blocks our code fills (from refs or the rest of the document). The model is
-# never asked for them, so they must not be validated as model output.
-#
-# `mermaid` and `chart` are here for a different reason: the payload the model
-# would have to write (a valid Mermaid definition, a chart spec) cannot be
-# rendered or checked by the server, so a section that declares one gets its
-# caption only. Treating them as code-built keeps the model from being asked for
-# output we never render.
-CODE_BUILT_BLOCK_TYPES = ("coverage", "relations", "open_items", "checks", "html", "mermaid", "chart")
+# never asked for them, so they must not be validated as model output. Visual
+# blocks (``html``, ``mermaid``, ``chart``) are deliberately absent: the
+# model's output for them is the visual's own payload, reduced and validated by
+# ``copilot.visuals.build_payload`` — a validator with a message the model can
+# act on — and rendered as the editor's ``data-block`` (see
+# ``_render_html_block``).
+CODE_BUILT_BLOCK_TYPES = ("coverage", "relations", "open_items", "checks")
 
 
 def is_code_built(block) -> bool:
@@ -395,6 +510,23 @@ def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
         payload = payload_for(index)
         if payload is None:
             errors.append(f"Block {index + 1} ({block.get('type')}) is missing output.")
+            continue
+        if block.get("type") in VISUAL_BLOCK_TYPES:
+            # A visual's output is checked by the one validator that matters — the
+            # editor's payload builder — so a malformed diagram, a chart with no
+            # points or an empty document is rejected with its own message. The
+            # value itself must be the block's shape (the object the schema asks
+            # for), never a bare string: that was what the old contract produced.
+            if not isinstance(payload, dict):
+                errors.append(
+                    f"Block {index + 1} ({block.get('type')}) must be an object — "
+                    + VISUAL_OUTPUT_HINTS.get(visual_kind_of_block(block), "")
+                )
+                continue
+            try:
+                build_visual_payload(visual_kind_of_block(block), payload)
+            except Exception as error:  # noqa: BLE001 — the message is what the model gets
+                errors.append(f"Block {index + 1} ({block.get('type')}): {error}")
             continue
         if not isinstance(payload, dict):
             errors.append(f"Block {index + 1} ({block.get('type')}) must be an object.")

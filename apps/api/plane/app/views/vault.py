@@ -13,6 +13,7 @@ this screen behave identically.
 
 import os
 import uuid
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseRedirect
@@ -668,6 +669,25 @@ def _preview_ancestors() -> list[str]:
     return origins
 
 
+def preview_api_origin() -> str:
+    """The one origin a preview document may ``fetch`` when its block allows it.
+
+    It is the API's own public origin when the app is served from a different
+    host than the API (``API_BASE_URL``), and the web app's origin otherwise —
+    the same origin the app itself calls, so a document reaches exactly what its
+    reader's own page reaches. Never a wildcard: ``connect-src`` names this one
+    origin and nothing else (see ``preview_csp``).
+    """
+    for value in (os.environ.get("API_BASE_URL"), os.environ.get("NEXT_PUBLIC_API_BASE_URL"), settings.WEB_URL):
+        origin = (value or "").strip().rstrip("/")
+        if not origin:
+            continue
+        parsed = urlparse(origin if "//" in origin else f"//{origin}")
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
 class ProjectVaultHtmlDocumentEndpoint(BaseAPIView):
     """Serve a vault HTML file as the preview document, on its own origin.
 
@@ -729,6 +749,8 @@ class ProjectVaultHtmlDocumentEndpoint(BaseAPIView):
             content_type="text/html; charset=utf-8",
             headers={
                 "X-Content-Type-Options": "nosniff",
+                # A Vault file carries no block, so it never asks for the API:
+                # `connect-src` stays closed (plan 2e — the grant is per block).
                 "Content-Security-Policy": preview_csp(_preview_ancestors()),
                 # This document is a preview surface, not a page of the app.
                 "Referrer-Policy": "no-referrer",
@@ -741,3 +763,43 @@ class ProjectVaultHtmlDocumentEndpoint(BaseAPIView):
         # frame-ancestors allow-list is the authoritative check).
         response.xframe_options_exempt = True
         return response
+
+
+class ProjectVaultDocumentTokenEndpoint(BaseAPIView):
+    """Mint the read-only token an interactive document's frame acts with.
+
+    Minted per view, bound to ``(user, block id)`` and good for minutes (plan 2e,
+    :mod:`plane.utils.preview_token`). The app hands it to the frame over
+    ``postMessage`` after the document has loaded — never in the document's URL,
+    which would leak into ``Referer`` headers, history and access logs. The frame
+    only gets one when its block sets ``allow_api``; a block that did not ask for
+    the API has no business holding a credential, so this refuses it.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id, file_id):
+        from plane.utils import preview_token
+
+        project = _project(slug, project_id)
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+        # Only a live document of this project, for a member who may see the vault.
+        if not ProjectVaultFile.objects.filter(id=file_id, project=project, deleted_at__isnull=True).exists():
+            return Response({"error": "File not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        block_id = str(request.data.get("block_id") or "").strip()
+        if not block_id:
+            return Response({"error": "block_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not request.data.get("allow_api"):
+            return Response(
+                {"error": "This document's block does not ask for API access.", "code": "PREVIEW_API_NOT_ALLOWED"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        try:
+            return Response(
+                preview_token.mint_preview_token(
+                    user=request.user, block_id=block_id, slug=slug, project_id=project.id
+                )
+            )
+        except preview_token.PreviewTokenError as error:
+            return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)

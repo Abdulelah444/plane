@@ -98,12 +98,17 @@ _BLOCK_FIELDS = {
     ),
     "open_items": ("type", "title"),
     "checks": ("type", "title"),
-    "html": ("type", "title", "enabled"),
-    # A mermaid or chart block is summarised from its caption/title on the
-    # server, so a title is all a descriptor may carry; it is never offered to
-    # the model (see CODE_BUILT_BLOCK_TYPES in template_blocks).
-    "mermaid": ("type", "title"),
-    "chart": ("type", "title"),
+    # The visual blocks say *what* the picture is, not just that there is one
+    # (see THE VISUAL BLOCK CONTRACT in template_blocks): ``kind`` is what the
+    # model writes, ``prompt`` is what it must show, ``allow_scripts`` and
+    # ``allow_api`` are what the sandboxed frame may do, ``min_height`` is how
+    # tall the frame starts. ``enabled`` stays for templates authored before
+    # ``kind`` existed.
+    "html": ("type", "title", "kind", "prompt", "allow_scripts", "allow_api", "min_height", "enabled"),
+    # A mermaid or chart block is that kind by definition, so ``kind`` is not a
+    # field of its own here.
+    "mermaid": ("type", "title", "prompt", "min_height"),
+    "chart": ("type", "title", "prompt", "min_height"),
 }
 
 #: Column / card-field descriptor fields, by type.
@@ -127,6 +132,12 @@ def _block_types() -> tuple[str, ...]:
     from plane.utils.template_blocks import ALLOWED_BLOCK_TYPES
 
     return tuple(ALLOWED_BLOCK_TYPES)
+
+
+def _visual_kinds() -> tuple[str, ...]:
+    from plane.utils.template_blocks import VISUAL_KINDS
+
+    return tuple(VISUAL_KINDS)
 
 
 def slugify_heading(heading) -> str:
@@ -453,15 +464,26 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                 )
             )
 
-    for name in ("min_items", "min_rows", "exact_lines", "max_lines"):
+    for name in ("min_items", "min_rows", "exact_lines", "max_lines", "min_height"):
         if block.get(name) is not None and not isinstance(block.get(name), int):
             problems.append(_problem(f"{path}.{name}", f"{name} must be a whole number."))
     if block.get("source_block") is not None and not isinstance(block.get("source_block"), int):
         problems.append(_problem(f"{path}.source_block", "source_block must be the index of a sibling block."))
-    if block.get("enabled") is not None and not isinstance(block.get("enabled"), bool):
-        problems.append(_problem(f"{path}.enabled", "enabled must be true or false."))
+    for name in ("enabled", "allow_scripts", "allow_api"):
+        if block.get(name) is not None and not isinstance(block.get(name), bool):
+            problems.append(_problem(f"{path}.{name}", f"{name} must be true or false."))
     if block.get("role") not in (None, "tasks"):
         problems.append(_problem(f"{path}.role", 'role is either "tasks" or left out.'))
+
+    if btype in ("html", "mermaid") and block.get("kind") is not None:
+        kind = block.get("kind")
+        if btype == "mermaid":
+            problems.append(_problem(f"{path}.kind", "A mermaid block is a mermaid diagram: leave kind out."))
+        elif kind not in _visual_kinds():
+            problems.append(_problem(f"{path}.kind", f'kind must be one of: {", ".join(_visual_kinds())}.'))
+    if btype in ("html", "mermaid", "chart"):
+        if "prompt" in block and not isinstance(block.get("prompt"), str):
+            problems.append(_problem(f"{path}.prompt", "prompt must be the text of what the visual shows."))
 
     if btype == "checklist":
         fixed = block.get("fixed_items")
