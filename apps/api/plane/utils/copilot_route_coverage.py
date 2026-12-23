@@ -58,6 +58,8 @@ REGISTERED_ROUTES: dict[str, str] = {
     "copilot-change-history": "copilot",
     "copilot-stream": "copilot",
     "copilot-inline-edit": "copilot",
+    "copilot-selection-suggestions": "copilot",
+    "copilot-selection-picks": "copilot",
     "copilot-work-item-suggestions": "copilot",
     "copilot-resume": "copilot",
     # One pending ``insert_visual`` proposal for the app's own Place action: the

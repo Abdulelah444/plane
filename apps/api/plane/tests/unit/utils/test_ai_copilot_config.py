@@ -133,7 +133,9 @@ class TestProviderResolutionOrder:
         assert ai_provider.has_personal_provider(object()) is True
 
     def test_task_keys_match_the_documented_set(self):
-        assert set(AI_TASK_KEYS) == {"chat", "description", "sections", "agents"}
+        # ``suggestions`` is the editor's selection dropdown: a fast task, so a small quick
+        # model can serve it while the chat keeps the strong one.
+        assert set(AI_TASK_KEYS) == {"chat", "description", "sections", "agents", "suggestions"}
 
 
 @pytest.mark.unit

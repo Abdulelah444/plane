@@ -52,8 +52,21 @@ from plane.utils.copilot._helpers import (
 )
 
 
+def _plain(text: str) -> str:
+    """A summary as plain text: only the characters every database can hold.
+
+    Undo plans are stored as JSON, and a database whose encoding is not UTF-8 (a box seeded
+    with SQL_ASCII) rejects the JSON form of typographic punctuation (``\u201c`` and the
+    like) even when the value itself is fine. The summaries are sentences for a person, so
+    the ASCII form reads the same.
+    """
+    return (
+        str(text).encode("ascii", "replace").decode("ascii").replace("?", "'") if not str(text).isascii() else str(text)
+    )
+
+
 def _plan(steps: list[dict], summary: str) -> dict:
-    return {"undoable": True, "steps": steps, "summary": summary}
+    return {"undoable": True, "steps": steps, "summary": _plain(summary)}
 
 
 def _not_undoable(reason: str) -> dict:
@@ -1416,14 +1429,10 @@ def _snap_insert_visual(user, slug, args, project, project_id):
         page = _resolve_page(user, slug, project_id, args.get("target_id") or args.get("page_id") or "")
         if page is None:
             return snapshot
-        snapshot.update(
-            {"document_kind": "page", "document_id": str(page.id), "html": page.description_html or ""}
-        )
+        snapshot.update({"document_kind": "page", "document_id": str(page.id), "html": page.description_html or ""})
         return snapshot
 
-    issue = _resolve_issue(
-        user, slug, project_id, args.get("target_id") or args.get("identifier") or ""
-    )
+    issue = _resolve_issue(user, slug, project_id, args.get("target_id") or args.get("identifier") or "")
     if issue is None:
         return snapshot
     snapshot.update({"document_kind": "issue", "document_id": str(issue.id), "html": issue.description_html or ""})
