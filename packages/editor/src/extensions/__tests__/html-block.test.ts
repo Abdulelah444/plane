@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 // local imports
 import { buildSrcDoc, HTML_BLOCK_SANDBOX, withShellMeta } from "../data-block/html-block";
+import { HTML_BLOCK_SANDBOX as SHARED_SANDBOX } from "../data-block/sandbox";
 import { dataBlockToHtml } from "../data-block/types";
 
 describe("html block: sandbox", () => {
@@ -18,6 +19,10 @@ describe("html block: sandbox", () => {
 
   it("matches the vault preview's contract", () => {
     expect(HTML_BLOCK_SANDBOX).toBe("allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox");
+  });
+
+  it("is the one shared sandbox, not a second copy", () => {
+    expect(HTML_BLOCK_SANDBOX).toBe(SHARED_SANDBOX);
   });
 });
 

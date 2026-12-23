@@ -58,4 +58,15 @@ export type { CommentMarkOptions } from "@/extensions/comment";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
 export { DataBlockExtension } from "@/extensions/data-block/extension";
 export type { TDataBlockCommentHandlers } from "@/extensions/data-block/extension";
+export {
+  HTML_BLOCK_SANDBOX,
+  HTML_BLOCK_MESSAGE_KEY,
+  HTML_BLOCK_SHELL_SCRIPT,
+  HTML_BLOCK_STORAGE_SHIM,
+  HTML_BLOCK_THEME_COLORS,
+  buildSrcDoc,
+  withInitialTheme,
+  withShellMeta,
+} from "@/extensions/data-block/sandbox";
+export type { THtmlBlockFrameMessage, THtmlBlockHostMessage, THtmlBlockTheme } from "@/extensions/data-block/sandbox";
 export type { AISectionExtensionStorage, TSectionBlockAttributes } from "@/extensions/ai-section";
