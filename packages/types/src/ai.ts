@@ -865,7 +865,20 @@ export type TWorkspaceAgentSettings = {
   safety?: TCopilotSafetySettings;
   /** Whether search by meaning is on for this workspace. */
   search_by_meaning?: boolean;
+  /** How much description history this workspace keeps, and the dedup window. */
+  version_history?: TVersionHistorySettings;
   budgets?: TCopilotBudgets;
+};
+
+/** How many description versions a work item or page keeps. */
+export type TVersionHistorySettings = {
+  /** Versions kept per entity for this workspace. */
+  limit: number;
+  /** The instance-wide default the environment sets. */
+  instance_limit: number;
+  /** Seconds within which one author's saves collapse into one version (instance-wide). */
+  dedup_window_seconds: number;
+  range: { min: number; max: number; window_min: number; window_max: number };
 };
 
 /** A workspace's safety rails for big changes. */
@@ -907,6 +920,8 @@ export type TWorkspaceAgentSettingsUpdate = {
     Pick<TCopilotSafetySettings, "plan_threshold_cards" | "plan_threshold_items" | "max_items_per_change">
   >;
   search_by_meaning?: boolean;
+  /** How many versions to keep per work item/page; null puts the workspace back on the instance default. */
+  version_history?: { limit: number | null };
   /** Daily token caps; null clears a cap (unlimited). */
   budgets?: Partial<Record<"workspace_token_budget" | "user_token_budget", number | null>>;
 };

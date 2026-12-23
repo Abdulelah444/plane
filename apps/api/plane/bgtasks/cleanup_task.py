@@ -24,12 +24,16 @@ from plane.db.models import (
     APIActivityLog,
     IssueDescriptionVersion,
     WebhookLog,
+    Workspace,
 )
 from plane.utils.exception_logger import log_exception
+from plane.utils.version_history import history_limit
 
 
 logger = logging.getLogger("plane.worker")
 BATCH_SIZE = 500
+# How many workspaces to stream at a time when trimming to each one's own cap.
+WORKSPACE_BATCH_SIZE = 200
 
 
 def process_cleanup_task(
@@ -83,6 +87,41 @@ def process_cleanup_task(
 
 
 # Queryset functions for each cleanup task — each yields primary keys to delete
+def process_version_cleanup_task(
+    queryset_func: Callable,
+    model,
+    task_name: str,
+):
+    """Batch-delete versions past each workspace's own cap, one workspace at a time.
+
+    The cap is a workspace setting, so a single global ``row_num > N`` window
+    would be wrong for every workspace that changed it. Instead the trim runs per
+    workspace with that workspace's cap, and a final pass with no workspace runs
+    the instance default to catch rows of a workspace that has since been deleted
+    (those have no ``ai_settings`` left to consult).
+    """
+    logger.info(f"Starting {task_name} cleanup task")
+
+    processed = 0
+    for workspace in iter_workspaces():
+        process_cleanup_task(
+            queryset_func=lambda ws=workspace: queryset_func(ws),
+            model=model,
+            task_name=f"{task_name} (workspace {workspace.id})",
+        )
+        processed += 1
+
+    # The instance-default pass: rows whose workspace is gone (or which a
+    # per-workspace pass could not see) are still trimmed to the default.
+    process_cleanup_task(
+        queryset_func=lambda: queryset_func(None),
+        model=model,
+        task_name=f"{task_name} (instance default)",
+    )
+
+    logger.info(f"{task_name} cleanup task completed", extra={"workspaces_processed": processed})
+
+
 def get_api_logs_queryset():
     """Get API activity logs older than the API retention window."""
     cutoff_time = timezone.now() - timedelta(days=settings.API_ACTIVITY_LOG_RETENTION_DAYS)
@@ -105,8 +144,13 @@ def get_email_logs_queryset():
     )
 
 
-def get_page_versions_queryset():
-    """Get page versions beyond the maximum allowed (20 per page)."""
+def get_page_versions_queryset(workspace=None):
+    """Get page versions beyond the maximum allowed, per page.
+
+    The cap is the workspace's own when one is given (see
+    :mod:`plane.utils.version_history`), else the instance default.
+    """
+    limit = history_limit(workspace)
     subq = (
         PageVersion.all_objects.annotate(
             row_num=Window(
@@ -115,7 +159,7 @@ def get_page_versions_queryset():
                 order_by=F("created_at").desc(),
             )
         )
-        .filter(row_num__gt=20)
+        .filter(row_num__gt=limit)
         .values("id")
     )
 
@@ -126,8 +170,9 @@ def get_page_versions_queryset():
     )
 
 
-def get_issue_description_versions_queryset():
-    """Get issue description versions beyond the maximum allowed (20 per issue)."""
+def get_issue_description_versions_queryset(workspace=None):
+    """Get issue description versions beyond the maximum allowed, per issue."""
+    limit = history_limit(workspace)
     subq = (
         IssueDescriptionVersion.all_objects.annotate(
             row_num=Window(
@@ -136,7 +181,7 @@ def get_issue_description_versions_queryset():
                 order_by=F("created_at").desc(),
             )
         )
-        .filter(row_num__gt=20)
+        .filter(row_num__gt=limit)
         .values("id")
     )
 
@@ -144,6 +189,16 @@ def get_issue_description_versions_queryset():
         IssueDescriptionVersion.all_objects.filter(id__in=Subquery(subq))
         .values_list("id", flat=True)
         .iterator(chunk_size=BATCH_SIZE)
+    )
+
+
+def iter_workspaces():
+    """Every live workspace, streamed so a large instance is a memory-safe loop."""
+    return (
+        Workspace.objects.filter(deleted_at__isnull=True)
+        .only("id", "ai_settings")
+        .order_by("id")
+        .iterator(chunk_size=WORKSPACE_BATCH_SIZE)
     )
 
 
@@ -199,7 +254,7 @@ def delete_email_notification_logs():
 @shared_task
 def delete_page_versions():
     """Delete excess page versions."""
-    process_cleanup_task(
+    process_version_cleanup_task(
         queryset_func=get_page_versions_queryset,
         model=PageVersion,
         task_name="Page Version",
@@ -209,7 +264,7 @@ def delete_page_versions():
 @shared_task
 def delete_issue_description_versions():
     """Delete excess issue description versions."""
-    process_cleanup_task(
+    process_version_cleanup_task(
         queryset_func=get_issue_description_versions_queryset,
         model=IssueDescriptionVersion,
         task_name="Issue Description Version",

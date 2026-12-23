@@ -550,6 +550,35 @@ EMAIL_LOG_RETENTION_DAYS = _retention_days("EMAIL_LOG_RETENTION_DAYS", 7)
 # after this many days, everything else in ``copilot_audit_logs`` stays.
 COPILOT_AUDIT_READ_RETENTION_DAYS = _retention_days("COPILOT_AUDIT_READ_RETENTION_DAYS", 30)
 
+
+def _positive_int(env_var, default, *, minimum=1):
+    """
+    Read a positive whole number from the environment, falling back to the
+    default when the variable is unset, unparseable, or below ``minimum``.
+    ``minimum`` is 1 everywhere it is used here: a zero/negative cap or window
+    would either delete every version or collapse every save into one.
+    """
+    raw = os.environ.get(env_var)
+    if raw is None:
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value >= minimum else default
+
+
+# How many description versions are kept per work item / page. The cleanup
+# tasks (``delete_page_versions``, ``delete_issue_description_versions``) trim
+# past this, and the page-save path trims inline. A workspace may lower (or
+# raise) it for itself; this is the instance default every other workspace gets.
+VERSION_HISTORY_LIMIT = _positive_int("VERSION_HISTORY_LIMIT", 20)
+
+# The quiet window, in seconds, during which one person's consecutive saves
+# collapse into a single version instead of a new one. A large value saves rows
+# and loses granularity; a small one records every keystroke burst.
+VERSION_DEDUP_WINDOW_SECONDS = _positive_int("VERSION_DEDUP_WINDOW_SECONDS", 600)
+
 # Instance Changelog URL
 INSTANCE_CHANGELOG_URL = os.environ.get("INSTANCE_CHANGELOG_URL", "")
 

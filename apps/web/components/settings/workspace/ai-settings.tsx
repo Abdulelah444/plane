@@ -17,6 +17,7 @@ import type {
   TCopilotBudgets,
   TCopilotSafetySettings,
   TSearchByMeaningSettings,
+  TVersionHistorySettings,
   TWorkspaceAIEntity,
   TWorkspaceAITool,
 } from "@plane/types";
@@ -28,6 +29,7 @@ import {
   WorkspaceBudgetsSection,
   WorkspaceInlineAISection,
   WorkspaceSafetySection,
+  WorkspaceVersionHistorySection,
   useWorkspaceCopilotSettings,
 } from "./copilot-sections";
 
@@ -303,9 +305,11 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
   const [liveSurfaces, setLiveSurfaces] = useState<Record<string, boolean> | null>(null);
   const [liveSafety, setLiveSafety] = useState<TCopilotSafetySettings | null>(null);
   const [liveBudgets, setLiveBudgets] = useState<TCopilotBudgets | null>(null);
+  const [liveVersionHistory, setLiveVersionHistory] = useState<TVersionHistorySettings | null>(null);
   const surfaces = liveSurfaces ?? copilotSettings?.surfaces;
   const safety = liveSafety ?? copilotSettings?.safety;
   const budgets = liveBudgets ?? copilotSettings?.budgets;
+  const versionHistory = liveVersionHistory ?? copilotSettings?.version_history;
 
   // Admins also see every copilot rating. Fetch only when admin, so members
   // never pay (or see) the feedback surface.
@@ -543,6 +547,18 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           budgets={budgets}
           onSaved={(next) => {
             setLiveBudgets(next);
+            void mutateCopilotSettings();
+          }}
+        />
+      )}
+
+      {versionHistory && (
+        <WorkspaceVersionHistorySection
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          versionHistory={versionHistory}
+          onSaved={(next) => {
+            setLiveVersionHistory(next);
             void mutateCopilotSettings();
           }}
         />

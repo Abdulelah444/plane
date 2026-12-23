@@ -7,7 +7,12 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkspaceBudgetsSection, WorkspaceInlineAISection, WorkspaceSafetySection } from "../copilot-sections";
+import {
+  WorkspaceBudgetsSection,
+  WorkspaceInlineAISection,
+  WorkspaceSafetySection,
+  WorkspaceVersionHistorySection,
+} from "../copilot-sections";
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("@plane/blocks/toast", () => ({ setToast: toast }));
@@ -46,6 +51,14 @@ const safety = (overrides: Record<string, unknown> = {}) => ({
 const budgets = (overrides: Record<string, unknown> = {}) => ({
   workspace_token_budget: null as number | null,
   user_token_budget: null as number | null,
+  ...overrides,
+});
+
+const versionHistory = (overrides: Record<string, unknown> = {}) => ({
+  limit: 20,
+  instance_limit: 20,
+  dedup_window_seconds: 600,
+  range: { min: 1, max: 1000, window_min: 1, window_max: 86400 },
   ...overrides,
 });
 
@@ -173,5 +186,65 @@ describe("WorkspaceBudgetsSection", () => {
     expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
       budgets: expect.objectContaining({ user_token_budget: null }),
     });
+  });
+});
+
+describe("WorkspaceVersionHistorySection", () => {
+  it("shows the current cap, the instance default and the dedup window", () => {
+    render(
+      <WorkspaceVersionHistorySection workspaceSlug="ws" isAdmin versionHistory={versionHistory()} onSaved={vi.fn()} />
+    );
+
+    expect((screen.getByTestId("version-history-limit") as HTMLInputElement).value).toBe("20");
+    expect(screen.getByText(/20 by default/)).toBeTruthy();
+    // The window is described in plain words, not raw seconds.
+    expect(screen.getByTestId("version-history-window").textContent).toBe("10 minutes");
+  });
+
+  it("saves a raised cap", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    render(
+      <WorkspaceVersionHistorySection workspaceSlug="ws" isAdmin versionHistory={versionHistory()} onSaved={onSaved} />
+    );
+
+    const field = screen.getByTestId("version-history-limit") as HTMLInputElement;
+    await user.tripleClick(field);
+    await user.keyboard("35");
+    await user.click(screen.getByTestId("version-history-save"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", { version_history: { limit: 35 } });
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it("resets to the instance default with null", async () => {
+    const user = userEvent.setup();
+    render(
+      <WorkspaceVersionHistorySection
+        workspaceSlug="ws"
+        isAdmin
+        versionHistory={versionHistory({ limit: 5, instance_limit: 20 })}
+        onSaved={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByText("Reset to the instance default (20)"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", { version_history: { limit: null } });
+  });
+
+  it("keeps a member's view read-only", () => {
+    render(
+      <WorkspaceVersionHistorySection
+        workspaceSlug="ws"
+        isAdmin={false}
+        versionHistory={versionHistory()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    // No save affordance, and no reset link, for someone who cannot change it.
+    expect(screen.queryByTestId("version-history-save")).toBeNull();
+    expect(screen.queryByText(/Reset to the instance default/)).toBeNull();
   });
 });

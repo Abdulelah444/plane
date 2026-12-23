@@ -11,7 +11,7 @@ import useSWR from "swr";
 import { Button } from "@makeplane/propel/components/button";
 import { setToast } from "@plane/blocks/toast";
 import { AICopilotService } from "@plane/services";
-import type { TCopilotBudgets, TCopilotSafetySettings } from "@plane/types";
+import type { TCopilotBudgets, TCopilotSafetySettings, TVersionHistorySettings } from "@plane/types";
 // local imports
 
 const copilotService = new AICopilotService();
@@ -373,3 +373,138 @@ export function useWorkspaceCopilotSettings(workspaceSlug: string) {
     copilotService.getWorkspaceAgentSettings(workspaceSlug)
   );
 }
+
+/** Seconds as a friendly duration: "10 minutes", "1 hour", "45 seconds". */
+function describeWindow(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0 seconds";
+  if (seconds % 3600 === 0) return `${seconds / 3600} hour${seconds === 3600 ? "" : "s"}`;
+  if (seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? "" : "s"}`;
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
+}
+
+/**
+ * How much description history the workspace keeps.
+ *
+ * The cap is the admin's to change; the dedup window is owned by the instance
+ * (an environment setting), so it is shown read-only for context — changing it
+ * needs a redeploy. Identical consecutive saves never spend a slot, and the
+ * helper text says so, because that is the part people notice ("I edited and
+ * there is no new version").
+ */
+export const WorkspaceVersionHistorySection = observer(function WorkspaceVersionHistorySection({
+  workspaceSlug,
+  isAdmin,
+  versionHistory,
+  onSaved,
+}: Props & {
+  versionHistory: TVersionHistorySettings;
+  onSaved: (next: TVersionHistorySettings) => void;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const { min, max } = versionHistory.range;
+
+  const value = draft ?? versionHistory.limit;
+  const isDirty = draft !== null && draft !== versionHistory.limit;
+
+  const save = async () => {
+    if (draft === null) return;
+    setIsSaving(true);
+    try {
+      const response = await copilotService.updateWorkspaceAgentSettings(workspaceSlug, {
+        version_history: { limit: draft },
+      });
+      if (response?.version_history) onSaved(response.version_history);
+      setDraft(null);
+      setToast({ type: "success", title: "Saved", message: "Version history updated." });
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not save the version history setting." });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const reset = async () => {
+    setIsSaving(true);
+    try {
+      // null clears the workspace value, so the workspace follows the instance
+      // default — including if an operator later changes it via the env.
+      const response = await copilotService.updateWorkspaceAgentSettings(workspaceSlug, {
+        version_history: { limit: null },
+      });
+      if (response?.version_history) onSaved(response.version_history);
+      setDraft(null);
+      setToast({ type: "success", title: "Reset", message: "Back to the instance default." });
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not reset the version history setting." });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-h6-medium text-primary">Version history</h3>
+        <p className="text-body-sm-regular text-tertiary">
+          How many earlier versions of a work item description or a page are kept, per item. The oldest are dropped
+          first. A save that changes nothing — identical to the version before it — is not recorded at all, so it never
+          takes one of these slots.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-start gap-6">
+        <NumberField
+          label="Versions kept per item"
+          hint={`${versionHistory.instance_limit} by default. Between ${min} and ${max}.`}
+          value={value}
+          min={min}
+          max={max}
+          onChange={(next) => setDraft(next)}
+          testId="version-history-limit"
+        />
+        <div className="flex flex-col gap-1">
+          <span className="text-body-sm-medium text-primary">Saves merged into one version</span>
+          <span className="text-caption-sm-regular text-tertiary">
+            Saves by the same person within {describeWindow(versionHistory.dedup_window_seconds)} become one version.
+            Set for the whole instance (VERSION_DEDUP_WINDOW_SECONDS).
+          </span>
+          <span className="text-body-sm-regular text-secondary" data-testid="version-history-window">
+            {describeWindow(versionHistory.dedup_window_seconds)}
+          </span>
+        </div>
+      </div>
+      {isAdmin && isDirty && (
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            stretch="auto"
+            variant="primary"
+            onClick={save}
+            disabled={isSaving}
+            loading={isSaving}
+            label="Save version history"
+            data-testid="version-history-save"
+          />
+          <Button
+            size="sm"
+            stretch="auto"
+            variant="secondary"
+            onClick={() => setDraft(null)}
+            disabled={isSaving}
+            label="Cancel"
+          />
+        </div>
+      )}
+      {isAdmin && (
+        <button
+          type="button"
+          className="w-fit text-caption-sm-regular text-accent-primary hover:underline disabled:opacity-50"
+          disabled={isSaving || value === versionHistory.instance_limit}
+          onClick={reset}
+        >
+          Reset to the instance default ({versionHistory.instance_limit})
+        </button>
+      )}
+    </div>
+  );
+});

@@ -69,6 +69,13 @@ from plane.utils.copilot_agent_safety import (
     max_consecutive_failures,
 )
 from plane.utils.copilot_embedding import SEARCH_BY_MEANING_KEY, search_by_meaning_enabled
+from plane.utils.version_history import (
+    VERSION_HISTORY_LIMIT_KEY,
+    history_limit,
+    history_limits,
+    instance_dedup_window,
+    instance_history_limit,
+)
 from plane.utils.copilot_plan import (
     DEFAULT_MAX_ITEMS_PER_CHANGE,
     DEFAULT_PLAN_THRESHOLD_CARDS,
@@ -778,6 +785,17 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                 },
             },
             "search_by_meaning": search_by_meaning_enabled(workspace),
+            # How much description history a work item (or page) keeps. The
+            # instance sets a default from the environment; a workspace admin
+            # may keep more or fewer for their own workspace. The dedup window
+            # is an instance-level save-path decision, shown read-only so an
+            # admin can see what it is.
+            "version_history": {
+                "limit": history_limit(workspace),
+                "instance_limit": instance_history_limit(),
+                "dedup_window_seconds": instance_dedup_window(),
+                "range": history_limits(),
+            },
             "budgets": {
                 "workspace_token_budget": workspace_token_budget(workspace),
                 "user_token_budget": user_token_budget(workspace),
@@ -922,6 +940,40 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                     {"error": "search_by_meaning must be true or false"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates[SEARCH_BY_MEANING_KEY] = value
+        if "version_history" in request.data:
+            sent = request.data.get("version_history")
+            if not isinstance(sent, dict):
+                return Response({"error": "version_history must be an object"}, status=status.HTTP_400_BAD_REQUEST)
+            if "limit" in sent:
+                bounds = history_limits()
+                raw = sent.get("limit")
+                if raw is None:
+                    # Clearing the box puts the workspace back on the instance
+                    # default rather than storing a number that only happens to
+                    # match it today.
+                    updates[VERSION_HISTORY_LIMIT_KEY] = None
+                elif (
+                    isinstance(raw, bool)
+                    or not isinstance(raw, int)
+                    or not (bounds["min"] <= raw <= bounds["max"])
+                ):
+                    return Response(
+                        {
+                            "error": (
+                                "version_history.limit must be a whole number between "
+                                f"{bounds['min']} and {bounds['max']}"
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                else:
+                    updates[VERSION_HISTORY_LIMIT_KEY] = raw
+            unknown = sorted(set(sent) - {"limit"})
+            if unknown:
+                return Response(
+                    {"error": f"version_history only accepts limit; unknown: {', '.join(unknown)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         if "budgets" in request.data:
             sent = request.data.get("budgets")
             if not isinstance(sent, dict):
@@ -945,8 +997,8 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
             return Response(
                 {
                     "error": "Send agent_approval_policy, agents_enabled, members_can_create_rules, builtins, "
-                    "agent_daily_tokens, agent_max_consecutive_failures, surfaces, safety, search_by_meaning "
-                    "or budgets."
+                    "agent_daily_tokens, agent_max_consecutive_failures, surfaces, safety, search_by_meaning, "
+                    "version_history or budgets."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
