@@ -143,8 +143,20 @@ export type TDataBlockData =
   | ({ kind: "checks" } & TFlagsPayload)
   | THtmlBlockData;
 
-/** HTML the model or a person wrote, shown only inside the sandboxed iframe. */
-export type THtmlBlockData = { kind: "htmlBlock"; html: string; sourceVisible?: boolean };
+/**
+ * HTML the model or a person wrote, shown only inside the sandboxed iframe.
+ *
+ * `caption` / `title` are the only part of the block a reader outside the editor
+ * can be told about: the source itself is never handed to a reader (see
+ * `htmlBlockFallbackText`).
+ */
+export type THtmlBlockData = {
+  kind: "htmlBlock";
+  html: string;
+  sourceVisible?: boolean;
+  caption?: string;
+  title?: string;
+};
 
 export const isDataBlockData = (value: unknown): value is TDataBlockData =>
   typeof value === "object" && value !== null && "kind" in value;
@@ -172,6 +184,17 @@ const rowsTable = (columns: string[], rows: string[][], rowIds?: string[]): stri
     })
     .join("");
   return `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+};
+
+/**
+ * What a reader who is not looking at the editor is told about an HTML block:
+ * its caption, else its title, else nothing at all. The block's source is never
+ * returned — a plain-HTML reader would either show it as a wall of markup or
+ * (on the server) risk emitting it as live markup.
+ */
+export const htmlBlockFallbackText = (data: THtmlBlockData): string => {
+  const label = typeof data.caption === "string" ? data.caption : typeof data.title === "string" ? data.title : "";
+  return label.trim();
 };
 
 /**
@@ -244,10 +267,14 @@ export const dataBlockToHtml = (data: TDataBlockData): string => {
     }
 
     case "htmlBlock": {
-      // The block's whole point is showing HTML, but the fallback is text: a
-      // reader outside the sandboxed iframe must never execute it.
-      if (!data.html || !data.html.trim()) return "<p>None.</p>";
-      return `<p>${escapeText(data.html)}</p>`;
+      // The block's whole point is showing HTML, so the stored source is only
+      // ever rendered inside the sandboxed iframe. Every reader outside it — an
+      // export, search, the Copilot re-reading its own work, a notification —
+      // gets the block's caption/title, never the source. With no caption there
+      // is nothing worth saying, so the fallback is empty rather than a
+      // paragraph of escaped markup.
+      const label = htmlBlockFallbackText(data);
+      return label ? `<p>${escapeText(label)}</p>` : "";
     }
 
     default:

@@ -56,18 +56,41 @@ describe("html block: shell", () => {
   });
 });
 
-describe("html block: plain fallback is never live markup", () => {
-  it("escapes the source so a reader cannot execute it", () => {
-    const html = dataBlockToHtml({ kind: "htmlBlock", html: '<img src=x onerror="alert(1)">' });
-    expect(html).not.toContain("<img");
+describe("html block: plain fallback carries meaning, not source", () => {
+  const source = '<div class="chart"><button onclick="go()">Next</button></div>';
 
+  it("shows the caption instead of the source", () => {
+    const html = dataBlockToHtml({ kind: "htmlBlock", html: source, caption: "Signup flow, three steps" });
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    expect(holder.textContent).toBe("Signup flow, three steps");
+    expect(holder.querySelector("pre")).toBeNull();
+  });
+
+  it("falls back to the title when there is no caption", () => {
+    const html = dataBlockToHtml({ kind: "htmlBlock", html: source, title: "Login diagram" });
+    expect(html).toContain("Login diagram");
+    expect(html).not.toContain("chart");
+  });
+
+  it("emits nothing at all without a caption, rather than a dump of markup", () => {
+    expect(dataBlockToHtml({ kind: "htmlBlock", html: source })).toBe("");
+    expect(dataBlockToHtml({ kind: "htmlBlock", html: source, caption: "   " })).toBe("");
+  });
+
+  it("never puts the source in the fallback, escaped or otherwise", () => {
+    const html = dataBlockToHtml({ kind: "htmlBlock", html: source, caption: "a chart" });
+    expect(html).not.toContain("class=");
+    expect(html).not.toContain("onclick");
+    expect(html).not.toContain("&lt;div");
+    expect(html).not.toContain('chart"><button');
+  });
+
+  it("escapes a hostile caption", () => {
+    const html = dataBlockToHtml({ kind: "htmlBlock", html: source, caption: "<img src=x onerror=alert(1)>" });
     const holder = document.createElement("div");
     holder.innerHTML = html;
     expect(holder.querySelector("img")).toBeNull();
-    expect(holder.querySelector("script")).toBeNull();
-  });
-
-  it("says None. for an empty block", () => {
-    expect(dataBlockToHtml({ kind: "htmlBlock", html: "" })).toBe("<p>None.</p>");
+    expect(holder.textContent).toBe("<img src=x onerror=alert(1)>");
   });
 });

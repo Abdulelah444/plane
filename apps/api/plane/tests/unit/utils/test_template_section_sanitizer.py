@@ -79,6 +79,65 @@ class TestDataBlockSanitizer:
 
 
 @pytest.mark.unit
+class TestHtmlBlockFallback:
+    """A server-side render must never emit a visual's source as reader text."""
+
+    SOURCE = '<div class="chart"><button onclick="go()">Next</button></div>'
+
+    def test_the_source_is_no_longer_wrapped_in_pre_code(self):
+        from plane.utils.template_blocks import _render_html_block
+
+        out = _render_html_block(self.SOURCE)
+        assert "<pre>" not in out
+        assert "<code>" not in out
+        assert "class=" not in out
+        assert "onclick" not in out
+
+    def test_a_bare_source_becomes_a_neutral_placeholder(self):
+        from plane.utils.template_blocks import _render_html_block
+
+        out = _render_html_block(self.SOURCE)
+        assert out == "<p>an embedded HTML visual</p>"
+
+    def test_a_caption_is_what_the_reader_sees(self):
+        from plane.utils.template_blocks import _render_html_block
+
+        out = _render_html_block({"html": self.SOURCE, "caption": "Signup flow"})
+        assert out == "<p>Signup flow</p>"
+
+    def test_the_blocks_own_title_is_the_caption_when_the_payload_has_none(self):
+        from plane.utils.template_blocks import render_blocks
+
+        html = render_blocks([{"type": "html", "title": "Renewal diagram"}], {"0": {"html": self.SOURCE}})
+        assert html == "<p>Renewal diagram</p>"
+
+    def test_a_caption_is_escaped_text_not_markup(self):
+        from plane.utils.template_blocks import _render_html_block
+
+        out = _render_html_block({"html": self.SOURCE, "caption": "<img src=x onerror=alert(1)>"})
+        assert out == "<p>&lt;img src=x onerror=alert(1)&gt;</p>"
+        assert "<img" not in out
+
+    def test_the_rendered_block_keeps_its_shape_without_the_source(self):
+        from plane.utils.template_blocks import render_blocks
+
+        blocks = [{"type": "html"}]
+        data = {"0": {"html": self.SOURCE, "caption": "A flow"}}
+        html = render_blocks(blocks, data)
+
+        assert html == "<p>A flow</p>"
+        assert "onclick" not in html
+        # The payload stays in the block; only the reader-facing text changes.
+        assert data["0"]["html"] == self.SOURCE
+
+    def test_an_empty_block_still_says_none(self):
+        from plane.utils.template_blocks import _render_html_block
+
+        assert _render_html_block("") == "<p>None.</p>"
+        assert _render_html_block(None) == "<p>None.</p>"
+
+
+@pytest.mark.unit
 class TestAnchorIdSanitizer:
     """Card/row/field ids are the stable anchor targets; they must round-trip."""
 
@@ -88,7 +147,7 @@ class TestAnchorIdSanitizer:
             '<h3 data-card-id="R3">R3. Open the gate</h3>'
             '<table><tbody><tr data-field-key="refused_when"><th>Refused when</th>'
             "<td>before noon</td></tr></tbody></table>"
-            '<table><thead><tr><th></th><th>Job</th></tr></thead><tbody>'
+            "<table><thead><tr><th></th><th>Job</th></tr></thead><tbody>"
             '<tr data-row-id="T2"><td>T2</td><td>File a ticket</td></tr></tbody></table>'
             "</section>"
         )

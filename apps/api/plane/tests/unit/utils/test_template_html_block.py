@@ -47,18 +47,23 @@ class TestHtmlOffByDefault:
 
 @pytest.mark.unit
 class TestHtmlNeverExecutesInTheRenderer:
-    def test_the_fallback_is_escaped_text(self):
+    """A server-side render must never emit the source, live or as text."""
+
+    def test_the_source_is_never_emitted(self):
         html = render_blocks(
             [{"type": "html"}],
             {"0": {"html": '<img src=x onerror="alert(1)">'}},
         )
         assert "<img" not in html
-        assert "&lt;img" in html
+        assert "&lt;img" not in html
+        assert html == "<p>an embedded HTML visual</p>"
 
-    def test_a_script_is_escaped_not_emitted(self):
+    def test_a_script_is_neither_emitted_nor_escaped_into_the_document(self):
         html = render_blocks([{"type": "html"}], {"0": {"html": "<script>alert(1)</script>"}})
         assert "<script" not in html
-        assert "&lt;script&gt;" in html
+        assert "&lt;script&gt;" not in html
+        assert "alert(1)" not in html
+        assert "<pre>" not in html and "<code>" not in html
 
     def test_an_empty_html_block_says_none(self):
         assert "None." in render_blocks([{"type": "html"}], {"0": {"html": ""}})
@@ -68,6 +73,15 @@ class TestHtmlNeverExecutesInTheRenderer:
             [{"type": "html"}],
             {"0": {"html": '<a href="x" onclick="evil()">go</a>'}},
         )
-        # The source is text inside <code>, so it yields no elements at all.
+        # The source is not text any more, so it yields no elements at all.
         assert "<a " not in html
-        assert "&lt;a href=" in html
+        assert "evil()" not in html
+        assert "go" not in html
+
+    def test_a_caption_is_the_reader_facing_text(self):
+        html = render_blocks(
+            [{"type": "html"}],
+            {"0": {"html": '<a href="x" onclick="evil()">go</a>', "caption": "A flow"}},
+        )
+        assert html == "<p>A flow</p>"
+        assert "evil()" not in html

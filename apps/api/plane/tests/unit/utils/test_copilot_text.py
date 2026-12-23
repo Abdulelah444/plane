@@ -4,6 +4,8 @@
 
 """Long-text Markdown rendering, outline/section lookup and cursor paging."""
 
+import json
+
 import pytest
 
 from plane.utils.copilot_text import (
@@ -33,18 +35,14 @@ class TestCopilotMarkdown:
         assert "alert(1)" not in markdown
 
     def test_outline_lists_every_heading_with_its_size(self):
-        markdown = markdown_of_html(
-            "<h2>Overview</h2><p>Context.</p><h2>Tasks</h2><p>Do it.</p>"
-        )
+        markdown = markdown_of_html("<h2>Overview</h2><p>Context.</p><h2>Tasks</h2><p>Do it.</p>")
         outline = outline_of(markdown)
         assert [entry["name"] for entry in outline] == ["Overview", "Tasks"]
         assert all(entry["size"] > 0 for entry in outline)
 
     def test_outline_assigns_unique_ids_and_empty_flag(self):
         # The first "Tasks" heading has nothing under it; the second holds the tasks.
-        markdown = markdown_of_html(
-            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>"
-        )
+        markdown = markdown_of_html("<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>")
         outline = outline_of(markdown)
         assert [entry["id"] for entry in outline] == ["h1", "h2"]
         assert [entry["name"] for entry in outline] == ["Tasks", "Tasks"]
@@ -58,9 +56,7 @@ class TestCopilotMarkdown:
         assert outline[0]["empty"] is False
 
     def test_html_file_extraction_emits_markdown_headings(self):
-        text, _ = extract_text(
-            name="plan.html", data=b"<html><body><h2>Tasks</h2><p>Do it.</p></body></html>"
-        )
+        text, _ = extract_text(name="plan.html", data=b"<html><body><h2>Tasks</h2><p>Do it.</p></body></html>")
         assert text.startswith("## Tasks")
         assert [entry["name"] for entry in outline_of(text)] == ["Tasks"]
 
@@ -68,9 +64,7 @@ class TestCopilotMarkdown:
         # Work item descriptions must keep dropping scripts and templates; only
         # HTML *files* recover that hidden content (see source_extraction).
         markdown = markdown_of_html(
-            "<h2>Tasks</h2><p>Do it</p>"
-            "<script>alert(1)</script>"
-            "<template><p>hidden</p></template>"
+            "<h2>Tasks</h2><p>Do it</p><script>alert(1)</script><template><p>hidden</p></template>"
         )
         assert "Do it" in markdown
         assert "alert(1)" not in markdown
@@ -78,13 +72,80 @@ class TestCopilotMarkdown:
 
 
 @pytest.mark.unit
+class TestVisualBlocksReadAsText:
+    """A visual must never come back to a reader as its own source."""
+
+    SOURCE = '<div class="chart"><button onclick="go()">Next</button></div>'
+
+    @staticmethod
+    def _block(data: str, fallback: str = "") -> str:
+        escaped = data.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        return (
+            f'<div data-block="true" data-block-kind="htmlBlock" data-block-id="blk-1" '
+            f'data-block-data="{escaped}">{fallback}</div>'
+        )
+
+    def test_an_old_block_with_nothing_readable_reads_as_the_placeholder(self):
+        markdown = markdown_of_html(self._block('{"kind": "htmlBlock", "html": "x"}'))
+        assert markdown == "an embedded HTML visual"
+
+    def test_an_old_block_stored_source_only_drops_it(self):
+        # The old insert_html_block shape: source in the payload, no fallback.
+        payload = json.dumps({"kind": "htmlBlock", "html": self.SOURCE})
+        escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        markdown = markdown_of_html(
+            f'<div data-block="true" data-block-kind="htmlBlock" data-block-id="blk-1" '
+            f'data-block-data="{escaped}"><div class="data-block-fallback"></div></div>'
+        )
+        assert "onclick" not in markdown
+        assert "class=" not in markdown
+        assert markdown == "an embedded HTML visual"
+
+    def test_children_that_echo_the_payload_are_replaced(self):
+        payload = json.dumps({"kind": "htmlBlock", "html": self.SOURCE})
+        escaped = payload.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        child_source = self.SOURCE.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        markdown = markdown_of_html(
+            f'<div data-block="true" data-block-kind="htmlBlock" data-block-id="blk-1" '
+            f'data-block-data="{escaped}"><pre><code>{child_source}</code></pre></div>'
+        )
+        assert "onclick" not in markdown
+        assert markdown == "an embedded HTML visual"
+
+    def test_a_caption_is_what_the_reader_gets(self):
+        markdown = markdown_of_html(self._block('{"kind": "htmlBlock", "html": "x", "caption": "Signup flow"}'))
+        assert markdown == "Signup flow"
+
+    def test_the_editors_own_fallback_is_left_alone(self):
+        # The editor writes the caption as children; those already read, so the
+        # block keeps its structure and prose around it is untouched.
+        html = f"<p>Before.</p>{self._block('{{}}', '<p>A flow</p>')}<p>After.</p>"
+        markdown = markdown_of_html(html)
+        assert "Before." in markdown
+        assert "A flow" in markdown
+        assert "After." in markdown
+
+    def test_a_work_item_description_reads_as_prose_and_a_summary(self):
+        # The read_work_item contract: text, not source.
+        description = "<h2>What it is</h2><p>Membership.</p>" + self._block(
+            '{"kind": "htmlBlock", "html": "x", "caption": "Renewal flow"}'
+        )
+        markdown = markdown_of_html(description)
+        assert "## What it is" in markdown
+        assert "Membership." in markdown
+        assert "Renewal flow" in markdown
+        assert "data-block" not in markdown
+        assert "onclick" not in markdown
+        assert markdown.count("Renewal flow") == 1
+
+    def _source_escaped(self) -> str:
+        return self.SOURCE.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+@pytest.mark.unit
 class TestCopilotPaging:
     def _long_description(self):
-        return (
-            "<h2>Background</h2><p>"
-            + ("word " * 6000)
-            + "</p><h2>Tasks</h2><ul><li>Create the folder</li></ul>"
-        )
+        return "<h2>Background</h2><p>" + ("word " * 6000) + "</p><h2>Tasks</h2><ul><li>Create the folder</li></ul>"
 
     def test_a_long_document_pages_with_cursor_and_outline(self):
         markdown = markdown_of_html(self._long_description())
@@ -128,9 +189,7 @@ class TestCopilotPaging:
         # Two "Tasks" headings: the first empty, the second long. Paging the
         # second by id must advance and never report an invalid cursor.
         markdown = markdown_of_html(
-            "<h2>Tasks</h2><h2>Tasks</h2><p>"
-            + ("word " * 6000)
-            + "</p><h2>End</h2><p>tail</p>"
+            "<h2>Tasks</h2><h2>Tasks</h2><p>" + ("word " * 6000) + "</p><h2>End</h2><p>tail</p>"
         )
         first = page_into({"identifier": "DEMO-2"}, markdown, "description_text", section="h2", cap=2000)
         assert first["section"] == "h2"
@@ -164,9 +223,7 @@ class TestCopilotPaging:
         assert "Overview" in result["error"]
 
     def test_an_ambiguous_section_name_lists_matches_never_first(self):
-        markdown = markdown_of_html(
-            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>"
-        )
+        markdown = markdown_of_html("<h2>Tasks</h2><h2>Tasks</h2><ul><li>One</li><li>Two</li></ul>")
         result = page_into({}, markdown, "text", section="Tasks", cap=2000)
         assert result["truncated"] is False
         assert "ambiguous" in result["error"]
@@ -177,9 +234,7 @@ class TestCopilotPaging:
         assert all(m["size"] >= 0 for m in matches)
 
     def test_a_section_can_be_fetched_by_id(self):
-        markdown = markdown_of_html(
-            "<h2>Tasks</h2><h2>Tasks</h2><ul><li>Two</li></ul>"
-        )
+        markdown = markdown_of_html("<h2>Tasks</h2><h2>Tasks</h2><ul><li>Two</li></ul>")
         result = page_into({}, markdown, "text", section="h2", cap=2000)
         assert "Two" in result["text"]
         assert result["section"] == "h2"

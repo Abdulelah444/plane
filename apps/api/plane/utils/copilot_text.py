@@ -369,15 +369,77 @@ def _normalize_markdown(value: str) -> str:
     return value.strip()
 
 
+# A data block is a ProseMirror atom whose payload lives in an attribute. That
+# attribute is the block's source (JSON, sometimes holding a whole HTML
+# document), not text anybody should read: a reader gets the block's caption, or
+# a neutral placeholder — exactly the fallback the editor itself writes.
+_BLOCK_PLACEHOLDERS = {"htmlBlock": "an embedded HTML visual"}
+# Children a plain fallback is made of (text, a heading, a list, a table).
+_FALLBACK_TAGS = {"table", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "a", "p", "div", "span"}
+
+
+def block_reader_text(kind: str, data: dict) -> str:
+    """The one line a reader is told about a data block, from its caption/title."""
+    caption = str(data.get("caption") or data.get("title") or "").strip()
+    if caption:
+        return caption
+    return _BLOCK_PLACEHOLDERS.get(kind, "")
+
+
+def _block_children_read(block: Tag, raw: str) -> bool:
+    """True when a block's children already read as text, not as its source.
+
+    A fallback the editor writes is plain text, a heading, a list or a table. A
+    block whose children carry the source instead — a ``<pre>`` of it, a copy of
+    the payload, a lived-in ``<div class=…>`` — has nothing readable in it, and
+    handing that to a reader is the bug this fixes.
+    """
+    text = _collapse_space(block.get_text(" "))
+    if not text:
+        return False
+    # A copy of the payload is the source, whatever wraps it.
+    if raw:
+        for candidate in (text, text.replace("&quot;", '"').replace("&#x27;", "'").replace("&#39;", "'")):
+            if candidate in raw:
+                return False
+    return all((child.name or "").lower() in _FALLBACK_TAGS for child in block.find_all(True))
+
+
+def _replace_data_blocks(soup: BeautifulSoup) -> None:
+    """Swap a block with no readable fallback for the summary a reader should see.
+
+    The payload stays in the attributes; only what a reader is told changes: the
+    caption if the block has one, a neutral placeholder otherwise, and never the
+    source. A block whose children already read is left alone, so a document's
+    structure survives.
+    """
+    for block in soup.find_all("div", attrs={"data-block": True}):
+        raw = block.get("data-block-data") or ""
+        if _block_children_read(block, raw):
+            continue
+        try:
+            payload = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            payload = {}
+        label = block_reader_text(str(block.get("data-block-kind") or ""), payload if isinstance(payload, dict) else {})
+        replacement = soup.new_tag("p")
+        if label:
+            replacement.string = label
+        block.replace_with(replacement)
+
+
 def markdown_of_html(html: Optional[str]) -> str:
     """Render stored HTML as clean Markdown (never raw markup).
 
     Headings, lists and tables survive as Markdown structure so the outline and
-    section lookup work on real documents; scripts/styles are dropped.
+    section lookup work on real documents; scripts/styles are dropped. A visual
+    block is summarised from its caption — its source is never reader text, so a
+    description the Copilot wrote does not come back to it as escaped markup.
     """
     if not html:
         return ""
     soup = BeautifulSoup(strip_comment_marks(html), "html.parser")
+    _replace_data_blocks(soup)
     rendered = _render_children(soup)
     return _normalize_markdown(rendered)
 

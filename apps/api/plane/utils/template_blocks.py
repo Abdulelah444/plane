@@ -180,10 +180,28 @@ def _render_cards(card_block: dict, payload: dict) -> str:
 
 
 def _render_html_block(raw) -> str:
-    """The html block's plain fallback: its source as escaped text, never live markup."""
-    if not isinstance(raw, str) or not raw.strip():
-        return "<p>None.</p>"
-    return f"<pre><code>{_html.escape(raw)}</code></pre>"
+    """The html block's reader-facing fallback: its caption/title, never its source.
+
+    A server-side renderer must never emit executable markup into an exported
+    document, and it must never dump the source either: escaped source reaches
+    every reader as one wall of ``<div class=…>``, which is exactly what makes an
+    exported or re-read document look broken. What is emitted here is **text** —
+    the block's caption or title if it has one, otherwise a neutral placeholder.
+    The real picture is the block's snapshot, added separately; this is the
+    fallback for a reader that has none.
+    """
+    if isinstance(raw, dict):
+        source = raw.get("html")
+        has_source = isinstance(source, str) and source.strip()
+        caption = str(raw.get("caption") or raw.get("title") or "").strip()
+        if not has_source and not caption:
+            return "<p>None.</p>"
+        return f"<p>{_html.escape(caption)}</p>" if caption else "<p>an embedded HTML visual</p>"
+    if isinstance(raw, str) and raw.strip():
+        # A bare string payload has no caption to show, only source. Show the
+        # placeholder: the source itself is never reader-facing text.
+        return "<p>an embedded HTML visual</p>"
+    return "<p>None.</p>"
 
 
 def _render_open_items(rows) -> str:
@@ -277,7 +295,16 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             # The model may write HTML only here, and only when the template
             # asked for this block. It is never executed by our renderer: the
             # block stores it and the editor shows it in a sandboxed iframe.
-            raw = payload.get("html") if isinstance(payload, dict) else payload
+            # A payload may be the bare source (the model's contract) or the
+            # block shape with a caption; only the caption is reader-facing.
+            if isinstance(payload, dict):
+                raw = {
+                    "html": payload.get("html"),
+                    "caption": payload.get("caption"),
+                    "title": payload.get("title") or block.get("title"),
+                }
+            else:
+                raw = payload
             out.append(_render_html_block(raw))
 
         elif btype == "open_items":

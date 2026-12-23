@@ -239,6 +239,48 @@ class TestExecuteCapabilities:
         assert "data-block-kind=\"htmlBlock\"" in item.description_html
 
     @pytest.mark.django_db
+    def test_a_work_item_with_an_html_block_reads_back_as_a_description(self, project, item, create_user):
+        # Insert a visual through the real writer, then read the work item the way
+        # the copilot does on its next turn: prose plus a summary, never source.
+        execute_action(
+            create_user,
+            project.workspace.slug,
+            "insert_html_block",
+            {
+                "project_id": str(project.id),
+                "identifier": str(item.id),
+                "html": '<div class="chart"><button onclick="go()">Next</button></div>',
+                "caption": "Renewal flow",
+            },
+        )
+        item.refresh_from_db()
+        result = read_work_item(create_user, item, include_comments=False)
+
+        description = result["description_text"]
+        assert "Membership module." in description
+        assert "Renewal flow" in description
+        # None of the source, escaped or otherwise, reaches the model.
+        assert "onclick" not in description
+        assert "class=" not in description
+        assert "&lt;div" not in description
+        assert "<div" not in description
+        assert "data-block-data" not in description
+
+    @pytest.mark.django_db
+    def test_an_html_block_without_a_caption_reads_as_a_placeholder(self, project, item, create_user):
+        # A block written before captions existed has an empty fallback; it still
+        # must not come back as a wall of markup.
+        item.description_html = (
+            '<div data-block="true" data-block-kind="htmlBlock" data-block-id="blk-old" '
+            'data-block-data="{&quot;kind&quot;:&quot;htmlBlock&quot;,&quot;html&quot;:&quot;x&quot;}">'
+            '<div class="data-block-fallback"></div></div>'
+        )
+        item.save(update_fields=["description_html"])
+
+        result = read_work_item(create_user, item, include_comments=False)
+        assert result["description_text"] == "an embedded HTML visual"
+
+    @pytest.mark.django_db
     def test_archive_is_reversible_and_does_not_delete(self, project, item, create_user):
         result = execute_action(
             create_user,

@@ -1309,12 +1309,19 @@ def _execute_insert_html_block(user, slug, args, project, project_id):
     import json as _json
     import uuid as _uuid
 
-    payload = _json.dumps({"kind": "htmlBlock", "html": fragment})
+    # The caption is the block's readable fallback: exports, search and the
+    # assistant's own readers get one line about the visual, never its source.
+    caption = (args.get("caption") or "").strip()
+    payload_data = {"kind": "htmlBlock", "html": fragment}
+    if caption:
+        payload_data["caption"] = caption
+    payload = _json.dumps(payload_data)
     escaped = _html.escape(payload, quote=True)
+    fallback = f"<p>{_html.escape(caption)}</p>" if caption else ""
     block = (
         f'<div data-block="true" data-block-kind="htmlBlock" '
         f'data-block-id="blk-{_uuid.uuid4().hex[:10]}" data-block-data="{escaped}">'
-        f'<div class="data-block-fallback"></div></div>'
+        f'{fallback}</div>'
     )
     existing = issue.description_html or "<p></p>"
     combined = block if args.get("append") is False else f"{existing}{block}"
@@ -2514,6 +2521,14 @@ TOOLS = [
                         "project_id": {"type": "string"},
                         "identifier": {"type": "string"},
                         "html": {"type": "string", "description": "A self-contained HTML fragment"},
+                        "caption": {
+                            "type": "string",
+                            "description": (
+                                "One short line saying what the visual shows. It is what readers who "
+                                "cannot run the HTML (exports, search, the assistant re-reading this "
+                                "work item) see instead of the source, so always pass one."
+                            ),
+                        },
                         "append": {
                             "type": "boolean",
                             "description": "Append to the description (default) or replace it",

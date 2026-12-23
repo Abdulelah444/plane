@@ -219,16 +219,28 @@ describe("plain HTML fallback", () => {
   });
 
   it("never emits live markup for an html block fallback", () => {
-    // The fallback is text: a reader outside the sandboxed iframe must not run it.
-    const html = dataBlockToHtml({ kind: "htmlBlock", html: "<img src=x onerror=alert(1)>" });
+    // The fallback is text: a reader outside the sandboxed iframe must not run it,
+    // and must not be handed the source either.
+    const html = dataBlockToHtml({ kind: "htmlBlock", html: "<img src=x onerror=alert(1)>", caption: "a chart" });
     expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img");
+    expect(html).not.toContain("&lt;img");
+    expect(html).toBe("<p>a chart</p>");
 
-    // Parsed as HTML, the escaped text yields no element and no handler.
+    // Parsed as HTML, the fallback yields no element and no handler.
     const holder = document.createElement("div");
     holder.innerHTML = html;
     expect(holder.querySelector("img")).toBeNull();
     expect(holder.innerHTML).not.toContain("<img");
+  });
+
+  it("leaves an html block without a caption with no fallback at all", () => {
+    expect(dataBlockToHtml({ kind: "htmlBlock", html: "<img src=x>" })).toBe("");
+  });
+
+  it("keeps the source lossless while the fallback is only the caption", () => {
+    // data-block-data is written from the node's attrs, not from the fallback
+    // text, so what the editor re-reads on reload is unchanged.
+    expect(emptyBlockData("htmlBlock")).toEqual({ kind: "htmlBlock", html: "" });
   });
 });
 
