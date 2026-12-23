@@ -97,6 +97,10 @@ export const RichTextEditor = forwardRef(function RichTextEditor(
         }),
       }}
       extendedEditorProps={{}}
+      // What a data block needs to resolve a Vault reference: an HTML document
+      // too large to store in its block lives in this project's vault. `rest`
+      // can still override it for a surface that shows another project.
+      documentSource={projectId ? { workspaceSlug, projectId } : undefined}
       {...rest}
       containerClassName={cn("relative pb-3 pl-3", containerClassName)}
     />

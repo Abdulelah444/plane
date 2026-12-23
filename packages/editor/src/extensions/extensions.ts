@@ -54,6 +54,7 @@ type TArguments = Pick<
   IEditorProps,
   | "aiHandler"
   | "disabledExtensions"
+  | "documentSource"
   | "flaggedExtensions"
   | "fileHandler"
   | "getEditorMetaData"
@@ -73,6 +74,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
   const {
     aiHandler,
     disabledExtensions,
+    documentSource,
     enableHistory,
     fileHandler,
     flaggedExtensions,
@@ -138,7 +140,7 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     AISectionExtension(aiHandler),
     SectionRegenerateExtension(aiHandler),
     TemplateSectionExtension(aiHandler?.templateSectionHandlers),
-    DataBlockExtension(aiHandler?.dataBlockCommentHandlers),
+    DataBlockExtension({ handlers: aiHandler?.dataBlockCommentHandlers, documentSource }),
     UtilityExtension({
       disabledExtensions,
       flaggedExtensions,

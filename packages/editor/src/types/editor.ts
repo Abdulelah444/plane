@@ -16,6 +16,7 @@ import type { TCommentAnchorTarget } from "@plane/types";
 import type { TCommentThreadLocation } from "@/helpers/comment-thread";
 // extension types
 import type { TTextAlign } from "@/extensions";
+import type { TDocumentSource } from "@/extensions/data-block/document-url";
 // plane editor imports
 import type {
   IEditorPropsExtended,
@@ -249,6 +250,14 @@ export type IEditorProps = {
   selectionActions?: TEditorSelectionActions;
   displayConfig?: TDisplayConfig;
   disabledExtensions: TExtensions[];
+  /**
+   * The workspace and project this editor is showing. An HTML data block whose
+   * document is too large to store inline keeps a reference to a Vault file, and
+   * this is what resolves it to the served document URL. Omit it in a surface
+   * with no project: inline documents render regardless, and a block that holds
+   * only a reference says it cannot be loaded rather than showing a blank frame.
+   */
+  documentSource?: TDocumentSource;
   editable: boolean;
   editorClassName?: string;
   editorProps?: EditorProps;

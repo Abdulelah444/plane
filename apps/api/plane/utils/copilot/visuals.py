@@ -32,6 +32,8 @@ import re
 import uuid
 from typing import Optional
 
+from plane.utils.copilot import document_storage
+
 #: The three contents a visual can hold. ``mermaid`` and ``chart`` are their own
 #: block kinds; ``html`` is stored as the editor's ``htmlBlock`` payload with its
 #: document kind made explicit (``kindOf: "html"``).
@@ -57,9 +59,13 @@ _FALLBACK_LABEL = {
 #: editor mints, so locating a block by id works the same on both sides.
 BLOCK_ID_PREFIX = "blk-"
 
-#: A diagram is kilobytes, not megabytes. A multi-megabyte payload is a bug (the
-#: document should be vaulted and referenced, card 6/8), so it is refused rather
-#: than stored where it would bloat every save, search hit and export.
+#: A diagram or a chart is kilobytes, not megabytes. A multi-megabyte payload is
+#: a bug, so it is refused rather than stored where it would bloat every save,
+#: search hit and export. An HTML *document* is exempt: above
+#: :data:`document_storage.INLINE_DOCUMENT_LIMIT` it is written to the Vault and
+#: the block holds a reference instead (see
+#: :func:`plane.utils.copilot.document_storage.store_document`), so however large
+#: the document, the block itself stays small.
 MAX_VISUAL_BYTES = 512 * 1024
 
 #: The statement a Mermaid source may start with. The renderer fails on anything
@@ -209,12 +215,17 @@ def validate_chart(chart) -> dict:
 
 
 def build_payload(kind: str, *, mermaid: Optional[str] = None, chart=None, html: Optional[str] = None,
-                  caption: str = "", title: str = "") -> dict:
+                  caption: str = "", title: str = "", ref: Optional[str] = None) -> dict:
     """The ``data-block-data`` payload for one visual, validated and normalised.
 
     Exactly one source is required and it must match ``kind``. The payload is the
     editor's payload shape (``TMermaidBlockData`` / ``TChartBlockData`` /
     ``THtmlBlockData``), never a wrapper of our own.
+
+    An HTML document may arrive as ``html`` (its source) or as ``ref`` (a Vault
+    reference, which is what a large document is stored as). A reference is only
+    accepted for ``html``, and only in the exact shape
+    :func:`plane.utils.copilot.document_storage.vault_ref` writes.
     """
     kind = (kind or "").strip().lower()
     if kind not in KINDS:
@@ -225,6 +236,15 @@ def build_payload(kind: str, *, mermaid: Optional[str] = None, chart=None, html:
         "chart": chart is not None,
         "html": html is not None,
     }
+    if ref is not None and kind != "html":
+        raise VisualError(f"`ref` is only for `html` documents; a {kind} is stored in the block itself.")
+    if kind == "html" and ref is not None:
+        if html is not None:
+            raise VisualError("Pass either `html` (the document's source) or `ref` (a Vault reference), not both.")
+        file_id = document_storage.parse_ref(ref)
+        if file_id is None:
+            raise VisualError("`ref` must be a Vault reference of the form `vault:<file id>`.")
+        supplied["html"] = True
     given = [name for name, present in supplied.items() if present]
     if given != [kind]:
         if not given:
@@ -249,7 +269,14 @@ def build_payload(kind: str, *, mermaid: Optional[str] = None, chart=None, html:
             payload["caption"] = caption
         return payload
 
-    payload = {"kind": "htmlBlock", "kindOf": "html", "html": _require_str(html, "html")}
+    if ref is not None:
+        payload = {
+            "kind": "htmlBlock",
+            "kindOf": "html",
+            "ref": document_storage.vault_ref(document_storage.parse_ref(ref)),
+        }
+    else:
+        payload = {"kind": "htmlBlock", "kindOf": "html", "html": _require_str(html, "html")}
     if caption:
         payload["caption"] = caption
     if title:
@@ -257,11 +284,67 @@ def build_payload(kind: str, *, mermaid: Optional[str] = None, chart=None, html:
     return payload
 
 
+def split_large_document(payload: dict, *, block_id: str, project, user) -> dict:
+    """Return ``payload`` with a document too large to inline written to the Vault.
+
+    The one decision the block makes about storage (see
+    :mod:`plane.utils.copilot.document_storage`): up to the inline limit the
+    document stays in the block as ``html``; above it the source is saved to the
+    project's Vault and the block carries ``ref: "vault:<file id>"`` instead.
+
+    A payload that is already a reference, or that is not an HTML document, is
+    returned unchanged. So is one with no ``project`` / ``user`` to save into (a
+    caller outside a request): nothing is stored under a guessed identity. Such a
+    document then fails :func:`_check_size`, which is the honest answer — a
+    caller with a project must split it, and one without cannot store it at all.
+
+    Raises :class:`VisualError` when the document must be vaulted and could not
+    be, so a failed save can never be mistaken for a successful write.
+    """
+    if not isinstance(payload, dict) or visual_kind_of_payload(payload) != "html":
+        return payload
+    source = payload.get("html")
+    if not isinstance(source, str) or document_storage.is_inline(source):
+        return payload
+    if project is None or user is None:
+        return payload
+
+    stored = document_storage.store_document(
+        project,
+        source,
+        title=str(payload.get("caption") or payload.get("title") or f"Visual {block_id}"),
+        user=user,
+    )
+    if "error" in stored:
+        raise VisualError(
+            f"This document is larger than {document_storage.INLINE_DOCUMENT_LIMIT // 1024} KB, "
+            f"so it belongs in the project Vault, and it could not be saved there: {stored['error']}"
+        )
+
+    vaulted = {key: value for key, value in payload.items() if key != "html"}
+    vaulted["ref"] = stored["ref"]
+    return vaulted
+
+
 def _payload_bytes(payload: dict) -> int:
     return len(json.dumps(payload).encode("utf-8"))
 
 
 def _check_size(payload: dict, kind: str) -> None:
+    if kind == "html":
+        # A document is stored by where it lives, not by the size limit: one that
+        # is too large to inline is a reference to the Vault (see
+        # `split_large_document`), and a reference is always small. Reaching this
+        # with source means either the split was skipped by a caller without a
+        # project, or it did not happen — either way, say what to do.
+        source = payload.get("html")
+        if isinstance(source, str) and not document_storage.is_inline(source):
+            raise VisualError(
+                f"This document is {document_storage.document_bytes(source) // 1024} KB, over the "
+                f"{document_storage.INLINE_DOCUMENT_LIMIT // 1024} KB a block holds inline. "
+                "Save it to the project Vault and reference it instead."
+            )
+        return
     size = _payload_bytes(payload)
     if size > MAX_VISUAL_BYTES:
         raise VisualError(
@@ -322,12 +405,18 @@ def fallback_html(kind: str, payload: dict) -> str:
     return _rows_table(["Visual", "Caption"], [[_FALLBACK_LABEL[kind], summary or "—"]])
 
 
-def render_visual_block(payload, *, block_id: Optional[str] = None) -> str:
+def render_visual_block(payload, *, block_id: Optional[str] = None, project=None, user=None) -> str:
     """Render one visual payload as the ``<div data-block>`` the editor writes.
 
     ``payload`` is the block's data (see :func:`build_payload`); ``block_id`` is
     any existing ``blk-…`` when replacing in place, a fresh one otherwise. This
     is the single builder every visual writer goes through.
+
+    ``project`` / ``user`` are what an HTML document too large to inline is saved
+    to the Vault with (:func:`split_large_document`). Omit them only where there
+    is nothing to save into — an export, a test helper — and pass an inline-sized
+    document; a large one raises :class:`VisualError` rather than being stored
+    where it would bloat every save.
     """
     if not isinstance(payload, dict):
         raise VisualError("A visual payload must be an object.")
@@ -335,6 +424,7 @@ def render_visual_block(payload, *, block_id: Optional[str] = None) -> str:
     visual_kind = "html" if kind == "htmlBlock" else kind
     if visual_kind not in KINDS:
         raise VisualError(f"Unsupported visual kind: “{kind or 'nothing'}”.")
+    payload = split_large_document(payload, block_id=block_id or new_block_id(), project=project, user=user)
     _check_size(payload, visual_kind)
 
     data = _html.escape(json.dumps(payload), quote=True)

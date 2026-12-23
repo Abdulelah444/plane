@@ -13,6 +13,7 @@ import { CardsBlockView } from "./cards";
 import { ChartBlock } from "./chart";
 import { DataTableBlockView } from "./data-table";
 import { CoverageBlockView } from "./coverage";
+import type { TDocumentSource } from "./document-url";
 import { HtmlBlockView } from "./html-block";
 import { MermaidDiagram, MermaidBlockView } from "./mermaid";
 import { RelationsBlockView } from "./relations";
@@ -117,12 +118,16 @@ const HtmlBlockOrVisualView = (props: NodeViewProps) => {
       );
     }
   }
-  return <HtmlBlockView {...props} />;
+  return <HtmlBlockView {...props} documentSource={documentSourceOf(props)} />;
 };
 
 /** The host's comment plumbing, read off the extension's storage. */
 const commentHandlersOf = (props: NodeViewProps): TDataBlockCommentHandlers | undefined =>
   (props.extension.storage as { handlers?: TDataBlockCommentHandlers } | undefined)?.handlers;
+
+/** The workspace / project this editor shows, read off the extension's storage. */
+const documentSourceOf = (props: NodeViewProps): TDocumentSource | undefined =>
+  (props.extension.storage as { documentSource?: TDocumentSource } | undefined)?.documentSource;
 
 /**
  * The component that draws each block kind. A kind with no entry falls back to
@@ -145,7 +150,35 @@ export type TDataBlockCommentHandlers = {
   onOpenThreads?: (blockId: string) => void;
 };
 
-export const DataBlockExtension = (handlers?: TDataBlockCommentHandlers) =>
+/**
+ * What the extension is given at construction.
+ *
+ * `handlers` is the host's comment plumbing; `documentSource` is the workspace
+ * and project the editor is showing, which is what resolves an HTML block's
+ * Vault reference to its document URL (see ./document-url). Kept as options
+ * rather than a module global so two editors on different projects in one page
+ * each resolve their own.
+ */
+export type TDataBlockExtensionOptions = {
+  handlers?: TDataBlockCommentHandlers;
+  documentSource?: TDocumentSource;
+};
+
+/** The options, in either shape: `{ handlers, documentSource }` or bare handlers. */
+type TDataBlockExtensionArgs = TDataBlockExtensionOptions | TDataBlockCommentHandlers;
+
+export const DataBlockExtension = (options?: TDataBlockExtensionArgs) =>
+  createDataBlockNode(
+    // The historical call shape took the handlers alone (`DataBlockExtension(handlers)`);
+    // still accepted so every existing caller keeps working.
+    isOptionsObject(options) ? options : { handlers: options }
+  );
+
+/** Whether a call passed `{ handlers, documentSource }` rather than bare handlers. */
+const isOptionsObject = (value?: TDataBlockExtensionArgs): value is TDataBlockExtensionOptions =>
+  Boolean(value) && ("handlers" in (value as object) || "documentSource" in (value as object));
+
+const createDataBlockNode = (options: TDataBlockExtensionOptions) =>
   Node.create({
     name: DATA_BLOCK_NODE_NAME,
     group: "block",
@@ -158,7 +191,10 @@ export const DataBlockExtension = (handlers?: TDataBlockCommentHandlers) =>
     isolating: false,
 
     addStorage() {
-      return { handlers } as { handlers?: TDataBlockCommentHandlers };
+      return { handlers: options.handlers, documentSource: options.documentSource } as {
+        handlers?: TDataBlockCommentHandlers;
+        documentSource?: TDocumentSource;
+      };
     },
 
     addAttributes() {

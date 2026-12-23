@@ -29,6 +29,7 @@ export const useEditor = (props: TEditorHookProps) => {
     aiHandler,
     autofocus = false,
     disabledExtensions,
+    documentSource,
     editable = true,
     editorClassName = "",
     editorProps = {},
@@ -72,6 +73,7 @@ export const useEditor = (props: TEditorHookProps) => {
         ...CoreEditorExtensions({
           aiHandler,
           disabledExtensions,
+          documentSource,
           editable,
           enableHistory,
           extendedEditorProps,

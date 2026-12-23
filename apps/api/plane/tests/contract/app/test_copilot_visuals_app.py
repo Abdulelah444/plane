@@ -353,7 +353,14 @@ class TestValidation:
         assert "bar" in result["error"]
 
     @pytest.mark.django_db
-    def test_an_oversized_visual_is_refused(self, project, item, create_user):
+    def test_an_oversized_document_is_vaulted_and_referenced(self, project, item, create_user, monkeypatch):
+        # A document over the inline limit is no longer refused: it is written to
+        # the project Vault and the block carries a reference (see 6/8). Only a
+        # visual that *cannot* be vaulted (a chart, a diagram) has a size limit.
+        monkeypatch.setattr(
+            "django.core.files.storage.FileSystemStorage.save",
+            lambda self, name, content, max_length=None: name,
+        )
         huge = "x" * (600 * 1024)
         result = _run(
             create_user,
@@ -361,8 +368,14 @@ class TestValidation:
             "insert_visual",
             {"target": "work_item", "target_id": str(item.id), "kind": "html", "html": f"<p>{huge}</p>"},
         )
-        assert "error" in result
-        assert "KB" in result["error"] or "vault" in result["error"].lower()
+
+        assert "error" not in result, result
+        item.refresh_from_db()
+        payload = _block_payloads(item.description_html)[0][1]
+        assert "html" not in payload
+        assert payload["ref"].startswith("vault:")
+        # The stored document is never put in the work item's own HTML.
+        assert huge[:64] not in item.description_html
 
     @pytest.mark.django_db
     def test_an_unknown_kind_is_refused(self, project, item, create_user):

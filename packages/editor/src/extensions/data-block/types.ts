@@ -192,7 +192,17 @@ export type TVisualKind = "mermaid" | "chart" | "html";
  */
 export type THtmlBlockData = {
   kind: "htmlBlock";
+  /** The document's source. Empty for a block that holds a `ref` instead. */
   html: string;
+  /**
+   * A Vault reference (`vault:<file id>`) instead of `html`, for a document too
+   * large to store in the block. Exactly one of `html` / `ref` carries the
+   * document: small documents are inline, large ones live in the project Vault
+   * and the block points at them (see `vaultFileIdFromRef` in ./sandbox). Both
+   * render in the same sandboxed frame — the difference is only where the
+   * document is loaded from.
+   */
+  ref?: string;
   /**
    * Which of the three contents this block holds. Optional for back-compat: a
    * block stored before this field existed has only `html`, and is `"html"`.

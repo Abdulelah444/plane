@@ -11,6 +11,8 @@ import { NodeViewWrapper } from "@tiptap/react";
 import { Button } from "@makeplane/propel/components/button";
 import { ArrowCollapseOutline, ArrowExpandOutline, WarningTriangleFilled } from "@makeplane/propel/icons";
 // local imports
+import { vaultDocumentUrl } from "./document-url";
+import type { TDocumentSource } from "./document-url";
 import { HTML_BLOCK_MESSAGE_KEY, HTML_BLOCK_SANDBOX, buildSrcDoc, readAppTheme, withShellMeta } from "./sandbox";
 import type { THtmlBlockTheme } from "./sandbox";
 import type { THtmlBlockData } from "./types";
@@ -23,6 +25,12 @@ type Props = {
   editable: boolean;
   onChange: (data: THtmlBlockData) => void;
   onDelete: () => void;
+  /**
+   * The workspace / project the block lives in, so a Vault reference can be
+   * resolved to its document URL. Absent in a surface that has no project (and
+   * for an inline document, which needs nothing).
+   */
+  documentSource?: TDocumentSource;
 };
 
 /**
@@ -41,7 +49,7 @@ const EXPANDED_MAX_HEIGHT = 4000;
  * app, an error strip that never unmounts the frame, and a View source toggle.
  */
 export const HtmlBlock = (props: Props) => {
-  const { data, editable, onChange, onDelete } = props;
+  const { data, editable, onChange, onDelete, documentSource } = props;
   const [viewSource, setViewSource] = useState(false);
   const [height, setHeight] = useState(160);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -106,7 +114,25 @@ export const HtmlBlock = (props: Props) => {
     }
   }, [theme]);
 
-  const srcdoc = useMemo(() => buildSrcDoc(data.html, theme), [data.html, theme]);
+  // A block holds its document one of two ways (see THtmlBlockData.ref): inline
+  // source, which the host wraps in its shell and shows via `srcDoc`, or a Vault
+  // reference, which is loaded from its own served URL — the same document the
+  // Vault preview loads, so its in-frame `#fragment` navigation works. The shell
+  // (storage shim, height, error and theme reporting) is added to a served
+  // document by the server (`plane/utils/vault_preview.py`), so `srcDoc` is not
+  // built for it.
+  const refUrl = useMemo(
+    () => (data.ref ? vaultDocumentUrl(documentSource as TDocumentSource, data.ref, documentSource?.version) : null),
+    [data.ref, documentSource]
+  );
+  const missingProject = Boolean(data.ref) && !refUrl;
+  const hasDocument = Boolean(refUrl) || Boolean(data.html);
+  const srcdoc = useMemo(
+    () => (data.ref ? "" : buildSrcDoc(data.html, theme)),
+    // `refUrl` is part of the key: a document that arrives as a reference must
+    // not keep the last inline document's shell.
+    [data.ref, data.html, theme]
+  );
 
   const overflow = height > cap;
   const capped = Math.min(height, cap);
@@ -160,7 +186,13 @@ export const HtmlBlock = (props: Props) => {
                   size="sm"
                   stretch="auto"
                   label="Save HTML"
-                  onClick={() => onChange({ ...data, html: draft })}
+                  // Inner HTML wins: saving source replaces whatever the block
+                  // held, including a Vault reference, so a document has exactly
+                  // one source and never two half-authoritative ones.
+                  onClick={() => {
+                    const { ref: _replaced, ...rest } = data;
+                    onChange({ ...rest, html: draft });
+                  }}
                 />
                 <Button
                   variant="secondary"
@@ -175,7 +207,7 @@ export const HtmlBlock = (props: Props) => {
               </div>
             )}
           </div>
-        ) : data.html ? (
+        ) : hasDocument ? (
           <>
             {error && (
               <div
@@ -196,7 +228,11 @@ export const HtmlBlock = (props: Props) => {
                 // Never add allow-same-origin: that would hand the app's origin to
                 // whatever HTML the block holds. See ./sandbox.
                 sandbox={HTML_BLOCK_SANDBOX}
-                srcDoc={srcdoc}
+                // One document, two sources: the block's own source wrapped in the
+                // shell, or the Vault document's served URL. Never both — a frame
+                // with a `src` ignores `srcDoc`, so passing both would be a silent
+                // "which one won".
+                {...(refUrl ? { src: refUrl, key: refUrl } : { srcDoc: srcdoc })}
                 className="block w-full border-0 bg-surface-1"
                 style={{ height: capped }}
                 data-plane-html-theme={theme}
@@ -213,6 +249,12 @@ export const HtmlBlock = (props: Props) => {
               )}
             </div>
           </>
+        ) : missingProject ? (
+          // A reference with no project to resolve it in: the app did not supply
+          // `documentSource`. Say what is wrong rather than draw an empty frame.
+          <p className="p-3 text-caption-sm-regular text-tertiary">
+            This document is stored in the project Vault and cannot be loaded here.
+          </p>
         ) : (
           <p className="p-3 text-caption-sm-regular text-tertiary">No HTML yet. Use View source to add some.</p>
         )}
@@ -247,8 +289,13 @@ export const HtmlBlock = (props: Props) => {
   );
 };
 
-/** The tiptap node view for an HTML block. */
-export const HtmlBlockView = (props: NodeViewProps) => {
+/**
+ * The tiptap node view for an HTML block.
+ *
+ * `documentSource` is not a tiptap prop: the extension reads it from its own
+ * storage and passes it in (see ./extension), which is why it is optional here.
+ */
+export const HtmlBlockView = (props: NodeViewProps & { documentSource?: TDocumentSource }) => {
   const data = (props.node.attrs.data as THtmlBlockData | null) ?? { kind: "htmlBlock", html: "" };
   return (
     <HtmlBlock
@@ -256,6 +303,7 @@ export const HtmlBlockView = (props: NodeViewProps) => {
       editable={props.editor.isEditable}
       onChange={(next) => props.updateAttributes({ data: next })}
       onDelete={props.deleteNode}
+      documentSource={props.documentSource}
     />
   );
 };

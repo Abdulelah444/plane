@@ -10,7 +10,9 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // local imports
 import { HTML_BLOCK_MESSAGE_KEY } from "../data-block/sandbox";
+import type { TDocumentSource } from "../data-block/document-url";
 import { HTML_BLOCK_MAX_HEIGHT, HtmlBlock } from "../data-block/html-block";
+import type { THtmlBlockData } from "../data-block/types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -92,5 +94,98 @@ describe("html block: theme", () => {
     document.documentElement.setAttribute("data-theme", "dark");
     render("<p>x</p>");
     expect(frame().getAttribute("srcdoc")).toContain('data-plane-theme="dark"');
+  });
+});
+
+const FILE_ID = "4c1f4f38-0000-4000-8000-000000000001";
+const DOCUMENT_SOURCE = { workspaceSlug: "acme", projectId: "11111111-2222-3333-4444-555555555555" };
+
+/** Render an HTML block with an explicit payload and document source. */
+const renderWith = (data: THtmlBlockData, documentSource?: TDocumentSource) => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => {
+    root.render(
+      <HtmlBlock data={data} editable documentSource={documentSource} onChange={() => {}} onDelete={() => {}} />
+    );
+  });
+  return container;
+};
+
+describe("html block: where the document comes from", () => {
+  it("an inline document is shown from srcDoc", () => {
+    render("<p>inline</p>");
+    expect(frame().getAttribute("srcdoc")).toContain("inline");
+    expect(frame().getAttribute("src")).toBeNull();
+  });
+
+  it("a Vault reference is loaded from its served document URL, never a blob: URL", () => {
+    renderWith({ kind: "htmlBlock", html: "", ref: `vault:${FILE_ID}` }, DOCUMENT_SOURCE);
+
+    const src = frame().getAttribute("src") ?? "";
+    // The frame loads the document on its own origin, which is what lets it
+    // navigate its own #fragment (a blob: URL cannot). Not srcdoc, not blob:.
+    expect(src).toContain(
+      `/api/workspaces/acme/projects/${DOCUMENT_SOURCE.projectId}/vault/files/${FILE_ID}/document/`
+    );
+    expect(src.startsWith("blob:")).toBe(false);
+    expect(frame().getAttribute("srcdoc")).toBeNull();
+  });
+
+  it("never hands the app's origin to the frame", () => {
+    renderWith({ kind: "htmlBlock", html: "", ref: `vault:${FILE_ID}` }, DOCUMENT_SOURCE);
+    const sandbox = frame().getAttribute("sandbox") ?? "";
+    expect(sandbox).toContain("allow-scripts");
+    expect(sandbox).not.toContain("allow-same-origin");
+  });
+
+  it("a reference with no project says so instead of drawing an empty frame", () => {
+    renderWith({ kind: "htmlBlock", html: "", ref: `vault:${FILE_ID}` });
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.textContent).toContain("stored in the project Vault");
+  });
+
+  it("a malformed reference is not turned into a URL", () => {
+    renderWith({ kind: "htmlBlock", html: "", ref: "vault:../../etc/passwd" }, DOCUMENT_SOURCE);
+    expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("saving source replaces a reference rather than leaving two sources", () => {
+    let saved: THtmlBlockData | null = null;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <HtmlBlock
+          data={{ kind: "htmlBlock", html: "", ref: `vault:${FILE_ID}` }}
+          editable
+          documentSource={DOCUMENT_SOURCE}
+          onChange={(next) => {
+            saved = next;
+          }}
+          onDelete={() => {}}
+        />
+      );
+    });
+    const viewSource = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("View source")
+    );
+    act(() => viewSource?.click());
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "<p>typed</p>");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Save HTML")
+    );
+    act(() => save?.click());
+
+    expect(saved).not.toBeNull();
+    expect(saved!.html).toBe("<p>typed</p>");
+    expect(saved!.ref).toBeUndefined();
   });
 });

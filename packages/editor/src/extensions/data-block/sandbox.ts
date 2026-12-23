@@ -292,6 +292,29 @@ ${HTML_BLOCK_STORAGE_SHIM}
   setTimeout(send, 150);
 })();`;
 
+/**
+ * The prefix a Vault reference carries. Mirrors `REF_PREFIX` in
+ * `apps/api/plane/utils/copilot/document_storage.py`: the two sides must agree on
+ * it, because a block written by one is opened by the other.
+ */
+export const VAULT_REF_PREFIX = "vault:";
+
+/**
+ * The file id inside a Vault reference (`vault:<file id>`), or `null`.
+ *
+ * A document that is too large to store in its block lives in the project Vault
+ * and the block carries this reference instead of its source (see
+ * `documentStorage` on the server). Anything that is not exactly one id is not a
+ * reference: a stray string must never become a URL.
+ */
+export const vaultFileIdFromRef = (ref: unknown): string | null => {
+  if (typeof ref !== "string") return null;
+  const text = ref.trim();
+  if (!text.startsWith(VAULT_REF_PREFIX)) return null;
+  const fileId = text.slice(VAULT_REF_PREFIX.length).trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fileId) ? fileId : null;
+};
+
 const HEAD_OPEN_RE = /<head\b[^>]*>/i;
 const DOCTYPE_RE = /^\s*<!doctype[^>]*>/i;
 const HTML_TAG_RE = /^\s*(<html\b)([^>]*)(>)/i;

@@ -45,6 +45,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
     onChange,
     onTransaction,
     disabledExtensions,
+    documentSource,
     editable,
     editorClassName = "",
     editorProps = {},
@@ -82,7 +83,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       // editor: template sections and typed data blocks. Without these a page
       // containing one would open them as plain HTML.
       TemplateSectionExtension(aiHandler?.templateSectionHandlers),
-      DataBlockExtension(aiHandler?.dataBlockCommentHandlers),
+      DataBlockExtension({ handlers: aiHandler?.dataBlockCommentHandlers, documentSource }),
       Collaboration.configure({
         document: provider.document,
         field: "default",
@@ -104,6 +105,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       aiHandler,
       provider,
       disabledExtensions,
+      documentSource,
       dragDropEnabled,
       extensions,
       extendedEditorProps,

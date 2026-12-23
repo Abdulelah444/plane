@@ -273,7 +273,9 @@ def _execute_insert_visual(user, slug, args, project, project_id):
             title=args.get("title") or "",
         )
         mode, block_id = _resolve_anchor(args.get("anchor"))
-        block = render_visual_block(payload)
+        # A document too large to inline is written to this project's Vault here,
+        # before the block is built, so the block only ever carries a reference.
+        block = render_visual_block(payload, project=project, user=user)
     except VisualError as error:
         return {"error": str(error)}
 

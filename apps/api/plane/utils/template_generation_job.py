@@ -170,10 +170,20 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
                     if data is not None:
                         data = _attach_coverage(declared, data)
                         data = _attach_relations(declared, data, section.heading)
+                        # A document too large to inline is written to the Vault
+                        # now, so what is stored is a reference (see 6/8).
+                        data = _vault_large_documents(data, declared, generation, section)
                         html = render_blocks(declared, data)
                         markdown = ""
                     else:
                         html, markdown = "", ""
+            except _VaultedDocumentError as exc:
+                # The model produced a document that could not be stored where it
+                # has to live: say so in words, not as an exception class name.
+                log_exception(exc)
+                data, html, markdown = None, "", ""
+                error = str(exc) or "The document could not be saved to the Vault."
+                attempts = 0
             except Exception as exc:  # one section failing must never kill the run
                 log_exception(exc)
                 data, html, markdown = None, "", ""
@@ -232,6 +242,65 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
     finally:
         if manage_connections:
             close_old_connections()
+
+
+def _vault_large_documents(data: dict, declared: list, generation: TemplateGeneration, section) -> dict:
+    """Store a too-large generated document in the Vault, leaving a reference.
+
+    The section's data is what gets stored, so a large document has to be
+    replaced *here* — before it is written — by the reference form
+    (:mod:`plane.utils.copilot.document_storage`). A document the Vault refuses
+    is left as source and the section is marked failed: a run must not report
+    success while a visual it was asked for silently went missing.
+    """
+    from plane.utils.copilot import visuals
+
+    if not isinstance(data, dict):
+        return data
+    # The run's author is the person the document is stored as. `created_by=user`
+    # on create is *not* what records it (see `BaseModel.save`: under no current
+    # user it stores NULL), so the acting user is what to trust — both `_run` and
+    # the Copilot's synchronous path create section rows the same way. Without
+    # either, there is nobody to store the file as, and the document is left as
+    # source to fail the section's own size check rather than be written under a
+    # guessed identity.
+    from crum import get_current_user
+
+    user = generation.created_by or get_current_user()
+    project = generation.project
+    if user is None or getattr(user, "pk", None) is None or project is None:
+        return data
+    out = dict(data)
+    for key, payload in list(out.items()):
+        if not isinstance(payload, dict):
+            continue
+        source = payload.get("html")
+        if not isinstance(source, str) or not source.strip():
+            continue
+        block = declared[int(key)] if key.isdigit() and int(key) < len(declared) else {}
+        block = block if isinstance(block, dict) else {}
+        try:
+            visual = visuals.build_payload(
+                "html",
+                html=source,
+                caption=str(payload.get("caption") or payload.get("title") or block.get("title") or ""),
+            )
+            visual = visuals.split_large_document(
+                visual,
+                block_id=f"{section.key}-{key}",
+                project=project,
+                user=user,
+            )
+        except visuals.VisualError as error:
+            raise _VaultedDocumentError(str(error)) from error
+        if "ref" in visual:
+            out[key] = {**payload, "ref": visual["ref"]}
+            out[key].pop("html", None)
+    return out
+
+
+class _VaultedDocumentError(Exception):
+    """A large document could not be stored; the section's data is unusable."""
 
 
 def _collected(section, rows, data_by_key):

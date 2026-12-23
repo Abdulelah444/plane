@@ -4,9 +4,12 @@
 
 """The template-section node round-trips the sanitizer; legacy data-hint is stripped."""
 
+import html
 import importlib
+import json
 
 import pytest
+from bs4 import BeautifulSoup
 
 from plane.utils.content_validator import validate_html_content
 
@@ -70,12 +73,86 @@ class TestDataBlockSanitizer:
         assert "<table>" in clean
 
     def test_a_script_inside_a_block_is_still_removed(self):
+        # The script here is a CHILD of the block: markup that nh3 descends into,
+        # so it is stripped exactly like a script anywhere else in a document.
+        # This is NOT the same as a document stored inside `data-block-data`: that
+        # is an escaped string in an attribute, and it survives untouched (see
+        # TestHtmlDocumentInAttribute). Do not "fix" one test by breaking the
+        # other — the block's children are markup, its payload is data.
         html = '<div data-block="true" data-block-kind="htmlBlock"><script>alert(1)</script><p>x</p></div>'
         valid, _message, clean = validate_html_content(html)
 
         assert valid
         assert "<script" not in clean
         assert "alert(1)" not in clean
+
+
+@pytest.mark.unit
+class TestHtmlDocumentInAttribute:
+    """A `kind: "html"` document lives as JSON inside `data-block-data`.
+
+    This is the plan-2a assumption, tested rather than assumed: nh3 works on the
+    *markup* of the document and escapes `data-block-data` back to a plain
+    attribute value, so it never descends into the JSON inside it. A complete
+    document — doctype, its own `<script>`, its own in-frame navigation — therefore
+    survives a save untouched, and the sanitizer needs no widening for it.
+
+    The counterpart test is `test_a_script_inside_a_block_is_still_removed`: a
+    `<script>` that is a *child* of the block is markup and is still stripped.
+    """
+
+    @staticmethod
+    def _block(payload: dict) -> str:
+        data = html.escape(json.dumps(payload), quote=True)
+        return f'<div data-block="true" data-block-kind="htmlBlock" data-block-data="{data}"></div>'
+
+    @staticmethod
+    def _payload_of(clean: str) -> dict:
+        element = BeautifulSoup(clean, "html.parser").find("div")
+        assert element is not None
+        return json.loads(element["data-block-data"])
+
+    def test_a_script_inside_the_payload_attribute_survives(self):
+        source = "<!doctype html><script>1</script>"
+        valid, _message, clean = validate_html_content(self._block({"kind": "html", "html": source}))
+
+        assert valid
+        assert self._payload_of(clean) == {"kind": "html", "html": source}
+
+    def test_a_complete_interactive_document_survives_unchanged(self):
+        source = (
+            "<!doctype html><html><head><style>body{color:red}</style></head><body>"
+            '<a href="#second">Next</a><section id="second">Two</section>'
+            "<script>window.go = function () { location.hash = '#second'; };</script>"
+            "</body></html>"
+        )
+        valid, _message, clean = validate_html_content(self._block({"kind": "html", "html": source}))
+
+        assert valid
+        # Byte-for-byte: nothing inside the payload is decoded, re-serialised,
+        # rewritten or nested-rejected on the way through.
+        assert self._payload_of(clean)["html"] == source
+
+    def test_the_payload_escaping_is_a_single_decode_after_the_sanitizer(self):
+        # The sanitizer may re-escape the attribute value, but it must never turn
+        # it into markup: the JSON is still one attribute value to parse, and
+        # decoding it once gives back exactly what was stored.
+        source = '<button onclick="go()">Next</button><script>var x = "<p>";</script>'
+        _valid, _message, clean = validate_html_content(self._block({"kind": "html", "html": source}))
+
+        # Nothing from inside the payload becomes a real element: the parsed
+        # document holds one div, no button and no script node of its own.
+        soup = BeautifulSoup(clean, "html.parser")
+        assert [tag.name for tag in soup.find_all(True)] == ["div"]
+        assert soup.find("script") is None
+        assert self._payload_of(clean)["html"] == source
+
+    def test_a_vault_reference_payload_survives_too(self):
+        # The large-document form: no source, just a pointer.
+        payload = {"kind": "html", "kindOf": "html", "ref": "vault:4c1f4f38-0000-4000-8000-000000000001"}
+        _valid, _message, clean = validate_html_content(self._block(payload))
+
+        assert self._payload_of(clean)["ref"].startswith("vault:")
 
 
 @pytest.mark.unit
