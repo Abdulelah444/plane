@@ -139,6 +139,7 @@ export const useCollaborativeEditor = (props: UseCollaborativeEditorArgs) => {
       getEditorMetaData,
       handleEditorReady,
       isTouchDevice,
+      keepSelectionOnContextMenu: true,
       mentionHandler,
       onAssetChange,
       onChange,

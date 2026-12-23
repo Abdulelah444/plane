@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Opmaak"
+  },
+  "writing_menu": {
+    "cut": "Knippen",
+    "copy": "Kopiëren",
+    "paste": "Plakken",
+    "select_all": "Alles selecteren"
   }
 }

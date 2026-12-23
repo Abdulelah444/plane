@@ -19,6 +19,7 @@ import { EIssueCommentAccessSpecifier } from "@plane/types";
 import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { calculateTimeAgo, getFileURL, renderFormattedDate, renderFormattedTime } from "@plane/utils";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 // local imports
 import { CommentReactions } from "../comment-reaction";
@@ -75,6 +76,8 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
   const workItemThreads = useOptionalCommentThreads();
   const pageThreads = useOptionalPageCommentThreads();
   const commentThreads = workItemThreads ?? pageThreads;
+  // A read-only comment's menu offers "Ask copilot" about the text it opened on.
+  const writingSelectionActions = useWritingSelectionActions();
   // derived values
   const userDetails = getUserDetails(comment?.actor);
   const displayName = comment?.actor_detail?.is_bot
@@ -210,6 +213,7 @@ export const CommentCardDisplay = observer(function CommentCardDisplay(props: TC
                     onCommentSelection: ({ text, prefix, suffix }) =>
                       commentThreads.startCommentOnQuote({ text, prefix, suffix }),
                     onCommentThreadClick: (threadId) => commentThreads.openThread(threadId),
+                    ...writingSelectionActions,
                   }
                 : undefined
             }

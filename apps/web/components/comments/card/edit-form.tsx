@@ -15,6 +15,7 @@ import { useTranslation } from "@plane/i18n";
 import type { TCommentsOperations, TIssueComment } from "@plane/types";
 import { isCommentEmpty } from "@plane/utils";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
 
@@ -41,6 +42,8 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
     workspaceSlug,
   } = props;
   const { t } = useTranslation();
+  // The draft's right-click menu offers "Ask copilot" about the text it opened on.
+  const writingSelectionActions = useWritingSelectionActions();
   // refs
   const editorRef = useRef<EditorRefApi>(null);
   // states
@@ -154,9 +157,10 @@ export const CommentCardEditForm = observer(function CommentCardEditForm(props: 
               return asset_id;
             }}
             projectId={projectId}
-            containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-contain"
+            containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-y-contain"
             variant="none"
             parentClassName="w-full rounded-none border-0 p-0"
+            selectionActions={writingSelectionActions}
             displayConfig={{
               fontSize: "small-font",
             }}

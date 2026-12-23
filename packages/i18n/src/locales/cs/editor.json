@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Formátování"
+  },
+  "writing_menu": {
+    "cut": "Vyjmout",
+    "copy": "Kopírovat",
+    "paste": "Vložit",
+    "select_all": "Vybrat vše"
   }
 }

@@ -15,7 +15,7 @@ import {
   EditorContainer,
   EditorContentWrapper,
 } from "@/components/editors";
-import { BlockMenu, EditorBubbleMenu } from "@/components/menus";
+import { BlockMenu, EditorBubbleMenu, EditorWritingMenu } from "@/components/menus";
 // types
 import type { TCollabValue } from "@/contexts";
 import type {
@@ -106,6 +106,7 @@ export function PageRenderer(props: Props) {
             state={state}
           >
             <EditorContentWrapper editor={editor} id={id} tabIndex={tabIndex} />
+            <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
             {editor.isEditable && !isTouchDevice && (
               <div>
                 {bubbleMenuEnabled && (

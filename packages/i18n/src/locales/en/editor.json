@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Formatting"
+  },
+  "writing_menu": {
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "select_all": "Select all"
   }
 }

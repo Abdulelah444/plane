@@ -45,6 +45,7 @@ export const useEditor = (props: TEditorHookProps) => {
     id = "",
     initialValue,
     isTouchDevice,
+    keepSelectionOnContextMenu,
     mentionHandler,
     onAssetChange,
     onChange,
@@ -67,6 +68,7 @@ export const useEditor = (props: TEditorHookProps) => {
       editorProps: {
         ...CoreEditorProps({
           editorClassName,
+          keepSelectionOnContextMenu,
         }),
         ...editorProps,
       },

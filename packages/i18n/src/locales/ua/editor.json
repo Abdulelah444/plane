@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Форматування"
+  },
+  "writing_menu": {
+    "cut": "Вирізати",
+    "copy": "Копіювати",
+    "paste": "Вставити",
+    "select_all": "Вибрати все"
   }
 }

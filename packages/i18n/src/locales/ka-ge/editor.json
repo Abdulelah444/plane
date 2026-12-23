@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "ფორმატირება"
+  },
+  "writing_menu": {
+    "cut": "ამოჭრა",
+    "copy": "კოპირება",
+    "paste": "ჩასმა",
+    "select_all": "ყველას არჩევა"
   }
 }

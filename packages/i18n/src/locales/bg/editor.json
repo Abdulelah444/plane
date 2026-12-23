@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Форматиране"
+  },
+  "writing_menu": {
+    "cut": "Изрязване",
+    "copy": "Копиране",
+    "paste": "Поставяне",
+    "select_all": "Избиране на всичко"
   }
 }

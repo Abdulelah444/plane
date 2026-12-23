@@ -16,6 +16,7 @@ import type { TIssueComment, TCommentsOperations, TCommentAnchorTarget } from "@
 import { isCommentEmpty } from "@plane/utils";
 import { CloseOutline } from "@makeplane/propel/icons";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 import { IssueCommentToolbar } from "@/components/editor/lite-text/toolbar";
 import { QuoteChip } from "@/components/comments/quote-chip";
@@ -80,6 +81,8 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   const editorRef = useRef<EditorRefApi>(null);
   // store hooks
   const workspaceStore = useWorkspace();
+  // The comment body's right-click menu offers "Ask copilot" about the text it opened on.
+  const writingSelectionActions = useWritingSelectionActions();
   // derived values
   const workspaceId = workspaceStore.getWorkspaceBySlug(workspaceSlug)?.id as string;
   // form info
@@ -224,7 +227,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     ref={editorRef}
                     handleEditorReady={setIsEditorReady}
                     initialValue={value ?? "<p></p>"}
-                    containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-contain"
+                    containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-y-contain"
                     onChange={(comment_json, comment_html) => onChange(comment_html)}
                     isSubmitting={isSubmitting}
                     uploadFile={async (blockId, file) => {
@@ -241,6 +244,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     }}
                     variant="none"
                     parentClassName="w-full rounded-none border-0 p-0"
+                    selectionActions={writingSelectionActions}
                     displayConfig={{
                       fontSize: "small-font",
                     }}

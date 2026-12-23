@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Biçimlendirme"
+  },
+  "writing_menu": {
+    "cut": "Kes",
+    "copy": "Kopyala",
+    "paste": "Yapıştır",
+    "select_all": "Tümünü seç"
   }
 }

@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Форматирование"
+  },
+  "writing_menu": {
+    "cut": "Вырезать",
+    "copy": "Копировать",
+    "paste": "Вставить",
+    "select_all": "Выбрать всё"
   }
 }

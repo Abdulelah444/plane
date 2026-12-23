@@ -15,6 +15,7 @@ import { useTranslation } from "@plane/i18n";
 import type { TNameDescriptionLoader } from "@plane/types";
 import { EFileAssetType, EIssueServiceType } from "@plane/types";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
@@ -82,6 +83,12 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { data: currentUser } = useUser();
   const { getUserDetails } = useMember();
   const { selectionActions, setEditorRef } = useCommentThreads();
+  // The description's right-click menu joins the thread actions with "Ask copilot" over the selection.
+  const writingSelectionActions = useWritingSelectionActions();
+  const descriptionSelectionActions = {
+    ...selectionActions,
+    ...writingSelectionActions,
+  };
   const activityOperations = useWorkItemCommentOperations(workspaceSlug, projectId, issueId);
   // keep the provider's editor ref in sync so threads can be revealed/marked
   useEffect(() => {
@@ -201,7 +208,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
               fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
               initialValue={issue.description_html}
               key={issue.id}
-              selectionActions={isEditable && !isArchived ? selectionActions : undefined}
+              selectionActions={isEditable && !isArchived ? descriptionSelectionActions : undefined}
               onSubmit={async (value, isMigrationUpdate) => {
                 if (!issue.id || !issue.project_id) return;
                 await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {

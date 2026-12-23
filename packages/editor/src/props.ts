@@ -9,13 +9,21 @@ import type { EditorProps } from "@tiptap/pm/view";
 import { cn } from "@plane/utils";
 // helpers
 import { processAssetDuplication } from "@/helpers/paste-asset";
+import { rightClickKeepsSelection } from "@plane/blocks/context-menu";
 
 type TArgs = {
   editorClassName: string;
+  /**
+   * Keep the current selection when a right click lands inside it. Adapters that render Plane's own
+   * right-click menu set this: the menu's Copy/Cut rows need the selection the user right-clicked on,
+   * and the browser would otherwise collapse it. Editors with no such menu leave it off and keep the
+   * native behaviour.
+   */
+  keepSelectionOnContextMenu?: boolean;
 };
 
 export const CoreEditorProps = (props: TArgs): EditorProps => {
-  const { editorClassName } = props;
+  const { editorClassName, keepSelectionOnContextMenu = false } = props;
 
   return {
     attributes: {
@@ -25,6 +33,11 @@ export const CoreEditorProps = (props: TArgs): EditorProps => {
       ),
     },
     handleDOMEvents: {
+      contextmenu: (view, event) => {
+        if (!keepSelectionOnContextMenu) return false;
+        const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        return rightClickKeepsSelection(view.state.selection, position);
+      },
       keydown: (_view, event) => {
         // prevent default event listeners from firing when slash command is active
         if (["ArrowUp", "ArrowDown", "Enter"].includes(event.key)) {

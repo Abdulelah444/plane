@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Formatare"
+  },
+  "writing_menu": {
+    "cut": "Decupează",
+    "copy": "Copiază",
+    "paste": "Lipește",
+    "select_all": "Selectează tot"
   }
 }

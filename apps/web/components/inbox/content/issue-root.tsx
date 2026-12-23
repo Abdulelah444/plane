@@ -13,6 +13,7 @@ import { setToast } from "@plane/blocks/toast";
 import type { TIssue, TNameDescriptionLoader } from "@plane/types";
 import { EFileAssetType, EInboxIssueSource, EInboxIssueStatus } from "@plane/types";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { DescriptionInputLoader } from "@/components/editor/rich-text/description-input/loader";
@@ -47,6 +48,8 @@ type Props = {
 
 export const InboxIssueMainContent = observer(function InboxIssueMainContent(props: Props) {
   const { workspaceSlug, projectId, inboxIssue, isEditable, isSubmitting, setIsSubmitting } = props;
+  // The intake description's right-click menu offers "Ask copilot" about the text it opened on.
+  const writingSelectionActions = useWritingSelectionActions();
   // refs
   const editorRef = useRef<EditorRefApi>(null);
   // store hooks
@@ -151,6 +154,7 @@ export const InboxIssueMainContent = observer(function InboxIssueMainContent(pro
             fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
             initialValue={issue.description_html ?? "<p></p>"}
             key={issue.id}
+            selectionActions={isEditable ? writingSelectionActions : undefined}
             onSubmit={async (value, isMigrationUpdate) => {
               if (!issue.id || !issue.project_id) return;
               await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {

@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "格式設定"
+  },
+  "writing_menu": {
+    "cut": "剪下",
+    "copy": "複製",
+    "paste": "貼上",
+    "select_all": "全選"
   }
 }

@@ -12,6 +12,7 @@ import type { EditorRefApi } from "@plane/editor";
 import { EFileAssetType } from "@plane/types";
 import type { TNameDescriptionLoader } from "@plane/types";
 // components
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 // hooks
@@ -49,6 +50,8 @@ type Props = {
 export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetails(props: Props) {
   const { editorRef, workspaceSlug, issueId, issueOperations, disabled, isArchived, isSubmitting, setIsSubmitting } =
     props;
+  // The peeked description's right-click menu offers "Ask copilot" about the text it opened on.
+  const writingSelectionActions = useWritingSelectionActions();
   // store hooks
   const { data: currentUser } = useUser();
   const {
@@ -134,6 +137,7 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
           fileAssetType={EFileAssetType.ISSUE_DESCRIPTION}
           initialValue={issueDescription}
           key={issue.id}
+          selectionActions={!disabled && !isArchived ? writingSelectionActions : undefined}
           onSubmit={async (value, isMigrationUpdate) => {
             if (!issue.id || !issue.project_id) return;
             await issueOperations.update(workspaceSlug, issue.project_id, issue.id, {

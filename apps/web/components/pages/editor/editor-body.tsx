@@ -38,6 +38,7 @@ import type { EPageStoreType } from "@/hooks/store";
 import { useEditorFlagging } from "@/hooks/use-editor-flagging";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
+import { useWritingSelectionActions } from "@/components/copilot/writing-selection-actions";
 // store
 import type { TPageInstance } from "@/store/pages/base-page";
 // local imports
@@ -262,6 +263,8 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   // copilot context and open the panel.
   const copilot = useCopilot();
   const copilotContextStore = useCopilotContextStore();
+  // The page body's right-click menu: the clipboard rows plus "Ask copilot" over the selection.
+  const writingSelectionActions = useWritingSelectionActions();
   const handleAskCopilot = useCallback(
     ({ text }: { text: string }) => {
       copilotContextStore.setTextSelection(text);
@@ -391,7 +394,12 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             onAssetChange={updateAssetsList}
             extendedEditorProps={extendedEditorProps}
             isFetchingFallbackBinary={isFetchingFallbackBinary}
-            selectionActions={{ ...pageCommentThreads?.selectionActions, onAskCopilot: handleAskCopilot }}
+            selectionActions={{
+              ...pageCommentThreads?.selectionActions,
+              onAskCopilot: handleAskCopilot,
+              // The body's right-click menu carries the same copilot row as a selection bar.
+              ...writingSelectionActions,
+            }}
           />
           {projectId && (
             <PageCommentPanel

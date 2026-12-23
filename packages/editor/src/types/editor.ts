@@ -10,6 +10,7 @@ import type { Selection } from "@tiptap/pm/state";
 import type { EditorProps, EditorView } from "@tiptap/pm/view";
 import type { NodeViewProps as TNodeViewProps } from "@tiptap/react";
 // plane imports
+import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import type { TCustomComponentsMetaData } from "@plane/utils";
 import type { TCommentAnchorTarget } from "@plane/types";
 // helper types
@@ -64,6 +65,15 @@ export type TEditorSelectionActions = {
    * host app captures the selection as copilot context and opens the panel.
    */
   onAskCopilot?: (selection: { text: string }) => void;
+  /**
+   * The "Ask copilot" row for the editor's right-click menu, already built by the
+   * host (it owns the copilot and knows what is on screen). Returns `null` when
+   * the host has no row to offer, and the menu then shows the clipboard rows only.
+   *
+   * Kept separate from `onAskCopilot`, which is the selection bubble menu's
+   * button: the two entry points share one intent but not one label.
+   */
+  askCopilotMenuItem?: () => TContextMenuItem | null;
 };
 
 export type TEditorCommands =
@@ -268,6 +278,11 @@ export type IEditorProps = {
   editable: boolean;
   editorClassName?: string;
   editorProps?: EditorProps;
+  /**
+   * Keep the selection a right click was made on, so a menu drawn over the editor can act on it.
+   * Set by the surfaces whose right click opens Plane's own menu; see {@link CoreEditorProps}.
+   */
+  keepSelectionOnContextMenu?: boolean;
   extensions?: Extensions;
   flaggedExtensions: TExtensions[];
   fileHandler: TFileHandler;

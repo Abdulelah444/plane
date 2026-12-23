@@ -7,7 +7,7 @@
 import { forwardRef, useMemo } from "react";
 // components
 import { CommentThreadClickHandler, EditorWrapper } from "@/components/editors";
-import { EditorBubbleMenu } from "@/components/menus";
+import { EditorBubbleMenu, EditorWritingMenu } from "@/components/menus";
 // extensions
 import { EnterKeyExtension } from "@/extensions";
 // types
@@ -39,9 +39,10 @@ function LiteTextEditor(props: ILiteTextEditorProps) {
   const hasSelectionActions = Boolean(selectionActions?.onCommentSelection);
 
   return (
-    <EditorWrapper {...props} extensions={extensions}>
+    <EditorWrapper {...props} keepSelectionOnContextMenu extensions={extensions}>
       {(editor) => (
         <>
+          <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
           {hasSelectionActions && (
             <EditorBubbleMenu
               editor={editor}

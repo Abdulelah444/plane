@@ -7,7 +7,7 @@
 import { forwardRef, useCallback } from "react";
 // components
 import { CommentThreadClickHandler, EditorWrapper } from "@/components/editors";
-import { BlockMenu, EditorBubbleMenu } from "@/components/menus";
+import { BlockMenu, EditorBubbleMenu, EditorWritingMenu } from "@/components/menus";
 // extensions
 import { SideMenuExtension } from "@/extensions";
 // plane editor imports
@@ -57,9 +57,10 @@ function RichTextEditor(props: IRichTextEditorProps) {
   ]);
 
   return (
-    <EditorWrapper {...props} extensions={getExtensions()}>
+    <EditorWrapper {...props} keepSelectionOnContextMenu extensions={getExtensions()}>
       {(editor) => (
         <>
+          <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
           {editor && bubbleMenuEnabled && (
             <EditorBubbleMenu
               disabledExtensions={disabledExtensions}

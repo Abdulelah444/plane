@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Định dạng"
+  },
+  "writing_menu": {
+    "cut": "Cắt",
+    "copy": "Sao chép",
+    "paste": "Dán",
+    "select_all": "Chọn tất cả"
   }
 }

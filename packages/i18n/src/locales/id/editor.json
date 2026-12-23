@@ -64,5 +64,11 @@
   },
   "formatting_toolbar": {
     "label": "Pemformatan"
+  },
+  "writing_menu": {
+    "cut": "Potong",
+    "copy": "Salin",
+    "paste": "Tempel",
+    "select_all": "Pilih semua"
   }
 }
