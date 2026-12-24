@@ -6,6 +6,7 @@
 
 import type { Editor } from "@tiptap/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 // plane imports
 import { cn } from "@plane/utils";
 import { AiStar1Outline } from "@makeplane/propel/icons";
@@ -30,6 +31,7 @@ import type { TAIHandler, TEditorSelectionActions } from "@/types";
 import { PHONE_QUERY, SELECTION_AI_SHORTCUT_KEY } from "@/helpers/selection-suggestions";
 // local imports
 import { SelectionAIDropdown } from "./selection-ai-dropdown";
+import { FloatingSheet, FloatingSurface, LAYER, selectionReference, useFloatingSurface } from "./floating-surface";
 
 /** One answer for one selection of one document version. */
 type TAnswer = {
@@ -248,27 +250,6 @@ export function useSelectionSuggestions(params: Params) {
     };
   }, [editor, enabled, currentSelection, start]);
 
-  // A request from outside — the right-click menu's one AI row — opens the same dropdown
-  // on whatever the editor has selected now.
-  const { aiSelectRequests = 0 } = selectionActionHooks ?? {};
-  useEffect(() => {
-    if (!aiSelectRequests || !enabled) return;
-    const { empty } = editor.state.selection;
-    if (empty) editor.chain().focus().run();
-    open({ sheet: window.matchMedia(PHONE_QUERY).matches });
-    // Only a new request opens the menu; the selection itself is read at that moment.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [aiSelectRequests, enabled]);
-
-  // Drop in-flight requests when the editor goes away.
-  useEffect(
-    () => () => {
-      inFlightRef.current.forEach((controller) => controller.abort());
-      inFlightRef.current.clear();
-    },
-    []
-  );
-
   const open = useCallback(
     (options?: { sheet?: boolean }) => {
       // A click inside the selection bar can blur the editor first; take the
@@ -293,22 +274,65 @@ export function useSelectionSuggestions(params: Params) {
   );
 
   const close = useCallback(() => setMenu((previous) => ({ ...previous, isOpen: false })), []);
+  // A request from outside — the right-click menu's one AI row — opens the same dropdown
+  // on whatever the editor has selected now.
+  const { aiSelectRequests = 0 } = selectionActionHooks ?? {};
+  useEffect(() => {
+    if (!aiSelectRequests || !enabled) return;
+    const { empty } = editor.state.selection;
+    if (empty) editor.chain().focus().run();
+    open({ sheet: window.matchMedia(PHONE_QUERY).matches });
+    // Only a new request opens the menu; the selection itself is read at that moment.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiSelectRequests, enabled]);
 
+  // Drop in-flight requests when the editor goes away.
+  useEffect(
+    () => () => {
+      inFlightRef.current.forEach((controller) => controller.abort());
+      inFlightRef.current.clear();
+    },
+    []
+  );
+
+  // The live state behind the rendered one: a click that lands in the same tick as a close
+  // (the bar re-rendering under the pointer) must read the close, not the stale render.
+  // The controller lives inside the bar, and the bar is torn down every time a selection
+  // scrolls out of view (and rebuilt when it returns). The rebuilt one must not mount with
+  // the previous "open": an open commit on mount would land on top of a click's close and
+  // swallow it. A mount is not a click — opening is always something a person asks for.
+  useEffect(() => {
+    setMenu((previous) => (previous.isOpen ? { ...previous, isOpen: false } : previous));
+    // Mount only: after that the menu's state is the person's.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const menuRef = useRef(menu);
+  menuRef.current = menu;
   // A block target — a cell, a card, a whole table — gives the bubble menu no text to
   // anchor to, so it never shows. The selection bar's AI button stays reachable anyway:
   // fixed on a phone, and by its shortcut on a desktop.
   const [hasBlockTarget, setHasBlockTarget] = useState(false);
+  /** Whether there is a non-empty selection to offer the entry point for. */
+  const [hasSelection, setHasSelection] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     const read = () => {
       const { selection } = editor.state;
       const target = selection.$from.parent.type.name;
+      // A table cell, a code block or a card is a selection too: the editor's own selection
+      // can read as empty in a node view while the browser has text selected.
+      setHasSelection(!selection.empty || Boolean(editor.view.dom.ownerDocument.getSelection()?.toString().trim()));
       setHasBlockTarget(BLOCK_TARGET_NODES.has(target));
     };
     read();
     editor.on("selectionUpdate", read);
+    // The editor's events do not fire for every way a selection can appear (a programmatic
+    // or assistive selection); the browser's own event covers the rest.
+    const doc = editor.view.dom.ownerDocument;
+    doc.addEventListener("selectionchange", read);
     return () => {
       editor.off("selectionUpdate", read);
+      doc.removeEventListener("selectionchange", read);
     };
   }, [editor, enabled]);
 
@@ -457,7 +481,11 @@ export function useSelectionSuggestions(params: Params) {
 
   return {
     enabled,
+    editor,
+    /** The dropdown's live state: a close is set in the same commit that renders it. */
+    isOpenNow: () => menuRef.current.isOpen,
     hasBlockTarget,
+    hasSelection,
     menu,
     suggestions,
     isStreaming: answer.key === menu.key && answer.isStreaming,
@@ -470,7 +498,14 @@ export function useSelectionSuggestions(params: Params) {
   };
 }
 
-/** The bubble menu's one AI button, and the dropdown it opens. */
+/**
+ * The bubble menu's one AI button, and the dropdown it opens.
+ *
+ * The dropdown is portalled to the body and positioned against the selection itself, the
+ * same way the bar is: a table cell's `overflow` cannot clip it, and a card cannot draw
+ * over it. On a phone it is a bottom sheet. The block-target button keeps the same portal,
+ * so a cell with no text to anchor a bar to still reaches the same menu.
+ */
 export function SelectionAIMenu(props: {
   controller: ReturnType<typeof useSelectionSuggestions>;
   shortcutLabel?: string;
@@ -478,11 +513,37 @@ export function SelectionAIMenu(props: {
   const { controller, shortcutLabel } = props;
   // On a phone the selection bar is not the place for a long menu: the dropdown is a sheet.
   const isPhone = typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
-  if (!controller.enabled) return null;
   const { menu } = controller;
+  const sheet = menu.sheet || isPhone;
+  const reference = useMemo(
+    () => (controller.enabled && menu.isOpen ? selectionReference(controller.editor) : null),
+    [controller, menu.isOpen]
+  );
+  const { position, setFloating } = useFloatingSurface({
+    open: Boolean(controller.enabled && menu.isOpen),
+    reference,
+    placement: "bottom",
+    gap: 6,
+  });
+  if (!controller.enabled) return null;
+  const dropdown = (
+    <SelectionAIDropdown
+      selection={menu.selection}
+      location={menu.location}
+      suggestions={controller.suggestions}
+      isStreaming={controller.isStreaming}
+      unavailableReason={controller.unavailableReason}
+      onAsk={controller.ask}
+      onPick={controller.pick}
+      onLegacyAction={controller.legacy}
+      onClose={controller.close}
+      sheet={sheet}
+      shortcutLabel={shortcutLabel}
+    />
+  );
   return (
-    // One group, so the menu stays a direct child of the toolbar: Brackets and the
-    // dropdown anchor to it, and a click inside it never dismisses the menu.
+    // One group, so the menu stays a direct child of the toolbar and a click inside it
+    // never dismisses the menu. The dropdown itself is not a child (it is portalled).
     <ToolbarGroup role="group" aria-label="AI actions">
       <ToolbarButton
         type="button"
@@ -496,66 +557,61 @@ export function SelectionAIMenu(props: {
         onMouseDown={(event) => event.preventDefault()}
         onClick={(event) => {
           event.stopPropagation();
-          if (menu.isOpen) controller.close();
+          // Whether a close is *pending* (not just the rendered state) decides toggle, so a
+          // click that lands during the closing commit reopens instead of being swallowed.
+          if (controller.isOpenNow()) controller.close();
           else controller.open({ sheet: isPhone });
         }}
       >
         <Icon icon={AiStar1Outline} />
       </ToolbarButton>
-      {menu.isOpen && (
-        <SelectionAIDropdown
-          selection={menu.selection}
-          location={menu.location}
-          suggestions={controller.suggestions}
-          isStreaming={controller.isStreaming}
-          unavailableReason={controller.unavailableReason}
-          onAsk={controller.ask}
-          onPick={controller.pick}
-          onLegacyAction={controller.legacy}
-          onClose={controller.close}
-          sheet={menu.sheet || isPhone}
-          anchored={!menu.sheet && !isPhone}
-          shortcutLabel={shortcutLabel}
-        />
+      {sheet ? (
+        <FloatingSheet open={menu.isOpen} testId="selection-ai-portal">
+          {dropdown}
+        </FloatingSheet>
+      ) : (
+        <FloatingSurface
+          open={menu.isOpen}
+          setFloating={setFloating}
+          position={position}
+          layer={LAYER.editorPopover}
+          testId="selection-ai-portal"
+        >
+          {dropdown}
+        </FloatingSurface>
       )}
     </ToolbarGroup>
   );
 }
 
 /**
- * The AI dropdown for a selection the bubble menu cannot anchor to (a table cell, a
- * card, a whole table): the same dropdown, floating at the bottom of a phone's screen
- * or opening from a small bar at the top-right of a desktop.
+ * The AI entry point that does not need the selection bar: the same portal, opened from a
+ * small button at the top-right of a desktop or above the bottom edge on a phone.
+ *
+ * Two selections have no bar to open from it: a table cell or a card (the bar has no text
+ * to anchor to), and any selection on a phone (the editor draws no bar there). This button
+ * is how those reach the menu. It is portalled with the bar, so neither clips the other.
  */
 export function SelectionAIFloatingEntry(props: {
   controller: ReturnType<typeof useSelectionSuggestions>;
   isPhone: boolean;
 }) {
   const { controller, isPhone } = props;
-  if (!controller.enabled || !controller.hasBlockTarget) return null;
-  const { menu } = controller;
+  const { hasSelection } = controller;
+  if (!controller.enabled || !hasSelection) return null;
   return (
-    <div
-      className={cn(
-        "fixed z-10 flex justify-center",
-        isPhone ? "inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))]" : "top-3 right-3"
-      )}
-      data-testid="selection-ai-floating-entry"
-    >
-      {menu.isOpen ? (
-        <SelectionAIDropdown
-          selection={menu.selection}
-          location={menu.location}
-          suggestions={controller.suggestions}
-          isStreaming={controller.isStreaming}
-          unavailableReason={controller.unavailableReason}
-          onAsk={controller.ask}
-          onPick={controller.pick}
-          onLegacyAction={controller.legacy}
-          onClose={controller.close}
-          sheet={isPhone}
-        />
-      ) : (
+    // Portalled to the body on the bar's own layer: nothing in the document clips it, and it
+    // is there whenever the bar is not (a phone, a block target).
+    createPortal(
+      <div
+        className={cn(
+          `inset-e-3 fixed flex justify-center ${LAYER.editorFloat}`,
+          // A phone keeps both floating buttons clear of the editor's own bottom bar (the
+          // bottom sheet is where a comment or a block menu opens).
+          isPhone ? "bottom-[calc(9rem+env(safe-area-inset-bottom))]" : "top-3"
+        )}
+        data-testid="selection-ai-floating-entry"
+      >
         <button
           type="button"
           aria-label="AI"
@@ -574,8 +630,9 @@ export function SelectionAIFloatingEntry(props: {
           </span>
           AI
         </button>
-      )}
-    </div>
+      </div>,
+      document.body
+    )
   );
 }
 

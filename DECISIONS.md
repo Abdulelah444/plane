@@ -2,6 +2,35 @@
 
 Every choice made without the owner is recorded here, newest first.
 
+## The selection surfaces live on one layer, portalled out of the document
+
+The selection bar and the AI dropdown were children of the editor's container, so a table
+cell, a card or the editor's scroll box clipped them and drew them under the text. They now
+render into `document.body` (`floating-surface.tsx`: `FloatingSurface`, `FloatingSheet`,
+`useFloatingSurface`) at one named scale — `editorFloat` 55, `editorPopover` 56, `modal` 60,
+`toast` 70 — above tables, sticky headers, side menus and the docked Copilot, below modals
+and toasts. No surface uses a bare z-index.
+
+- **Anchored to the selection, not to the editor.** The reference is the selection's own
+  rectangle read fresh on every compute, so the bar follows the text through scroll and
+  resize, flips when the room runs out, and shifts (cross-axis included) to stay 8 px inside
+  the window. Text a screenful away drops the bar; text just past an edge keeps it.
+- **A phone and a block target get a button, not a bar.** The editor draws no bar on a phone,
+  and a cell or card selection has no text to anchor one to, so the AI entry is its own
+  portal (`SelectionAIFloatingEntry`), fixed on the same layer. The dropdown itself is
+  mounted beside the bar, not inside it, so a hidden bar cannot hide it; on a phone it is a
+  bottom sheet on the modal layer.
+- **The bar is declared once per change.** `addActiveDropbarExtension` /
+  `removeActiveDropbarExtension` dispatch a transaction. Declaring on every editor `update`
+  re-entered the suggestion plugins' `apply` on each transaction without end — "Maximum call
+  stack size exceeded" in `findSuggestionMatch`, which broke documents with a paragraph.
+  `declareBar` now tracks the last answer itself.
+- **The `@` and `/` menus, Base UI menus, the comment popover and the template dialog were
+  already portalled and layered** (`fixed z-[100]` appended to the body, `z-50`); only the
+  bar, its dropdown and the AI entry moved. The template picker is a Propel dialog below
+  `LAYER.modal` only while it is a bare popover — as a modal it must sit above the bar, and
+  does.
+
 ## AI actions on a selection — one button, suggestions inferred from the document
 
 Selecting text showed eight identical sparkle buttons doing a fixed list (shorten,

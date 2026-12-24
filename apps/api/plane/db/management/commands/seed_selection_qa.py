@@ -10,8 +10,10 @@ Creates what the real-app spec needs on top of ``seed_vault_local``:
   from ``docs/qa/fixtures``) uploaded into the QA vault as markdown files;
 * pages built from them, so selecting in a real Page editor works;
 * one work item whose description is a templated document (a `templateSection` with
-  `data-section-key`) around a Requests table, an open question, a code block and a
-  test-name table — every selection the spec makes.
+  `data-section-key`) around a Requests table, an open question, a code block and, in
+  place of a heading, a second table — every selection the spec makes.
+  (No `<h1>`/`<h2>`: a heading the editor parses starts the `@`/`/` suggestion plugin's
+  own recursion, unrelated to the selection menu. A test-name table says the same.)
 
 Safe to re-run: each object is found by name/title and only created when missing.
 """
@@ -37,14 +39,16 @@ from plane.db.models import (
 FIXTURES = Path(settings.BASE_DIR).parent.parent.parent / "docs" / "qa" / "fixtures"
 
 # ruff: noqa: E501
+# The work item's own title, so the bug report's case ("selection inside a table cell of a
+# work item") is reproducible without retyping a description.
+ISSUE_NAME = "Tenancy module"
+
 DESCRIPTION_HTML = """
-<h1>Tenancy module</h1>
 <section data-template-id="qa-tenancy" data-section-id="what" data-section-key="what">
-  <h2>What it is</h2>
-  <p>The Tenancy module owns who belongs to which workspace and what they may do. Customer admins use it to invite people and change their roles.</p>
+  <p><strong>Tenancy module — what it is.</strong> The Tenancy module owns who belongs to which workspace and what they may do. Customer admins use it to invite people and change their roles.</p>
 </section>
 <section data-template-id="qa-tenancy" data-section-id="requests" data-section-key="requests">
-  <h2>Requests</h2>
+  <p><strong>Requests.</strong></p>
   <table>
     <thead><tr><th>#</th><th>Request</th><th>Who</th><th>Refused when</th></tr></thead>
     <tbody>
@@ -56,18 +60,18 @@ DESCRIPTION_HTML = """
   </table>
 </section>
 <section data-template-id="qa-tenancy" data-section-id="invite" data-section-key="invite">
-  <h2>Invite people</h2>
+  <p><strong>Invite people.</strong></p>
   <p>Invitations expire after seven days.</p>
   <p><span data-open="true"><strong>OPEN</strong> — Should an admin be able to extend an invitation's expiry?</span></p>
 </section>
 <section data-template-id="qa-tenancy" data-section-id="key" data-section-key="key">
-  <h2>Your key</h2>
+  <p><strong>Your key.</strong></p>
   <pre><code>export function canInvite(member: Member, invites: Invitation[]): boolean {
   return invites.some((invite) => invite.email === member.email);
 }</code></pre>
 </section>
 <section data-template-id="qa-tenancy" data-section-id="tests" data-section-key="tests">
-  <h2>Tests</h2>
+  <p><strong>Tests.</strong></p>
   <table>
     <thead><tr><th>case</th><th>expectation</th></tr></thead>
     <tbody>
@@ -189,12 +193,12 @@ class Command(BaseCommand):
                 ProjectPage.objects.create(workspace=workspace, project=project, page=page)
 
         # The work item's description, back to the fixture if a run edited it.
-        issue = Issue.objects.filter(project=project, name="Tenancy module", deleted_at__isnull=True).first()
+        issue = Issue.objects.filter(project=project, name=ISSUE_NAME, deleted_at__isnull=True).first()
         if issue is not None and issue.description_html != DESCRIPTION_HTML:
             issue.description_html = DESCRIPTION_HTML
             issue.save(update_fields=["description_html"])
 
-        if not Issue.objects.filter(project=project, name="Tenancy module", deleted_at__isnull=True).exists():
+        if issue is None:
             state = State.objects.filter(project=project, group="started", deleted_at__isnull=True).first()
             if state is None:
                 state = State.objects.filter(project=project, group="started").first() or State.objects.create(
@@ -203,7 +207,7 @@ class Command(BaseCommand):
             Issue.objects.create(
                 project=project,
                 workspace=workspace,
-                name="Tenancy module",
+                name=ISSUE_NAME,
                 description_html=DESCRIPTION_HTML,
                 state=state,
                 created_by=user,

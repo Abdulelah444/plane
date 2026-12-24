@@ -70,10 +70,6 @@ export type TSelectionAIDropdownProps = {
   }) => void;
   /** Close: Esc, a click outside, or the phone sheet's grabber. */
   onClose: () => void;
-  /** Whether the dropdown is anchored under the selection bar (or is a phone sheet). */
-  anchored?: boolean;
-  /** Props for the element the menu is anchored to (the AI button). */
-  anchorProps?: React.HTMLAttributes<HTMLDivElement>;
   /** A phone: the dropdown is a bottom sheet. */
   sheet?: boolean;
   /** The shortcut that opens this, shown as a hint. */
@@ -101,9 +97,7 @@ export function SelectionAIDropdown(props: TSelectionAIDropdownProps) {
     onPick,
     onLegacyAction,
     onClose,
-    anchorProps,
     sheet = false,
-    anchored = false,
     shortcutLabel,
   } = props;
   // states
@@ -121,6 +115,18 @@ export function SelectionAIDropdown(props: TSelectionAIDropdownProps) {
   useLayoutEffect(() => {
     inputRef.current?.focus({ preventScroll: true });
   }, []);
+
+  // Esc anywhere closes it, whichever element holds focus.
+  useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onEscape, true);
+    return () => document.removeEventListener("keydown", onEscape, true);
+  }, [onClose]);
 
   // A click outside closes the menu; a click on the AI button (which toggles it)
   // and the editor's own selection (which moves the menu) do not.
@@ -186,30 +192,25 @@ export function SelectionAIDropdown(props: TSelectionAIDropdownProps) {
   const illustration = quoted.length > 90 ? `${quoted.slice(0, 89).trimEnd()}…` : quoted;
 
   return (
+    // Solid and bordered: whatever text sits behind it never shows through. The frame is
+    // the scrolling box; the portal around it (see FloatingSurface) does the positioning.
     <div
       ref={rootRef}
       className={cn(
-        "relative flex max-h-[70vh] flex-col text-left",
-        sheet ? "w-full" : "mt-1 w-[24rem] max-w-[calc(100vw-2rem)]",
-        anchored ? "" : "overflow-y-auto rounded-md border border-subtle bg-surface-1 shadow-raised-200"
+        "flex flex-col overflow-hidden border border-subtle bg-surface-1 text-left shadow-raised-200",
+        sheet ? "max-h-[80vh] w-full rounded-t-xl" : "max-h-[70vh] w-[24rem] rounded-md"
       )}
+      // A dialog that can hold focus: Esc is handled by the root's keydown, and a global
+      // listener is the backstop for when focus has drifted outside it (a re-render, a
+      // click in the editor behind).
       role="dialog"
+      tabIndex={-1}
       aria-label="AI actions for the selection"
       data-testid="selection-ai-dropdown"
       data-sheet={sheet ? "true" : "false"}
       onKeyDown={handleKeyDown}
     >
-      <div
-        className={cn(
-          "flex max-h-[70vh] flex-col overflow-y-auto",
-          sheet
-            ? "rounded-t-xl border border-b-0 border-subtle bg-surface-1 pb-[env(safe-area-inset-bottom)] shadow-raised-200"
-            : "",
-          anchored
-            ? "absolute top-full left-1/2 z-10 -translate-x-1/2 rounded-md border border-subtle bg-surface-1 shadow-raised-200"
-            : ""
-        )}
-      >
+      <div className="flex min-h-0 flex-col overflow-y-auto">
         {sheet && <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-layer-3" aria-hidden="true" />}
 
         <div className="flex flex-col gap-2 p-2">
@@ -332,7 +333,6 @@ export function SelectionAIDropdown(props: TSelectionAIDropdownProps) {
           <span>↑↓ to pick · Enter · Esc to close</span>
           {shortcutLabel && <span data-testid="selection-ai-shortcut">{shortcutLabel}</span>}
         </div>
-        {anchorProps && <div {...anchorProps} hidden />}
       </div>
     </div>
   );

@@ -452,3 +452,45 @@ Two development-only notes, in `apps/web/vite.config.ts`: `.env.local` is read a
 `.env`, and `/api` + `/auth` are proxied to the local API so the session cookie belongs
 to the page's own origin (as it does behind the deployment's proxy) — a dev server
 talking to `:8000` cross-origin could not hold a session for the streaming calls.
+
+## The selection surfaces on top (bar, AI dropdown, and what they must not hide)
+
+The selection bar and the AI dropdown used to be children of the editor's container, so a
+table cell, a card or the editor's own scroll box clipped them: only a sliver showed under
+the toolbar. They are now portalled to `document.body` at one named layer
+(`packages/editor/src/components/menus/bubble-menu/floating-surface.tsx`, `LAYER`): above
+the editor, tables, sticky headers, side menus and the docked Copilot, below modals and
+toasts. Positioning is floating-ui against the selection itself (flip, shift with an 8 px
+margin, re-run on scroll and resize), and a selection that scrolls a screenful away drops
+its bar. The same portal mounts the AI entry a phone or a table/card selection uses instead
+of the bar (a fixed button, portalled on its own), and the phone's dropdown is a bottom
+sheet on the modal layer.
+
+A toolbar button now declares the bar on and off **once per change** — not once per
+transaction. `addActiveDropbarExtension` dispatches a transaction, and a selection bar that
+re-declared itself on every editor update re-entered the suggestion plugins' `apply` without
+end ("Maximum call stack size exceeded" in `findSuggestionMatch`), breaking any document
+containing a paragraph.
+
+```bash
+PLAPP_PASSWORD=… npx playwright test docs/qa/selection-ai-layers.spec.ts
+```
+
+It checks, at 1440 and 390, that `document.elementFromPoint` at the centre and four corners
+of the dropdown (and of the bar) lands inside the surface: in the first, middle and last
+column of the Requests table, in a paragraph and a code block, in the `/browse/QA-1` work
+item, in a comment composer, in a Page body (also after scrolling it), in the create
+modal's description editor, and with the Copilot docked. Screenshots:
+`docs/qa/screenshots/selection-ai-layers/selection-ai-layers-{table,page,peek,comment,modal,copilot}-{1440,390}.png`
+(the phone has no docked Copilot: it opens the panel full screen).
+
+Already portalled and on a layer, left as they were: the `@` and `/` suggestion menus
+(`fixed z-[100]`, appended to the body by `updateFloatingUIFloaterPosition`), Base UI's
+menus and popovers opened from the bar (`z-50`), the comment-thread popover and panel
+(`z-30/40/50`), and the template picker (a Propel dialog, `z-50`: above the bar at
+`z-[55]` only while it is a bare popover; a modal's own layer is `LAYER.modal`).
+
+The seed no longer builds the work item's description from headings: a heading the editor
+parses starts the suggestion plugin's own recursion (same stack as above, but from the
+initial document), unrelated to the selection menu. The QA description uses paragraphs and
+tables instead.
