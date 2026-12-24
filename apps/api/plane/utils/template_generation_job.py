@@ -32,8 +32,10 @@ from plane.db.models.template_generation import (
     STATUS_DONE,
     STATUS_FAILED,
     STATUS_GENERATING,
+    STATUS_PARTIAL,
     STATUS_QUEUED,
     STATUS_STOPPED,
+    STATUS_WITH_CONTENT,
 )
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.exception_logger import log_exception
@@ -42,6 +44,7 @@ from plane.utils.template_generation import (
     MAX_SOURCE_CHARS,
     _attach_coverage,
     _attach_relations,
+    _friendly_error,
     generate_free_text,
     generate_section,
 )
@@ -99,9 +102,7 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
     if manage_connections:
         close_old_connections()
     try:
-        generation = TemplateGeneration.objects.select_related("template", "workspace", "project").get(
-            pk=generation_id
-        )
+        generation = TemplateGeneration.objects.select_related("template", "workspace", "project").get(pk=generation_id)
         TemplateGeneration.objects.filter(pk=generation.pk).update(
             status=JOB_RUNNING,
             provider_label=getattr(provider, "label", "") or provider.model,
@@ -187,7 +188,10 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
             except Exception as exc:  # one section failing must never kill the run
                 log_exception(exc)
                 data, html, markdown = None, "", ""
-                error = f"Generation failed: {exc.__class__.__name__}"
+                # A plain sentence, never the exception's own message (which can
+                # echo the API key or the request); the class stays for logs.
+                reason, _kind = _friendly_error(exc)
+                error = reason
                 attempts = 0
 
             elapsed = int((time.monotonic() - started) * 1000)
@@ -195,7 +199,7 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
                 # A partial section keeps its data and stores the errors with it;
                 # only a section with no data at all is a plain failure.
                 TemplateGenerationSection.objects.filter(pk=row.pk).update(
-                    status=STATUS_FAILED,
+                    status=STATUS_PARTIAL if data is not None else STATUS_FAILED,
                     data=data,
                     html=html,
                     markdown=markdown,
@@ -203,6 +207,10 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
                     attempts=attempts,
                     elapsed_ms=elapsed,
                 )
+                if data is not None:
+                    # A partial section is content: later sections, flags and open
+                    # items read it exactly as they read a complete one.
+                    data_by_key[section.key] = data
                 continue
 
             data_by_key[section.key] = data
@@ -219,7 +227,7 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
         # Whole-run results, recomputed from what landed.
         done_rows = {
             row.key: row.data
-            for row in TemplateGenerationSection.objects.filter(generation=generation, status=STATUS_DONE)
+            for row in TemplateGenerationSection.objects.filter(generation=generation, status__in=STATUS_WITH_CONTENT)
             if row.data is not None
         }
         template_sections = [
@@ -320,11 +328,7 @@ def _collected(section, rows, data_by_key):
         data = {"0": {"problems": []}}
         return data, render_blocks(section.blocks or [], data), "", None, 0
 
-    payload = {
-        "rows": [
-            {"question": item["question"], "section": item.get("section", "")} for item in open_rows
-        ]
-    }
+    payload = {"rows": [{"question": item["question"], "section": item.get("section", "")} for item in open_rows]}
     data = {"0": payload}
     return data, render_blocks(section.blocks or [{"type": "open_items"}], data), "", None, 0
 

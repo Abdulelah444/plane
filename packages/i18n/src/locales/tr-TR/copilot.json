@@ -94,6 +94,13 @@
       "turn_into_items": "Bunu iş öğelerine dönüştür",
       "shorten_the_answer": "Daha kısa yap"
     },
+    "template_generation": {
+      "title": "Bir belgeden oluştur",
+      "status_partial": "Kısmen dolduruldu",
+      "partly_filled": "Kısmen dolduruldu — hâlâ eksik:",
+      "partly_filled_count": "{count, plural, one{# kısmen dolduruldu} other{# kısmen dolduruldu}}",
+      "failed_count": "{count, plural, one{# başarısız} other{# başarısız}}"
+    },
     "answer": {
       "sources": "Kaynaklar",
       "change_state": "{name} durumunu değiştir",

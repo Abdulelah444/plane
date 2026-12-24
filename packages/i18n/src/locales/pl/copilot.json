@@ -94,6 +94,13 @@
       "turn_into_items": "Zamień to na elementy pracy",
       "shorten_the_answer": "Skróć to"
     },
+    "template_generation": {
+      "title": "Generuj z dokumentu",
+      "status_partial": "Częściowo wypełniona",
+      "partly_filled": "Częściowo wypełniona — brakuje jeszcze:",
+      "partly_filled_count": "{count, plural, one{# częściowo wypełniona} few{# częściowo wypełnione} many{# częściowo wypełnionych} other{# częściowo wypełnionej}}",
+      "failed_count": "{count, plural, one{# niepowodzenie} few{# niepowodzenia} many{# niepowodzeń} other{# niepowodzenia}}"
+    },
     "answer": {
       "sources": "Źródła",
       "change_state": "Zmień stan elementu {name}",

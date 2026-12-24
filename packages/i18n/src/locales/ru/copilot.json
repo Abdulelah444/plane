@@ -94,6 +94,13 @@
       "turn_into_items": "Превратить это в рабочие элементы",
       "shorten_the_answer": "Сделать короче"
     },
+    "template_generation": {
+      "title": "Создать из документа",
+      "status_partial": "Частично заполнена",
+      "partly_filled": "Частично заполнена — пока нет:",
+      "partly_filled_count": "{count, plural, one{# заполнена частично} few{# заполнены частично} many{# заполнено частично} other{# заполнено частично}}",
+      "failed_count": "{count, plural, one{# ошибка} few{# ошибки} many{# ошибок} other{# ошибки}}"
+    },
     "answer": {
       "sources": "Источники",
       "change_state": "Изменить статус {name}",

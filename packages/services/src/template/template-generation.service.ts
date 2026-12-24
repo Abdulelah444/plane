@@ -7,7 +7,7 @@
 import { API_BASE_URL } from "@plane/constants";
 import { APIService } from "../api.service";
 
-export type TGenerationSectionStatus = "queued" | "generating" | "done" | "failed" | "stopped";
+export type TGenerationSectionStatus = "queued" | "generating" | "done" | "partial" | "failed" | "stopped";
 
 export type TGenerationSection = {
   key: string;

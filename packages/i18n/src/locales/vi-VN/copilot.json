@@ -94,6 +94,13 @@
       "turn_into_items": "Chuyển nội dung đó thành mục công việc",
       "shorten_the_answer": "Làm cho ngắn gọn hơn"
     },
+    "template_generation": {
+      "title": "Tạo từ tài liệu",
+      "status_partial": "Điền một phần",
+      "partly_filled": "Điền một phần — vẫn còn thiếu:",
+      "partly_filled_count": "{count, plural, other{# điền một phần}}",
+      "failed_count": "{count, plural, other{# thất bại}}"
+    },
     "answer": {
       "sources": "Nguồn",
       "change_state": "Đổi trạng thái của {name}",

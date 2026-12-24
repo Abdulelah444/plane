@@ -94,6 +94,13 @@
       "turn_into_items": "Previesť to na pracovné položky",
       "shorten_the_answer": "Skrátiť odpoveď"
     },
+    "template_generation": {
+      "title": "Generovať z dokumentu",
+      "status_partial": "Čiastočne vyplnená",
+      "partly_filled": "Čiastočne vyplnená — ešte chýba:",
+      "partly_filled_count": "{count, plural, one{# čiastočne vyplnená} few{# čiastočne vyplnené} many{# čiastočne vyplnenej} other{# čiastočne vyplnených}}",
+      "failed_count": "{count, plural, one{# zlyhala} few{# zlyhali} many{# zlyhalo} other{# zlyhalo}}"
+    },
     "answer": {
       "sources": "Zdroje",
       "change_state": "Zmeniť stav položky {name}",

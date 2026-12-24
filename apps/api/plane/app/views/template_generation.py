@@ -24,8 +24,10 @@ from plane.db.models.template_generation import (
     STATUS_DONE,
     STATUS_FAILED,
     STATUS_GENERATING,
+    STATUS_PARTIAL,
     STATUS_QUEUED,
     STATUS_STOPPED,
+    STATUS_WITH_CONTENT,
 )
 from plane.utils.ai_provider import AIProviderError, resolve_provider
 from plane.utils.exception_logger import log_exception
@@ -108,9 +110,11 @@ def _refresh_flags(generation: TemplateGeneration) -> None:
     """
     from plane.utils.template_rules import collect_flags
 
+    # A partial section is content too: its flags are as worth showing as a
+    # complete section's.
     done = {
         row.key: row.data
-        for row in TemplateGenerationSection.objects.filter(generation=generation, status=STATUS_DONE)
+        for row in TemplateGenerationSection.objects.filter(generation=generation, status__in=STATUS_WITH_CONTENT)
         if row.data is not None
     }
     template_sections = [
@@ -133,7 +137,7 @@ def _refresh_open_items(generation: TemplateGeneration) -> None:
 
     done = {
         row.key: row.data
-        for row in TemplateGenerationSection.objects.filter(generation=generation, status=STATUS_DONE)
+        for row in TemplateGenerationSection.objects.filter(generation=generation, status__in=STATUS_WITH_CONTENT)
         if row.data is not None
     }
     template_sections = [
@@ -343,9 +347,7 @@ class TemplateGenerationStopEndpoint(BaseAPIView):
         return Response(_run_payload(generation), status=status.HTTP_200_OK)
 
 
-def regenerate_section(
-    generation: TemplateGeneration, key: str, provider
-) -> tuple[dict | None, str | None, int]:
+def regenerate_section(generation: TemplateGeneration, key: str, provider) -> tuple[dict | None, str | None, int]:
     """Regenerate one section of a run from its stored source.
 
     Returns ``(payload, error, status_code)``: the section plus its dependants on
@@ -372,7 +374,7 @@ def regenerate_section(
     started = time.monotonic()
     earlier = {
         other.key: other.data
-        for other in generation.section_runs.exclude(key=key).filter(status=STATUS_DONE)
+        for other in generation.section_runs.exclude(key=key).filter(status__in=STATUS_WITH_CONTENT)
         if other.data is not None
     }
     declared = section.blocks or []
@@ -423,7 +425,9 @@ def regenerate_section(
 
     error_text = "; ".join(errors) if errors else ""
     TemplateGenerationSection.objects.filter(pk=row.pk).update(
-        status=STATUS_DONE if not errors else STATUS_FAILED,
+        # Data with remaining errors is a partial section, not a failure: it keeps
+        # what it has and says what is still missing.
+        status=STATUS_DONE if not errors else STATUS_PARTIAL,
         data=data,
         html=html,
         markdown=markdown,
@@ -437,8 +441,17 @@ def regenerate_section(
 
     if errors:
         # A partial section keeps its data and stores the errors; it is not a
-        # plain success, so the caller is told what is still missing.
-        return None, error_text, status.HTTP_400_BAD_REQUEST
+        # plain success, so the caller is told what is still missing — and the
+        # section that was rewritten is returned so its document can be rebuilt
+        # around the content that did land.
+        from plane.utils.template_dependants import dependants_of
+
+        unique = dependants_of(key, list(generation.template.sections.all()))
+        return (
+            {"section": _section_payload(row), "dependants": unique, "may_be_out_of_date": unique},
+            error_text,
+            status.HTTP_400_BAD_REQUEST,
+        )
 
     from plane.utils.template_dependants import dependants_of
 
@@ -464,9 +477,7 @@ class TemplateGenerationSectionRegenerateEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id, template_id, generation_id, key):
         project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
-        generation = (
-            TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
-        )
+        generation = TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -493,9 +504,7 @@ class TemplateGenerationDependantsRegenerateEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id, template_id, generation_id, key):
         project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
-        generation = (
-            TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
-        )
+        generation = TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -546,9 +555,7 @@ class TemplateGenerationFlagDismissEndpoint(BaseAPIView):
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id, template_id, generation_id):
         project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
-        generation = (
-            TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
-        )
+        generation = TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -566,11 +573,7 @@ class TemplateGenerationFlagDismissEndpoint(BaseAPIView):
             reason = str(request.data.get("reason") or "").strip()
             if not reason:
                 return Response({"error": "A reason is required to dismiss a flag"}, status=status.HTTP_400_BAD_REQUEST)
-            dismissed = [
-                entry
-                for entry in dismissed
-                if (str(entry.get("rule")), str(entry.get("value"))) != key
-            ]
+            dismissed = [entry for entry in dismissed if (str(entry.get("rule")), str(entry.get("value"))) != key]
             dismissed.append(
                 {
                     "rule": key[0],
@@ -583,11 +586,7 @@ class TemplateGenerationFlagDismissEndpoint(BaseAPIView):
                 }
             )
         else:
-            dismissed = [
-                entry
-                for entry in dismissed
-                if (str(entry.get("rule")), str(entry.get("value"))) != key
-            ]
+            dismissed = [entry for entry in dismissed if (str(entry.get("rule")), str(entry.get("value"))) != key]
 
         TemplateGeneration.objects.filter(pk=generation.pk).update(dismissed_flags=dismissed)
         generation.refresh_from_db()

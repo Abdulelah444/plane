@@ -9,6 +9,7 @@ import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { API_BASE_URL } from "@plane/constants";
+import { useTranslation } from "@plane/i18n";
 import { TemplateGenerationService } from "@plane/services";
 import type { TGenerationRun, TGenerationSection } from "@plane/services";
 import { cn } from "@plane/utils";
@@ -48,6 +49,9 @@ const STATUS_LABEL: Record<string, string> = {
   stopped: "Stopped",
 };
 
+/** A section with usable content of its own, even when something is still missing. */
+const hasDraft = (section: TGenerationSection) => section.status === "done" || section.status === "partial";
+
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
 type Props = {
@@ -72,6 +76,7 @@ type Props = {
  */
 export const TemplateGenerationPanel = observer(function TemplateGenerationPanel(props: Props) {
   const { workspaceSlug, projectId, templateId, targetKind, targetId, onAccept, onClose } = props;
+  const { t } = useTranslation();
 
   const [source, setSource] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -282,8 +287,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
   const acceptAll = () => {
     if (!run) return;
+    // A partly filled section has content worth keeping: it is accepted with the
+    // complete ones, so a fill never silently drops what did land.
     const sections = run.sections
-      .filter((section) => section.status === "done" && !discarded[section.key])
+      .filter((section) => hasDraft(section) && !discarded[section.key])
       .map((section) => ({ key: section.key, heading: section.heading, html: section.html }));
     onAccept(sections);
     onClose();
@@ -296,17 +303,31 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
   const runningSection = run?.sections.find((section) => section.status === "generating");
   const doneCount = run?.sections.filter((section) => section.status === "done").length ?? 0;
+  const partialCount = run?.sections.filter((section) => section.status === "partial").length ?? 0;
+  const failedCount = run?.sections.filter((section) => section.status === "failed").length ?? 0;
   const total = run?.sections.length ?? 0;
   const isRunning = run?.status === "running" || run?.status === "pending";
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1/40 p-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-body-sm-medium text-primary">Generate from a document</span>
+        <span className="text-body-sm-medium text-primary">{t("copilot.template_generation.title")}</span>
         {run && (
           <span className="text-caption-sm-regular text-tertiary">
             {run.provider || run.model ? `${run.provider || run.model} · ` : ""}
             {doneCount}/{total}
+            {partialCount > 0 && (
+              <span className="text-warning-primary">
+                {" "}
+                · {t("copilot.template_generation.partly_filled_count", { count: partialCount })}
+              </span>
+            )}
+            {failedCount > 0 && (
+              <span className="text-danger-primary">
+                {" "}
+                · {t("copilot.template_generation.failed_count", { count: failedCount })}
+              </span>
+            )}
           </span>
         )}
         {run && isRunning && runningSection && (
@@ -388,14 +409,19 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
           <ol className="m-0 flex list-none flex-col gap-1 p-0">
             {run.sections.map((section) => {
-              const isDone = section.status === "done";
+              const hasContent = hasDraft(section);
+              const isPartial = section.status === "partial";
               const isDiscarded = Boolean(discarded[section.key]);
               return (
                 <li
                   key={section.key}
                   className={cn(
                     "flex flex-col gap-1 rounded-sm border p-1.5",
-                    section.status === "failed" ? "border-danger-subtle" : "border-subtle",
+                    section.status === "failed"
+                      ? "border-danger-subtle"
+                      : isPartial
+                        ? "border-warning-subtle"
+                        : "border-subtle",
                     isDiscarded && "opacity-50"
                   )}
                 >
@@ -406,18 +432,22 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                         "rounded-full px-1.5 py-0.5 text-caption-sm-regular",
                         section.status === "failed"
                           ? "bg-danger-subtle text-danger-primary"
-                          : section.status === "done"
-                            ? "bg-layer-2 text-success-primary"
-                            : "bg-layer-2 text-tertiary"
+                          : isPartial
+                            ? "bg-warning-subtle text-warning-primary"
+                            : section.status === "done"
+                              ? "bg-layer-2 text-success-primary"
+                              : "bg-layer-2 text-tertiary"
                       )}
                     >
-                      {STATUS_LABEL[section.status] ?? section.status}
+                      {isPartial
+                        ? t("copilot.template_generation.status_partial")
+                        : (STATUS_LABEL[section.status] ?? section.status)}
                     </span>
                     {section.elapsed_ms > 0 && (
                       <span className="text-caption-sm-regular text-tertiary">{seconds(section.elapsed_ms)}</span>
                     )}
                     <div className="ml-auto flex flex-wrap items-center gap-1">
-                      {isDone && !isDiscarded && !accepted[section.key] && (
+                      {hasContent && !isDiscarded && !accepted[section.key] && (
                         <>
                           <Button
                             variant="primary"
@@ -438,7 +468,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                       {accepted[section.key] && (
                         <span className="text-caption-sm-regular text-success-primary">Accepted</span>
                       )}
-                      {(isDone || section.status === "failed") && (
+                      {(hasContent || section.status === "failed") && (
                         <Button
                           variant="secondary"
                           size="sm"
@@ -460,7 +490,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                       <div className="h-2 w-1/3 animate-pulse rounded bg-layer-2" />
                     </div>
                   )}
-                  {isDone && !isDiscarded && section.html && (
+                  {hasContent && !isDiscarded && section.html && (
                     // Show what was written as soon as it lands, so the document
                     // can be watched being built rather than waiting for accept.
                     <details className="group" open={revealed[section.key] ?? false}>
@@ -479,6 +509,13 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                         <SectionDraft html={section.html} />
                       )}
                     </details>
+                  )}
+                  {isPartial && section.error && (
+                    // Partly filled says what it has and what is still missing, so
+                    // the section is never taken for a complete one.
+                    <p className="text-caption-sm-regular text-warning-primary">
+                      {t("copilot.template_generation.partly_filled")} {section.error}
+                    </p>
                   )}
                   {section.status === "failed" && section.error && (
                     <p className="text-caption-sm-regular text-danger-primary">{section.error}</p>
@@ -523,7 +560,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
             {isRunning && (
               <Button variant="secondary" size="sm" stretch="auto" label="Stop" onClick={() => void stop()} />
             )}
-            {!isRunning && doneCount > 0 && (
+            {!isRunning && (doneCount > 0 || partialCount > 0) && (
               <Button variant="primary" size="sm" stretch="auto" label="Accept all" onClick={acceptAll} />
             )}
           </div>

@@ -94,6 +94,13 @@
       "turn_into_items": "Перетворити це на робочі елементи",
       "shorten_the_answer": "Зробити коротше"
     },
+    "template_generation": {
+      "title": "Створити з документа",
+      "status_partial": "Заповнена частково",
+      "partly_filled": "Заповнена частково — поки що бракує:",
+      "partly_filled_count": "{count, plural, one{# заповнена частково} few{# заповнені частково} many{# заповнено частково} other{# заповнено частково}}",
+      "failed_count": "{count, plural, one{# помилка} few{# помилки} many{# помилок} other{# помилки}}"
+    },
     "answer": {
       "sources": "Джерела",
       "change_state": "Змінити статус {name}",

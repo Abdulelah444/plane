@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 from openai import OpenAI
 
 from plane.utils.ai_provider import ResolvedAIProvider
+from plane.utils.copilot_resilience import is_retryable
 from plane.utils.exception_logger import log_exception
 from plane.utils.markdown_free_text import markdown_to_editor_html
 from plane.utils.template_blocks import (
@@ -49,10 +51,42 @@ MAX_RETRIES = 2
 #: visual document can be far longer than a model needs to see, so the copy is
 #: shortened past this many characters (and the model is told it was).
 MAX_ANSWER_CHARS = 20_000
+#: What a section says when the provider cut the answer off at its token limit.
+CUT_OFF_MESSAGE = "The answer was cut off because it was too long"
+#: The retry sentence that asks for an answer that fits this time.
+SHORTER_ANSWER_PROMPT = (
+    "The answer was cut off because it was too long. Return the whole section again, shorter: "
+    "keep every field and row, but write each value in a few words, and keep any embedded "
+    "document to a minimum."
+)
 
 
 def _client(provider: ResolvedAIProvider) -> OpenAI:
     return OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
+
+
+def _friendly_error(error: BaseException) -> tuple[str, str]:
+    """``(reason, kind)`` for a provider exception, safe to show and to store.
+
+    Only fixed sentences and the exception's class name are returned — never its
+    message, which can echo the API key, the request or a stack trace. ``kind``
+    is ``"auth"`` when the provider rejected the credentials (retrying the next
+    section would fail the same way), ``"timeout"``, ``"connection"``,
+    ``"rate_limit"`` or ``"provider"``.
+    """
+    name = type(error).__name__
+    status = getattr(error, "status_code", None)
+    if name in ("AuthenticationError", "PermissionDeniedError") or status in (401, 403):
+        return ("The AI provider rejected the API key, so the rest of this run was stopped."), "auth"
+    if name in ("APITimeoutError", "TimeoutException", "TimeoutError", "ReadTimeout") or "Timeout" in name:
+        return "The AI provider timed out.", "timeout"
+    if name in ("APIConnectionError", "ConnectionError") or "Connection" in name:
+        return "The AI provider could not be reached.", "connection"
+    if name == "RateLimitError" or status == 429:
+        return "The AI provider is rate limited right now.", "rate_limit"
+    if status is not None:
+        return f"The AI provider returned an error (HTTP {status}).", "provider"
+    return f"The AI provider failed ({name}).", "provider"
 
 
 #: What the model must return for each visual kind, in the words it is sent.
@@ -348,20 +382,61 @@ def build_messages(rules: str, section: dict, source: str, earlier: dict | None)
     ]
 
 
-def _raw_completion(client: OpenAI, model: str, messages: list[dict]) -> str:
+class ProviderFailure(Exception):
+    """The provider could not answer at all; ``reason`` is a sentence safe to show."""
+
+    def __init__(self, reason: str, kind: str = "provider") -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.kind = kind
+
+
+def _raw_completion(client: OpenAI, model: str, messages: list[dict]) -> tuple[str, str | None]:
+    """``(content, finish_reason)`` for one call.
+
+    A provider error surface is wrapped in :class:`ProviderFailure` with a plain
+    sentence: its own message can carry the API key or the request, and this
+    sentence is what the user ends up reading. A transient error (a rate limit,
+    a 5xx, a dropped connection) is tried once more, because it often clears.
+    """
     try:
-        completion = client.chat.completions.create(
-            model=model,
-            messages=messages,
-            response_format={"type": "json_object"},
-        )
-    except Exception:
-        # Weak/local providers may not accept response_format; retry without it.
-        completion = client.chat.completions.create(
-            model=model,
-            messages=messages,
-        )
-    return completion.choices[0].message.content or ""
+        try:
+            completion = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                response_format={"type": "json_object"},
+            )
+        except Exception as first:
+            reason, kind = _friendly_error(first)
+            if kind == "auth":
+                log_exception(first)
+                raise ProviderFailure(reason, kind) from first
+            if is_retryable(first):
+                log_exception(first)
+                try:
+                    completion = client.chat.completions.create(
+                        model=model,
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                    )
+                except Exception as second:
+                    log_exception(second)
+                    reason, kind = _friendly_error(second)
+                    raise ProviderFailure(reason, kind) from second
+            else:
+                # Weak/local providers may not accept response_format; retry without it.
+                completion = client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                )
+    except ProviderFailure:
+        raise
+    except Exception as error:
+        log_exception(error)
+        reason, kind = _friendly_error(error)
+        raise ProviderFailure(reason, kind) from error
+    choice = completion.choices[0]
+    return (choice.message.content or ""), getattr(choice, "finish_reason", None)
 
 
 def _shorten_answer(raw: str) -> str:
@@ -369,10 +444,7 @@ def _shorten_answer(raw: str) -> str:
     text = str(raw or "")
     if len(text) <= MAX_ANSWER_CHARS:
         return text
-    return (
-        text[:MAX_ANSWER_CHARS]
-        + f"\n… (answer truncated to {MAX_ANSWER_CHARS} characters; the rest was unchanged)"
-    )
+    return text[:MAX_ANSWER_CHARS] + f"\n… (answer truncated to {MAX_ANSWER_CHARS} characters; the rest was unchanged)"
 
 
 def _retry_prompt(errors: list[str]) -> str:
@@ -384,6 +456,7 @@ def _retry_prompt(errors: list[str]) -> str:
         + "\n".join(shown)
         + suffix
         + "\nReturn the whole corrected section as JSON, keeping the parts that were already right."
+        + (f"\n{SHORTER_ANSWER_PROMPT}" if CUT_OFF_MESSAGE in errors else "")
     )
 
 
@@ -399,6 +472,12 @@ def generate_section(
     ``"done"`` (no errors), ``"partial"`` (usable data with remaining errors) or
     ``"failed"`` (no usable data). ``data``, ``error`` and ``attempts`` keep their
     existing meaning for callers that predate ``status``.
+
+    A provider failure never escapes: it is retried once when transient, then
+    raised as :class:`ProviderFailure` so a caller running many sections can fail
+    just this one (and stop early on rejected credentials). An answer the
+    provider cut off at its token limit is reported as such, and the retry asks
+    for a shorter one.
     """
     client = _client(provider)
     base_messages = build_messages(section.get("rules") or "", section or {}, source or "", earlier)
@@ -416,8 +495,15 @@ def generate_section(
             messages.append({"role": "assistant", "content": _shorten_answer(last_answer or "")})
             messages.append({"role": "user", "content": _retry_prompt(last_errors)})
 
-        raw = _raw_completion(client, provider.model, messages)
+        raw, finish_reason = _raw_completion(client, provider.model, messages)
         data = parse_model_json(raw)
+        if finish_reason == "length":
+            # The provider stopped at its token limit: what came back is cut off,
+            # and saying "got NoneType" would hide why.
+            if CUT_OFF_MESSAGE not in last_errors:
+                last_errors = last_errors + [CUT_OFF_MESSAGE]
+            last_answer = raw
+            continue
         if isinstance(data, (dict, list)):
             # The model's answer is converted to our layout BEFORE it is checked,
             # so a correct answer in a slightly different layout (fields nested
@@ -483,10 +569,11 @@ def generate_free_text(
     messages = build_free_text_messages(section.get("rules") or "", section or {}, source or "", earlier)
     try:
         completion = client.chat.completions.create(model=provider.model, messages=messages)
-        content = completion.choices[0].message.content or ""
     except Exception as e:  # provider failure is per-section, never fatal to the batch
         log_exception(e)
-        return {"markdown": None, "error": f"Generation failed: {e.__class__.__name__}"}
+        reason, kind = _friendly_error(e)
+        raise ProviderFailure(reason, kind) from e
+    content = completion.choices[0].message.content or ""
 
     markdown = content.strip()
     # Strip an accidental wrapping fence around the whole answer.
@@ -628,6 +715,83 @@ def hydrate_sections(template) -> list[dict]:
     return generated + collected
 
 
+def _error_list(error) -> list[str]:
+    """A section error in its list form, whether it was a list or a sentence."""
+    if error is None:
+        return []
+    if isinstance(error, (list, tuple)):
+        return [str(item) for item in error if str(item).strip()]
+    text = str(error).strip()
+    return [text] if text else []
+
+
+def _section_result(
+    data, markdown: str, html: str, error, *, attempts: int = 0, elapsed_ms: int = 0, force_done: bool = False
+) -> dict:
+    """One section's result, in the shape every caller reads.
+
+    ``error`` keeps its meaning (``None``, a sentence, or the list of validation
+    errors), ``error_text`` is always the sentence, and ``status`` says which of
+    the three groups the section belongs to: ``done`` (complete), ``partial``
+    (usable data still missing something) or ``failed`` (no usable data).
+    """
+    errors = _error_list(error)
+    if data is None and not errors:
+        errors = ["Generation failed"]
+    if data is None:
+        status = "failed"
+    elif errors:
+        status = "partial"
+    else:
+        status = "done"
+    if force_done:
+        # Content written by code, not data the model returned: it is a complete
+        # section even though there is nothing in ``data`` to count as values.
+        status = "done"
+    return {
+        "data": data,
+        "markdown": markdown,
+        "html": html,
+        "error": errors if data is None else (errors or None),
+        "error_text": "; ".join(errors),
+        "status": status,
+        "attempts": attempts,
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+def _skipped_result(reason: str = "") -> dict:
+    """A section that was not sent to the model, with the reason it was left alone."""
+    return {
+        "data": None,
+        "markdown": "",
+        "html": "",
+        "error": None,
+        "error_text": "",
+        "status": "skipped",
+        "attempts": 0,
+        "elapsed_ms": 0,
+        "skipped": True,
+        "skip_reason": reason,
+    }
+
+
+def _not_attempted_result(reason: str) -> dict:
+    """A section the run never reached, with why (e.g. the provider refused the key)."""
+    return {
+        "data": None,
+        "markdown": "",
+        "html": "",
+        "error": [reason],
+        "error_text": reason,
+        "status": "failed",
+        "attempts": 0,
+        "elapsed_ms": 0,
+        "skipped": True,
+        "skip_reason": reason,
+    }
+
+
 def generate_document(provider: ResolvedAIProvider, template, source: str, only=None) -> dict:
     """Run the full pipeline for a template + source.
 
@@ -636,8 +800,17 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
     model at all and its result is marked ``skipped``, so the caller can keep
     what the document already says.
 
-    Returns {"sections": {key: {"data", "html", "error"}}, "checks": [...],
-    "open_items": [...], "source_truncated": bool}.
+    One section never costs the others. A provider failure (a timeout, a
+    connection drop, a bad request) fails that one section with a plain reason
+    and the run continues; only rejected credentials stop it early, because every
+    later section would fail the same way — and even then every section already
+    written stays in ``sections`` (the rest are marked ``skipped`` with that
+    reason, and ``stopped_by`` is ``"provider"``).
+
+    Returns {"sections": {key: {"data", "html", "error", "error_text", "status",
+    "attempts", "elapsed_ms"}}, "checks": [...], "open_items": [...],
+    "source_truncated": bool, "attempts": int, "elapsed_ms": int,
+    "stopped_by": str | None}.
     """
     source_truncated = len(source or "") > MAX_SOURCE_CHARS
     source = (source or "")[:MAX_SOURCE_CHARS]
@@ -646,81 +819,129 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
     sections = hydrate_sections(template)
     data_by_key: dict = {}
     results: dict = {}
+    stop_reason: str | None = None
+    started = time.monotonic()
 
     for section in sections:
         key = section["key"]
         earlier = {k: data_by_key[k] for k in data_by_key}
         declared_blocks = section.get("blocks") or []
-        error = None
 
         if selected is not None and key not in selected:
-            results[key] = {"data": None, "markdown": "", "html": "", "error": None, "skipped": True}
+            results[key] = _skipped_result("Not selected for this run.")
             continue
 
-        if section["source"] == "collected":
-            rows = collect_open_items_across(sections, data_by_key)
-            # collected open_items: a table of number/question/section/owner.
-            data = {
-                "0": {
-                    "rows": [
-                        {"q": str(i + 1), "question": r["question"], "section": r["section"], "owner": ""}
-                        for i, r in enumerate(rows)
-                    ]
+        if stop_reason is not None:
+            # The provider refused the credentials: do not repeat the same refusal.
+            results[key] = _not_attempted_result(stop_reason)
+            continue
+
+        section_started = time.monotonic()
+        try:
+            outcome: dict = {}
+            if section["source"] == "collected":
+                rows = collect_open_items_across(sections, data_by_key)
+                # collected open_items: a table of number/question/section/owner.
+                data = {
+                    "0": {
+                        "rows": [
+                            {"q": str(i + 1), "question": r["question"], "section": r["section"], "owner": ""}
+                            for i, r in enumerate(rows)
+                        ]
+                    }
                 }
-            }
-            blocks = [
-                {
-                    "type": "table",
-                    "columns": [
-                        {"key": "q", "label": "#"},
-                        {"key": "question", "label": "Question"},
-                        {"key": "section", "label": "Section"},
-                        {"key": "owner", "label": "Who decides"},
-                    ],
+                blocks = [
+                    {
+                        "type": "table",
+                        "columns": [
+                            {"key": "q", "label": "#"},
+                            {"key": "question", "label": "Question"},
+                            {"key": "section", "label": "Section"},
+                            {"key": "owner", "label": "Who decides"},
+                        ],
+                    }
+                ]
+            elif not declared_blocks:
+                # Free-text section: the model writes Markdown, which we convert to
+                # real editor nodes (GFM tables, task lists) rather than storing it raw.
+                outcome = generate_free_text(
+                    provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier
+                )
+                markdown = outcome["markdown"]
+                if markdown is None:
+                    error = outcome.get("error") or "The model returned nothing."
+                    results[key] = _section_result(None, "", "", error, attempts=1)
+                    continue
+                html = markdown_to_editor_html(markdown, section.get("heading"))
+                # Stated explicitly rather than derived: a free-text section's
+                # "data" is only its paragraphs, and its text lives in the HTML.
+                results[key] = {
+                    "data": None,
+                    "markdown": markdown,
+                    "html": html,
+                    "error": None,
+                    "error_text": "",
+                    "status": "done",
+                    "attempts": 1,
+                    "elapsed_ms": _elapsed_ms(section_started),
                 }
-            ]
-        elif not declared_blocks:
-            # Free-text section: the model writes Markdown, which we convert to
-            # real editor nodes (GFM tables, task lists) rather than storing it raw.
-            outcome = generate_free_text(
-                provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier
-            )
-            markdown = outcome["markdown"]
-            if markdown is None:
-                results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}
+                # Free text still contributes to later sections as plain text.
+                data_by_key[key] = {"0": {"paragraphs": [markdown]}}
                 continue
-            results[key] = {
-                "data": None,
-                "markdown": markdown,
-                "html": markdown_to_editor_html(markdown, section.get("heading")),
-                "error": None,
-            }
-            # Free text still contributes to later sections as plain text.
-            data_by_key[key] = {"0": {"paragraphs": [markdown]}}
+            else:
+                outcome = generate_section(
+                    provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier
+                )
+                data = outcome["data"]
+                blocks = declared_blocks
+                # Coverage blocks are built by code from refs the model just wrote,
+                # never asked of it, so the grid can only contain real ids.
+                if data is not None:
+                    data = _attach_coverage(blocks, data)
+                    data = _attach_relations(blocks, data, section.get("heading") or "")
+        except ProviderFailure as failure:
+            # One section's failure must never discard the sections already written.
+            log_exception(failure)
+            results[key] = _section_result(None, "", "", failure.reason, elapsed_ms=_elapsed_ms(section_started))
+            if failure.kind == "auth":
+                stop_reason = failure.reason
             continue
-        else:
-            outcome = generate_section(provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier)
-            data = outcome["data"]
-            error = outcome.get("error")
-            blocks = declared_blocks
-            # Coverage blocks are built by code from refs the model just wrote,
-            # never asked of it, so the grid can only contain real ids.
-            if data is not None:
-                data = _attach_coverage(blocks, data)
-                data = _attach_relations(blocks, data, section.get("heading") or "")
+        except Exception as failure:  # a renderer/model mishap is that section's alone
+            log_exception(failure)
+            reason = f"This section could not be written ({failure.__class__.__name__})."
+            results[key] = _section_result(None, "", "", reason, elapsed_ms=_elapsed_ms(section_started))
+            continue
 
+        if key in results:
+            # The section is already finished (a free-text answer above); only a
+            # typed section falls through here.
+            continue
         if data is None:
-            results[key] = {"data": None, "markdown": "", "html": "", "error": "Generation failed"}
+            # The section's own validation errors, not a catch-all: they are the
+            # only way to say why it is empty.
+            results[key] = _section_result(
+                None,
+                outcome.get("markdown") or "",
+                "",
+                outcome.get("error") or "The model returned nothing.",
+                attempts=outcome.get("attempts") or 0,
+                elapsed_ms=_elapsed_ms(section_started),
+            )
             continue
         data_by_key[key] = data
-        results[key] = {
-            "data": data,
-            "markdown": "",
-            "html": render_blocks(blocks, data),
+        results[key] = _section_result(
+            data,
+            "",
+            render_blocks(blocks, data),
             # A partial section keeps its data and stores the remaining errors, so
             # the caller never drops good work or calls it a plain success.
-            "error": error,
-        }
+            outcome.get("error"),
+            attempts=outcome.get("attempts") or 0,
+            elapsed_ms=_elapsed_ms(section_started),
+            # A collected section is built by code: its data is content even
+            # though no model wrote it.
+            force_done=section["source"] == "collected",
+        )
 
     open_rows = collect_open_items_across(sections, data_by_key)
     return {
@@ -728,4 +949,12 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
         "open_items": open_rows,
         "checks": [],  # ref/coverage checks are layered on by the caller
         "source_truncated": source_truncated,
+        # What the whole run cost, so a synchronous run can store it too.
+        "attempts": sum(int(result.get("attempts") or 0) for result in results.values()),
+        "elapsed_ms": _elapsed_ms(started),
+        "stopped_by": "provider" if stop_reason else None,
     }
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)

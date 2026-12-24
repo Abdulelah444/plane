@@ -94,6 +94,13 @@
       "turn_into_items": "将其转换为工作项",
       "shorten_the_answer": "让回答更简短"
     },
+    "template_generation": {
+      "title": "从文档生成",
+      "status_partial": "部分填写",
+      "partly_filled": "部分填写 — 仍缺少：",
+      "partly_filled_count": "{count, plural, other{# 个部分填写}}",
+      "failed_count": "{count, plural, other{# 个失败}}"
+    },
     "answer": {
       "sources": "来源",
       "change_state": "更改 {name} 的状态",

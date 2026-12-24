@@ -94,6 +94,13 @@
       "turn_into_items": "Ubah itu menjadi item kerja",
       "shorten_the_answer": "Buat lebih singkat"
     },
+    "template_generation": {
+      "title": "Buat dari dokumen",
+      "status_partial": "Terisi sebagian",
+      "partly_filled": "Terisi sebagian — masih kurang:",
+      "partly_filled_count": "{count, plural, other{# terisi sebagian}}",
+      "failed_count": "{count, plural, other{# gagal}}"
+    },
     "answer": {
       "sources": "Sumber",
       "change_state": "Ubah status {name}",

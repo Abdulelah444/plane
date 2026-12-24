@@ -94,6 +94,13 @@
       "turn_into_items": "이 내용을 작업 항목으로 전환",
       "shorten_the_answer": "더 짧게 요약"
     },
+    "template_generation": {
+      "title": "문서에서 생성",
+      "status_partial": "일부 채움",
+      "partly_filled": "일부 채움 — 아직 비어 있음:",
+      "partly_filled_count": "{count, plural, other{일부 채움 #개}}",
+      "failed_count": "{count, plural, other{실패 #개}}"
+    },
     "answer": {
       "sources": "출처",
       "change_state": "{name}의 상태 변경",

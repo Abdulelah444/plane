@@ -94,6 +94,13 @@
       "turn_into_items": "それを作業項目に変換する",
       "shorten_the_answer": "もっと短くする"
     },
+    "template_generation": {
+      "title": "ドキュメントから生成",
+      "status_partial": "一部入力済み",
+      "partly_filled": "一部入力済み — 未入力:",
+      "partly_filled_count": "{count, plural, one{一部入力済み # 件} other{一部入力済み # 件}}",
+      "failed_count": "{count, plural, one{失敗 # 件} other{失敗 # 件}}"
+    },
     "answer": {
       "sources": "参照元",
       "change_state": "{name} の状態を変更",

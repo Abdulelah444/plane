@@ -94,6 +94,13 @@
       "turn_into_items": "Daar werkitems van maken",
       "shorten_the_answer": "Korter maken"
     },
+    "template_generation": {
+      "title": "Genereren uit een document",
+      "status_partial": "Gedeeltelijk ingevuld",
+      "partly_filled": "Gedeeltelijk ingevuld — ontbreekt nog:",
+      "partly_filled_count": "{count, plural, one{# gedeeltelijk ingevuld} other{# gedeeltelijk ingevuld}}",
+      "failed_count": "{count, plural, one{# mislukt} other{# mislukt}}"
+    },
     "answer": {
       "sources": "Bronnen",
       "change_state": "Status van {name} wijzigen",

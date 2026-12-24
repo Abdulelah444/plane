@@ -19,8 +19,15 @@ from .project import ProjectBaseModel
 STATUS_QUEUED = "queued"
 STATUS_GENERATING = "generating"
 STATUS_DONE = "done"
+# A section with usable data that is still missing something: it keeps its data
+# and its error text, counts as content for later sections, and can be edited or
+# regenerated. Never the same as ``failed`` (no usable data at all).
+STATUS_PARTIAL = "partial"
 STATUS_FAILED = "failed"
 STATUS_STOPPED = "stopped"
+#: Every section status that leaves content in the document (and so is read as
+#: context by later sections, flags and open items).
+STATUS_WITH_CONTENT = (STATUS_DONE, STATUS_PARTIAL)
 
 JOB_PENDING = "pending"
 JOB_RUNNING = "running"

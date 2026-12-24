@@ -94,6 +94,13 @@
       "turn_into_items": "將其轉換為工作項目",
       "shorten_the_answer": "讓回答更簡短"
     },
+    "template_generation": {
+      "title": "從文件產生",
+      "status_partial": "部分填寫",
+      "partly_filled": "部分填寫 — 仍缺少：",
+      "partly_filled_count": "{count, plural, other{# 個部分填寫}}",
+      "failed_count": "{count, plural, other{# 個失敗}}"
+    },
     "answer": {
       "sources": "來源",
       "change_state": "變更 {name} 的狀態",

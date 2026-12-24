@@ -94,6 +94,13 @@
       "turn_into_items": "ამის სამუშაო ელემენტებად გადაქცევა",
       "shorten_the_answer": "გახადე უფრო მოკლე"
     },
+    "template_generation": {
+      "title": "დოკუმენტიდან გენერაცია",
+      "status_partial": "ნაწილობრივ შევსებული",
+      "partly_filled": "ნაწილობრივ შევსებული — ჯერ კიდევ აკლია:",
+      "partly_filled_count": "{count, plural, one{ნაწილობრივ შევსებული #} other{ნაწილობრივ შევსებული #}}",
+      "failed_count": "{count, plural, one{წარუმატებელი #} other{წარუმატებელი #}}"
+    },
     "answer": {
       "sources": "წყაროები",
       "change_state": "{name}-ის სტატუსის შეცვლა",

@@ -53,7 +53,13 @@ from plane.db.models import (
     TemplateGeneration,
     TemplateGenerationSection,
 )
-from plane.db.models.template_generation import JOB_DONE, STATUS_DONE
+from plane.db.models.template_generation import (
+    JOB_DONE,
+    STATUS_DONE,
+    STATUS_FAILED,
+    STATUS_PARTIAL,
+    STATUS_WITH_CONTENT,
+)
 from plane.utils.template_sections_html import (
     STATUS_FILLED,
     is_untouched,
@@ -375,8 +381,12 @@ def _store_run(
 ) -> TemplateGeneration:
     """Persist a completed synchronous generation so regenerate/edit/flags work.
 
-    A section the model could not write is stored as ``failed`` with no data:
-    that is exactly the "still empty" state a later fill-from-document picks up.
+    Each section keeps its own outcome: ``done`` for a complete one, ``partial``
+    for usable data still missing something (its data, HTML and error are kept),
+    and ``failed`` with no data for one the model could not write — exactly the
+    "still empty" state a later fill-from-document picks up. A section the run
+    never reached (the provider refused the credentials) keeps its reason too, so
+    "why is this empty?" is answerable from the run alone.
     """
     generation = TemplateGeneration.objects.create(
         project=template.project,
@@ -407,26 +417,39 @@ def _store_run(
         if data is None and markdown is not None:
             # Free-text sections keep their Markdown as a paragraphs block, so a
             # later regenerate/edit sees the same shape the background job stores.
-            data = {"0": {"paragraphs": [markdown]}}
-        ok = data is not None and outcome.get("error") is None
+            data = {"0": {"paragraphs": [markdown]}} if markdown else None
+        status = _outcome_status(outcome, data)
         if data is not None:
             data_by_key[section.key] = data
-        error = outcome.get("error") or ""
+        error = outcome.get("error_text")
+        if error is None:
+            error = outcome.get("error")
         generation.section_runs.create(
             key=section.key,
             heading=section.heading,
             order=order,
-            status=STATUS_DONE if ok else "failed",
+            status=status,
             data=data,
             html=outcome.get("html") or "",
             markdown=markdown or "",
-            error=error if isinstance(error, str) else "; ".join(error),
+            error=error if isinstance(error, str) else "; ".join(str(item) for item in (error or [])),
+            attempts=int(outcome.get("attempts") or 0),
+            elapsed_ms=int(outcome.get("elapsed_ms") or 0),
         )
     flags = _run_flags(template, data_by_key)
     TemplateGeneration.objects.filter(pk=generation.pk).update(
         checks=flags["flags"], unchecked_rules=flags["unchecked"]
     )
     return generation
+
+
+def _outcome_status(outcome: dict, data) -> str:
+    """The stored status for one section's result: done, partial or failed."""
+    if data is None:
+        return STATUS_FAILED
+    if outcome.get("status") == "partial" or outcome.get("error") or outcome.get("error_text"):
+        return STATUS_PARTIAL
+    return STATUS_DONE
 
 
 def _store_skeleton_run(user, template, *, target_kind: str, target_issue=None, target_page=None, base_html=""):
@@ -956,6 +979,13 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
                 "filled_sections": sorted(already),
             }
 
+    # A partly filled section is worth another try (see fill_empty_sections) — but
+    # never at the cost of a person's edit on the document itself.
+    previous = _live_run(project, template, target, target_kind) if target is not None else None
+    preserved = _kept_partial_keys(previous, template, to_generate, already, previous) if previous else set()
+    for key in preserved:
+        to_generate.discard(key)
+
     try:
         provider = resolve_provider(user, task="sections")
         result = generate_document(provider, template, source_text, only=to_generate)
@@ -975,8 +1005,16 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
             source_name,
             provider,
             to_generate,
+            preserved,
         )
     return _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args)
+
+
+def _live_run(project, template, target, target_kind):
+    """The document's current run for this template, or ``None``."""
+    runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
+    runs = runs.filter(target_page=target) if target_kind == "page" else runs.filter(target_issue=target)
+    return runs.order_by("-created_at").first()
 
 
 def _has_content(body_html: Optional[str]) -> bool:
@@ -986,6 +1024,147 @@ def _has_content(body_html: Optional[str]) -> bool:
     from plane.utils.copilot_text import markdown_of_html
 
     return bool((markdown_of_html(body_html) or "").strip())
+
+
+def _normalize_html(html: Optional[str]) -> str:
+    """HTML with whitespace between tags collapsed, for "did a person change it?"."""
+    import re
+
+    return re.sub(r">\s+<", "><", str(html or "")).strip()
+
+
+# ---------------------------------------------------------------------------
+# The three outcomes: filled, partial, failed
+# ---------------------------------------------------------------------------
+
+
+def _outcome_sections(template, result: dict) -> list[dict]:
+    """Every section's outcome, in template order, as the result payloads say."""
+    rows = []
+    for section in template.sections.all():
+        outcome = result.get("sections", {}).get(section.key) or {}
+        error_text = outcome.get("error_text")
+        if error_text is None:
+            error = outcome.get("error")
+            error_text = "; ".join(str(item) for item in error) if isinstance(error, list) else (error or "")
+        status = outcome.get("status") or ("failed" if outcome.get("data") is None else "done")
+        rows.append(
+            {
+                "key": section.key,
+                "heading": section.heading,
+                "status": status,
+                "data": outcome.get("data"),
+                "html": outcome.get("html") or "",
+                "missing": _missing_values(outcome),
+                "error": error_text or "",
+            }
+        )
+    return rows
+
+
+def _missing_values(outcome: dict) -> list[str]:
+    """What a partly blank section is still missing, as short readable lines."""
+    raw = outcome.get("error") or []
+    items = raw if isinstance(raw, (list, tuple)) else [raw]
+    missing = []
+    for item in items:
+        text = str(item).strip()
+        # "Row row 1 is missing "from" (From). Write a value, or …" -> the first sentence.
+        sentence = text.split(". Write a value")[0].split(". Return the whole")[0].strip()
+        if sentence:
+            missing.append(sentence)
+    return missing
+
+
+def _three_groups(rows: list[dict], kept: list[str] | None = None) -> dict:
+    """``filled`` / ``partial`` / ``failed`` (+ ``failed_sections``, ``summary``).
+
+    ``filled`` is only the sections that are complete: attempted is never the same
+    as filled. ``kept`` names sections left alone because they already had content.
+    """
+    filled = [row["heading"] for row in rows if row["status"] == "done"]
+    partial = [
+        {"key": row["key"], "heading": row["heading"], "missing": row["missing"] or [row["error"]]}
+        for row in rows
+        if row["status"] == "partial"
+    ]
+    failed = [
+        {"key": row["key"], "heading": row["heading"], "error": row["error"] or "Not written."}
+        for row in rows
+        if row["status"] == "failed"
+    ]
+    kept = list(kept or [])
+    attempted = len(filled) + len(partial) + len(failed)
+    total = attempted + len(kept)
+    if total == 0:
+        summary = "Nothing was filled." if not kept else f"All {len(kept)} sections were kept."
+    else:
+        pieces = [f"{len(filled)} of {total} section{'s' if total != 1 else ''} filled"]
+        if partial:
+            pieces.append(f"{len(partial)} partly filled")
+        if failed:
+            pieces.append(f"{len(failed)} failed")
+        summary = ", ".join(pieces) + "."
+        if kept:
+            summary += f" {len(kept)} kept as they were."
+    return {
+        "filled": filled,
+        "partial": partial,
+        "failed": failed,
+        "failed_sections": [row["key"] for row in failed],
+        "kept": kept,
+        "summary": summary,
+    }
+
+
+def _short_result(groups: dict, rows: list[dict]) -> dict:
+    """The short outcome keys, first in the payload so a shortened result keeps them."""
+    return {
+        "summary": groups["summary"],
+        "filled": groups["filled"],
+        "partial": groups["partial"],
+        "failed": groups["failed"],
+        "failed_sections": groups["failed_sections"],
+        "kept": groups["kept"],
+        "sections": [
+            {"key": row["key"], "heading": row["heading"], "status": row["status"], "error": row["error"]}
+            for row in rows
+        ],
+    }
+
+
+def _auth_stop_message(result: dict) -> str | None:
+    """A sentence when the provider refused the key, so the copilot says so plainly."""
+    if result.get("stopped_by") != "provider":
+        return None
+    for outcome in (result.get("sections") or {}).values():
+        if outcome.get("error_text"):
+            return str(outcome["error_text"])
+    return None
+
+
+def _kept_partial_keys(generation, template, to_generate, already: dict[str, str], previous) -> set[str]:
+    """Partial sections being retried that a person has since edited in the document.
+
+    A partial section is worth another try, but not at the cost of work a person
+    did: the section's current HTML is compared with the HTML the previous run
+    stored, and any difference means it was edited by hand — so it is left alone.
+    """
+    kept: set[str] = set()
+    if previous is None:
+        return kept
+    rows = {row.key: row for row in previous.section_runs.all()}
+    for section in template.sections.all():
+        row = rows.get(section.key)
+        # Only a section the earlier run already tried: a completed one is not in
+        # ``to_generate`` anyway, and a never-tried one has nothing to compare.
+        if row is None or row.status not in (STATUS_PARTIAL, STATUS_FAILED):
+            continue
+        if section.key not in to_generate or not _has_content(already.get(section.key)):
+            continue
+        if _normalize_html(already.get(section.key)) != _normalize_html(row.html):
+            kept.add(section.key)
+    return kept
 
 
 def _fill_existing(
@@ -1000,6 +1179,7 @@ def _fill_existing(
     source_name,
     provider,
     to_generate,
+    preserved=(),
 ):
     """Write generated sections into an existing document, in place."""
     from plane.utils.content_validator import validate_html_content
@@ -1012,6 +1192,13 @@ def _fill_existing(
             continue
         outcome = result.get("sections", {}).get(section.key) or {}
         rendered[section.key] = _filled_node(template, section, outcome.get("html") or "")
+    if preserved:
+        # These keep exactly the body the person wrote: splicing the node back
+        # with its current content leaves their edit untouched.
+        bodies = section_bodies(current, template.id, list(preserved))
+        for section in template.sections.all():
+            if section.key in bodies:
+                rendered[section.key] = _filled_node(template, section, bodies[section.key])
 
     spans_before = section_bodies(current, template.id, keys)
     has_sections = bool(spans_before)
@@ -1065,25 +1252,31 @@ def _fill_existing(
         base_html="",
     )
     if previous_keys:
-        _seed_untouched_sections(generation, template, to_generate, set(previous_keys))
+        _seed_untouched_sections(generation, template, to_generate | set(preserved), set(previous_keys))
 
-    summary = _section_summary(template, result)
-    failed = [s["key"] for s in summary["sections"] if s["error"]]
-    return {
+    rows = _outcome_sections(template, result)
+    handled = {row["key"] for row in rows if row["status"] != "skipped"} | set(preserved)
+    kept = [section.heading for section in template.sections.all() if section.key not in handled]
+    groups = _three_groups(rows, kept)
+    payload = {
         "document": getattr(target, "name", ""),
         "kind": target_kind,
         "mode": mode,
         "id": str(target.id),
         "generation_id": str(generation.id),
-        "sections": summary["sections"],
-        "filled": [section.heading for section in template.sections.all() if section.key in to_generate],
-        "kept": [section.heading for section in template.sections.all() if section.key not in to_generate],
-        "replaced_in_place": [template.sections.get(key=key).heading for key in replaced],
-        "appended": [template.sections.get(key=key).heading for key in appended],
-        "failed_sections": failed,
-        "flags": list(generation.checks or []),
-        "open_items": list(generation.open_items or []),
     }
+    payload.update(_short_result(groups, rows))
+    if preserved:
+        payload["kept_because_edited"] = [
+            section.heading for section in template.sections.all() if section.key in preserved
+        ]
+    if message := _auth_stop_message(result):
+        payload["stopped"] = message
+    payload["replaced_in_place"] = [template.sections.get(key=key).heading for key in replaced]
+    payload["appended"] = [template.sections.get(key=key).heading for key in appended]
+    payload["flags"] = list(generation.checks or [])
+    payload["open_items"] = list(generation.open_items or [])
+    return payload
 
 
 def _retire_previous_runs(project, template, target, target_kind) -> list[str]:
@@ -1159,19 +1352,20 @@ def _fill_new(user, project, template, target_kind, result, source_text, source_
         write_mode=TemplateGeneration.WRITE_DOCUMENT,
     )
 
-    summary = _section_summary(template, result)
-    failed = [s["key"] for s in summary["sections"] if s["error"]]
+    rows = _outcome_sections(template, result)
+    groups = _three_groups(rows, [])
     payload = {
         "document": (target_page or target_issue).name,
         "kind": target_kind,
         "mode": "generated",
         "id": str((target_page or target_issue).id),
         "generation_id": str(generation.id),
-        "sections": summary["sections"],
-        "failed_sections": failed,
-        "flags": list(generation.checks or []),
-        "open_items": list(generation.open_items or []),
     }
+    payload.update(_short_result(groups, rows))
+    if message := _auth_stop_message(result):
+        payload["stopped"] = message
+    payload["flags"] = list(generation.checks or [])
+    payload["open_items"] = list(generation.open_items or [])
     if target_issue is not None:
         payload["identifier"] = _issue_identifier(target_issue)
         for attribute in ("copilot_unresolved", "copilot_warnings"):
@@ -1182,14 +1376,22 @@ def _fill_new(user, project, template, target_kind, result, source_text, source_
 
 
 def _section_summary(template, result: dict) -> dict:
-    """A stable, ordered summary of each section's outcome."""
+    """A stable, ordered summary of each section's outcome.
+
+    Kept for callers that predate ``filled``/``partial``/``failed``: it reads the
+    same section results, with each error as one readable sentence.
+    """
     summary = []
-    for section in template.sections.all():
-        outcome = result.get("sections", {}).get(section.key) or {}
-        error = outcome.get("error") or None
-        if isinstance(error, list):
-            error = "; ".join(str(item) for item in error)
-        summary.append({"key": section.key, "heading": section.heading, "error": error})
+    for row in _outcome_sections(template, result):
+        summary.append(
+            {
+                "key": row["key"],
+                "heading": row["heading"],
+                "error": row["error"] or None,
+                "status": row["status"],
+                "missing": row["missing"],
+            }
+        )
     return {"sections": summary}
 
 
@@ -1204,8 +1406,12 @@ def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
     This is the one-step form of "apply, then fill": it uses the run an
     ``apply_template`` stored (by ``generation_id``) or the template applied to
     a document (by ``target_id``), so the model never has to know which run is
-    current. The section set is the empty ones; the source may be pasted text, a
-    vault file or a chat attachment, exactly as ``create_document_from_template``.
+    current. The section set is the empty ones plus the partly filled ones (a
+    second attempt may complete what the first left blank — but a partial section
+    a person has edited on the document is kept exactly as they wrote it, and a
+    new attempt that is no better never replaces what is there); a section that
+    already has complete content is kept. The source may be pasted text, a vault
+    file or a chat attachment, exactly as ``create_document_from_template``.
     """
     generation = None
     if args.get("generation_id"):
@@ -1377,7 +1583,7 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
         if mode == "replace" and not is_untouched(current):
             raise ValueError('it already has a description, so mode "replace" would destroy it — use mode "append"')
         written = clean_skeleton if mode == "replace" else merge(current, clean_skeleton, "append")
-        filled: list[str] = []
+        entry_groups: dict | None = None
         result = generated.get(ref) if fill else None
         if result is not None:
             rendered = {
@@ -1391,7 +1597,8 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
             # written, with every section filled in.
             base = current if section_bodies(current, template.id, keys) else written
             written, _replaced, _appended = splice_sections(base, template.id, rendered, headings)
-            filled = list(keys)
+            rows = _outcome_sections(template, result)
+            entry_groups = _three_groups(rows, [])
 
         ok, reason, clean_html = validate_html_content(written)
         if not ok:
@@ -1433,9 +1640,20 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
                 "identifier": _issue_identifier(target) if target_kind != "page" else None,
                 "generation_id": str(generation.id),
                 "sections_written": keys,
-                "sections_filled": filled,
+                "sections_filled": (entry_groups or {}).get("filled", []),
             }
         )
+        if entry_groups is not None:
+            # The same three groups the single-document fill reports, per document:
+            # a complete section is filled, a partly blank one is partial with what
+            # is missing, and a failed one carries its reason.
+            applied[-1].update(
+                {
+                    "summary": entry_groups["summary"],
+                    "partial": entry_groups["partial"],
+                    "failed": entry_groups["failed"],
+                }
+            )
 
     rollback = bulk_apply(list(refs), write, str, "apply the template")
     if rollback is not None:
@@ -1454,6 +1672,20 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
     if fill:
         payload["filled_from"] = source_name
         payload["filled"] = sum(len(entry["sections_filled"]) for entry in applied)
+        # How the batch went across every document, short enough to survive a
+        # shortened result: how many sections landed, how many are partly blank,
+        # how many failed, and in which documents.
+        partially_filled = sum(len(entry.get("partial") or []) for entry in applied)
+        failed_count = sum(len(entry.get("failed") or []) for entry in applied)
+        sections_word = "1 section" if payload["filled"] == 1 else f"{payload['filled']} sections"
+        documents_word = "1 document" if len(applied) == 1 else f"{len(applied)} documents"
+        summary = f"{sections_word} filled across {documents_word}"
+        if partially_filled:
+            summary += f", {partially_filled} partly filled"
+        if failed_count:
+            summary += f", {failed_count} failed"
+        payload["summary"] = summary + "."
+        payload["documents_with_failures"] = sum(1 for entry in applied if entry.get("failed"))
         payload["generated"] = generated
         # Per-document flags stay on each document's stored run (list_template_flags
         # reads them there); repeating them in this result would be per-batch noise.
@@ -1647,7 +1879,12 @@ def _refresh(generation: TemplateGeneration) -> None:
     from plane.utils.template_blocks import collect_open_items_across
     from plane.utils.template_rules import collect_flags
 
-    done = {row.key: row.data for row in generation.section_runs.filter(status=STATUS_DONE) if row.data is not None}
+    # A partial section is content too, so its flags and open items count.
+    done = {
+        row.key: row.data
+        for row in generation.section_runs.filter(status__in=STATUS_WITH_CONTENT)
+        if row.data is not None
+    }
     template_sections = [
         {"key": s.key, "heading": s.heading, "rules": s.rules or []} for s in generation.template.sections.all()
     ]

@@ -94,6 +94,13 @@
       "turn_into_items": "Transformer cela en éléments de travail",
       "shorten_the_answer": "Raccourcir la réponse"
     },
+    "template_generation": {
+      "title": "Générer à partir d’un document",
+      "status_partial": "Partiellement remplie",
+      "partly_filled": "Partiellement remplie — il manque encore :",
+      "partly_filled_count": "{count, plural, one{# partiellement remplie} many{# partiellement remplies} other{# partiellement remplies}}",
+      "failed_count": "{count, plural, one{# échouée} many{# échouées} other{# échouées}}"
+    },
     "answer": {
       "sources": "Sources",
       "change_state": "Changer l’état de {name}",

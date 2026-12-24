@@ -94,6 +94,13 @@
       "turn_into_items": "Transformă asta în elemente de lucru",
       "shorten_the_answer": "Fă răspunsul mai scurt"
     },
+    "template_generation": {
+      "title": "Generează dintr-un document",
+      "status_partial": "Completată parțial",
+      "partly_filled": "Completată parțial — încă lipsește:",
+      "partly_filled_count": "{count, plural, one{# completată parțial} few{# completate parțial} other{# completate parțial}}",
+      "failed_count": "{count, plural, one{# eșuată} few{# eșuate} other{# eșuate}}"
+    },
     "answer": {
       "sources": "Surse",
       "change_state": "Schimbă starea pentru {name}",

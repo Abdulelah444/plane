@@ -71,6 +71,41 @@ def _run(monkeypatch, template, replies):
 
 
 @pytest.mark.contract
+class TestGenerationJobPartial:
+    @pytest.mark.django_db
+    def test_usable_data_with_errors_is_stored_partial_and_counts_as_content(self, monkeypatch, template):
+        """A section the model half wrote keeps its data, says what is missing, and
+        is content for the sections after it — not a plain failure."""
+        from plane.db.models.template_generation import STATUS_PARTIAL
+
+        project, tpl = template
+
+        def fake_generate_section(provider, section, source, earlier=None):
+            if section["key"] == "what":
+                # Usable, but the model left something out: the run must say so.
+                return {
+                    "data": {"0": {"paragraphs": ["half written"]}},
+                    "error": ['Card R1 is missing "who" (Who may call).'],
+                    "attempts": 2,
+                }
+            # The later section receives the partial section's data as context.
+            assert "what" in (earlier or {}), earlier
+            return {"data": {"0": {"rows": []}}, "error": None, "attempts": 1}
+
+        monkeypatch.setattr(job, "generate_section", fake_generate_section)
+        generation = TemplateGeneration.objects.create(
+            project=project, workspace=tpl.workspace, template=tpl, source_text="src", status="running"
+        )
+        job.prepare_sections(generation)
+        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+
+        what = generation.section_runs.get(key="what")
+        assert what.status == STATUS_PARTIAL
+        assert what.data == {"0": {"paragraphs": ["half written"]}}
+        assert "Who may call" in what.error
+
+
+@pytest.mark.contract
 class TestGenerationJob:
     @pytest.mark.django_db
     def test_sections_run_in_template_order_with_collected_last(self, monkeypatch, template):

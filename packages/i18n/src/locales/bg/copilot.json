@@ -94,6 +94,13 @@
       "turn_into_items": "Превърни това в работни елементи",
       "shorten_the_answer": "Направи отговора по-кратък"
     },
+    "template_generation": {
+      "title": "Генериране от документ",
+      "status_partial": "Частично попълнена",
+      "partly_filled": "Частично попълнена — все още липсва:",
+      "partly_filled_count": "{count, plural, one{# частично попълнена} other{# частично попълнени}}",
+      "failed_count": "{count, plural, one{# неуспешна} other{# неуспешни}}"
+    },
     "answer": {
       "sources": "Източници",
       "change_state": "Промяна на състоянието на {name}",
