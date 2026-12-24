@@ -365,6 +365,59 @@ class TestExampleAnswers:
 
 
 @pytest.mark.unit
+class TestExampleMirrorsTheOfferedFilter:
+    """An example never answers a block the model was never asked to fill."""
+
+    def _section_with_an_off_html_block(self):
+        return {
+            "heading": "Screens",
+            # "1" is an html block with no kind and no prompt, and neither the
+            # block nor the section turns it on: the model is never offered it.
+            "blocks": [
+                {"type": "table", "columns": [{"key": "what", "label": "What"}]},
+                {"type": "html"},
+                {"type": "list"},
+            ],
+        }
+
+    def test_a_raw_section_skips_the_off_html_block(self):
+        section = self._section_with_an_off_html_block()
+        example = tg.example_answers(section)
+        # Nothing for the block that was never offered…
+        assert set(example) == {"0", "2"}
+        # …and exactly the positions the model is sent, in its schema.
+        assert list(example) == [block["index"] for block in tg._offered_blocks(section)]
+        assert example == tg.example_answers(tg._offered_blocks(section))
+
+    def test_a_raw_block_list_is_resolved_through_the_section(self):
+        # The same defect reached through the old call shape: a bare block list is
+        # not a section, so its html block must be judged as if the section had
+        # said nothing — and it is off by default.
+        section = self._section_with_an_off_html_block()
+        assert set(tg.example_answers(section["blocks"])) == {"0", "2"}
+
+    def test_an_enabled_html_block_is_still_offered_and_exampled(self):
+        section = {
+            "blocks": [
+                {"type": "table", "columns": [{"key": "what", "label": "What"}]},
+                {"type": "html", "enabled": True},
+            ]
+        }
+        example = tg.example_answers(section)
+        assert set(example) == {"0", "1"}
+        assert example["1"] == {"html": "<!doctype html> … </html>"}
+
+    def test_a_section_allow_html_keeps_its_bare_html_block(self):
+        section = {"allow_html": True, "blocks": [{"type": "html"}]}
+        assert set(tg.example_answers(section)) == {"0"}
+
+    def test_an_offered_list_still_works_unchanged(self):
+        section = self._section_with_an_off_html_block()
+        offered = tg._offered_blocks(section)
+        assert tg.example_answers(offered) == tg.example_answers(section)
+
+
+@pytest.mark.unit
 class TestExampleRoundTripsThroughTheRenderer:
     """Each example answer must validate and render — the two agree."""
 

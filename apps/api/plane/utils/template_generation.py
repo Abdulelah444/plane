@@ -14,7 +14,10 @@ validated against the block schema and retried with the exact errors on failure.
 
 The schema lists only the blocks the model fills; ``coverage``, ``relations``,
 ``open_items`` and ``checks`` are built by our code, so they are left out of the
-schema and example but keep their positions. The answer is keyed by the block's
+schema and example but keep their positions. ``example_answers`` resolves its
+blocks through the same filter, so the example never names a block the schema
+does not send — neither a code-built one nor an html block the visual filter
+drops as off. The answer is keyed by the block's
 *original* index (``"0"``, ``"2"``, …), never by a running count of the sent
 blocks, so a section like ``[table, coverage, table]`` answers ``"0"`` and
 ``"2"``.
@@ -243,32 +246,34 @@ def _block_example(block: dict) -> dict:
     return {}
 
 
-def example_answers(blocks: list) -> dict:
-    """A concrete example of the JSON answer for a section's blocks.
+def example_answers(section: dict | list) -> dict:
+    """A concrete example of the JSON answer for one section.
 
-    ``blocks`` may be the section's full block list (as stored) or the offered
-    list from ``_offered_blocks``; each block is keyed by its *original*
-    position (``"0"``, ``"2"``, …), matching the indices the model is sent and
-    the positions ``validate_blocks`` and ``render_blocks`` read. An offered
-    block carries its ``index``; a raw block takes its position in the list.
-    Values use the section's real field, column and card keys, with
-    ``<angle-bracket>`` placeholders that cannot be read as content. Code-built
-    blocks are skipped, exactly as the schema skips them.
+    ``section`` is the section (as stored, or any {"blocks": …} mapping) or the
+    offered list from ``_offered_blocks``. Either way the blocks are resolved
+    through ``_offered_blocks``, so the example lists exactly the blocks the
+    model is asked to fill — the same set ``_schema_for_model`` sends — and never
+    one the visual filter dropped (an html block with no kind or prompt that is
+    not ``enabled`` and has no section ``allow_html``), nor a code-built block
+    (``coverage``, ``relations``, ``open_items``, ``checks``).
+
+    Each block is keyed by its *original* position (``"0"``, ``"2"``, …), the
+    indices the model is sent and the positions ``validate_blocks`` and
+    ``render_blocks`` read. Values use the section's real field, column and card
+    keys, with ``<angle-bracket>`` placeholders that cannot be read as content.
     """
-    from plane.utils.template_blocks import is_code_built
-
-    def _position(index: int, block: dict) -> str:
-        return str(block.get("index", index)) if "index" in block else str(index)
+    if isinstance(section, dict):
+        blocks = section
+    else:
+        # A bare block list carries no section settings, so it is judged as a
+        # section that sets nothing: the same filter, with html off by default.
+        blocks = {"blocks": list(section or [])}
 
     example: dict = {}
-    for index, block in enumerate(blocks or []):
-        if not isinstance(block, dict):
-            continue
-        # Offered blocks are already filtered; a raw list still has code-built
-        # blocks in it, which the model never answers.
-        if is_code_built(block):
-            continue
-        example[_position(index, block)] = _block_example(block)
+    for block in _offered_blocks(blocks):
+        block = dict(block)
+        position = str(block.pop("index"))
+        example[position] = _block_example(block)
     return example
 
 
@@ -325,7 +330,7 @@ def build_messages(rules: str, section: dict, source: str, earlier: dict | None)
     heading = section.get("heading") or section.get("key") or "Section"
     offered = _offered_blocks(section)
     schema_json = json.dumps(offered, indent=2, ensure_ascii=False)
-    example_json = json.dumps(example_answers(offered), indent=2, ensure_ascii=False)
+    example_json = json.dumps(example_answers(section), indent=2, ensure_ascii=False)
     keys = [block.get("index") for block in offered]
 
     system = (
