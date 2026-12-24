@@ -35,6 +35,7 @@ from plane.utils.exception_logger import log_exception
 from plane.utils.markdown_free_text import markdown_to_editor_html
 from plane.utils.template_blocks import (
     VISUAL_BLOCK_TYPES,
+    _structural_errors,
     collect_open_items_across,
     normalize_blocks_data,
     parse_model_json,
@@ -44,6 +45,10 @@ from plane.utils.template_blocks import (
 
 MAX_SOURCE_CHARS = 60_000
 MAX_RETRIES = 2
+#: The previous answer is sent back on a retry so the model can correct it; a
+#: visual document can be far longer than a model needs to see, so the copy is
+#: shortened past this many characters (and the model is told it was).
+MAX_ANSWER_CHARS = 20_000
 
 
 def _client(provider: ResolvedAIProvider) -> OpenAI:
@@ -250,6 +255,8 @@ def _modifier_notes(offered: list[dict]) -> str:
             notes.append(f"- {where}: write at least {block['min_rows']} rows (min_rows).")
         if isinstance(block.get("min_items"), int):
             notes.append(f"- {where}: write at least {block['min_items']} items (min_items).")
+        if isinstance(block.get("min_cards"), int):
+            notes.append(f"- {where}: write at least {block['min_cards']} cards (min_cards).")
         if isinstance(block.get("exact_lines"), int):
             notes.append(f"- {where}: write exactly {block['exact_lines']} (exact_lines).")
         fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str)]
@@ -257,6 +264,12 @@ def _modifier_notes(offered: list[dict]) -> str:
             notes.append(
                 f"- {where}: do not repeat these fixed items ({'; '.join(fixed)}) — our code adds "
                 "them for you (fixed_items). Write only the extra items."
+            )
+        first_rows = [r for r in (block.get("fixed_first_rows") or []) if isinstance(r, dict)]
+        if first_rows:
+            notes.append(
+                f"- {where}: these rows are already present ({len(first_rows)} fixed_first_rows) — "
+                "our code puts them first for you. Do not repeat them; write only the extra rows."
             )
     return "\n".join(notes)
 
@@ -351,31 +364,60 @@ def _raw_completion(client: OpenAI, model: str, messages: list[dict]) -> str:
     return completion.choices[0].message.content or ""
 
 
+def _shorten_answer(raw: str) -> str:
+    """The previous answer as an assistant message, shortened if it is very long."""
+    text = str(raw or "")
+    if len(text) <= MAX_ANSWER_CHARS:
+        return text
+    return (
+        text[:MAX_ANSWER_CHARS]
+        + f"\n… (answer truncated to {MAX_ANSWER_CHARS} characters; the rest was unchanged)"
+    )
+
+
+def _retry_prompt(errors: list[str]) -> str:
+    """The user message that asks the model to correct its previous answer."""
+    shown = errors[:20]
+    suffix = f"\n… and {len(errors) - 20} more errors." if len(errors) > 20 else ""
+    return (
+        "Validation failed:\n"
+        + "\n".join(shown)
+        + suffix
+        + "\nReturn the whole corrected section as JSON, keeping the parts that were already right."
+    )
+
+
 def generate_section(
     provider: ResolvedAIProvider,
     section: dict,
     source: str,
     earlier: dict | None = None,
 ) -> dict:
-    """Generate and validate ONE section. Returns {"data", "error", "attempts"}."""
+    """Generate and validate ONE section.
+
+    Returns ``{"data", "error", "attempts", "status"}`` where ``status`` is
+    ``"done"`` (no errors), ``"partial"`` (usable data with remaining errors) or
+    ``"failed"`` (no usable data). ``data``, ``error`` and ``attempts`` keep their
+    existing meaning for callers that predate ``status``.
+    """
     client = _client(provider)
     base_messages = build_messages(section.get("rules") or "", section or {}, source or "", earlier)
+    blocks = (section or {}).get("blocks") or []
 
     last_errors: list[str] = []
+    last_answer: str | None = None
+    best: tuple[int, dict, list[str]] | None = None  # (error count, data, errors)
+
     for attempt in range(1, MAX_RETRIES + 2):
         messages = list(base_messages)
         if last_errors:
-            # Send the exact rejection back so the weak model can correct itself.
-            messages.append(
-                {
-                    "role": "user",
-                    "content": "Validation failed:\n" + "\n".join(last_errors) + "\nReturn only corrected JSON.",
-                }
-            )
+            # Send the previous answer back as an assistant message, then the exact
+            # rejection, so the model corrects what it wrote rather than starting over.
+            messages.append({"role": "assistant", "content": _shorten_answer(last_answer or "")})
+            messages.append({"role": "user", "content": _retry_prompt(last_errors)})
 
         raw = _raw_completion(client, provider.model, messages)
         data = parse_model_json(raw)
-        blocks = (section or {}).get("blocks") or []
         if isinstance(data, (dict, list)):
             # The model's answer is converted to our layout BEFORE it is checked,
             # so a correct answer in a slightly different layout (fields nested
@@ -385,12 +427,26 @@ def generate_section(
             data, leftover = normalize_blocks_data(blocks, data)
             errors = [f"Could not place {item}" for item in leftover] + validate_blocks(blocks, data)
             if not errors:
-                return {"data": data, "error": None, "attempts": attempt}
+                return {"data": data, "error": None, "attempts": attempt, "status": "done"}
             last_errors = errors
+            last_answer = raw
+            # A usable answer (right shape, some blank values) is kept as the best
+            # attempt; a structurally wrong one is not usable at all.
+            if not _structural_errors(blocks, data):
+                if best is None or len(errors) < best[0]:
+                    best = (len(errors), data, errors)
         else:
             last_errors = [f"Expected a JSON object, got {type(data).__name__}"]
+            last_answer = raw
 
-    return {"data": None, "error": last_errors or ["No valid output"], "attempts": MAX_RETRIES + 1}
+    if best is not None:
+        return {"data": best[1], "error": best[2], "attempts": MAX_RETRIES + 1, "status": "partial"}
+    return {
+        "data": None,
+        "error": last_errors or ["No valid output"],
+        "attempts": MAX_RETRIES + 1,
+        "status": "failed",
+    }
 
 
 def build_free_text_messages(rules: str, section: dict, source: str, earlier: dict | None) -> list[dict]:
@@ -595,6 +651,7 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
         key = section["key"]
         earlier = {k: data_by_key[k] for k in data_by_key}
         declared_blocks = section.get("blocks") or []
+        error = None
 
         if selected is not None and key not in selected:
             results[key] = {"data": None, "markdown": "", "html": "", "error": None, "skipped": True}
@@ -644,6 +701,7 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
         else:
             outcome = generate_section(provider, {**section, "rules": getattr(template, "rules", "")}, source, earlier)
             data = outcome["data"]
+            error = outcome.get("error")
             blocks = declared_blocks
             # Coverage blocks are built by code from refs the model just wrote,
             # never asked of it, so the grid can only contain real ids.
@@ -659,7 +717,9 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
             "data": data,
             "markdown": "",
             "html": render_blocks(blocks, data),
-            "error": None,
+            # A partial section keeps its data and stores the remaining errors, so
+            # the caller never drops good work or calls it a plain success.
+            "error": error,
         }
 
     open_rows = collect_open_items_across(sections, data_by_key)

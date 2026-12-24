@@ -192,8 +192,16 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
 
             elapsed = int((time.monotonic() - started) * 1000)
             if error or data is None:
+                # A partial section keeps its data and stores the errors with it;
+                # only a section with no data at all is a plain failure.
                 TemplateGenerationSection.objects.filter(pk=row.pk).update(
-                    status=STATUS_FAILED, error=error or "Generation failed", attempts=attempts, elapsed_ms=elapsed
+                    status=STATUS_FAILED,
+                    data=data,
+                    html=html,
+                    markdown=markdown,
+                    error=error or "Generation failed",
+                    attempts=attempts,
+                    elapsed_ms=elapsed,
                 )
                 continue
 

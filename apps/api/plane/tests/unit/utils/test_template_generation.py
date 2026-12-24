@@ -76,6 +76,116 @@ class TestGenerateSection:
         assert outcome["data"] is None
         assert outcome["error"]
         assert outcome["attempts"] == tg.MAX_RETRIES + 1
+        assert outcome["status"] == "failed"
+
+
+def _recording_client(*contents):
+    """A client that returns scripted answers and records every message list."""
+    calls = iter(contents)
+    recorded = []
+
+    class Completions:
+        def create(self, **kwargs):
+            recorded.append(kwargs.get("messages") or [])
+            content = next(calls, contents[-1])
+            message = type("M", (), {"content": content})()
+            choice = type("C", (), {"message": message})()
+            return type("R", (), {"choices": [choice]})()
+        def __init__(self):
+            self.recorded = recorded
+
+    return type("Client", (), {"chat": type("Chat", (), {"completions": Completions()})()})(), recorded
+
+
+CARDS_SECTION = {
+    "blocks": [
+        {
+            "type": "cards",
+            "id_prefix": "R",
+            "title_label": "Name",
+            "fields": [
+                {"key": "who", "label": "Who may call", "kind": "text"},
+                {"key": "refused_when", "label": "Refused when", "kind": "list"},
+            ],
+        }
+    ]
+}
+
+
+@pytest.mark.unit
+class TestBlankValuesAreCorrectedOrMarkedPartial:
+    """A blank required value is corrected by a retry, or clearly marked partial."""
+
+    def test_blank_cards_then_correct_is_done(self, monkeypatch):
+        blank = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": []}]}}'
+        fixed = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": ["no permission"]}]}}'
+        monkeypatch.setattr(tg, "_client", lambda provider: _client_that_returns(blank, fixed))
+
+        outcome = tg.generate_section(PROVIDER, CARDS_SECTION, "src")
+
+        assert outcome["status"] == "done"
+        assert outcome["attempts"] == 2
+        assert outcome["error"] is None
+        html = render_blocks(CARDS_SECTION["blocks"], outcome["data"])
+        assert "no permission" in html
+
+    def test_the_retry_sends_the_answer_as_assistant_and_names_the_missing_field(self, monkeypatch):
+        blank = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": []}]}}'
+        fixed = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": ["x"]}]}}'
+        client, recorded = _recording_client(blank, fixed)
+        monkeypatch.setattr(tg, "_client", lambda provider: client)
+
+        tg.generate_section(PROVIDER, CARDS_SECTION, "src")
+
+        second = recorded[1]
+        roles = [m["role"] for m in second]
+        assert "assistant" in roles
+        assistant = next(m for m in second if m["role"] == "assistant")
+        assert "refused_when" in assistant["content"]
+        user = [m for m in second if m["role"] == "user"][-1]
+        assert 'Card R1 ("Create") is missing "refused_when" (Refused when)' in user["content"]
+        assert "whole corrected section" in user["content"]
+
+    def test_three_partly_blank_answers_are_partial_with_the_best_attempt(self, monkeypatch):
+        # Fewer errors each time; the best (fewest errors) attempt is returned.
+        one = '{"0": {"cards": [{"title": "Create", "who": "", "refused_when": []}]}}'
+        two = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": []}]}}'
+        three = '{"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": []}]}}'
+        monkeypatch.setattr(tg, "_client", lambda provider: _client_that_returns(one, two, three))
+
+        outcome = tg.generate_section(PROVIDER, CARDS_SECTION, "src")
+
+        assert outcome["status"] == "partial"
+        assert outcome["data"]["0"]["cards"][0]["who"] == "Admin"
+        assert outcome["data"]["0"]["cards"][0]["refused_when"] == []
+        assert any("refused_when" in e for e in outcome["error"])
+        html = render_blocks(CARDS_SECTION["blocks"], outcome["data"])
+        assert "Admin" in html
+
+    def test_unparseable_three_times_is_failed_with_no_data(self, monkeypatch):
+        monkeypatch.setattr(tg, "_client", lambda provider: _client_that_returns("not json", "still not", "nope"))
+
+        outcome = tg.generate_section(PROVIDER, CARDS_SECTION, "src")
+
+        assert outcome["status"] == "failed"
+        assert outcome["data"] is None
+        assert outcome["error"]
+
+    def test_a_very_long_answer_is_shortened_on_retry(self, monkeypatch):
+        long_value = "x" * (tg.MAX_ANSWER_CHARS + 100)
+        blank = json.dumps(
+            {"0": {"cards": [{"title": "Create", "who": long_value, "refused_when": []}]}}
+        )
+        client, recorded = _recording_client(blank, blank)
+        monkeypatch.setattr(tg, "_client", lambda provider: client)
+
+        tg.generate_section(PROVIDER, CARDS_SECTION, "src")
+
+        # The second call's assistant message is the (shortened) previous answer.
+        second = recorded[1]
+        assistant = next(m for m in second if m["role"] == "assistant")
+        assert len(assistant["content"]) <= tg.MAX_ANSWER_CHARS + 200
+        assert "truncated" in assistant["content"]
 
 
 @pytest.mark.unit
@@ -382,12 +492,15 @@ class TestOriginalBlockPositions:
         }
         answers = [
             # The documented layout ...
-            '{"0": {"cards": [{"title": "Signal a create", "who": "Provisioning", "refused_when": []}]}}',
+            '{"0": {"cards": [{"title": "Signal a create", "who": "Provisioning", '
+            '"refused_when": [{"open": "?"}]}]}}',
             # ... and three layouts a model actually produced, all equivalent.
-            '{"0": {"cards": [{"title": "Signal a create", "fields": {"who": "Provisioning", "refused_when": []}}]}}',
+            '{"0": {"cards": [{"title": "Signal a create", "fields": {"who": "Provisioning", '
+            '"refused_when": [{"open": "?"}]}}]}}',
             '{"0": {"cards": [{"title": "Signal a create", "fields": ['
-            '{"key": "who", "value": "Provisioning"}, {"key": "refused_when", "value": []}]}]}}',
-            '{"0": {"cards": [{"Name": "Signal a create", "Who may call": "Provisioning", "refused_when": []}]}}',
+            '{"key": "who", "value": "Provisioning"}, {"key": "refused_when", "value": [{"open": "?"}]}]}]}}',
+            '{"0": {"cards": [{"Name": "Signal a create", "Who may call": "Provisioning", '
+            '"refused_when": [{"open": "?"}]}]}}',
         ]
         outcomes = []
         for answer in answers:
@@ -401,12 +514,18 @@ class TestOriginalBlockPositions:
 
     def test_a_blocks_wrapper_is_understood_but_asked_back_in_our_layout(self, monkeypatch):
         """``{"blocks": [...]}`` is placed under block 0, never lost — and the
-        model is told to use the keys it was given."""
+        model is told to use the keys it was given.
+
+        The wrapper is understood (the data is placed correctly), so the good work
+        is kept as a partial result rather than thrown away; the model is still
+        asked to return the canonical layout next time.
+        """
         monkeypatch.setattr(
             tg, "_client", lambda provider: _client_that_returns('{"blocks": [{"paragraphs": ["ok"]}]}')
         )
         outcome = tg.generate_section(PROVIDER, {"blocks": [{"type": "prose"}]}, "src")
-        assert outcome["data"] is None
+        assert outcome["status"] == "partial"
+        assert outcome["data"] == {"0": {"paragraphs": ["ok"]}}
         assert any("blocks" in error for error in outcome["error"]), outcome
 
         from plane.utils.template_blocks import normalize_blocks_data

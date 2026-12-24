@@ -113,6 +113,129 @@ class TestValidateBlocks:
         assert any("min_rows 5" in e for e in errors)
 
 
+@pytest.mark.unit
+class TestValidateBlankValues:
+    """A blank required value must not count as done (card 3)."""
+
+    CARDS = {
+        "type": "cards",
+        "id_prefix": "R",
+        "title_label": "Name",
+        "fields": [
+            {"key": "who", "label": "Who may call", "kind": "text"},
+            {"key": "refused_when", "label": "Refused when", "kind": "list"},
+        ],
+    }
+
+    def test_an_empty_cards_list_fails(self):
+        errors = validate_blocks([self.CARDS], {"0": {"cards": []}})
+        assert any("at least 1 card" in e for e in errors)
+
+    def test_a_card_with_only_open_values_passes(self):
+        data = {"0": {"cards": [{"title": "Create", "who": {"open": "who?"}, "refused_when": [{"open": "when?"}]}]}}
+        assert validate_blocks([self.CARDS], data) == []
+
+    def test_a_blank_field_is_named_with_id_key_and_label(self):
+        data = {"0": {"cards": [{"title": "Signal a remove", "who": "Admin", "refused_when": []}]}}
+        errors = validate_blocks([self.CARDS], data)
+        assert any(
+            'Card R1 ("Signal a remove") is missing "refused_when" (Refused when)' in e for e in errors
+        ), errors
+
+    def test_an_open_empty_question_is_blank(self):
+        data = {"0": {"cards": [{"title": "Create", "who": {"open": ""}, "refused_when": ["x"]}]}}
+        errors = validate_blocks([self.CARDS], data)
+        assert any('missing "who"' in e for e in errors)
+
+    def test_an_optional_field_may_be_blank(self):
+        block = {
+            "type": "cards",
+            "id_prefix": "R",
+            "fields": [
+                {"key": "who", "label": "Who may call", "kind": "text"},
+                {"key": "refused_when", "label": "Refused when", "kind": "list", "optional": True},
+            ],
+        }
+        data = {"0": {"cards": [{"title": "Create", "who": "Admin"}]}}
+        assert validate_blocks([block], data) == []
+
+    def test_min_items_on_a_list_field_is_enforced(self):
+        block = {
+            "type": "cards",
+            "id_prefix": "R",
+            "fields": [{"key": "refused_when", "label": "Refused when", "kind": "list", "min_items": 2}],
+        }
+        data = {"0": {"cards": [{"title": "Create", "refused_when": ["one"]}]}}
+        errors = validate_blocks([block], data)
+        assert any("at least 2 item" in e for e in errors)
+
+    def test_min_cards_is_enforced(self):
+        block = {**self.CARDS, "min_cards": 2}
+        data = {"0": {"cards": [{"title": "Create", "who": "A", "refused_when": ["x"]}]}}
+        errors = validate_blocks([block], data)
+        assert any("at least 2 card" in e for e in errors)
+
+    def test_a_missing_column_fails(self):
+        block = {"type": "table", "columns": [{"key": "job", "label": "Job"}, {"key": "owner", "label": "Owner"}]}
+        data = {"0": {"rows": [{"job": "billing"}]}}
+        errors = validate_blocks([block], data)
+        assert any('missing "owner" (Owner)' in e for e in errors)
+
+    def test_an_optional_column_may_be_blank(self):
+        block = {
+            "type": "table",
+            "columns": [{"key": "job", "label": "Job"}, {"key": "owner", "label": "Owner", "optional": True}],
+        }
+        data = {"0": {"rows": [{"job": "billing"}]}}
+        assert validate_blocks([block], data) == []
+
+    def test_a_row_id_column_is_filled_by_code_not_failed(self):
+        block = {
+            "type": "table",
+            "row_id_prefix": "J",
+            "columns": [{"key": "num", "label": "J#"}, {"key": "name", "label": "Name"}],
+        }
+        data = {"0": {"rows": [{"name": "First"}]}}
+        assert validate_blocks([block], data) == []
+        html = render_blocks([block], data)
+        assert "<td>J1</td>" in html
+
+    def test_min_items_on_a_list_block_is_enforced(self):
+        errors = validate_blocks([{"type": "list", "min_items": 2}], {"0": {"items": ["one"]}})
+        assert any("min_items 2" in e for e in errors)
+
+    def test_exact_lines_on_prose_is_enforced(self):
+        errors = validate_blocks([{"type": "prose", "exact_lines": 3}], {"0": {"paragraphs": ["one", "two"]}})
+        assert any("exactly 3" in e for e in errors)
+
+    def test_fixed_first_rows_appear_first_exactly_once(self):
+        block = {
+            "type": "table",
+            "row_id_prefix": "T",
+            "fixed_first_rows": [{"task": "Create the module folder", "depends_on": "", "done_when": ""}],
+            "columns": [
+                {"key": "task", "label": "Task"},
+                {"key": "depends_on", "label": "Depends on"},
+                {"key": "done_when", "label": "Done when"},
+            ],
+        }
+        # The model repeats the fixed row; it must be dropped so it appears once.
+        data = {
+            "0": {
+                "rows": [
+                    {"task": "Create the module folder", "depends_on": "", "done_when": ""},
+                    {"task": "Store memberships", "depends_on": "T1", "done_when": "t_x"},
+                ]
+            }
+        }
+        html = render_blocks([block], data)
+        assert html.count("Create the module folder") == 1
+        assert html.index("Create the module folder") < html.index("Store memberships")
+        # The fixed row is first (T1), the model's row follows (T2).
+        assert '<tr data-row-id="T1">' in html
+        assert '<tr data-row-id="T2">' in html
+
+
 REQUESTS_BLOCK = {
     "type": "cards",
     "id_prefix": "R",
@@ -257,7 +380,8 @@ class TestNormalizeCards:
 
     def test_bare_card_list_is_accepted(self):
         data, _ = normalize_blocks_data(
-            [REQUESTS_BLOCK], {"0": [{"title": "Signal a create", "who": "Provisioning", "refused_when": []}]}
+            [REQUESTS_BLOCK],
+            {"0": [{"title": "Signal a create", "who": "Provisioning", "refused_when": [{"open": "?"}]}]},
         )
         assert data["0"]["cards"][0]["who"] == "Provisioning"
         assert validate_blocks([REQUESTS_BLOCK], data) == []

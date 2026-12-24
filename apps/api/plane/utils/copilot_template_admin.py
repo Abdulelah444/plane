@@ -77,7 +77,7 @@ _BLOCK_FIELDS = {
     "list": ("type", "title", "min_items"),
     "checklist": ("type", "title", "min_items", "fixed_items"),
     "table": ("type", "title", "columns", "min_rows", "fixed_first_rows", "row_id_prefix", "role"),
-    "cards": ("type", "title", "id_prefix", "title_label", "fields"),
+    "cards": ("type", "title", "id_prefix", "title_label", "fields", "min_cards"),
     "coverage": (
         "type",
         "title",
@@ -112,8 +112,8 @@ _BLOCK_FIELDS = {
 }
 
 #: Column / card-field descriptor fields, by type.
-_COLUMN_FIELDS = ("key", "label", "ref")
-_FIELD_FIELDS = ("key", "label", "kind", "ref", "columns")
+_COLUMN_FIELDS = ("key", "label", "ref", "optional")
+_FIELD_FIELDS = ("key", "label", "kind", "ref", "columns", "optional", "min_items")
 _FIELD_KINDS = ("text", "list", "table")
 
 #: The collectors a ``source: collected`` section may run
@@ -464,7 +464,7 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                 )
             )
 
-    for name in ("min_items", "min_rows", "exact_lines", "max_lines", "min_height"):
+    for name in ("min_items", "min_rows", "min_cards", "exact_lines", "max_lines", "min_height"):
         if block.get(name) is not None and not isinstance(block.get(name), int):
             problems.append(_problem(f"{path}.{name}", f"{name} must be a whole number."))
     if block.get("source_block") is not None and not isinstance(block.get("source_block"), int):
@@ -516,6 +516,8 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                         )
                     )
                 check_ref(column.get("ref"), f"{where}.ref")
+                if column.get("optional") is not None and not isinstance(column.get("optional"), bool):
+                    problems.append(_problem(f"{where}.optional", "optional must be true or false."))
         first_rows = block.get("fixed_first_rows")
         if first_rows is not None and not (
             isinstance(first_rows, list) and all(isinstance(row, dict) for row in first_rows)
@@ -552,6 +554,10 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                     problems.append(_problem(f"{where}.kind", f"kind must be one of: {', '.join(_FIELD_KINDS)}."))
                 if kind == "table" and not (isinstance(field.get("columns"), list) and field.get("columns")):
                     problems.append(_problem(f"{where}.columns", "A table field needs columns."))
+                if field.get("optional") is not None and not isinstance(field.get("optional"), bool):
+                    problems.append(_problem(f"{where}.optional", "optional must be true or false."))
+                if field.get("min_items") is not None and not isinstance(field.get("min_items"), int):
+                    problems.append(_problem(f"{where}.min_items", "min_items must be a whole number."))
                 check_ref(field.get("ref"), f"{where}.ref")
 
     return problems

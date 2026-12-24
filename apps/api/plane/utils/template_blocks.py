@@ -147,6 +147,58 @@ def open_question(value) -> str:
     return ""
 
 
+def _value_present(value) -> bool:
+    """Whether a value counts as filled (not blank).
+
+    A value is present when it is non-blank text, a non-empty list with at least
+    one non-blank entry, a non-empty table, or an open question with a non-blank
+    question. ``{"open": ""}`` is blank.
+    """
+    if value is None:
+        return False
+    if is_open(value):
+        return bool(open_question(value).strip())
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(_value_present(item) for item in value)
+    if isinstance(value, dict):
+        if "rows" in value:
+            return _value_present(value.get("rows"))
+        return bool(value)
+    return True
+
+
+def _row_id_column(block: dict) -> dict | None:
+    """The declared column that repeats the row's code-made id, if any.
+
+    A column whose label is ``#`` or ``<prefix>#`` (e.g. ``J#``) is filled by our
+    code with the row id, so a blank value there is not a model error.
+    """
+    prefix = str(block.get("row_id_prefix") or "").strip()
+    if not prefix:
+        return None
+    for column in block.get("columns") or []:
+        if not isinstance(column, dict):
+            continue
+        label = str(column.get("label") or "").strip()
+        if label in ("#", f"{prefix}#"):
+            return column
+    return None
+
+
+def _repeats_fixed(row, fixed_rows: list[dict]) -> bool:
+    """Whether a model row repeats a fixed first row (so it is dropped)."""
+    if not isinstance(row, dict):
+        return False
+    row_values = {key: value for key, value in row.items() if not _is_empty(value)}
+    for fixed in fixed_rows:
+        fixed_values = {key: value for key, value in fixed.items() if not _is_empty(value)}
+        if row_values == fixed_values:
+            return True
+    return False
+
+
 def inline(text: str) -> str:
     """Inline emphasis only: bold, code, links. Everything else is escaped."""
     text = _html.escape(str(text or ""))
@@ -176,6 +228,13 @@ def _render_table(table: dict) -> str:
     columns = [c for c in (table.get("columns") or []) if isinstance(c, dict)]
     rows = table.get("rows") or []
     row_id_prefix = table.get("row_id_prefix")
+    row_id_column = _row_id_column(table)
+    fixed = [r for r in (table.get("fixed_first_rows") or []) if isinstance(r, dict)]
+    if fixed:
+        # Fixed first rows are always present, first, exactly once: a model row
+        # that repeats one is dropped.
+        rows = [r for r in rows if not _repeats_fixed(r, fixed)]
+        rows = fixed + rows
 
     head_cells = [f"<th>{_html.escape(str(c.get('label') or c.get('key') or ''))}</th>" for c in columns]
     if row_id_prefix:
@@ -194,6 +253,11 @@ def _render_table(table: dict) -> str:
             cells.append(f"<td>{_html.escape(row_id)}</td>")
         for column in columns:
             value = row.get(column.get("key"), "") if isinstance(row, dict) else ""
+            is_row_id = row_id_column is not None and column.get("key") == row_id_column.get("key")
+            if is_row_id and not _value_present(value):
+                # A column that only repeats the row's code-made id is filled by
+                # code when the model left it blank.
+                value = row_id
             cells.append(f"<td>{leaf(value)}</td>")
         body_rows.append(f"<tr{tr_attrs}>" + "".join(cells) + "</tr>")
 
@@ -899,11 +963,12 @@ def normalize_blocks_data(blocks: list, data) -> tuple[dict, list[str]]:
     return out, leftover
 
 
-def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
-    """Return human-oriented validation errors against the schema (no ref rules).
+def _structural_errors(schema_blocks: list, data: dict) -> list[str]:
+    """Errors that mean the data is not usable at all (wrong shape), not just blank.
 
-    Code-built blocks are skipped: expecting model output for them would fail a
-    section on a block the model was never told to write.
+    These are the checks that decide ``failed`` vs ``partial``: a missing block, a
+    payload of the wrong type, or a list where a list is required. A blank value
+    inside a correctly-shaped payload is *not* structural.
     """
     errors: list[str] = []
     entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
@@ -923,21 +988,11 @@ def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
             errors.append(f"Block {index + 1} ({block.get('type')}) is missing output.")
             continue
         if block.get("type") in VISUAL_BLOCK_TYPES:
-            # A visual's output is checked by the one validator that matters — the
-            # editor's payload builder — so a malformed diagram, a chart with no
-            # points or an empty document is rejected with its own message. The
-            # value itself must be the block's shape (the object the schema asks
-            # for), never a bare string: that was what the old contract produced.
             if not isinstance(payload, dict):
                 errors.append(
                     f"Block {index + 1} ({block.get('type')}) must be an object — "
                     + VISUAL_OUTPUT_HINTS.get(visual_kind_of_block(block), "")
                 )
-                continue
-            try:
-                build_visual_payload(visual_kind_of_block(block), payload)
-            except Exception as error:  # noqa: BLE001 — the message is what the model gets
-                errors.append(f"Block {index + 1} ({block.get('type')}): {error}")
             continue
         if not isinstance(payload, dict):
             errors.append(f"Block {index + 1} ({block.get('type')}) must be an object.")
@@ -948,18 +1003,146 @@ def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
             if not isinstance(payload.get(items_key), list):
                 errors.append(f"Block {index + 1} ({btype}) needs {items_key} as a list.")
         elif btype == "checklist":
-            extras = payload.get("items", [])
-            if not isinstance(extras, list):
+            if not isinstance(payload.get("items"), list):
                 errors.append(f"Block {index + 1} (checklist) needs items as a list.")
         elif btype == "table":
             if not isinstance(payload.get("rows"), list):
                 errors.append(f"Block {index + 1} (table) needs rows as a list.")
-            min_rows = block.get("min_rows")
-            if isinstance(min_rows, int) and len(payload.get("rows") or []) < min_rows:
-                errors.append(f"Block {index + 1} (table) has fewer rows than min_rows {min_rows}.")
         elif btype == "cards":
             if not isinstance(payload.get("cards"), list):
                 errors.append(f"Block {index + 1} (cards) needs cards as a list.")
+    return errors
+
+
+def _validate_table(block: dict, payload: dict, index: int, errors: list[str]) -> None:
+    """Blank-value checks for one table block's payload."""
+    columns = _column_entries(block)
+    rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
+    row_id_prefix = block.get("row_id_prefix")
+    row_id_column = _row_id_column(block)
+
+    min_rows = block.get("min_rows")
+    if isinstance(min_rows, int) and len(rows) < min_rows:
+        errors.append(f"Block {index + 1} (table) has fewer rows than min_rows {min_rows}.")
+
+    for row_index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        row_id = f"{row_id_prefix}{row_index + 1}" if row_id_prefix else f"row {row_index + 1}"
+        for column in columns:
+            key = column.get("key")
+            label = column.get("label") or key or ""
+            if column.get("optional"):
+                continue
+            if row_id_column is not None and key == row_id_column.get("key"):
+                continue
+            if not _value_present(row.get(key)):
+                errors.append(
+                    f'Row {row_id} is missing "{key}" ({label}). Write a value, or {{"open": "your question"}}.'
+                )
+
+
+def _validate_cards(block: dict, payload: dict, index: int, errors: list[str]) -> None:
+    """Blank-value checks for one cards block's payload."""
+    cards = payload.get("cards") if isinstance(payload.get("cards"), list) else []
+    id_prefix = block.get("id_prefix", "R")
+    title_label = block.get("title_label", "Name")
+    fields = _field_entries(block)
+
+    minimum = block.get("min_cards") or block.get("min_items") or 1
+    if isinstance(minimum, int) and len(cards) < minimum:
+        errors.append(f"Block {index + 1} (cards) needs at least {minimum} card(s); it has {len(cards)}.")
+
+    for card_index, card in enumerate(cards):
+        if not isinstance(card, dict):
+            continue
+        card_id = f"{id_prefix}{card_index + 1}"
+        title = card.get("title") or card.get(title_label) or ""
+        if not _value_present(title):
+            errors.append(f"Card {card_id} is missing a title. Write a name for it.")
+            continue
+        for field in fields:
+            key = field.get("key")
+            label = field.get("label") or key or ""
+            if field.get("optional"):
+                continue
+            value = card.get(key)
+            if not _value_present(value):
+                errors.append(
+                    f'Card {card_id} ("{title}") is missing "{key}" ({label}). '
+                    'Write a value, or {"open": "your question"}.'
+                )
+                continue
+            min_items = field.get("min_items")
+            if (
+                isinstance(min_items, int)
+                and field.get("kind") == "list"
+                and isinstance(value, list)
+                and len(value) < min_items
+            ):
+                errors.append(
+                    f'Card {card_id} ("{title}") field "{key}" ({label}) needs at least {min_items} item(s).'
+                )
+
+
+def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
+    """Return human-oriented validation errors against the schema (no ref rules).
+
+    Code-built blocks are skipped: expecting model output for them would fail a
+    section on a block the model was never told to write. A blank required value
+    is an error; a value counts as present when it is non-blank text, a non-empty
+    list, a non-empty table, or an open question with a non-blank question.
+    """
+    errors = _structural_errors(schema_blocks, data)
+    entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
+
+    def payload_for(index: int):
+        return (
+            data.get(str(index))
+            if isinstance(data, dict)
+            else (data[index] if isinstance(data, list) and index < len(data) else None)
+        )
+
+    for index, block in enumerate(entries):
+        if is_code_built(block):
+            continue
+        payload = payload_for(index)
+        if payload is None:
+            continue
+        if block.get("type") in VISUAL_BLOCK_TYPES:
+            # A visual's output is checked by the one validator that matters — the
+            # editor's payload builder — so a malformed diagram, a chart with no
+            # points or an empty document is rejected with its own message.
+            if not isinstance(payload, dict):
+                continue
+            try:
+                build_visual_payload(visual_kind_of_block(block), payload)
+            except Exception as error:  # noqa: BLE001 — the message is what the model gets
+                errors.append(f"Block {index + 1} ({block.get('type')}): {error}")
+            continue
+        if not isinstance(payload, dict):
+            continue
+        btype = block.get("type")
+        if btype == "prose":
+            exact = block.get("exact_lines")
+            paragraphs = payload.get("paragraphs") if isinstance(payload.get("paragraphs"), list) else []
+            if isinstance(exact, int) and len(paragraphs) != exact:
+                errors.append(
+                    f"Block {index + 1} (prose) needs exactly {exact} paragraphs (exact_lines); "
+                    f"it has {len(paragraphs)}."
+                )
+        elif btype == "list":
+            min_items = block.get("min_items")
+            items = payload.get("items") if isinstance(payload.get("items"), list) else []
+            if isinstance(min_items, int) and len(items) < min_items:
+                errors.append(f"Block {index + 1} (list) has fewer items than min_items {min_items}.")
+        elif btype == "checklist":
+            # fixed_items are added by code; the model's items are extras and may be empty.
+            continue
+        elif btype == "table":
+            _validate_table(block, payload, index, errors)
+        elif btype == "cards":
+            _validate_cards(block, payload, index, errors)
 
     return errors
 
@@ -1090,7 +1273,7 @@ def check_sections(sections: list[dict], data_by_key: dict) -> list[dict]:
 
         if isinstance(data, dict):
             for index, block in enumerate(blocks):
-                errors = validate_blocks([block], {str(index): data.get(str(index))})
+                errors = validate_blocks([block], {"0": data.get(str(index))})
                 for error in errors:
                     problems.append({"section": heading_label, "message": error})
 

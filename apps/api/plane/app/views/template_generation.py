@@ -377,6 +377,7 @@ def regenerate_section(
     }
     declared = section.blocks or []
 
+    errors = None
     try:
         if not declared:
             outcome = generate_free_text(
@@ -409,8 +410,9 @@ def regenerate_section(
                 earlier,
             )
             data = outcome.get("data")
+            errors = outcome.get("error")
             if data is None:
-                return None, "; ".join(outcome.get("error") or ["Generation failed"]), status.HTTP_400_BAD_REQUEST
+                return None, "; ".join(errors or ["Generation failed"]), status.HTTP_400_BAD_REQUEST
             data = _attach_coverage(declared, data)
             data = _attach_relations(declared, data, section.heading)
             html = render_blocks(declared, data)
@@ -419,18 +421,24 @@ def regenerate_section(
         log_exception(exc)
         return None, "Regeneration failed.", status.HTTP_500_INTERNAL_SERVER_ERROR
 
+    error_text = "; ".join(errors) if errors else ""
     TemplateGenerationSection.objects.filter(pk=row.pk).update(
-        status=STATUS_DONE,
+        status=STATUS_DONE if not errors else STATUS_FAILED,
         data=data,
         html=html,
         markdown=markdown,
-        error="",
+        error=error_text,
         elapsed_ms=int((time.monotonic() - started) * 1000),
         updated_at=timezone.now(),
     )
     row.refresh_from_db()
     _refresh_open_items(generation)
     _refresh_flags(generation)
+
+    if errors:
+        # A partial section keeps its data and stores the errors; it is not a
+        # plain success, so the caller is told what is still missing.
+        return None, error_text, status.HTTP_400_BAD_REQUEST
 
     from plane.utils.template_dependants import dependants_of
 
