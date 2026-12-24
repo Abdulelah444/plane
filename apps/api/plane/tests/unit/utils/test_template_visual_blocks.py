@@ -50,9 +50,17 @@ class TestVisualBlockKindsAreKnown:
         assert '"chart"' in schema
 
     def test_neither_is_offered_without_a_prompt_or_kind(self):
-        schema = tg._schema_for_model(_section([{"type": "mermaid"}, {"type": "chart"}]))
+        # No instructions anywhere: a bare visual block asks for nothing (the one
+        # rule is ``template_blocks.visual_offer``; see DECISIONS.md).
+        schema = tg._schema_for_model({**_section([{"type": "mermaid"}, {"type": "chart"}]), "prompt": ""})
         assert '"mermaid"' not in schema
         assert '"chart"' not in schema
+
+    def test_both_follow_the_section_instructions(self):
+        # A section that says "draw it" and adds the blocks means them.
+        schema = tg._schema_for_model(_section([{"type": "mermaid"}, {"type": "chart"}]))
+        assert '"mermaid"' in schema
+        assert '"chart"' in schema
 
 
 @pytest.mark.unit

@@ -29,6 +29,8 @@ import html as _html
 import json
 import re
 
+from plane.utils.copilot.visuals import VisualError
+
 ALLOWED_BLOCK_TYPES = (
     "prose",
     "list",
@@ -75,6 +77,19 @@ ALLOWED_BLOCK_TYPES = (
 #     enabled       kept for templates authored before ``kind`` existed: an html
 #                   block that names a ``kind`` or ``prompt`` is meant even when
 #                   this is absent or false.
+#
+# WHICH VISUAL BLOCKS ARE OFFERED (one rule: ``visual_offer`` below). A block is
+# offered when the author meant it; it is turned off when he did not, and a block
+# that is off is never sent to the model, never required of it and never drawn.
+# A ``mermaid``/``chart`` block is meant by its type; an ``html`` block is meant
+# when it names its ``kind``, says what it shows (its own ``prompt``), is
+# ``enabled``, or its section sets ``allow_html``. A bare block (none of those)
+# follows its section: the section's own ``prompt`` ("Visual document") is its
+# instruction, and a section that says nothing keeps it off. ``enabled: false``
+# on a block with neither a ``kind`` nor a ``prompt`` turns it off outright — the
+# author said no. This replaced an older, stricter rule ("a bare block is always
+# off") because it made an author's own "Visual document" section fail every
+# time, with nothing said about why (see DECISIONS.md and template fill 5/9).
 #
 # The model's output for these blocks is never a bare string. It is the visual's
 # own payload shape — ``{"diagram": …}`` for mermaid, a chart spec for chart, a
@@ -300,9 +315,7 @@ def _render_cards(card_block: dict, payload: dict) -> str:
                 )
             else:
                 cell = leaf(value)
-            rows.append(
-                f"<tr{field_key_attr}><th>{_html.escape(str(label))}</th><td>{cell}</td></tr>"
-            )
+            rows.append(f"<tr{field_key_attr}><th>{_html.escape(str(label))}</th><td>{cell}</td></tr>")
         out.append("<table><tbody>" + "".join(rows) + "</tbody></table>")
     return "".join(out)
 
@@ -319,6 +332,60 @@ def visual_kind_of_block(block: dict) -> str:
         return stated
     btype = str((block or {}).get("type") or "").strip().lower()
     return "html" if btype not in VISUAL_KINDS else btype
+
+
+#: What a section says when its only block is a visual that is turned off.
+#: Fixed sentence, safe to show and to store.
+VISUAL_OFF_REASON = (
+    "This visual block is turned off in the template, so nothing was drawn for this section. "
+    "Turn it on (or give it a kind or a prompt), or write instructions for the section."
+)
+
+
+def visual_offer(block: dict, section: dict | None = None) -> dict:
+    """Whether one visual block is meant, and the instruction the model gets for it.
+
+    The one rule for every step — the schema (``template_generation._offered_blocks``),
+    the example answer, ``validate_blocks``, ``render_blocks`` and the section that
+    has nothing else to fill — so a block can never be hidden from the model and
+    demanded of it at the same time.
+
+    Returns ``{"offered": bool, "reason": str, "instruction": str}``. ``instruction``
+    is the block's own ``prompt``, else the section's (a bare block on a section
+    that says "Visual document" shows that visual). ``reason`` is the fixed
+    sentence a section with nothing else to fill reports when the block is off.
+    """
+    block = block if isinstance(block, dict) else {}
+    section = section if isinstance(section, dict) else {}
+    own_prompt = str(block.get("prompt") or "").strip()
+    stated_kind = str(block.get("kind") or "").strip().lower()
+    section_prompt = str(section.get("prompt") or "").strip()
+    instruction = own_prompt or section_prompt
+
+    if block.get("enabled") is False and not stated_kind and not own_prompt:
+        # The author said no, and the block says nothing about what it is for: it
+        # is off. (`enabled: false` beside a kind or a prompt is the old
+        # templates' stray flag — the block is named, so it is meant.)
+        return {"offered": False, "reason": VISUAL_OFF_REASON, "instruction": instruction}
+    if stated_kind or own_prompt or block.get("enabled") or section.get("allow_html"):
+        # The block itself says what it is for, is turned on, or its section
+        # allows html.
+        return {"offered": True, "reason": "", "instruction": instruction}
+    if section_prompt:
+        # A bare visual block follows its section's own instructions: an author
+        # who wrote "Visual document" and added the block wants the visual. This
+        # holds for an `html` block and for a `mermaid`/`chart` block alike.
+        return {"offered": True, "reason": "", "instruction": instruction}
+    return {"offered": False, "reason": VISUAL_OFF_REASON, "instruction": instruction}
+
+
+def is_visual_off(block: dict, section: dict | None = None) -> bool:
+    """``True`` for a visual block the author did not mean (see ``visual_offer``)."""
+    return (
+        isinstance(block, dict)
+        and block.get("type") in VISUAL_BLOCK_TYPES
+        and not visual_offer(block, section)["offered"]
+    )
 
 
 def build_visual_payload(kind: str, raw, *, title: str = "") -> dict:
@@ -360,7 +427,7 @@ def build_visual_payload(kind: str, raw, *, title: str = "") -> dict:
     return visuals.build_payload("html", html=document if isinstance(document, str) else "", caption=caption)
 
 
-def _render_html_block(block: dict, payload) -> str:
+def _render_html_block(block: dict, payload, *, project=None, user=None) -> str:
     """A visual block's output as the ``data-block`` the editor draws.
 
     The output is turned into the editor's visual payload and rendered by the
@@ -375,6 +442,10 @@ def _render_html_block(block: dict, payload) -> str:
     The frame height is ``min_height`` (or the default) and the block's
     ``allow_scripts`` / ``allow_api`` flags ride in the payload, so the frame and
     the preview token policy read the author's intent from the block itself.
+
+    ``project`` / ``user`` are passed on to ``render_visual_block`` for a document
+    too large to inline that the shared storage step did not store (see
+    ``template_generation.store_large_documents``).
     """
     from plane.utils.copilot.visuals import VisualError, render_visual_block
 
@@ -404,7 +475,7 @@ def _render_html_block(block: dict, payload) -> str:
         # widens what a document may do. `allow_api` is the one real grant, and
         # the preview CSP and the token mint both read it.
         visual["frame"] = {"allowApi": bool(block.get("allow_api"))}
-    return render_visual_block(visual)
+    return render_visual_block(visual, project=project, user=user)
 
 
 def _render_visual_block(kind: str, raw) -> str:
@@ -451,15 +522,33 @@ def _task_item(text: str) -> str:
     return (
         '<li data-type="taskItem" data-checked="false">'
         '<label><input type="checkbox"><span></span></label>'
-        f'<div><p>{leaf(text)}</p></div></li>'
+        f"<div><p>{leaf(text)}</p></div></li>"
     )
 
 
-def render_blocks(schema_blocks: list, data: dict) -> str:
+def render_blocks(
+    schema_blocks: list,
+    data: dict,
+    *,
+    section: dict | None = None,
+    errors: list | None = None,
+    project=None,
+    user=None,
+) -> str:
     """Render a section's validated ``data`` against its ``blocks`` schema to HTML.
 
     ``data`` may be keyed by block index (``{"0": {...}, "1": {...}}``) or may
     already be a list of per-block payloads.
+
+    ``section`` is the section the blocks belong to, when there is one: it is what
+    decides whether a bare visual block is meant (``visual_offer``). ``project``
+    and ``user`` are where an HTML document too large to inline is stored (the
+    Vault) when it was not stored before rendering. A visual that cannot be drawn
+    never stops the document: a ``VisualError`` — a document over the inline limit
+    that nobody stored, a diagram the editor would refuse — is caught here, the
+    reader gets the "a visual belongs here" text, and the reason is appended to
+    ``errors`` when a list is passed, so the section can still be marked failed
+    rather than silently done.
     """
     entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
     out: list[str] = []
@@ -488,9 +577,7 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             items = payload.get("items") if isinstance(payload.get("items"), list) else []
             fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str)]
             all_items = fixed + items
-            out.append(
-                "<ul data-type=\"taskList\">" + "".join(_task_item(item) for item in all_items) + "</ul>"
-            )
+            out.append('<ul data-type="taskList">' + "".join(_task_item(item) for item in all_items) + "</ul>")
         elif btype == "table":
             rows = (
                 payload.get("rows")
@@ -522,10 +609,23 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             # The model may write a visual only here, and only when the template
             # asked for this block. It is never executed by our renderer: the
             # block carries it and the editor shows it in the sandboxed frame.
+            # A block the author did not mean draws nothing (one rule:
+            # ``visual_offer``).
+            if section is not None and is_visual_off(block, section):
+                continue
             # The block's own caption/title covers output the editor would refuse.
             if isinstance(payload, dict) and block.get("title") and not payload.get("caption"):
                 payload = {**payload, "title": block.get("title")}
-            out.append(_render_html_block(block, payload))
+            try:
+                out.append(_render_html_block(block, payload, project=project, user=user))
+            except VisualError as error:
+                # A visual that cannot be drawn never stops the document: the
+                # reader gets the "a visual belongs here" text (never the
+                # source), and the caller is told why it could not be drawn, so
+                # the section can still be marked failed rather than done.
+                out.append(_render_visual_block(visual_kind_of_block(block), payload))
+                if errors is not None:
+                    errors.append(str(error))
 
         elif btype == "open_items":
             from plane.utils.template_coverage import render_coverage  # noqa: F401
@@ -536,6 +636,24 @@ def render_blocks(schema_blocks: list, data: dict) -> str:
             continue
 
     return "".join(out)
+
+
+def render_section(section: dict, data: dict, *, project=None, user=None) -> tuple[str, list[str]]:
+    """One section's HTML and the reasons any visual in it could not be drawn.
+
+    The one way a caller turns a section's data into a document body, so a visual
+    that cannot be drawn never escapes as an exception: the document is still
+    written (with the "a visual belongs here" text where the visual would be), and
+    a non-empty second value is what makes the section failed rather than done.
+
+    ``project`` and ``user`` are where an HTML document too large to inline is
+    stored (the Vault). The shared storage step (``template_generation.store_large_documents``)
+    already stores one, so these are a safety net for a caller that did not.
+    """
+    blocks = [block for block in (section.get("blocks") or []) if isinstance(block, dict)]
+    errors: list[str] = []
+    html = render_blocks(blocks, data, section=section, errors=errors, project=project, user=user)
+    return html, errors
 
 
 # Blocks our code fills (from refs or the rest of the document). The model is
@@ -905,11 +1023,13 @@ def _normalise_payload(block: dict, payload, leftover: list):
     return payload
 
 
-def normalize_blocks_data(blocks: list, data) -> tuple[dict, list[str]]:
+def normalize_blocks_data(blocks: list, data, section: dict | None = None) -> tuple[dict, list[str]]:
     """Convert a model's answer to our layout. Returns ``(data, leftover)``.
 
     ``data`` is always ``{"<block index>": payload}`` keyed like the schema, and
-    the input is never changed. What is converted, in every case a real model
+    the input is never changed. ``section`` is the section the blocks belong to,
+    when known: a visual block the author did not mean is never placed, because it
+    was never sent (``visual_offer``). What is converted, in every case a real model
     was seen producing (the layouts named here are the ones OWNIT-132 produced):
 
     * ``{"blocks": [...]}`` is unwrapped to keys by position, and a bare list is
@@ -959,16 +1079,20 @@ def normalize_blocks_data(blocks: list, data) -> tuple[dict, list[str]]:
             leftover.append(f'Answer keyed "{position}" does not name a block of this section.')
             continue
         index = int(position) if isinstance(position, str) else position
+        if section is not None and is_visual_off(entries[index], section):
+            # Never sent, so an answer to it is not the section's data.
+            continue
         out[str(index)] = _normalise_payload(entries[index], payload, leftover)
     return out, leftover
 
 
-def _structural_errors(schema_blocks: list, data: dict) -> list[str]:
+def _structural_errors(schema_blocks: list, data: dict, section: dict | None = None) -> list[str]:
     """Errors that mean the data is not usable at all (wrong shape), not just blank.
 
     These are the checks that decide ``failed`` vs ``partial``: a missing block, a
     payload of the wrong type, or a list where a list is required. A blank value
-    inside a correctly-shaped payload is *not* structural.
+    inside a correctly-shaped payload is *not* structural. A visual block the
+    author did not mean is not required (``visual_offer``).
     """
     errors: list[str] = []
     entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
@@ -982,6 +1106,11 @@ def _structural_errors(schema_blocks: list, data: dict) -> list[str]:
 
     for index, block in enumerate(entries):
         if is_code_built(block):
+            continue
+        if section is not None and is_visual_off(block, section):
+            # A block the author did not mean is never sent, so it is never
+            # required either — otherwise the model is asked for an answer to
+            # something it was never shown (template fill 5/9).
             continue
         payload = payload_for(index)
         if payload is None:
@@ -1080,20 +1209,20 @@ def _validate_cards(block: dict, payload: dict, index: int, errors: list[str]) -
                 and isinstance(value, list)
                 and len(value) < min_items
             ):
-                errors.append(
-                    f'Card {card_id} ("{title}") field "{key}" ({label}) needs at least {min_items} item(s).'
-                )
+                errors.append(f'Card {card_id} ("{title}") field "{key}" ({label}) needs at least {min_items} item(s).')
 
 
-def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
+def validate_blocks(schema_blocks: list, data: dict, section: dict | None = None) -> list[str]:
     """Return human-oriented validation errors against the schema (no ref rules).
 
     Code-built blocks are skipped: expecting model output for them would fail a
-    section on a block the model was never told to write. A blank required value
-    is an error; a value counts as present when it is non-blank text, a non-empty
-    list, a non-empty table, or an open question with a non-blank question.
+    section on a block the model was never told to write. So is a visual block the
+    author did not mean (``visual_offer``): it is never sent, so it is never
+    required. A blank required value is an error; a value counts as present when
+    it is non-blank text, a non-empty list, a non-empty table, or an open question
+    with a non-blank question.
     """
-    errors = _structural_errors(schema_blocks, data)
+    errors = _structural_errors(schema_blocks, data, section)
     entries = [b for b in (schema_blocks or []) if isinstance(b, dict)]
 
     def payload_for(index: int):

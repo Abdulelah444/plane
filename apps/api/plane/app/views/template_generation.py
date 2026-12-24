@@ -359,8 +359,12 @@ def regenerate_section(generation: TemplateGeneration, key: str, provider) -> tu
     from plane.utils.template_generation import (
         _attach_coverage,
         _attach_relations,
+        discard_stored,
         generate_free_text,
         generate_section,
+        nothing_to_fill,
+        section_for_model,
+        store_large_documents,
     )
 
     row = generation.section_runs.filter(key=key).first()
@@ -378,8 +382,15 @@ def regenerate_section(generation: TemplateGeneration, key: str, provider) -> tu
         if other.data is not None
     }
     declared = section.blocks or []
+    # The same section settings as the job and the synchronous fill: one helper.
+    plain_section = {**section_for_model(generation.template, section), "source": section.source}
+    # Where a document too large to inline is stored: the project and the person
+    # who asked for this regeneration.
+    project = generation.project
+    user = generation.created_by
 
     errors = None
+    stored: list = []
     try:
         if not declared:
             outcome = generate_free_text(
@@ -388,7 +399,7 @@ def regenerate_section(generation: TemplateGeneration, key: str, provider) -> tu
                     "key": section.key,
                     "heading": section.heading,
                     "prompt": section.prompt,
-                    "rules": generation.template.rules or "",
+                    "rules": plain_section["rules"],
                 },
                 generation.source_text or "",
                 earlier,
@@ -398,29 +409,38 @@ def regenerate_section(generation: TemplateGeneration, key: str, provider) -> tu
                 return None, outcome.get("error") or "The model returned nothing.", status.HTTP_400_BAD_REQUEST
             data = {"0": {"paragraphs": [markdown]}}
             html = "".join(markdown_to_editor_html(markdown, section.heading))
+        elif reason := nothing_to_fill(plain_section):
+            # Every block is a visual the author turned off: say so, no model call.
+            return None, reason, status.HTTP_400_BAD_REQUEST
         else:
-            outcome = generate_section(
-                provider,
-                {
-                    "key": section.key,
-                    "heading": section.heading,
-                    "prompt": section.prompt,
-                    "blocks": declared,
-                    "rules": generation.template.rules or "",
-                },
-                generation.source_text or "",
-                earlier,
-            )
+            outcome = generate_section(provider, plain_section, generation.source_text or "", earlier)
             data = outcome.get("data")
             errors = outcome.get("error")
             if data is None:
                 return None, "; ".join(errors or ["Generation failed"]), status.HTTP_400_BAD_REQUEST
             data = _attach_coverage(declared, data)
             data = _attach_relations(declared, data, section.heading)
-            html = render_blocks(declared, data)
+            # One shared step: a document too large to inline lives in the Vault,
+            # and the section keeps a reference.
+            data, stored, storage_errors = store_large_documents(data, declared, section, project=project, user=user)
+            render_errors: list = []
+            html = render_blocks(declared, data, section=plain_section, errors=render_errors)
+            errors = list(errors or []) + list(storage_errors)
+            if render_errors:
+                # A document was stored, then the section could not be drawn:
+                # remove the file rather than leave one nobody will ever see.
+                kept = discard_stored(stored, project=project, user=user)
+                errors += list(render_errors)
+                if kept:
+                    errors.append(f"Stored documents could not be removed from the Vault: {', '.join(kept)}.")
+                # The old content is kept, as for any other failed regeneration,
+                # and the section is told plainly why the new one was not used.
+                return None, "; ".join(errors), status.HTTP_400_BAD_REQUEST
             markdown = ""
     except Exception as exc:
         log_exception(exc)
+        for file_id in stored:
+            discard_stored([file_id], project=project, user=user)
         return None, "Regeneration failed.", status.HTTP_500_INTERNAL_SERVER_ERROR
 
     error_text = "; ".join(errors) if errors else ""

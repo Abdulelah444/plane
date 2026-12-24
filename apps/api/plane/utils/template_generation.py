@@ -112,17 +112,25 @@ VISUAL_OUTPUT_SHAPES = {
         "own <script> element, and implement any navigation between its views in-frame (show and "
         "hide its own sections). It runs in an isolated frame: no imports from the page, no "
         "external scripts or stylesheets, no images from the network. Never a fragment, never a "
-        "code fence, never Markdown."
+        "code fence, never Markdown. Keep a self-contained document under 64 KB where you can; a "
+        "larger one is still accepted and kept in the project's Vault."
     ),
 }
 
 
-def _visual_block_for_model(block: dict) -> dict:
-    """The block as the model sees it: its shape plus what to put in it."""
-    from plane.utils.template_blocks import VISUAL_KINDS, visual_kind_of_block
+def _visual_block_for_model(block: dict, section: dict | None = None) -> dict:
+    """The block as the model sees it: its shape plus what to put in it.
+
+    A bare block carries no instruction of its own, so the section's (the one the
+    author wrote for it, "Visual document") is passed as the block's prompt.
+    """
+    from plane.utils.template_blocks import VISUAL_KINDS, visual_kind_of_block, visual_offer
 
     kind = visual_kind_of_block(block)
     described = {"type": block.get("type"), "kind": kind}
+    instruction = visual_offer(block, section)["instruction"]
+    if instruction and not str(block.get("prompt") or "").strip():
+        described["prompt"] = instruction
     for field in ("title", "prompt", "caption"):
         value = str(block.get(field) or "").strip()
         if value:
@@ -142,24 +150,23 @@ def _offered_blocks(section: dict) -> list[dict]:
     each listed block keeps its *original* ``index``, so the answer's keys line
     up with the schema positions the validation and renderer use.
 
-    An ``html`` block authored without a ``kind`` or a ``prompt`` is off by
-    default: unless the template marks the block ``enabled`` (or the section sets
-    ``allow_html``), it is dropped, so the model is never invited to write HTML
-    for a document that did not ask for it. A block that names its ``kind`` or
-    says what the visual must show is meant — its author added it — so it is
-    always offered, with the kind, the prompt and the exact output shape.
+    A visual block is offered when the author meant it — one rule, shared with
+    validation and the renderer: ``template_blocks.visual_offer``. In short, an
+    ``html`` block that names its ``kind`` or says what it shows, or is
+    ``enabled``, or whose section sets ``allow_html``, is offered; a bare block
+    follows its section's own prompt ("Visual document"), and a section that says
+    nothing (or a block turned off) keeps it off.
     """
-    from plane.utils.template_blocks import is_code_built
+    from plane.utils.template_blocks import is_code_built, visual_offer
 
     offered = []
     for index, block in enumerate(section.get("blocks") or []):
         if not isinstance(block, dict):
             continue
         if block.get("type") in VISUAL_BLOCK_TYPES:
-            stated = str(block.get("kind") or "").strip() or str(block.get("prompt") or "").strip()
-            if not (stated or block.get("enabled") or section.get("allow_html")):
+            if not visual_offer(block, section)["offered"]:
                 continue
-            offered.append({"index": str(index), **_visual_block_for_model(block)})
+            offered.append({"index": str(index), **_visual_block_for_model(block, section)})
             continue
         # Code-built blocks are filled from refs or the rest of the document,
         # so the model is never asked for them.
@@ -167,6 +174,24 @@ def _offered_blocks(section: dict) -> list[dict]:
             continue
         offered.append({"index": str(index), **block})
     return offered
+
+
+def nothing_to_fill(section: dict) -> str | None:
+    """The reason this section was not sent to the model, or ``None``.
+
+    A section whose only blocks are visual blocks the author did not mean has
+    nothing to fill: sending it would ask the model for an answer to the block it
+    was never shown, which can only fail. It says so, in words, instead.
+    """
+    from plane.utils.template_blocks import VISUAL_BLOCK_TYPES, visual_offer
+
+    blocks = [block for block in (section.get("blocks") or []) if isinstance(block, dict)]
+    if not blocks or _offered_blocks(section):
+        return None
+    for block in blocks:
+        if block.get("type") in VISUAL_BLOCK_TYPES:
+            return visual_offer(block, section)["reason"]
+    return None
 
 
 def _schema_for_model(section: dict) -> str:
@@ -253,9 +278,8 @@ def example_answers(section: dict | list) -> dict:
     offered list from ``_offered_blocks``. Either way the blocks are resolved
     through ``_offered_blocks``, so the example lists exactly the blocks the
     model is asked to fill — the same set ``_schema_for_model`` sends — and never
-    one the visual filter dropped (an html block with no kind or prompt that is
-    not ``enabled`` and has no section ``allow_html``), nor a code-built block
-    (``coverage``, ``relations``, ``open_items``, ``checks``).
+    one the visual rule turned off (see ``template_blocks.visual_offer``), nor a
+    code-built block (``coverage``, ``relations``, ``open_items``, ``checks``).
 
     Each block is keyed by its *original* position (``"0"``, ``"2"``, …), the
     indices the model is sent and the positions ``validate_blocks`` and
@@ -266,7 +290,7 @@ def example_answers(section: dict | list) -> dict:
         blocks = section
     else:
         # A bare block list carries no section settings, so it is judged as a
-        # section that sets nothing: the same filter, with html off by default.
+        # section that sets nothing: the same rule, with a bare html block off.
         blocks = {"blocks": list(section or [])}
 
     example: dict = {}
@@ -485,6 +509,11 @@ def generate_section(
     for a shorter one.
     """
     client = _client(provider)
+    broken = nothing_to_fill(section or {})
+    if broken:
+        # Nothing was offered, so asking would only ever fail: the section says
+        # why, without a model call (template fill 5/9).
+        return {"data": None, "error": [broken], "attempts": 0, "status": "failed"}
     base_messages = build_messages(section.get("rules") or "", section or {}, source or "", earlier)
     blocks = (section or {}).get("blocks") or []
 
@@ -515,15 +544,15 @@ def generate_section(
             # under `fields`, keys written as labels, rows as plain lists, a bare
             # `{"blocks": [...]}`) is kept rather than drawn blank. What could not
             # be placed is named, so the model can correct it.
-            data, leftover = normalize_blocks_data(blocks, data)
-            errors = [f"Could not place {item}" for item in leftover] + validate_blocks(blocks, data)
+            data, leftover = normalize_blocks_data(blocks, data, section)
+            errors = [f"Could not place {item}" for item in leftover] + validate_blocks(blocks, data, section)
             if not errors:
                 return {"data": data, "error": None, "attempts": attempt, "status": "done"}
             last_errors = errors
             last_answer = raw
             # A usable answer (right shape, some blank values) is kept as the best
             # attempt; a structurally wrong one is not usable at all.
-            if not _structural_errors(blocks, data):
+            if not _structural_errors(blocks, data, section):
                 if best is None or len(errors) < best[0]:
                     best = (len(errors), data, errors)
         else:
@@ -701,8 +730,36 @@ def _attach_coverage(blocks: list[dict], data: dict) -> dict:
     return out
 
 
+def section_settings(template) -> dict:
+    """The settings every section of a template inherits, in all three paths.
+
+    One helper, so the synchronous fill, the background job and a single-section
+    regenerate send the model the same section: its ``allow_html`` is what lets a
+    bare html block be offered (see ``template_blocks.visual_offer``).
+    """
+    return {"allow_html": bool(getattr(template, "allow_html", False))}
+
+
+def section_for_model(template, section) -> dict:
+    """One template section row as the plain dict the generator reads.
+
+    Built here rather than in each caller, so a setting can never reach one path
+    and be forgotten in another. ``section`` is a ``ProjectTemplateSection`` (or
+    any object with the same attributes).
+    """
+    return {
+        "key": section.key,
+        "heading": section.heading,
+        "prompt": section.prompt,
+        "blocks": section.blocks or [],
+        "rules": getattr(template, "rules", "") or "",
+        **section_settings(template),
+    }
+
+
 def hydrate_sections(template) -> list[dict]:
     """Template sections as plain dicts, ordered, generated before collected."""
+    settings = section_settings(template)
     sections = [
         {
             "key": s.key,
@@ -712,12 +769,124 @@ def hydrate_sections(template) -> list[dict]:
             "blocks": s.blocks or [],
             "source": s.source,
             "order": s.order,
+            **settings,
         }
         for s in template.sections.all()
     ]
     generated = [s for s in sections if s["source"] != "collected"]
     collected = [s for s in sections if s["source"] == "collected"]
     return generated + collected
+
+
+def store_large_documents(data: dict, declared: list, section, *, project, user) -> tuple[dict, list[str], list[str]]:
+    """Store a too-large generated document in the Vault, leaving a reference.
+
+    The one step every path uses (synchronous fill, background job, regenerate):
+    the section's data is what gets stored, so a large document has to be
+    replaced *here* — before it is written — by the reference form
+    (:mod:`plane.utils.copilot.document_storage`).
+
+    Returns ``(data, stored, errors)``: the data with each large document replaced
+    by its reference, the Vault file ids that were written, and the reasons any
+    document could not be stored. A document the Vault refuses is left as source
+    and its reason is returned in ``errors``: the caller fails that section with it
+    (``render_blocks`` then draws the "a visual belongs here" text rather than
+    raising), while every other block of the section is still stored and drawn.
+
+    The rule this keeps: never store a file under a guessed user. ``user`` is the
+    acting person and ``project`` the project the document belongs to; with neither,
+    nothing is stored — a too-large document then stays as source and the section
+    is told, in words, why. ``section`` (a row or ``{"key": "key", "heading": "…"}``)
+    names the file.
+    """
+    from plane.utils.copilot import document_storage, visuals
+    from plane.utils.copilot.document_storage import INLINE_DOCUMENT_LIMIT, is_inline
+
+    if not isinstance(data, dict):
+        return data, [], []
+    out = dict(data)
+    stored: list[str] = []
+    errors: list[str] = []
+    section_key = getattr(section, "key", None) or (section or {}).get("key") or "section"
+    section_heading = getattr(section, "heading", None) or (section or {}).get("heading") or ""
+    for key, payload in list(out.items()):
+        if not isinstance(payload, dict):
+            continue
+        source = payload.get("html")
+        if not isinstance(source, str) or not source.strip():
+            continue
+        block = declared[int(key)] if key.isdigit() and int(key) < len(declared) else {}
+        block = block if isinstance(block, dict) else {}
+        if project is None or user is None or getattr(user, "pk", None) is None:
+            if not is_inline(source):
+                # There is nobody to store the file as: say so, rather than leave
+                # a document that can only fail its size check without a reason.
+                errors.append(
+                    f"{section_heading + ': ' if section_heading else ''}This document is larger than "
+                    f"{INLINE_DOCUMENT_LIMIT // 1024} KB, so it belongs in the project Vault, and it was not "
+                    "saved there because there is no person or project to store it under."
+                )
+            continue
+        try:
+            visual = visuals.build_payload(
+                "html",
+                html=source,
+                caption=str(payload.get("caption") or payload.get("title") or block.get("title") or ""),
+            )
+            visual = visuals.split_large_document(
+                visual,
+                block_id=f"{section_key}-{key}",
+                project=project,
+                user=user,
+            )
+        except visuals.VisualError as error:
+            errors.append(f"{section_heading + ': ' if section_heading else ''}{error}".strip())
+            continue
+        if "ref" in visual:
+            out[key] = {**payload, "ref": visual["ref"]}
+            out[key].pop("html", None)
+            file_id = document_storage.parse_ref(visual["ref"])
+            if file_id:
+                stored.append(file_id)
+    return out, stored, errors
+
+
+def discard_stored(file_ids: list[str], *, project, user) -> list[str]:
+    """Remove Vault files a failed section was stored as; return the ones that stayed.
+
+    Called when a document was stored and a later step of the same section failed,
+    so a failed section does not leave files nobody will ever be shown. It uses the
+    Vault's own delete (a soft delete, exactly what the UI does: see
+    ``copilot_vault.vault_delete``). A file the Vault could not remove is returned,
+    named by its reference, so the caller can say so plainly.
+    """
+    from plane.utils import copilot_vault
+    from plane.utils.copilot import document_storage
+
+    kept: list[str] = []
+    if not file_ids or project is None or user is None:
+        return [document_storage.vault_ref(file_id) for file_id in file_ids or []]
+    for file_id in file_ids:
+        path = _vault_path_of(project, file_id)
+        result = copilot_vault.vault_delete(project, path, user) if path else {"error": "the file is not there"}
+        if "error" in result:
+            kept.append(document_storage.vault_ref(file_id))
+    return kept
+
+
+def _vault_path_of(project, file_id: str) -> str:
+    """The Vault path of a live file, or ``""`` when it is not there."""
+    from plane.db.models import ProjectVaultFile
+    from plane.utils.copilot_vault import _folder_path
+
+    file = (
+        ProjectVaultFile.objects.filter(project=project, id=file_id, deleted_at__isnull=True)
+        .select_related("folder")
+        .first()
+    )
+    if file is None:
+        return ""
+    return f"{_folder_path(file.folder).rstrip('/')}/{file.name}"
 
 
 def _error_list(error) -> list[str]:
@@ -797,8 +966,15 @@ def _not_attempted_result(reason: str) -> dict:
     }
 
 
-def generate_document(provider: ResolvedAIProvider, template, source: str, only=None) -> dict:
+def generate_document(
+    provider: ResolvedAIProvider, template, source: str, only=None, *, project=None, user=None
+) -> dict:
     """Run the full pipeline for a template + source.
+
+    ``project`` and ``user`` are where a document too large to inline is stored
+    (the project Vault, as the acting person — never a guessed user). The
+    synchronous path has no stored run yet, so its callers pass them; without
+    them a large document is not stored and that section says why.
 
     ``only`` (a set of section keys) fills just those sections — the empty ones
     when a skeleton is filled in place. A section left out is not sent to the
@@ -933,14 +1109,39 @@ def generate_document(provider: ResolvedAIProvider, template, source: str, only=
                 elapsed_ms=_elapsed_ms(section_started),
             )
             continue
+        # A document too large to inline is stored in the Vault here, the one
+        # step every path shares, so what is kept (and written) is a reference.
+        data, stored_files, storage_errors = store_large_documents(
+            data, declared_blocks, section, project=project, user=user
+        )
+        render_errors: list[str] = []
+        html = render_blocks(blocks, data, section=section, errors=render_errors, project=project, user=user)
+        errors = _error_list(outcome.get("error")) + storage_errors
+        if render_errors:
+            errors += render_errors
+            if stored_files:
+                # A document was stored, then the section could not be written:
+                # remove the file rather than leave one nobody will ever show.
+                stuck = discard_stored(stored_files, project=project, user=user)
+                if stuck:
+                    errors.append(f"Stored documents could not be removed from the Vault: {', '.join(stuck)}.")
+            results[key] = _section_result(
+                None,
+                "",
+                html,
+                errors or "This section could not be drawn.",
+                attempts=outcome.get("attempts") or 0,
+                elapsed_ms=_elapsed_ms(section_started),
+            )
+            continue
         data_by_key[key] = data
         results[key] = _section_result(
             data,
             "",
-            render_blocks(blocks, data),
+            html,
             # A partial section keeps its data and stores the remaining errors, so
             # the caller never drops good work or calls it a plain success.
-            outcome.get("error"),
+            errors or None,
             attempts=outcome.get("attempts") or 0,
             elapsed_ms=_elapsed_ms(section_started),
             # A collected section is built by code: its data is content even

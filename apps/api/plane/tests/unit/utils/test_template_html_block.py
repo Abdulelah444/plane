@@ -10,8 +10,12 @@ must show* (``prompt``); the model is asked for that kind's own shape and the
 renderer emits the editor's ``data-block`` — never the source as text, never a
 ``<pre><code>`` wall.
 
-A block with neither a kind nor a prompt is still off by default, so old
-templates that carry a stray html block ask for nothing.
+A bare block (no kind, no prompt of its own) follows the section: an author who
+wrote instructions for the section — "Visual document" — and added the block is
+offered it, with those instructions. A block turned off (``enabled: false`` with
+nothing on the block), or a section with no instructions anywhere, keeps it off,
+so old templates that carry a stray html block ask for nothing (the rule lives in
+``template_blocks.visual_offer``; see DECISIONS.md).
 """
 
 import json
@@ -44,9 +48,21 @@ def _block_of(html: str) -> tuple[dict, BeautifulSoup]:
 
 @pytest.mark.unit
 class TestWhichBlocksAreOffered:
-    def test_a_block_with_no_kind_and_no_prompt_is_off(self):
-        schema = tg._schema_for_model(_section([{"type": "prose"}, {"type": "html"}]))
+    def test_a_bare_block_on_a_section_with_no_instructions_is_off(self):
+        section = {**_section([{"type": "prose"}, {"type": "html"}]), "prompt": ""}
+        schema = tg._schema_for_model(section)
         assert '"prose"' in schema
+        assert '"html"' not in schema
+
+    def test_a_bare_block_on_a_section_with_instructions_is_offered(self):
+        # The card's new rule: a bare block follows the section's own prompt.
+        schema = json.loads(tg._schema_for_model(_section([{"type": "html"}])))
+        assert [block["index"] for block in schema] == ["0"]
+        assert schema[0]["kind"] == "html"
+        assert schema[0]["prompt"] == "draw it"
+
+    def test_a_block_turned_off_with_nothing_on_it_stays_off(self):
+        schema = tg._schema_for_model(_section([{"type": "html", "enabled": False}]))
         assert '"html"' not in schema
 
     def test_an_enabled_block_is_offered(self):

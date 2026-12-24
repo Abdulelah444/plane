@@ -39,18 +39,29 @@ from plane.db.models.template_generation import (
 )
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.exception_logger import log_exception
+from plane.utils.copilot.document_storage import is_inline
 from plane.utils.template_blocks import collect_open_items_across, render_blocks
 from plane.utils.template_generation import (
     MAX_SOURCE_CHARS,
     _attach_coverage,
     _attach_relations,
     _friendly_error,
+    discard_stored,
     generate_free_text,
     generate_section,
+    nothing_to_fill,
+    section_for_model,
+    store_large_documents,
 )
 
 # A run that has not been touched for this long is treated as abandoned.
 STALE_AFTER_SECONDS = 900
+
+#: What a section says when it has a large document and nobody to store it as.
+_NO_ONE_TO_STORE = (
+    "This document is larger than 64 KB, so it belongs in the project Vault, and it was not saved "
+    "there because this run has no person to store it under."
+)
 
 
 def request_stop(generation: TemplateGeneration) -> None:
@@ -134,6 +145,8 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
             TemplateGenerationSection.objects.filter(pk=row.pk).update(status=STATUS_GENERATING)
             started = time.monotonic()
             declared = section.blocks or []
+            # The same settings in every path: one helper builds the section.
+            plain_section = {**section_for_model(template, section), "source": section.source}
             try:
                 if section.source == "collected":
                     data, html, markdown, error, attempts = _collected(section, rows=ordered, data_by_key=data_by_key)
@@ -151,17 +164,28 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
                     data = {"0": {"paragraphs": [markdown]}} if markdown else None
                     html = markdown_to_editor_html(markdown, section.heading) if markdown else ""
                     attempts = 1
+                elif nothing_to_fill(plain_section):
+                    # Every block is a visual the author turned off: there is
+                    # nothing to fill, and the reason is the whole answer.
+                    data, html, markdown = None, "", ""
+                    error = nothing_to_fill(plain_section)
+                    attempts = 0
+                    # Nothing was generated, so nothing is kept as content for
+                    # later sections or as a partial outcome.
+                    TemplateGenerationSection.objects.filter(pk=row.pk).update(
+                        status=STATUS_FAILED,
+                        data=None,
+                        html="",
+                        markdown="",
+                        error=error,
+                        attempts=0,
+                        elapsed_ms=int((time.monotonic() - started) * 1000),
+                    )
+                    continue
                 else:
                     outcome = generate_section(
                         provider,
-                        {
-                            "key": section.key,
-                            "heading": section.heading,
-                            "prompt": section.prompt,
-                            "blocks": declared,
-                            "rules": rules,
-                            "allow_html": bool(getattr(template, "allow_html", False)),
-                        },
+                        plain_section,
                         source,
                         dict(data_by_key),
                     )
@@ -172,19 +196,45 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
                         data = _attach_coverage(declared, data)
                         data = _attach_relations(declared, data, section.heading)
                         # A document too large to inline is written to the Vault
-                        # now, so what is stored is a reference (see 6/8).
-                        data = _vault_large_documents(data, declared, generation, section)
-                        html = render_blocks(declared, data)
+                        # now, so what is stored is a reference (see 6/8). The one
+                        # shared step: the synchronous fill and regenerate use it too.
+                        data, stored, storage_errors = store_large_documents(
+                            data, declared, section, project=generation.project, user=_author(generation)
+                        )
+                        render_errors: list[str] = []
+                        html = render_blocks(declared, data, section=plain_section, errors=render_errors)
                         markdown = ""
+                        if storage_errors:
+                            if any(
+                                not is_inline(item.get("html") or "")
+                                for item in data.values()
+                                if isinstance(item, dict)
+                            ):
+                                # A document this section keeps as source instead
+                                # of a reference was meant for the Vault: the run
+                                # knows nobody to store it as, and says so.
+                                storage_errors = [*storage_errors, _NO_ONE_TO_STORE]
+                            error = "; ".join(part for part in (error, *storage_errors) if part)
+                        if render_errors:
+                            # A visual that cannot be drawn never leaves the
+                            # section looking done: it fails, in words, and a
+                            # document it already stored is removed again.
+                            undrawable = "; ".join(render_errors)
+                            kept = _discard(stored, generation)
+                            error = "; ".join(
+                                part
+                                for part in (
+                                    error,
+                                    undrawable,
+                                    f"Stored documents could not be removed from the Vault: {', '.join(kept)}."
+                                    if kept
+                                    else "",
+                                )
+                                if part
+                            )
+                            data = None
                     else:
                         html, markdown = "", ""
-            except _VaultedDocumentError as exc:
-                # The model produced a document that could not be stored where it
-                # has to live: say so in words, not as an exception class name.
-                log_exception(exc)
-                data, html, markdown = None, "", ""
-                error = str(exc) or "The document could not be saved to the Vault."
-                attempts = 0
             except Exception as exc:  # one section failing must never kill the run
                 log_exception(exc)
                 data, html, markdown = None, "", ""
@@ -260,63 +310,28 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
             close_old_connections()
 
 
-def _vault_large_documents(data: dict, declared: list, generation: TemplateGeneration, section) -> dict:
-    """Store a too-large generated document in the Vault, leaving a reference.
+def _author(generation: TemplateGeneration):
+    """The person a generated document is stored as, or ``None`` when unknown.
 
-    The section's data is what gets stored, so a large document has to be
-    replaced *here* — before it is written — by the reference form
-    (:mod:`plane.utils.copilot.document_storage`). A document the Vault refuses
-    is left as source and the section is marked failed: a run must not report
-    success while a visual it was asked for silently went missing.
+    The run's author is the person the document is stored as. `created_by=user`
+    on create is *not* what records it (see `BaseModel.save`: under no current
+    user it stores NULL), so the acting user is what to trust too. Without either
+    there is nobody to store the file as, and nothing is written under a guess.
     """
-    from plane.utils.copilot import visuals
-
-    if not isinstance(data, dict):
-        return data
-    # The run's author is the person the document is stored as. `created_by=user`
-    # on create is *not* what records it (see `BaseModel.save`: under no current
-    # user it stores NULL), so the acting user is what to trust — both `_run` and
-    # the Copilot's synchronous path create section rows the same way. Without
-    # either, there is nobody to store the file as, and the document is left as
-    # source to fail the section's own size check rather than be written under a
-    # guessed identity.
     from crum import get_current_user
 
     user = generation.created_by or get_current_user()
-    project = generation.project
-    if user is None or getattr(user, "pk", None) is None or project is None:
-        return data
-    out = dict(data)
-    for key, payload in list(out.items()):
-        if not isinstance(payload, dict):
-            continue
-        source = payload.get("html")
-        if not isinstance(source, str) or not source.strip():
-            continue
-        block = declared[int(key)] if key.isdigit() and int(key) < len(declared) else {}
-        block = block if isinstance(block, dict) else {}
-        try:
-            visual = visuals.build_payload(
-                "html",
-                html=source,
-                caption=str(payload.get("caption") or payload.get("title") or block.get("title") or ""),
-            )
-            visual = visuals.split_large_document(
-                visual,
-                block_id=f"{section.key}-{key}",
-                project=project,
-                user=user,
-            )
-        except visuals.VisualError as error:
-            raise _VaultedDocumentError(str(error)) from error
-        if "ref" in visual:
-            out[key] = {**payload, "ref": visual["ref"]}
-            out[key].pop("html", None)
-    return out
+    return user if getattr(user, "pk", None) is not None else None
 
 
-class _VaultedDocumentError(Exception):
-    """A large document could not be stored; the section's data is unusable."""
+def _discard(stored, generation: TemplateGeneration) -> list[str]:
+    """Remove documents a failed section was stored as, and log what stayed."""
+    if not stored:
+        return []
+    kept = discard_stored(stored, project=generation.project, user=_author(generation))
+    if kept:
+        log_exception(RuntimeError(f"Stored documents could not be removed from the Vault: {', '.join(kept)}"))
+    return kept
 
 
 def _collected(section, rows, data_by_key):

@@ -988,7 +988,9 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
 
     try:
         provider = resolve_provider(user, task="sections")
-        result = generate_document(provider, template, source_text, only=to_generate)
+        # The project and the acting person are where a document too large to
+        # inline is stored: this path has no stored run yet to read them from.
+        result = generate_document(provider, template, source_text, only=to_generate, project=project, user=user)
     except AIProviderError as exc:
         return {"error": str(exc), "code": getattr(exc, "code", None)}
 
@@ -1710,7 +1712,7 @@ def _generate_for(user, template, refs, source_text) -> tuple[dict, Optional[str
     generated: dict[str, dict] = {}
     try:
         for ref in refs:
-            generated[ref] = generate_document(provider, template, source_text)
+            generated[ref] = generate_document(provider, template, source_text, project=template.project, user=user)
     except AIProviderError as exc:
         return {}, str(exc)
     return generated, None

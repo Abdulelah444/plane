@@ -488,6 +488,34 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 ## Product decisions (Part 2, Copilot)
 
+- **A visual block is offered by one rule** (`template_blocks.visual_offer`), read by the
+  schema, the example answer, `validate_blocks`, `render_blocks` and the "nothing to fill"
+  check, so a block can never be hidden from the model and demanded of it at once. A
+  `mermaid`/`chart` block is meant by its type; an `html` block is meant when it names its
+  `kind`, says what it shows (its own `prompt`), is `enabled`, has a section `allow_html`,
+  or — new — when its section has a `prompt` of its own, which then becomes the block's
+  instruction ("Visual document"). `enabled: false` on a block with neither a `kind` nor a
+  `prompt` turns it off outright, and a section with no instructions anywhere keeps a bare
+  html block off. This replaced the older "a bare html block is always off" default (kept
+  from `test_template_html_block.py`): that default made an author's own "Visual document"
+  section fail every time with "Block 1 (html) is missing output", after three model calls
+  that could never succeed (one suspected cause of the OWNIT-132 failure; the real reason
+  was not kept, so it is not claimed). A block that is off is never sent, never required and
+  never drawn; when it is a section's only block the section fails with "This visual block
+  is turned off in the template" and no model call.
+- **Large visual documents are stored by one shared step in every path**
+  (`template_generation.store_large_documents`: the synchronous fill, the background job and
+  a single-section regenerate). Above the 64 KB inline limit a document goes to the project
+  Vault and the section keeps a reference; the file is stored as the acting user and the
+  project, never a guessed user, so with neither nothing is stored and that section says why.
+  A storage failure fails only that section (with the storage error) and the run continues.
+  `render_blocks` never raises a `VisualError` out of the document: the reader gets the
+  "a visual belongs here" text and the section is still marked failed. If a document was
+  stored and a later step of that section failed, the shared step's file is removed through
+  the Vault's own delete (`copilot_vault.vault_delete`).
+- **Section settings reach every path through one helper** (`section_for_model`), so the
+  background job's `allow_html` can no longer be the only path that has it.
+
 - (filled in as that part starts)
 
 ## Migration / rollback notes
