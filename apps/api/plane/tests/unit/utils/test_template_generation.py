@@ -369,6 +369,52 @@ class TestOriginalBlockPositions:
         example = tg.example_answers(self._section()["blocks"])
         assert set(example) == {"0", "2"}
 
+    def test_a_wrapped_answer_is_normalised_before_it_is_stored(self, monkeypatch):
+        """The stored data is OUR layout whatever layout the model used."""
+        block = {
+            "type": "cards",
+            "id_prefix": "R",
+            "title_label": "Name",
+            "fields": [
+                {"key": "who", "label": "Who may call", "kind": "text"},
+                {"key": "refused_when", "label": "Refused when", "kind": "list"},
+            ],
+        }
+        answers = [
+            # The documented layout ...
+            '{"0": {"cards": [{"title": "Signal a create", "who": "Provisioning", "refused_when": []}]}}',
+            # ... and three layouts a model actually produced, all equivalent.
+            '{"0": {"cards": [{"title": "Signal a create", "fields": {"who": "Provisioning", "refused_when": []}}]}}',
+            '{"0": {"cards": [{"title": "Signal a create", "fields": ['
+            '{"key": "who", "value": "Provisioning"}, {"key": "refused_when", "value": []}]}]}}',
+            '{"0": {"cards": [{"Name": "Signal a create", "Who may call": "Provisioning", "refused_when": []}]}}',
+        ]
+        outcomes = []
+        for answer in answers:
+            monkeypatch.setattr(tg, "_client", lambda provider, answer=answer: _client_that_returns(answer))
+            outcome = tg.generate_section(PROVIDER, {"blocks": [block]}, "src")
+            assert outcome["error"] is None, outcome
+            assert outcome["attempts"] == 1
+            assert outcome["data"]["0"]["cards"][0]["who"] == "Provisioning"
+            outcomes.append(outcome["data"])
+        assert all(data == outcomes[0] for data in outcomes)
+
+    def test_a_blocks_wrapper_is_understood_but_asked_back_in_our_layout(self, monkeypatch):
+        """``{"blocks": [...]}`` is placed under block 0, never lost — and the
+        model is told to use the keys it was given."""
+        monkeypatch.setattr(
+            tg, "_client", lambda provider: _client_that_returns('{"blocks": [{"paragraphs": ["ok"]}]}')
+        )
+        outcome = tg.generate_section(PROVIDER, {"blocks": [{"type": "prose"}]}, "src")
+        assert outcome["data"] is None
+        assert any("blocks" in error for error in outcome["error"]), outcome
+
+        from plane.utils.template_blocks import normalize_blocks_data
+
+        data, leftover = normalize_blocks_data([{"type": "prose"}], {"blocks": [{"paragraphs": ["ok"]}]})
+        assert data == {"0": {"paragraphs": ["ok"]}}
+        assert leftover
+
 
 @pytest.mark.unit
 class TestBlockModifiersSpokenInWords:

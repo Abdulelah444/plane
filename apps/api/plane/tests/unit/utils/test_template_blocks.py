@@ -9,6 +9,7 @@ import pytest
 from plane.utils.template_blocks import (
     collect_open_items,
     collect_open_items_across,
+    normalize_blocks_data,
     parse_model_json,
     render_blocks,
     resolve_ref,
@@ -110,6 +111,352 @@ class TestValidateBlocks:
             [{"type": "table", "min_rows": 5, "columns": []}], {"0": {"rows": [{"a": 1}]}}
         )
         assert any("min_rows 5" in e for e in errors)
+
+
+REQUESTS_BLOCK = {
+    "type": "cards",
+    "id_prefix": "R",
+    "title_label": "Name",
+    "fields": [
+        {"key": "who", "label": "Who may call", "kind": "text"},
+        {"key": "refused_when", "label": "Refused when", "kind": "list"},
+    ],
+}
+
+RECORDS_BLOCK = {
+    "type": "cards",
+    "id_prefix": "D",
+    "title_label": "Record",
+    "fields": [
+        {
+            "key": "fields",
+            "label": "Fields",
+            "kind": "table",
+            "columns": [
+                {"key": "field", "label": "Field"},
+                {"key": "meaning", "label": "Meaning"},
+            ],
+        },
+        {"key": "states", "label": "States", "kind": "list"},
+    ],
+}
+
+CORRECT_CARD = {"0": {"cards": [{"title": "Signal a create", "who": "Provisioning", "refused_when": [{"open": "?"}]}]}}
+
+
+@pytest.mark.unit
+class TestNormalizeCards:
+    """A model's slightly different layout is converted, never left blank."""
+
+    def test_every_layout_normalises_to_the_same_data_and_html(self):
+        layouts = [
+            CORRECT_CARD,
+            # 1. ``fields`` as an object of key -> value.
+            {
+                "0": {
+                    "cards": [
+                        {
+                            "title": "Signal a create",
+                            "fields": {"who": "Provisioning", "refused_when": [{"open": "?"}]},
+                        }
+                    ]
+                }
+            },
+            # 2. ``fields`` as a list of {key, value} entries.
+            {
+                "0": {
+                    "cards": [
+                        {
+                            "title": "Signal a create",
+                            "fields": [
+                                {"key": "who", "value": "Provisioning"},
+                                {"key": "refused_when", "value": [{"open": "?"}]},
+                            ],
+                        }
+                    ]
+                }
+            },
+            # 3. labels (and their relaxed forms) as keys on the card itself.
+            {
+                "0": {
+                    "cards": [
+                        {
+                            "title": "Signal a create",
+                            "Who may call": "Provisioning",
+                            "Refused when": [{"open": "?"}],
+                        }
+                    ]
+                }
+            },
+            # 4. the title as ``Name`` (the block's title_label), entries spelled
+            # {name, text} / {label, content}.
+            {
+                "0": {
+                    "cards": [
+                        {
+                            "Name": "Signal a create",
+                            "fields": [
+                                {"name": "Who may call", "text": "Provisioning"},
+                                {"label": "refused-when", "content": [{"open": "?"}]},
+                            ],
+                        }
+                    ]
+                }
+            },
+        ]
+        normalised = [normalize_blocks_data([REQUESTS_BLOCK], layout) for layout in layouts]
+        first_data, first_leftover = normalised[0]
+        assert first_leftover == []
+        for data, leftover in normalised:
+            assert leftover == []
+            assert data == first_data
+        html = render_blocks([REQUESTS_BLOCK], first_data)
+        for data, _ in normalised:
+            assert render_blocks([REQUESTS_BLOCK], data) == html
+        # Nothing blank: the values are drawn.
+        assert "<td>Provisioning</td>" in html
+        assert "OPEN" in html
+        # And the block validates, so the model is not asked again.
+        assert validate_blocks([REQUESTS_BLOCK], first_data) == []
+
+    def test_the_reported_ownit_132_layout_draws_its_values(self):
+        """OWNIT-132's layout: values go into their fields, not into blank cells."""
+        data, leftover = normalize_blocks_data(
+            [REQUESTS_BLOCK],
+            {
+                "0": {
+                    "cards": [
+                        {
+                            "title": "Signal a create",
+                            "fields": {"Who may call": "Provisioning", "Refused when": [{"open": "?"}]},
+                        }
+                    ]
+                }
+            },
+        )
+        assert leftover == []
+        html = render_blocks([REQUESTS_BLOCK], data)
+        assert "<td>Provisioning</td>" in html
+        assert data["0"]["cards"][0]["title"] == "Signal a create"
+
+    def test_an_unindexed_wrapper_of_a_one_block_section_is_placed(self):
+        """With one block there is nothing to be ambiguous about: ``{"cards": [...]}``
+        is that block's value."""
+        data, leftover = normalize_blocks_data(
+            [REQUESTS_BLOCK], {"cards": [{"title": "Signal a create", "who": "Provisioning", "refused_when": []}]}
+        )
+        assert leftover == []
+        assert data["0"]["cards"][0]["who"] == "Provisioning"
+
+    def test_card_title_from_title_label_or_name(self):
+        data, _ = normalize_blocks_data(
+            [REQUESTS_BLOCK],
+            {"0": {"cards": [{"Name": "Signal a create", "who": "Provisioning"}]}},
+        )
+        assert data["0"]["cards"][0]["title"] == "Signal a create"
+
+    def test_bare_card_list_is_accepted(self):
+        data, _ = normalize_blocks_data(
+            [REQUESTS_BLOCK], {"0": [{"title": "Signal a create", "who": "Provisioning", "refused_when": []}]}
+        )
+        assert data["0"]["cards"][0]["who"] == "Provisioning"
+        assert validate_blocks([REQUESTS_BLOCK], data) == []
+
+    def test_a_filled_value_is_never_overwritten_by_an_empty_one(self):
+        data, _ = normalize_blocks_data(
+            [REQUESTS_BLOCK],
+            {"0": {"cards": [{"title": "X", "who": "Provisioning", "Who may call": ""}]}},
+        )
+        assert data["0"]["cards"][0]["who"] == "Provisioning"
+
+    def test_an_exact_key_wins_over_a_relaxed_label(self):
+        block = {
+            "type": "cards",
+            "fields": [
+                {"key": "who", "label": "Caller"},
+                {"key": "caller", "label": "Who may call"},
+            ],
+        }
+        data, leftover = normalize_blocks_data(
+            [block], {"0": {"cards": [{"title": "X", "who": "exact", "Who may call": "relaxed"}]}}
+        )
+        assert data["0"]["cards"][0]["who"] == "exact"
+        assert data["0"]["cards"][0]["caller"] == "relaxed"
+        assert leftover == []
+
+
+@pytest.mark.unit
+class TestNormalizeRecordsFields:
+    """``fields`` is a real field of the Records block, not always a wrapper."""
+
+    def test_a_real_fields_table_is_left_alone(self):
+        layout = {
+            "0": {
+                "cards": [
+                    {
+                        "title": "Tenancy",
+                        "fields": [{"field": "id", "meaning": "the tenant"}],
+                        "states": ["active"],
+                    }
+                ]
+            }
+        }
+        data, leftover = normalize_blocks_data([RECORDS_BLOCK], layout)
+        assert leftover == []
+        assert data["0"]["cards"][0]["fields"] == [{"field": "id", "meaning": "the tenant"}]
+        html = render_blocks([RECORDS_BLOCK], data)
+        assert "<th>Field</th>" in html and "<td>id</td>" in html and "<td>the tenant</td>" in html
+
+    def test_the_wrapped_records_layout_is_unwrapped(self):
+        lucid = {
+            "0": {
+                "cards": [
+                    {
+                        "name": "Tenancy",
+                        "fields": {
+                            "fields": [{"Field": "id", "Meaning": "the tenant"}],
+                            "states": ["active", "locked"],
+                        },
+                    }
+                ]
+            }
+        }
+        data, leftover = normalize_blocks_data([RECORDS_BLOCK], lucid)
+        assert leftover == []
+        card = data["0"]["cards"][0]
+        assert card["title"] == "Tenancy"
+        assert card["fields"] == [{"field": "id", "meaning": "the tenant"}]
+        assert card["states"] == ["active", "locked"]
+        html = render_blocks([RECORDS_BLOCK], data)
+        assert "<td>id</td>" in html
+        assert "<li>active</li>" in html
+
+    def test_the_wrapped_list_form_is_unwrapped_too(self):
+        wrapped = {
+            "0": {
+                "cards": [
+                    {
+                        "title": "Tenancy",
+                        "fields": [
+                            {"key": "fields", "value": [{"field": "id", "meaning": "the tenant"}]},
+                            {"key": "states", "value": ["active"]},
+                        ],
+                    }
+                ]
+            }
+        }
+        data, leftover = normalize_blocks_data([RECORDS_BLOCK], wrapped)
+        assert leftover == []
+        assert data["0"]["cards"][0]["fields"] == [{"field": "id", "meaning": "the tenant"}]
+        assert data["0"]["cards"][0]["states"] == ["active"]
+
+
+@pytest.mark.unit
+class TestNormalizeTables:
+    TABLE = {
+        "type": "table",
+        "columns": [
+            {"key": "job", "label": "It does not"},
+            {"key": "owner", "label": "Which module does"},
+        ],
+    }
+
+    def test_rows_by_label(self):
+        data, leftover = normalize_blocks_data(
+            [self.TABLE], {"0": {"rows": [{"It does not": "billing", "which_module_does": "Ledger"}]}}
+        )
+        assert leftover == []
+        assert data["0"]["rows"] == [{"job": "billing", "owner": "Ledger"}]
+
+    def test_rows_as_plain_lists(self):
+        data, leftover = normalize_blocks_data([self.TABLE], {"0": {"rows": [["billing", "Ledger"]]}})
+        assert leftover == []
+        assert data["0"]["rows"] == [{"job": "billing", "owner": "Ledger"}]
+
+    def test_a_list_of_the_wrong_length_is_reported_not_placed(self):
+        data, leftover = normalize_blocks_data([self.TABLE], {"0": {"rows": [["billing"]]}})
+        assert leftover
+        assert "1 values" in " ".join(leftover)
+        # Not placed — a shifted row would read as wrong data.
+        assert data["0"]["rows"] == []
+
+    def test_a_bare_row_list_is_accepted(self):
+        data, _ = normalize_blocks_data([self.TABLE], {"0": [{"job": "billing", "owner": "Ledger"}]})
+        assert data["0"]["rows"] == [{"job": "billing", "owner": "Ledger"}]
+
+    def test_a_cards_table_field_takes_rows_or_a_bare_list(self):
+        rows = normalize_blocks_data(
+            [RECORDS_BLOCK], {"0": {"cards": [{"title": "T", "fields": {"fields": {"rows": [["id", "the tenant"]]}}}]}}
+        )[0]
+        bare = normalize_blocks_data(
+            [RECORDS_BLOCK], {"0": {"cards": [{"title": "T", "fields": {"fields": [["id", "the tenant"]]}}]}}
+        )[0]
+        assert rows == bare
+        assert rows["0"]["cards"][0]["fields"] == [{"field": "id", "meaning": "the tenant"}]
+
+
+@pytest.mark.unit
+class TestNormalizeReportsAndRoundTrips:
+    # "DONE" is no exact key or label, but its relaxed form fits both fields.
+    AMBIGUOUS = {
+        "type": "cards",
+        "fields": [
+            {"key": "done-when", "label": "Finished", "kind": "text"},
+            {"key": "doneby", "label": "Finished by", "kind": "text"},
+        ],
+    }
+
+    def test_a_label_match_finds_its_field(self):
+        block = {
+            "type": "cards",
+            "fields": [{"key": "changes", "label": "Changes (records, or nothing)", "kind": "text"}],
+        }
+        data, leftover = normalize_blocks_data([block], {"0": {"cards": [{"title": "X", "changes": "none"}]}})
+        assert data["0"]["cards"][0]["changes"] == "none"
+        assert leftover == []
+
+    def test_an_ambiguous_relaxed_match_is_reported_not_guessed(self):
+        data, leftover = normalize_blocks_data([self.AMBIGUOUS], {"0": {"cards": [{"title": "X", "DONE": "yes"}]}})
+        assert leftover
+        card = data["0"]["cards"][0]
+        assert "done-when" not in card and "doneby" not in card
+        assert card["DONE"] == "yes"  # reported (above) and kept, never guessed
+
+    def test_an_unknown_key_is_reported_and_kept(self):
+        data, leftover = normalize_blocks_data(
+            [REQUESTS_BLOCK], {"0": {"cards": [{"title": "X", "who": "A", "Refused by": "nobody"}]}}
+        )
+        assert leftover
+        assert data["0"]["cards"][0]["Refused by"] == "nobody"
+        assert data["0"]["cards"][0]["who"] == "A"
+
+    def test_open_values_survive_and_draw_as_an_open_marker(self):
+        data, _ = normalize_blocks_data(
+            [REQUESTS_BLOCK],
+            {"0": {"cards": [{"title": "X", "fields": [{"key": "who", "value": {"open": "who calls?"}}]}]}},
+        )
+        assert data["0"]["cards"][0]["who"] == {"open": "who calls?"}
+        assert collect_open_items(data) == ["who calls?"]
+        assert "OPEN" in render_blocks([REQUESTS_BLOCK], data)
+        assert 'data-open="true"' in render_blocks([REQUESTS_BLOCK], data)
+
+    def test_blocks_wrapper_is_unwrapped_and_ids_are_optional(self):
+        data, _ = normalize_blocks_data(
+            [REQUESTS_BLOCK], {"blocks": [{"cards": [{"title": "X", "who": "A", "refused_when": []}]}]}
+        )
+        assert data["0"]["cards"][0]["who"] == "A"
+
+    def test_normalising_twice_equals_once_and_the_input_is_untouched(self):
+        import copy
+        import json
+
+        original = {"0": {"cards": [{"title": "X", "fields": {"who": "A", "Refused when": [{"open": "?"}]}}]}}
+        snapshot = copy.deepcopy(original)
+        once, leftover_once = normalize_blocks_data([REQUESTS_BLOCK], original)
+        twice, leftover_twice = normalize_blocks_data([REQUESTS_BLOCK], once)
+        assert once == twice
+        assert sorted(map(str, leftover_once)) == sorted(map(str, leftover_twice))
+        assert json.dumps(original, sort_keys=True) == json.dumps(snapshot, sort_keys=True)
 
 
 @pytest.mark.unit

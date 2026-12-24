@@ -22,6 +22,7 @@ append, an attached file as a source, and the unconfigured cases that must fail
 with a helpful sentence rather than a traceback.
 """
 
+import json
 import uuid
 
 import pytest
@@ -519,6 +520,76 @@ class TestFillInPlace:
         generation = TemplateGeneration.objects.get(pk=filled["generation_id"])
         assert generation.source_text == "Tenancy source."
         assert set(generation.section_runs.values_list("key", flat=True)) == {"needs", "notes"}
+
+    def test_a_wrapped_answer_saves_its_values_not_blank_cards(self, project, create_user, task_template, monkeypatch):
+        """OWNIT-132 through the real path: ask for cards, answer in another layout.
+
+        The stub answers the Requests section with ``fields`` as an object and
+        keys that are labels, one level up from the documented shape. The saved
+        description must carry those values — not a card with every value blank.
+        """
+        template = _template(
+            project,
+            name="Requests doc",
+            sections=[
+                {
+                    "key": "requests",
+                    "heading": "Requests",
+                    "prompt": "One card per request.",
+                    "blocks": [
+                        {
+                            "type": "cards",
+                            "id_prefix": "R",
+                            "title_label": "Name",
+                            "fields": [
+                                {"key": "who", "label": "Who may call", "kind": "text"},
+                                {"key": "refused_when", "label": "Refused when", "kind": "list"},
+                            ],
+                        }
+                    ],
+                }
+            ],
+        )
+        wrapped = {
+            "cards": [
+                {
+                    "Name": "Signal a create",
+                    "fields": {
+                        "Who may call": "Provisioning",
+                        "refused_when": [{"open": "what does a worker say back?"}],
+                    },
+                }
+            ]
+        }
+        # The default fixture's free-text "Notes" section is filled too; it only
+        # needs an answer so the array is not empty.
+        _stub_model(monkeypatch, {"Requests": json.dumps(wrapped), "default": "Notes."})
+        created = execute_action(
+            create_user,
+            project.workspace.slug,
+            "apply_template",
+            {"project_id": str(project.id), "name": "Wrapped", "template_id": str(template.id)},
+        )
+
+        filled = execute_action(
+            create_user,
+            project.workspace.slug,
+            "fill_empty_sections",
+            {"project_id": str(project.id), "generation_id": created["generation_id"], "text": "Provisioning source."},
+        )
+        assert "error" not in filled, filled
+        assert filled["filled"] == ["Requests"]
+
+        issue = Issue.issue_objects.get(pk=created["id"])
+        html = issue.description_html
+        assert "Signal a create" in html
+        assert "<td>Provisioning</td>" in html
+        assert "OPEN" in html
+        assert "what does a worker say back?" in html
+        # The stored run is in our layout, so edit/regenerate can act on it.
+        generation = TemplateGeneration.objects.get(pk=filled["generation_id"])
+        run = generation.section_runs.get(key="requests")
+        assert run.data["0"]["cards"][0]["who"] == "Provisioning"
 
     def test_a_second_fill_leaves_filled_sections_alone(self, project, create_user, task_template, monkeypatch):
         _stub_model(monkeypatch, {"Needs": '{"0": {"rows": [{"from": "Billing"}]}}', "Notes": "First notes."})

@@ -36,6 +36,7 @@ from plane.utils.markdown_free_text import markdown_to_editor_html
 from plane.utils.template_blocks import (
     VISUAL_BLOCK_TYPES,
     collect_open_items_across,
+    normalize_blocks_data,
     parse_model_json,
     render_blocks,
     validate_blocks,
@@ -375,12 +376,14 @@ def generate_section(
         raw = _raw_completion(client, provider.model, messages)
         data = parse_model_json(raw)
         blocks = (section or {}).get("blocks") or []
-        if isinstance(data, dict):
-            # The model may return {"blocks": [...]} when asked for keyed-by-index.
-            inner = data.get("blocks")
-            if isinstance(inner, list):
-                data = {str(i): item for i, item in enumerate(inner)}
-            errors = validate_blocks(blocks, data)
+        if isinstance(data, (dict, list)):
+            # The model's answer is converted to our layout BEFORE it is checked,
+            # so a correct answer in a slightly different layout (fields nested
+            # under `fields`, keys written as labels, rows as plain lists, a bare
+            # `{"blocks": [...]}`) is kept rather than drawn blank. What could not
+            # be placed is named, so the model can correct it.
+            data, leftover = normalize_blocks_data(blocks, data)
+            errors = [f"Could not place {item}" for item in leftover] + validate_blocks(blocks, data)
             if not errors:
                 return {"data": data, "error": None, "attempts": attempt}
             last_errors = errors

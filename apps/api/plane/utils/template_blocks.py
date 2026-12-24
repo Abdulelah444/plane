@@ -488,6 +488,417 @@ def is_code_built(block) -> bool:
     return isinstance(block, dict) and block.get("type") in CODE_BUILT_BLOCK_TYPES
 
 
+# ---------------------------------------------------------------------------
+# Normalising the model's answer into our layout
+# ---------------------------------------------------------------------------
+#
+# A model returns *correct content in a slightly different layout*: the fields
+# of a card nested under ``fields``, keys written as labels, table rows as plain
+# lists, a bare ``{"blocks": [...]}`` instead of keys by position. The renderer
+# reads exactly one layout, so the answer is converted to it here — once, before
+# it is validated, stored or drawn. This is why ``_render_cards`` never guesses:
+# by the time it runs, the data is in our layout.
+#
+# A value the model wrote must never vanish. Anything that cannot be placed (an
+# unknown key, an ambiguous label, a row of the wrong width) is **reported**, so
+# the caller can ask the model again, and is also **kept** in the stored data.
+
+#: A card's own keys, never fields: the documented ``title`` and the ``name``
+#: and ``label`` a model uses for it.
+_CARD_META_KEYS = ("title", "name", "label")
+
+#: The names a ``{key, value}`` field entry may use on each side.
+_ENTRY_KEY_NAMES = ("key", "name", "label", "field")
+_ENTRY_VALUE_NAMES = ("value", "text", "content")
+
+_NOT_A_WRAPPER = "not a wrapper"
+
+
+def _relaxed(text) -> str:
+    """A key or label reduced to its letters and digits, for a relaxed match.
+
+    Case, spaces, underscores, hyphens and punctuation are ignored, so
+    "Who may call", "who_may_call" and "Who-may-call" are the same word.
+    """
+    return re.sub(r"[\W_]+", "", str(text or "").lower())
+
+
+def _field_entries(block: dict) -> list[dict]:
+    return [f for f in (block.get("fields") or []) if isinstance(f, dict) and (f.get("key") or f.get("label"))]
+
+
+def _column_entries(block: dict) -> list[dict]:
+    return [c for c in (block.get("columns") or []) if isinstance(c, dict) and (c.get("key") or c.get("label"))]
+
+
+def _match_entry(key, entries: list[dict]) -> tuple[dict | None, bool]:
+    """Match ``key`` to a declared field or column. Returns ``(entry, ambiguous)``.
+
+    Order: exact key, exact label, then a relaxed comparison of key or label.
+    An ambiguous relaxed match fits two or more distinct entries and is never
+    guessed.
+    """
+    if not isinstance(key, str) or not key:
+        return None, False
+    for entry in entries:
+        if entry.get("key") == key:
+            return entry, False
+    for entry in entries:
+        if entry.get("label") == key:
+            return entry, False
+    relaxed = _relaxed(key)
+    if not relaxed:
+        return None, False
+    fits = [entry for entry in entries if relaxed in (_relaxed(entry.get("key")), _relaxed(entry.get("label")))]
+    if len({entry.get("key") or entry.get("label") for entry in fits}) > 1:
+        return None, True
+    return (fits[0], False) if fits else (None, False)
+
+
+def _is_position(key, entries) -> bool:
+    """Whether ``key`` names a block of this section (``"0"``, ``0``, …)."""
+    index = int(key) if isinstance(key, str) and key.strip().isdigit() else key
+    return isinstance(index, int) and 0 <= index < len(entries)
+
+
+def _describe(value) -> str:
+    """A short, quoted rendering of a value, for a message the model can act on."""
+    text = str(value)
+    return text if len(text) <= 80 else text[:77] + "…"
+
+
+def _is_empty(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _put(target: dict, key: str, value) -> None:
+    """Place ``value`` at ``key`` without overwriting a filled value.
+
+    An empty value never replaces a filled one; a filled value never replaces a
+    different filled one (the first placement wins).
+    """
+    if key not in target or _is_empty(target[key]):
+        target[key] = value
+
+
+def _entry_value(entry: dict):
+    """The value side of a ``{key, value}`` field entry, under any of its names."""
+    for name in _ENTRY_VALUE_NAMES:
+        if name in entry:
+            return entry[name]
+    return None
+
+
+def _fields_wrapper(card: dict, block_fields: list[dict]) -> dict | list | str | None:
+    """What a card's ``fields`` key is, if it is a wrapper at all.
+
+    Returns the mapping or the ``{key, value}`` list to read fields from,
+    :data:`_NOT_A_WRAPPER` when ``fields`` is a real field's value, or ``None``
+    when the card has no ``fields`` key.
+
+    ``fields`` is a *real field* of the Records block (``kind: table``), so it is
+    only a wrapper when its contents name declared fields. A value that fits a
+    declared ``fields`` field — a list of rows using its column keys — is left
+    alone.
+    """
+    if "fields" not in card:
+        return None
+    value = card.get("fields")
+    if isinstance(value, dict) and is_open(value):
+        # A question is never a wrapper.
+        return _NOT_A_WRAPPER
+    declared, _ = _match_entry("fields", block_fields)
+
+    if isinstance(value, dict):
+        if not value:
+            return _NOT_A_WRAPPER
+        # A table field takes rows, never an object: an object is a wrapper,
+        # unless it is that field's own row wrapper.
+        if declared is not None and _unwrap_rows(value) is not value:
+            return _NOT_A_WRAPPER
+        return value
+
+    if isinstance(value, list):
+        if not value:
+            return _NOT_A_WRAPPER
+        looks_like_entries = all(
+            isinstance(item, dict) and any(name in item for name in _ENTRY_KEY_NAMES) for item in value
+        )
+        if not looks_like_entries:
+            return _NOT_A_WRAPPER
+        if declared is not None:
+            # A table field given as rows that use its column keys is its value.
+            columns = _column_entries(declared)
+            rows_using_columns = bool(columns) and all(
+                isinstance(row, dict) and row and all(_match_entry(name, columns)[0] is not None for name in row)
+                for row in value
+            )
+            if rows_using_columns:
+                return _NOT_A_WRAPPER
+        return value
+
+    return _NOT_A_WRAPPER
+
+
+def _normalise_rows(rows, columns: list[dict], where: str, leftover: list) -> list[dict]:
+    """Table rows in our column keys: dicts by key or label, or plain lists.
+
+    A plain list is a row only when it has one value per column; otherwise it is
+    reported and not placed (a shifted row would read as wrong data).
+    """
+    placed: list[dict] = []
+    for position, row in enumerate(rows if isinstance(rows, list) else []):
+        at = f"{where}, row {position + 1}"
+        if isinstance(row, dict):
+            out: dict = {}
+            for name, value in row.items():
+                column, ambiguous = _match_entry(name, columns)
+                if column is not None:
+                    _put(out, column.get("key") or column.get("label"), value)
+                elif ambiguous:
+                    leftover.append(
+                        f"{at}: column {_describe(name)} fits more than one column; use one of {_names(columns)}."
+                    )
+                else:
+                    _put(out, name, value)
+                    leftover.append(f"{at}: unknown column {_describe(name)} ({_describe(value)}).")
+            placed.append(out)
+        elif isinstance(row, list):
+            if columns and len(row) == len(columns):
+                placed.append({column.get("key") or column.get("label"): value for column, value in zip(columns, row)})
+            else:
+                leftover.append(
+                    f"{at}: {len(row)} values but the table has {len(columns)} columns; "
+                    "give a row as an object keyed by column."
+                )
+        else:
+            leftover.append(f"{at}: {_describe(row)} is not a row.")
+    return placed
+
+
+def _names(entries: list[dict]) -> str:
+    keys = [str(entry.get("key") or entry.get("label")) for entry in entries]
+    return ", ".join(repr(key) for key in keys) or "no keys"
+
+
+def _unwrap_rows(value):
+    """A card table field given as ``{"rows": [...]}`` (its bare list is the value)."""
+    if isinstance(value, dict) and not is_open(value) and isinstance(value.get("rows"), list):
+        return value["rows"]
+    return value
+
+
+def _normalise_cell(value, field: dict, where: str, leftover: list):
+    """One card field's value in the shape its ``kind`` declares."""
+    if is_open(value):
+        return value
+    kind = field.get("kind", "text")
+    if kind == "table":
+        value = _unwrap_rows(value)
+        if isinstance(value, list):
+            return _normalise_rows(value, _column_entries(field), where, leftover)
+        return value
+    if kind == "list":
+        if isinstance(value, list):
+            return value
+        # A question belongs to one item of the list, not to the field.
+        return [] if _is_empty(value) else [value]
+    return value
+
+
+def _normalise_card(card, block: dict, index: int, leftover: list) -> dict:
+    """One card in our layout: ``{"title": ..., "<fieldkey>": value, ...}``.
+
+    Every key of the model's card is placed once; unknown keys are kept and
+    reported. Fields may sit on the card itself or inside a ``fields`` wrapper
+    (an object, or a list of ``{key, value}`` entries).
+    """
+    block_fields = _field_entries(block)
+    title_label = str(block.get("title_label") or "")
+    where = f"Card {block.get('id_prefix', 'R')}{index + 1}"
+
+    if not isinstance(card, dict):
+        leftover.append(f"{where}: {_describe(card)} is not a card.")
+        return {}
+
+    # A local copy: normalising rewrites this card's values, never the input.
+    card = dict(card)
+    out: dict = {}
+    placed: set[str] = set()
+
+    # A card's table field may be given as ``{"rows": [...]}``: take its rows
+    # before matching, so the field's contents (not its wrapper) are read.
+    for name, value in card.items():
+        field, _ = _match_entry(name, block_fields)
+        if field is not None and field.get("kind") == "table":
+            card[name] = _unwrap_rows(value)
+
+    def place(name, value) -> None:
+        field, ambiguous = _match_entry(name, block_fields)
+        if field is not None:
+            _put(out, field.get("key") or field.get("label"), _normalise_cell(value, field, where, leftover))
+        elif ambiguous:
+            # Reported and kept, never guessed into one of the candidate fields.
+            _put(out, name, value)
+            leftover.append(f"{where}: {_describe(name)} fits more than one field; use one of {_names(block_fields)}.")
+        else:
+            _put(out, name, value)
+            if name not in _CARD_META_KEYS and name != title_label:
+                leftover.append(f"{where}: unknown field {_describe(name)} ({_describe(value)}).")
+        placed.add(name)
+
+    # The title: ``title`` first, then the block's ``title_label``, then ``name``
+    # (which a Records card often uses for its record's name).
+    for name in ("title", title_label, "name"):
+        if name and name in card and name not in placed:
+            if not _is_empty(card[name]):
+                out.setdefault("title", card[name])
+            placed.add(name)
+
+    wrapper = _fields_wrapper(card, block_fields)
+    if isinstance(wrapper, dict):
+        # Keys the block does not declare stay in a ``fields`` object, exactly
+        # as the model wrote them (``place`` reports each one).
+        unplaced: dict = {}
+        for name, value in wrapper.items():
+            field, ambiguous = _match_entry(name, block_fields)
+            if field is None and not ambiguous:
+                unplaced[name] = value
+            place(name, value)
+        placed.add("fields")
+        if unplaced:
+            out["fields"] = unplaced
+    elif isinstance(wrapper, list):
+        # Entries name declared fields, so the list was a wrapper, not data.
+        for entry in wrapper:
+            name = next((entry.get(n) for n in _ENTRY_KEY_NAMES if entry.get(n)), None)
+            place(name, _entry_value(entry))
+        placed.add("fields")
+
+    for name, value in card.items():
+        if name not in placed and not (name == "fields" and isinstance(wrapper, (dict, list))):
+            place(name, value)
+
+    # Keep anything a placement did not carry over, unchanged: an unknown key,
+    # an ambiguous one, or a wrapper ``fields`` holding such keys. A key that
+    # named a declared field is in ``out`` under that field's key already.
+    for name, value in card.items():
+        if name in out or (name in placed and _match_entry(name, block_fields)[0] is not None):
+            continue
+        if name == "fields" and isinstance(wrapper, (dict, list)):
+            continue
+        if name in _CARD_META_KEYS or name == title_label:
+            continue
+        out[name] = value
+    return out
+
+
+def _normalise_cards(block: dict, payload, leftover: list):
+    """A cards block's payload: ``{"cards": [...]}``, a bare list, or one card."""
+    if isinstance(payload, list):
+        cards = payload
+        rest: dict = {}
+    elif isinstance(payload, dict) and isinstance(payload.get("cards"), list):
+        cards = payload["cards"]
+        rest = dict(payload)
+    elif isinstance(payload, dict) and not is_open(payload):
+        cards = [payload]
+        rest = {}
+    else:
+        return payload
+    rest["cards"] = [_normalise_card(card, block, index, leftover) for index, card in enumerate(cards)]
+    return rest
+
+
+def _normalise_table(block: dict, payload, leftover: list):
+    """A table block's payload: ``{"rows": [...]}`` or a bare list of rows."""
+    columns = _column_entries(block)
+    if isinstance(payload, list):
+        rows = payload
+        rest: dict = {}
+    elif isinstance(payload, dict):
+        rows = payload.get("rows")
+        rest = dict(payload)
+        if not isinstance(rows, list):
+            return payload
+    else:
+        return payload
+    rest["rows"] = _normalise_rows(rows, columns, "Table", leftover)
+    return rest
+
+
+def _normalise_payload(block: dict, payload, leftover: list):
+    """One block's payload, in our layout."""
+    btype = block.get("type")
+    if btype == "cards":
+        return _normalise_cards(block, payload, leftover)
+    if btype == "table":
+        return _normalise_table(block, payload, leftover)
+    if btype in ("list", "checklist") and isinstance(payload, list):
+        return {"items": payload}
+    if btype == "prose" and isinstance(payload, list):
+        return {"paragraphs": payload}
+    return payload
+
+
+def normalize_blocks_data(blocks: list, data) -> tuple[dict, list[str]]:
+    """Convert a model's answer to our layout. Returns ``(data, leftover)``.
+
+    ``data`` is always ``{"<block index>": payload}`` keyed like the schema, and
+    the input is never changed. What is converted, in every case a real model
+    was seen producing (the layouts named here are the ones OWNIT-132 produced):
+
+    * ``{"blocks": [...]}`` is unwrapped to keys by position, and a bare list is
+      keyed the same way;
+    * a cards, table or list block accepts a bare list as its value;
+    * a card's ``fields`` may be an object or a list of ``{key, value}`` entries
+      — unless ``fields`` is a real field of the block (Records), in which case
+      its own value is left alone;
+    * a card's title may arrive as ``title``, as the block's ``title_label``, or
+      as ``name``;
+    * names match a declared key, then its label, then a relaxed form of
+      either; an ambiguous relaxed match is reported, never guessed;
+    * a table row may be a plain list with one value per column, and a card's
+      table field may be given as ``{"rows": [...]}``;
+    * ``{"open": ...}`` values are kept as they are, everywhere.
+
+    ``leftover`` names everything that could not be placed, so the caller can
+    ask the model again; those values are still kept in the returned data.
+    """
+    entries = [block if isinstance(block, dict) else {} for block in (blocks if isinstance(blocks, list) else [])]
+    leftover: list[str] = []
+
+    if isinstance(data, dict) and isinstance(data.get("blocks"), list):
+        nested = data["blocks"]
+        data = {str(position): payload for position, payload in enumerate(nested)}
+        leftover.append('Answer wrapped in "blocks"; return one entry per block index instead.')
+    elif isinstance(data, list):
+        data = {str(position): payload for position, payload in enumerate(data)}
+    elif isinstance(data, dict):
+        data = dict(data)
+    else:
+        data = {}
+
+    if len(entries) == 1 and not any(_is_position(key, entries) for key in data):
+        # A one-block section may be answered with that block's value alone:
+        # ``{"cards": [...]}``, a bare list, or one object with no wrapper.
+        block = entries[0]
+        if block.get("type") in ("cards", "table", "list", "checklist", "prose"):
+            # Not reported: with one block there is nothing to be ambiguous
+            # about, and the section's only block takes what it is given.
+            return {"0": _normalise_payload(block, data, leftover)}, leftover
+
+    out: dict = {}
+    for position, payload in data.items():
+        if not _is_position(position, entries):
+            out[str(position)] = payload
+            leftover.append(f'Answer keyed "{position}" does not name a block of this section.')
+            continue
+        index = int(position) if isinstance(position, str) else position
+        out[str(index)] = _normalise_payload(entries[index], payload, leftover)
+    return out, leftover
+
+
 def validate_blocks(schema_blocks: list, data: dict) -> list[str]:
     """Return human-oriented validation errors against the schema (no ref rules).
 
@@ -609,6 +1020,7 @@ def resolve_ref(ref: str, data_by_key: dict, key_map: dict) -> dict:
 
     values: list[str] = []
     missing: list[str] = []
+
     # field_key references a cards "id" or table column named field_key; we scan
     # cards/rows heuristically for that field.
     def collect(value):
