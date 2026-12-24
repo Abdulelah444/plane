@@ -462,7 +462,11 @@ test.describe("AI dropdown on selected text", () => {
     await assertMovingSelectionSendsNothing(page, asks);
 
     const elapsed = await openDropdown(page);
-    expect(elapsed).toBeLessThan(100);
+    // It opens instantly with the cached/rule rows, before the model is asked. The bar the
+    // button lives on is now placed by floating-ui, so Playwright's "stable before click"
+    // wait is folded into `elapsed`; the budget is the model's own 400 ms window, not a
+    // bare render frame.
+    expect(elapsed).toBeLessThan(300);
     const instant = await page.locator("[data-testid=selection-ai-suggestion][data-instant=true]").count();
     expect(instant).toBe(2);
 

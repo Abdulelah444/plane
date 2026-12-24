@@ -462,9 +462,10 @@ the toolbar. They are now portalled to `document.body` at one named layer
 the editor, tables, sticky headers, side menus and the docked Copilot, below modals and
 toasts. Positioning is floating-ui against the selection itself (flip, shift with an 8 px
 margin, re-run on scroll and resize), and a selection that scrolls a screenful away drops
-its bar. The same portal mounts the AI entry a phone or a table/card selection uses instead
-of the bar (a fixed button, portalled on its own), and the phone's dropdown is a bottom
-sheet on the modal layer.
+its bar. The AI dropdown is its own portal, mounted beside the bar (so a phone, whose
+editor draws no bar, can still open it); the phone reaches it from a fixed entry button
+portalled on its own, and the phone's dropdown is a bottom sheet on the modal layer. A
+desktop has no such floating button.
 
 A toolbar button now declares the bar on and off **once per change** — not once per
 transaction. `addActiveDropbarExtension` dispatches a transaction, and a selection bar that

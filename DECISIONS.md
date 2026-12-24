@@ -15,11 +15,12 @@ and toasts. No surface uses a bare z-index.
   rectangle read fresh on every compute, so the bar follows the text through scroll and
   resize, flips when the room runs out, and shifts (cross-axis included) to stay 8 px inside
   the window. Text a screenful away drops the bar; text just past an edge keeps it.
-- **A phone and a block target get a button, not a bar.** The editor draws no bar on a phone,
-  and a cell or card selection has no text to anchor one to, so the AI entry is its own
-  portal (`SelectionAIFloatingEntry`), fixed on the same layer. The dropdown itself is
-  mounted beside the bar, not inside it, so a hidden bar cannot hide it; on a phone it is a
-  bottom sheet on the modal layer.
+- **The button and the dropdown are separate surfaces.** The bar holds the button
+  (`SelectionAIMenu`); the dropdown (`SelectionAIPopover`) is its own portal, mounted
+  _beside_ the bar rather than inside it, because the bar is `null` while no selection is
+  near the window and on a phone it never draws. A phone reaches the same menu from a fixed
+  entry (`SelectionAIFloatingEntry`), above the bottom edge; a desktop has no such entry —
+  the bar is always there. On a phone the dropdown is a bottom sheet on the modal layer.
 - **The bar is declared once per change.** `addActiveDropbarExtension` /
   `removeActiveDropbarExtension` dispatch a transaction. Declaring on every editor `update`
   re-entered the suggestion plugins' `apply` on each transaction without end — "Maximum call
@@ -92,9 +93,10 @@ _this_ selection, and a collapsed "More" with the old fixed actions.
   arrows move, Enter picks, Esc closes. Under 640px it is a bottom sheet.
 - **A setting turns inference off** (`selection_suggestions_enabled`, per person,
   default on): the text box and "More" stay, and nothing is sent to a model.
-- **Block targets.** A cell, a card or a whole table gives the bubble menu nothing to
-  anchor to, so the same AI button also appears as a floating entry (top-right on a
-  desktop, above the bottom edge on a phone) whenever the selection resolves to one.
+- **Block targets.** A whole-cell or whole-card selection gives the bubble menu nothing to
+  anchor a bar to, so the toolbar's AI button is not drawn for those. The dropdown is still
+  reachable from the right-click menu's AI row and Cmd/Ctrl+J; text _inside_ a cell or card
+  is a normal selection and keeps the bar.
 - **A page body that is not a document is reported, not drawn.** During this work a
   broken page body (a serialized payload saved by mistake) reached the editor as a
   paragraph of source text, and an accepted edit saved it back. A body whose HTML is

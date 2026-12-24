@@ -320,8 +320,15 @@ export function useSelectionSuggestions(params: Params) {
       const { selection } = editor.state;
       const target = selection.$from.parent.type.name;
       // A table cell, a code block or a card is a selection too: the editor's own selection
-      // can read as empty in a node view while the browser has text selected.
-      setHasSelection(!selection.empty || Boolean(editor.view.dom.ownerDocument.getSelection()?.toString().trim()));
+      // can read as empty in a node view while the browser has text selected. But the
+      // document's selection is shared, so a selection another editor holds must not light
+      // this one up — count a browser selection only when it is inside this editor.
+      const docSelection = editor.view.dom.ownerDocument.getSelection();
+      const ours =
+        docSelection &&
+        docSelection.rangeCount > 0 &&
+        editor.view.dom.contains(docSelection.getRangeAt(0).startContainer);
+      setHasSelection(!selection.empty || Boolean(ours && docSelection?.toString().trim()));
       setHasBlockTarget(BLOCK_TARGET_NODES.has(target));
     };
     read();
@@ -499,33 +506,71 @@ export function useSelectionSuggestions(params: Params) {
 }
 
 /**
- * The bubble menu's one AI button, and the dropdown it opens.
- *
- * The dropdown is portalled to the body and positioned against the selection itself, the
- * same way the bar is: a table cell's `overflow` cannot clip it, and a card cannot draw
- * over it. On a phone it is a bottom sheet. The block-target button keeps the same portal,
- * so a cell with no text to anchor a bar to still reaches the same menu.
+ * The bubble menu's one AI button. The dropdown it opens is `SelectionAIPopover`, mounted
+ * beside the bar so a phone (whose editor draws no bar) and a block target (which the bar
+ * cannot anchor to) still reach it. A normal desktop selection opens it from this button.
  */
-export function SelectionAIMenu(props: {
+export function SelectionAIMenu(props: { controller: ReturnType<typeof useSelectionSuggestions> }) {
+  const { controller } = props;
+  // On a phone the selection bar is not the place for a long menu: the dropdown is a sheet.
+  const isPhone = typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
+  if (!controller.enabled) return null;
+  return (
+    // One group, so the button stays a direct child of the toolbar and a click inside it
+    // never dismisses the menu. The dropdown itself is not a child (it is portalled).
+    <ToolbarGroup role="group" aria-label="AI actions">
+      <ToolbarButton
+        type="button"
+        size="sm"
+        labeled={false}
+        aria-label="AI"
+        aria-haspopup="dialog"
+        aria-expanded={controller.menu.isOpen}
+        data-testid="editor-selection-ai"
+        data-selection-ai-anchor
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          event.stopPropagation();
+          // Whether a close is *pending* (not just the rendered state) decides toggle, so a
+          // click that lands during the closing commit reopens instead of being swallowed.
+          if (controller.isOpenNow()) controller.close();
+          else controller.open({ sheet: isPhone });
+        }}
+      >
+        <Icon icon={AiStar1Outline} />
+      </ToolbarButton>
+    </ToolbarGroup>
+  );
+}
+
+/**
+ * The portalled dropdown itself, always mounted next to (not inside) the selection bar.
+ *
+ * The bar is `null` while no selection is near the window, and on a phone it never draws a
+ * bar at all. If the dropdown lived inside the bar, opening it from those two places would
+ * have nothing to render into. Here it is a sibling, portalled to the body and positioned
+ * against the selection the same way the bar is. On a phone (or when it was opened from a
+ * phone's floating entry) it is a bottom sheet.
+ */
+export function SelectionAIPopover(props: {
   controller: ReturnType<typeof useSelectionSuggestions>;
   shortcutLabel?: string;
 }) {
   const { controller, shortcutLabel } = props;
-  // On a phone the selection bar is not the place for a long menu: the dropdown is a sheet.
+  if (!controller.enabled) return null;
   const isPhone = typeof window !== "undefined" && window.matchMedia(PHONE_QUERY).matches;
   const { menu } = controller;
   const sheet = menu.sheet || isPhone;
   const reference = useMemo(
-    () => (controller.enabled && menu.isOpen ? selectionReference(controller.editor) : null),
+    () => (menu.isOpen ? selectionReference(controller.editor) : null),
     [controller, menu.isOpen]
   );
   const { position, setFloating } = useFloatingSurface({
-    open: Boolean(controller.enabled && menu.isOpen),
+    open: menu.isOpen,
     reference,
     placement: "bottom",
     gap: 6,
   });
-  if (!controller.enabled) return null;
   const dropdown = (
     <SelectionAIDropdown
       selection={menu.selection}
@@ -541,56 +586,28 @@ export function SelectionAIMenu(props: {
       shortcutLabel={shortcutLabel}
     />
   );
-  return (
-    // One group, so the menu stays a direct child of the toolbar and a click inside it
-    // never dismisses the menu. The dropdown itself is not a child (it is portalled).
-    <ToolbarGroup role="group" aria-label="AI actions">
-      <ToolbarButton
-        type="button"
-        size="sm"
-        labeled={false}
-        aria-label="AI"
-        aria-haspopup="dialog"
-        aria-expanded={menu.isOpen}
-        data-testid="editor-selection-ai"
-        data-selection-ai-anchor
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={(event) => {
-          event.stopPropagation();
-          // Whether a close is *pending* (not just the rendered state) decides toggle, so a
-          // click that lands during the closing commit reopens instead of being swallowed.
-          if (controller.isOpenNow()) controller.close();
-          else controller.open({ sheet: isPhone });
-        }}
-      >
-        <Icon icon={AiStar1Outline} />
-      </ToolbarButton>
-      {sheet ? (
-        <FloatingSheet open={menu.isOpen} testId="selection-ai-portal">
-          {dropdown}
-        </FloatingSheet>
-      ) : (
-        <FloatingSurface
-          open={menu.isOpen}
-          setFloating={setFloating}
-          position={position}
-          layer={LAYER.editorPopover}
-          testId="selection-ai-portal"
-        >
-          {dropdown}
-        </FloatingSurface>
-      )}
-    </ToolbarGroup>
+  return sheet ? (
+    <FloatingSheet open={menu.isOpen} testId="selection-ai-portal">
+      {dropdown}
+    </FloatingSheet>
+  ) : (
+    <FloatingSurface
+      open={menu.isOpen}
+      setFloating={setFloating}
+      position={position}
+      layer={LAYER.editorPopover}
+      testId="selection-ai-portal"
+    >
+      {dropdown}
+    </FloatingSurface>
   );
 }
 
 /**
- * The AI entry point that does not need the selection bar: the same portal, opened from a
- * small button at the top-right of a desktop or above the bottom edge on a phone.
- *
- * Two selections have no bar to open from it: a table cell or a card (the bar has no text
- * to anchor to), and any selection on a phone (the editor draws no bar there). This button
- * is how those reach the menu. It is portalled with the bar, so neither clips the other.
+ * A phone's AI entry point. The phone's editor draws no selection bar, so the bar's button
+ * is not there to open the dropdown: this button, fixed above the bottom edge, is how a
+ * phone reaches the same menu. A desktop has no need of it (the bar is always the entry
+ * point there), so it never shows on a desktop.
  */
 export function SelectionAIFloatingEntry(props: {
   controller: ReturnType<typeof useSelectionSuggestions>;
@@ -598,17 +615,16 @@ export function SelectionAIFloatingEntry(props: {
 }) {
   const { controller, isPhone } = props;
   const { hasSelection } = controller;
-  if (!controller.enabled || !hasSelection) return null;
+  if (!controller.enabled || !hasSelection || !isPhone) return null;
   return (
-    // Portalled to the body on the bar's own layer: nothing in the document clips it, and it
-    // is there whenever the bar is not (a phone, a block target).
+    // Portalled to the body on the bar's own layer: nothing in the document clips it.
     createPortal(
       <div
         className={cn(
-          `inset-e-3 fixed flex justify-center ${LAYER.editorFloat}`,
-          // A phone keeps both floating buttons clear of the editor's own bottom bar (the
-          // bottom sheet is where a comment or a block menu opens).
-          isPhone ? "bottom-[calc(9rem+env(safe-area-inset-bottom))]" : "top-3"
+          // Clear of the editor's own bottom bar (the sheet is where a comment or a block
+          // menu opens), above the safe-area inset.
+          "inset-e-3 fixed bottom-[calc(9rem+env(safe-area-inset-bottom))] flex justify-center",
+          LAYER.editorFloat
         )}
         data-testid="selection-ai-floating-entry"
       >

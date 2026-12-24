@@ -39,7 +39,12 @@ import type { IEditorPropsExtended, TAIHandler, TEditorCommands, TEditorSelectio
 // local imports
 import { TextAlignmentSelector } from "./alignment-selector";
 import { BubbleMenuLinkSelector } from "./link-selector";
-import { SelectionAIFloatingEntry, SelectionAIMenu, useSelectionSuggestions } from "./selection-ai-menu";
+import {
+  SelectionAIFloatingEntry,
+  SelectionAIMenu,
+  SelectionAIPopover,
+  useSelectionSuggestions,
+} from "./selection-ai-menu";
 import {
   FloatingSurface,
   isNearWindow,
@@ -100,7 +105,6 @@ type Props = {
 export function EditorBubbleMenu(props: Props) {
   const { editor, selectionActions, onInlineEdit, selectionAI } = props;
   // states
-  const [isSelecting, setIsSelecting] = useState(false);
   /** Whether the selection bar is showing, and the selection it is showing next to. */
   const [bar, setBar] = useState<{ open: boolean; reference: ReturnType<typeof selectionReference> } | null>(null);
   // refs
@@ -198,13 +202,14 @@ export function EditorBubbleMenu(props: Props) {
    * Show or hide the bar around a selection.
    *
    * The bar follows the selection itself (its rectangle is the floating reference), so it
-   * stays put while the text moves and closes once the selection scrolls out of view. A
-   * drag only *waits* the bar; it never refuses a selection the person has finished.
+   * stays put while the text moves and closes once the selection scrolls out of view. It
+   * shows as soon as there is a selection — a drag in progress included — so a missed
+   * mouseup (a pointer released outside, a very fast re-select) can never strand it hidden.
    */
   const syncBar = useCallback(() => {
     if (editor.isDestroyed) return;
     mayShowRef.current = canShowBubbleMenu();
-    if (isSelectingRef.current || !mayShowRef.current) {
+    if (!mayShowRef.current) {
       setBar((previous) => (previous ? { ...previous, open: false } : { open: false, reference: null }));
       declareBar(false);
       return;
@@ -249,14 +254,12 @@ export function EditorBubbleMenu(props: Props) {
     function handleMouseMove() {
       if (!editor.isDestroyed && !editor.state.selection.empty) {
         isSelectingRef.current = true;
-        setIsSelecting(true);
         doc.removeEventListener("mousemove", handleMouseMove);
       }
     }
     function handleMouseUp() {
       const wasSelecting = isSelectingRef.current;
       isSelectingRef.current = false;
-      setIsSelecting(false);
       clearDragListeners();
       if (!wasSelecting) return;
       // A selection made by hand may land on exactly the text that was selected before, so
@@ -315,8 +318,6 @@ export function EditorBubbleMenu(props: Props) {
         <div
           ref={menuRef}
           className="horizontal-scrollbar scrollbar-xs flex overflow-x-auto rounded-lg border border-subtle bg-layer-2 shadow-overlay-100"
-          style={isSelecting ? { visibility: "hidden", pointerEvents: "none" } : undefined}
-          aria-hidden={isSelecting ? true : undefined}
         >
           <Toolbar size="sm" elevation="flat" role="group" aria-label="Formatting toolbar">
             <div className="h-(--control-height-sm) px-2">
@@ -384,22 +385,20 @@ export function EditorBubbleMenu(props: Props) {
               <>
                 <ToolbarSeparator aria-hidden="true" />
                 <span data-testid="editor-selection-ai-slot" aria-label="AI">
-                  <SelectionAIMenu
-                    controller={selectionAIController}
-                    shortcutLabel={isPhoneWidth() ? undefined : "⌘J"}
-                  />
+                  <SelectionAIMenu controller={selectionAIController} />
                 </span>
               </>
             )}
           </Toolbar>
         </div>
       </FloatingSurface>
-      {/* Outside the bar, so it is reachable when the bar is not: a phone, a block target.
-        It portals itself, on the bar's own layer. */}
+      {/* The dropdown lives beside the bar, not inside it: while no selection is near the
+          window — and on a phone, whose editor draws no bar — the bar is `null`, so the
+          dropdown must still have somewhere to mount. */}
+      <SelectionAIPopover controller={selectionAIController} shortcutLabel={isPhoneWidth() ? undefined : "⌘J"} />
+      {/* The phone's entry point: its editor draws no bar, so this fixed button is how a
+          phone opens the same menu. It portals itself, on the bar's own layer. */}
       <SelectionAIFloatingEntry controller={selectionAIController} isPhone={isPhoneWidth()} />
-      {/* The dropdown, mounted beside the bar (not inside it): a phone has no bar to open it
-          from, and a block target gives the bar nothing to anchor to. */}
-      <SelectionAIMenu controller={selectionAIController} shortcutLabel={isPhoneWidth() ? undefined : "⌘J"} />
     </>
   );
 }
