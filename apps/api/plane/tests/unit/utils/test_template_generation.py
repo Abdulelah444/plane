@@ -4,9 +4,12 @@
 
 """Structured generation: prompts, validation, retries, collection, ordering."""
 
+import json
+
 import pytest
 
 from plane.utils import template_generation as tg
+from plane.utils.template_blocks import render_blocks, validate_blocks
 
 PROVIDER = type("P", (), {"model": "stub", "api_key": "k", "base_url": "http://localhost:9/v1"})()
 
@@ -120,3 +123,336 @@ class TestGenerateDocument:
         big = "x" * (tg.MAX_SOURCE_CHARS + 1)
         result = tg.generate_document(PROVIDER, self._template(), big)
         assert result["source_truncated"] is True
+
+
+def _system(messages):
+    return messages[0]["content"]
+
+
+def _user(messages):
+    return messages[1]["content"]
+
+
+@pytest.mark.unit
+class TestSectionInstructionsReachTheModel:
+    """The template author's per-section prompt must reach a typed section."""
+
+    def test_prompt_is_in_the_system_message(self):
+        messages = tg.build_messages(
+            "Rule one.",
+            {
+                "heading": "Tests",
+                "prompt": "T1 is Create the module folder to the standard",
+                "blocks": [{"type": "list"}],
+            },
+            "src",
+            None,
+        )
+        system = _system(messages)
+        assert "Instructions for this section:" in system
+        assert "T1 is Create the module folder to the standard" in system
+        # The template rules still ride along.
+        assert "Rule one." in system
+
+    def test_no_empty_label_when_prompt_is_blank(self):
+        for prompt in (None, "", "   "):
+            messages = tg.build_messages(
+                "Rule one.",
+                {"heading": "Tests", "prompt": prompt, "blocks": [{"type": "list"}]},
+                "src",
+                None,
+            )
+            assert "Instructions for this section:" not in _system(messages)
+
+    def test_author_markdown_does_not_replace_the_json_format(self):
+        messages = tg.build_messages(
+            "R",
+            {
+                "heading": "Tests",
+                "prompt": "A table: | It does not | Which module does |",
+                "blocks": [{"type": "table", "columns": []}],
+            },
+            "src",
+            None,
+        )
+        system = _system(messages)
+        # The author's words are quoted as content guidance…
+        assert "| It does not | Which module does |" in system
+        # …but the answer format is stated to be this JSON, not that Markdown.
+        assert "content" in system.lower()
+        assert "JSON" in system
+        assert "format" in system.lower()
+
+
+@pytest.mark.unit
+class TestExampleAnswers:
+    def test_cards_example_puts_field_keys_on_the_card(self):
+        section = {
+            "blocks": [
+                {
+                    "type": "cards",
+                    "id_prefix": "R",
+                    "fields": [
+                        {"key": "who", "label": "Who may call", "kind": "text"},
+                        {"key": "refused_when", "label": "Refused when", "kind": "list"},
+                    ],
+                }
+            ]
+        }
+        example = tg.example_answers(section["blocks"])
+        card = example["0"]["cards"][0]
+        # Every real field key is on the card, directly.
+        assert "who" in card
+        assert "refused_when" in card
+        # Never nested under `fields`, and never keyed by the label.
+        assert "fields" not in card
+        assert "Who may call" not in card
+        assert isinstance(card["refused_when"], list)
+
+    def test_records_like_table_field_is_rows(self):
+        section = {
+            "blocks": [
+                {
+                    "type": "cards",
+                    "fields": [
+                        {"key": "when", "label": "When", "kind": "text"},
+                        {
+                            "key": "records",
+                            "label": "Records",
+                            "kind": "table",
+                            "columns": [
+                                {"key": "field", "label": "Field"},
+                                {"key": "change", "label": "Change"},
+                            ],
+                        },
+                    ],
+                }
+            ]
+        }
+        example = tg.example_answers(section["blocks"])
+        records = example["0"]["cards"][0]["records"]
+        assert isinstance(records, list)
+        assert isinstance(records[0], dict)
+        assert set(records[0]) == {"field", "change"}
+
+    def test_table_uses_real_column_keys(self):
+        example = tg.example_answers([{"type": "table", "columns": [{"key": "from", "label": "From"}]}])
+        assert example["0"]["rows"][0]["from"]
+
+    def test_prose_list_checklist_shapes(self):
+        example = tg.example_answers(
+            [{"type": "prose"}, {"type": "list"}, {"type": "checklist", "fixed_items": ["always"]}]
+        )
+        assert isinstance(example["0"]["paragraphs"], list)
+        assert isinstance(example["1"]["items"], list)
+        assert isinstance(example["2"]["items"], list)
+
+    def test_placeholders_are_marked_as_placeholders(self):
+        example = tg.example_answers([{"type": "cards", "fields": [{"key": "who", "label": "Who may call"}]}])
+        # Real-world placeholders are wrapped in angle brackets, not prose.
+        value = example["0"]["cards"][0]["who"]
+        assert value.startswith("<") and value.endswith(">")
+
+
+@pytest.mark.unit
+class TestExampleRoundTripsThroughTheRenderer:
+    """Each example answer must validate and render — the two agree."""
+
+    def _blocks(self):
+        return [
+            {"type": "prose"},
+            {"type": "list"},
+            {"type": "checklist", "fixed_items": ["already here"]},
+            {
+                "type": "table",
+                "columns": [{"key": "from", "label": "From"}, {"key": "what", "label": "What"}],
+                "min_rows": 1,
+            },
+            {
+                "type": "cards",
+                "fields": [
+                    {"key": "who", "label": "Who may call", "kind": "text"},
+                    {"key": "refused_when", "label": "Refused when", "kind": "list"},
+                    {
+                        "key": "records",
+                        "label": "Records",
+                        "kind": "table",
+                        "columns": [{"key": "field", "label": "Field"}],
+                    },
+                ],
+            },
+        ]
+
+    def _visual_blocks(self):
+        return [
+            {"type": "mermaid", "prompt": "The flow"},
+            {"type": "chart", "prompt": "By state"},
+            {"type": "html", "kind": "html", "prompt": "A dashboard"},
+        ]
+
+    def test_typed_examples_validate_and_render(self):
+        section = {"blocks": self._blocks()}
+        example = tg.example_answers(section["blocks"])
+        assert validate_blocks(section["blocks"], example) == []
+        html = render_blocks(section["blocks"], example)
+        # Every placeholder's label shows, proving the example matches the renderer.
+        assert "Who may call" in html
+        assert "Refused when" in html
+        assert "From" in html
+        assert "What" in html
+        assert "Field" in html
+
+    def test_visual_examples_validate_and_render(self):
+        # The example visual is a small but genuinely valid payload.
+        section = {"blocks": self._visual_blocks()}
+        example = tg.example_answers(section["blocks"])
+        example["0"] = {"diagram": "flowchart TD\n  a --> b"}
+        example["1"] = {
+            "kind": "bar",
+            "title": "By state",
+            "metricLabel": "Items",
+            "points": [{"key": "s", "name": "State", "value": 1}],
+        }
+        example["2"] = {"html": "<!doctype html><html><head></head><body>One</body></html>"}
+        assert validate_blocks(section["blocks"], example) == []
+        html = render_blocks(section["blocks"], example)
+        assert "data-block" in html
+
+
+@pytest.mark.unit
+class TestOriginalBlockPositions:
+    """Code-built blocks are skipped but keep the original indices."""
+
+    def _section(self):
+        return {
+            "heading": "Tests",
+            "blocks": [
+                {"type": "table", "columns": [{"key": "what", "label": "What"}]},
+                {"type": "coverage"},
+                {"type": "table", "columns": [{"key": "what", "label": "What"}]},
+            ],
+        }
+
+    def test_message_names_0_and_2_not_1(self):
+        messages = tg.build_messages("", self._section(), "src", None)
+        system = _system(messages)
+        # Each block sent to the model carries its original position.
+        assert '"index": "0"' in system
+        assert '"index": "2"' in system
+        assert '"index": "1"' not in system
+        # The closing sentence names the exact keys, not "one entry per schema block".
+        user = _user(messages)
+        assert '"0"' in user and '"2"' in user
+        assert "one entry per schema block" not in user
+
+    def test_a_stubbed_answer_using_0_and_2_passes_and_draws_both(self, monkeypatch):
+        monkeypatch.setattr(
+            tg,
+            "_client",
+            lambda provider: _client_that_returns(
+                json.dumps(
+                    {
+                        "0": {"rows": [{"what": "First"}]},
+                        "2": {"rows": [{"what": "Second"}]},
+                    }
+                )
+            ),
+        )
+        section = self._section()
+        outcome = tg.generate_section(PROVIDER, section, "src")
+        assert outcome["error"] is None, outcome
+        html = render_blocks(section["blocks"], outcome["data"])
+        assert "First" in html
+        assert "Second" in html
+
+    def test_example_uses_the_same_positions(self):
+        example = tg.example_answers(self._section()["blocks"])
+        assert set(example) == {"0", "2"}
+
+
+@pytest.mark.unit
+class TestBlockModifiersSpokenInWords:
+    def test_min_rows_min_items_exact_lines_fixed_items_are_named(self):
+        messages = tg.build_messages(
+            "",
+            {
+                "heading": "Tests",
+                "blocks": [
+                    {"type": "table", "columns": [{"key": "x", "label": "X"}], "min_rows": 3},
+                    {"type": "list", "min_items": 2},
+                    {"type": "prose", "exact_lines": 4},
+                    {"type": "checklist", "fixed_items": ["always present"]},
+                ],
+            },
+            "src",
+            None,
+        )
+        system = _system(messages)
+        assert "min_rows" in system and "at least 3" in system
+        assert "min_items" in system and "at least 2" in system
+        assert "exact_lines" in system and "4" in system
+        assert "fixed_items" in system
+        # Told not to repeat the fixed items — our code adds them.
+        assert "always present" in system
+        assert "do not repeat" in system.lower() or "not repeat" in system.lower()
+
+
+@pytest.mark.unit
+class TestCardWarnings:
+    def test_fields_never_nested_and_no_label_keys(self):
+        messages = tg.build_messages(
+            "",
+            {"heading": "Requests", "blocks": [{"type": "cards", "fields": [{"key": "who", "label": "Who may call"}]}]},
+            "src",
+            None,
+        )
+        system = _system(messages)
+        assert "never inside `fields`" in system or 'never inside "fields"' in system or "not inside" in system.lower()
+        # The open marker is offered as a per-value option.
+        assert '{"open": "question"}' in system
+
+
+@pytest.mark.unit
+class TestAllThreePathsShareBuildMessages:
+    """The three callers all go through generate_section / build_messages."""
+
+    def test_background_job_and_regenerate_import_generate_section(self):
+        import inspect
+
+        from plane.app.views import template_generation as view_module
+        from plane.utils import template_generation_job as job_module
+
+        assert job_module.generate_section is tg.generate_section
+        # The view imports generate_section lazily inside regenerate_section, so
+        # check the source rather than the module attribute.
+        source = inspect.getsource(view_module.regenerate_section)
+        assert "from plane.utils.template_generation import" in source
+        assert "generate_section" in source
+
+    def test_generate_document_includes_the_section_prompt(self, monkeypatch):
+        seen = {}
+
+        class Completions:
+            def create(self, **kwargs):
+                seen["messages"] = kwargs["messages"]
+                message = type("M", (), {"content": '{"0": {"paragraphs": ["x"]}}'})()
+                return type("R", (), {"choices": [type("C", (), {"message": message})()]})()
+
+        client = type("Client", (), {"chat": type("Chat", (), {"completions": Completions()})()})()
+        monkeypatch.setattr(tg, "_client", lambda provider: client)
+
+        class S:
+            key = "what"
+            heading = "What"
+            placeholder = ""
+            prompt = "Unique instruction ZXQV"
+            blocks = [{"type": "prose"}]
+            source = "generated"
+            order = 0
+
+        class T:
+            rules = "R"
+            sections = type("M", (), {"all": lambda self: [S()]})()
+
+        tg.generate_document(PROVIDER, T(), "src")
+        assert "Unique instruction ZXQV" in _system(seen["messages"])

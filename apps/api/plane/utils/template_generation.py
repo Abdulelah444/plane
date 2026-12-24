@@ -5,10 +5,19 @@
 """Structured template generation.
 
 One section at a time, in template order. Each model call receives the template
-``rules``, the section ``prompt``, the section's block schema, the source, and
-the *structured data* of the sections already generated (not their HTML), so
-later sections can agree with earlier ones. The model returns typed JSON that is
+``rules``, the section ``prompt`` (the author's own instructions for that
+section), the section's block schema — each block tagged with its original
+position — a concrete example of the JSON answer, the source, and the
+*structured data* of the sections already generated (not their HTML), so later
+sections can agree with earlier ones. The model returns typed JSON that is
 validated against the block schema and retried with the exact errors on failure.
+
+The schema lists only the blocks the model fills; ``coverage``, ``relations``,
+``open_items`` and ``checks`` are built by our code, so they are left out of the
+schema and example but keep their positions. The answer is keyed by the block's
+*original* index (``"0"``, ``"2"``, …), never by a running count of the sent
+blocks, so a section like ``[table, coverage, table]`` answers ``"0"`` and
+``"2"``.
 
 ``source: collected`` sections are built by code at the end (see
 ``collected_open_items``); the model never fills them.
@@ -49,7 +58,7 @@ VISUAL_OUTPUT_SHAPES = {
         'keyword ("flowchart TD", "sequenceDiagram", …). No fences, no prose around it.'
     ),
     "chart": (
-        "{\"kind\": \"bar\" | \"line\" | \"pie\" | \"burndown\", \"title\": \"…\", "
+        '{"kind": "bar" | "line" | "pie" | "burndown", "title": "…", '
         '"metricLabel": "…", "points": [{"key": "…", "name": "…", "value": 0}], '
         '"comparison"?: {"label": "…", "points": [...]}, "summary"?: {"total": 0, "completed": 0, '
         '"remaining": 0}} — one chart spec, the same shape the app draws in a chat.'
@@ -82,8 +91,13 @@ def _visual_block_for_model(block: dict) -> dict:
     return described
 
 
-def _schema_for_model(section: dict) -> str:
-    """A short, concrete description of the section's blocks, sent to the model.
+def _offered_blocks(section: dict) -> list[dict]:
+    """The blocks the model fills, each tagged with its original position.
+
+    Only the blocks the model writes are listed; ``coverage``, ``relations``,
+    ``open_items`` and ``checks`` are filled by our code and are left out — but
+    each listed block keeps its *original* ``index``, so the answer's keys line
+    up with the schema positions the validation and renderer use.
 
     An ``html`` block authored without a ``kind`` or a ``prompt`` is off by
     default: unless the template marks the block ``enabled`` (or the section sets
@@ -92,38 +106,197 @@ def _schema_for_model(section: dict) -> str:
     says what the visual must show is meant — its author added it — so it is
     always offered, with the kind, the prompt and the exact output shape.
     """
-    from plane.utils.template_blocks import VISUAL_BLOCK_TYPES, is_code_built
+    from plane.utils.template_blocks import is_code_built
 
-    blocks = []
-    for block in section.get("blocks") or []:
+    offered = []
+    for index, block in enumerate(section.get("blocks") or []):
         if not isinstance(block, dict):
             continue
         if block.get("type") in VISUAL_BLOCK_TYPES:
             stated = str(block.get("kind") or "").strip() or str(block.get("prompt") or "").strip()
             if not (stated or block.get("enabled") or section.get("allow_html")):
                 continue
-            blocks.append(_visual_block_for_model(block))
+            offered.append({"index": str(index), **_visual_block_for_model(block)})
             continue
         # Code-built blocks are filled from refs or the rest of the document,
         # so the model is never asked for them.
         if is_code_built(block):
             continue
-        blocks.append(block)
-    return json.dumps(blocks, indent=2, ensure_ascii=False)
+        offered.append({"index": str(index), **block})
+    return offered
+
+
+def _schema_for_model(section: dict) -> str:
+    """The offered blocks as JSON, each with its original ``index``."""
+    return json.dumps(_offered_blocks(section), indent=2, ensure_ascii=False)
+
+
+def _placeholder(text: str) -> str:
+    """A placeholder the model cannot mistake for real content."""
+    label = str(text or "").strip() or "…"
+    return f"<{label}>"
+
+
+def _card_example(block: dict) -> dict:
+    """One example card with each field's *key* directly on the card.
+
+    A ``text`` field is a string, a ``list`` field a list of strings, and a
+    ``table`` field a list of row objects using that field's own column keys.
+    The example never nests a value under ``fields`` and never uses the label as
+    the key.
+    """
+    card: dict = {"title": _placeholder(block.get("title_label") or "Card title")}
+    for field in block.get("fields") or []:
+        if not isinstance(field, dict):
+            continue
+        key = field.get("key")
+        if not key:
+            continue
+        kind = field.get("kind", "text")
+        if kind == "list":
+            card[key] = [_placeholder(field.get("label") or key)]
+        elif kind == "table":
+            card[key] = [
+                {
+                    column.get("key"): _placeholder(column.get("label") or column.get("key"))
+                    for column in field.get("columns") or []
+                    if isinstance(column, dict) and column.get("key")
+                }
+            ]
+        else:
+            card[key] = _placeholder(field.get("label") or key)
+    return card
+
+
+def _block_example(block: dict) -> dict:
+    """The example answer for one block, in the renderer's own shape."""
+    from plane.utils.template_blocks import visual_kind_of_block
+
+    btype = block.get("type")
+    if btype == "prose":
+        return {"paragraphs": [_placeholder("First paragraph")]}
+    if btype in ("list", "checklist"):
+        # A checklist's ``fixed_items`` are added by our code; the model never
+        # repeats them, so the example holds only the extra items.
+        return {"items": [_placeholder("First item")]}
+    if btype == "table":
+        row = {
+            column.get("key"): _placeholder(column.get("label") or column.get("key"))
+            for column in block.get("columns") or []
+            if isinstance(column, dict) and column.get("key")
+        }
+        return {"rows": [row]}
+    if btype == "cards":
+        return {"cards": [_card_example(block)]}
+    if btype in VISUAL_BLOCK_TYPES:
+        kind = visual_kind_of_block(block)
+        return {
+            "mermaid": {"diagram": "<mermaid source>"},
+            "chart": {
+                "kind": "bar",
+                "title": "<chart title>",
+                "metricLabel": "<metric>",
+                "points": [{"key": "<key>", "name": "<name>", "value": 0}],
+            },
+            "html": {"html": "<!doctype html> … </html>"},
+        }[kind if kind in VISUAL_OUTPUT_SHAPES else "html"]
+    return {}
+
+
+def example_answers(blocks: list) -> dict:
+    """A concrete example of the JSON answer for a section's blocks.
+
+    ``blocks`` may be the section's full block list (as stored) or the offered
+    list from ``_offered_blocks``; each block is keyed by its *original*
+    position (``"0"``, ``"2"``, …), matching the indices the model is sent and
+    the positions ``validate_blocks`` and ``render_blocks`` read. An offered
+    block carries its ``index``; a raw block takes its position in the list.
+    Values use the section's real field, column and card keys, with
+    ``<angle-bracket>`` placeholders that cannot be read as content. Code-built
+    blocks are skipped, exactly as the schema skips them.
+    """
+    from plane.utils.template_blocks import is_code_built
+
+    def _position(index: int, block: dict) -> str:
+        return str(block.get("index", index)) if "index" in block else str(index)
+
+    example: dict = {}
+    for index, block in enumerate(blocks or []):
+        if not isinstance(block, dict):
+            continue
+        # Offered blocks are already filtered; a raw list still has code-built
+        # blocks in it, which the model never answers.
+        if is_code_built(block):
+            continue
+        example[_position(index, block)] = _block_example(block)
+    return example
+
+
+def _modifier_notes(offered: list[dict]) -> str:
+    """Spell out each block's limits and fixed items in words.
+
+    A block may carry ``min_rows``, ``min_items``, ``exact_lines`` and
+    ``fixed_items``; the schema shows them as raw fields, so the model is told in
+    plain words what they ask for. ``fixed_items`` are added by our code, so the
+    model must not repeat them.
+    """
+    notes: list[str] = []
+    for block in offered:
+        index = block.get("index")
+        btype = block.get("type")
+        where = f"Block {index} ({btype})"
+        if isinstance(block.get("min_rows"), int):
+            notes.append(f"- {where}: write at least {block['min_rows']} rows (min_rows).")
+        if isinstance(block.get("min_items"), int):
+            notes.append(f"- {where}: write at least {block['min_items']} items (min_items).")
+        if isinstance(block.get("exact_lines"), int):
+            notes.append(f"- {where}: write exactly {block['exact_lines']} (exact_lines).")
+        fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str)]
+        if fixed:
+            notes.append(
+                f"- {where}: do not repeat these fixed items ({'; '.join(fixed)}) — our code adds "
+                "them for you (fixed_items). Write only the extra items."
+            )
+    return "\n".join(notes)
+
+
+def _answer_rules_text() -> str:
+    """The one shape every answer takes, regardless of the author's wording."""
+    return (
+        "How to answer: the instructions above decide the CONTENT of this section — what it "
+        "says, which facts belong in it. They never decide the FORMAT. Whatever the "
+        "instructions describe (a table, a checklist, a list), the answer format is always the "
+        "JSON described here. Put each field directly on the card under its key — never inside "
+        "`fields`, and never use the label as the key. Every field and every column must be "
+        'present. Any single value may be {"open": "question"} instead of content.\n'
+    )
 
 
 def build_messages(rules: str, section: dict, source: str, earlier: dict | None) -> list[dict]:
-    """The exact messages for one section generation."""
+    """The exact messages for one typed section generation."""
     heading = section.get("heading") or section.get("key") or "Section"
-    schema_json = _schema_for_model(section)
+    offered = _offered_blocks(section)
+    schema_json = json.dumps(offered, indent=2, ensure_ascii=False)
+    example_json = json.dumps(example_answers(offered), indent=2, ensure_ascii=False)
+    keys = [block.get("index") for block in offered]
 
     system = (
         "You write ONE section of a design document. Return ONLY JSON that matches the "
         "section's schema. Do not write Markdown headings, prose, or explanations outside "
         "the JSON. Any fact you are unsure about must be an open marker: "
         '{"open": "your question"} instead of inventing.\n'
-        f"Section: {heading}\nSchema (a list of blocks):\n{schema_json}\n"
+        f"Section: {heading}\n"
     )
+    prompt = str(section.get("prompt") or "").strip()
+    if prompt:
+        system += f"\nInstructions for this section:\n{prompt}\n"
+    system += _answer_rules_text()
+    system += f"\nSchema (the blocks to fill, each with its original `index`):\n{schema_json}\n"
+    system += (
+        f"\nExample answer (copy this shape, with the real content — the placeholders in "
+        f"<angle brackets> are not content):\n{example_json}\n"
+    )
+
     declared = section.get("blocks") or []
     if any(isinstance(block, dict) and block.get("type") in VISUAL_BLOCK_TYPES for block in declared):
         # A visual's value carries an exact shape; a bare string is not one. Say
@@ -136,16 +309,25 @@ def build_messages(rules: str, section: dict, source: str, earlier: dict | None)
             + "Follow the block's `prompt` for what the visual must show, and take every fact in "
             "it from the source document.\n"
         )
+    notes = _modifier_notes(offered)
+    if notes:
+        system += f"\nLimits for these blocks:\n{notes}\n"
     if rules:
         system += f"\nTemplate rules (apply to this section too):\n{rules}\n"
 
+    expected = ", ".join(f'"{key}"' for key in keys) if keys else ""
     user = f"Source document:\n{source}\n"
     if earlier:
         user += (
             "\nSections already written (as structured JSON — you MUST reference these "
             "exactly, never rename or renumber them):\n" + json.dumps(earlier, ensure_ascii=False, default=str) + "\n"
         )
-    user += 'Return a JSON object keyed by block index ("0", "1", ...), one entry per schema block, in order.'
+    user += (
+        f"Return a JSON object whose keys are exactly {expected} — one entry per block sent "
+        "above, keyed by that block's `index`."
+        if expected
+        else "Return a JSON object (no blocks were left for you to fill)."
+    )
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
