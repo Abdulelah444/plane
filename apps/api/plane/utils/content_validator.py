@@ -123,6 +123,10 @@ ATTRIBUTES = {
         # template section body: carries the placeholder hint (never rendered
         # as content, only shown while the paragraph is empty).
         "data-hint",
+        # OPEN marker: the template renderer wraps an unanswered question in
+        # ``<span data-open="true">``, and the editor finds it by this attribute.
+        # Adding it to ``*`` covers the span and any inline node that carries it.
+        "data-open",
     },
     "a": {"href", "target"},
     # editor node/tag attributes

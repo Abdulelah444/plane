@@ -6,6 +6,7 @@
 
 import pytest
 
+from plane.utils.content_validator import validate_html_content
 from plane.utils.template_blocks import (
     collect_open_items,
     collect_open_items_across,
@@ -91,6 +92,28 @@ class TestRenderBlocks:
         assert 'data-open="true"' in html
         assert "OPEN" in html
         assert "who decides?" in html
+
+    def test_open_marker_keeps_its_attribute_through_a_save(self):
+        # The OPEN marker is identified by ``data-open``; a save must not turn it
+        # into plain text (nh3 strips any attribute it does not know by name).
+        html = render_blocks([{"type": "list"}], {"0": {"items": [{"open": "who decides?"}]}})
+        valid, message, clean = validate_html_content(html)
+        assert valid, message
+        assert 'data-open="true"' in clean
+        assert "OPEN" in clean
+        assert "who decides?" in clean
+
+    def test_open_answer_inside_a_card_survives_a_save(self):
+        html = render_blocks(
+            [REQUESTS_BLOCK],
+            {"0": {"cards": [{"title": "X", "who": {"open": "who calls?"}}]}},
+        )
+        valid, message, clean = validate_html_content(html)
+        assert valid, message
+        assert 'data-open="true"' in clean
+        # A second round-trip is stable: the attribute is not lost on later saves.
+        _valid, _message, again = validate_html_content(clean)
+        assert 'data-open="true"' in again
 
     def test_inline_emphasis_only(self):
         html = render_blocks(

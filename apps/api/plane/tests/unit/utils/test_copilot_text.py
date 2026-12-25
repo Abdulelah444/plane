@@ -15,6 +15,7 @@ from plane.utils.copilot_text import (
     result_cap,
     serialize_tool_result,
 )
+from plane.utils.content_validator import validate_html_content
 from plane.utils.source_extraction import extract_text
 
 
@@ -374,6 +375,28 @@ class TestBlankValues:
         # ``{"open": ""}`` is blank to the template renderer; the reader agrees.
         cards = _card("R1", "T", [("name", "Name", '<span data-open="true"><strong>OPEN</strong> — </span>')])
         html = f"<h2>Requests</h2>{cards}"
+        assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
+
+    def test_an_open_marker_is_not_blank_after_a_save(self):
+        # A save sanitizes the document; the marker's attribute survives, and an
+        # answered OPEN is still an answer rather than a blank.
+        cards = _card(
+            "R1",
+            "Request",
+            [
+                ("name", "Name", '<span data-open="true"><strong>OPEN</strong> — who owns it?</span>'),
+                ("notes", "Notes", ""),
+            ],
+        )
+        _valid, _message, html = validate_html_content(f"<h2>Requests</h2>{cards}")
+        assert 'data-open="true"' in html
+        outline = outline_of(markdown_of_html(html), html=html)
+        assert outline[0]["blank_values"] == 1
+
+    def test_an_empty_open_marker_is_still_blank_after_a_save(self):
+        cards = _card("R1", "T", [("name", "Name", '<span data-open="true"><strong>OPEN</strong> — </span>')])
+        _valid, _message, html = validate_html_content(f"<h2>Requests</h2>{cards}")
+        assert 'data-open="true"' in html
         assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
 
     def test_a_list_field_with_no_items_is_blank(self):
