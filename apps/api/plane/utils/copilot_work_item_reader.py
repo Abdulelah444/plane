@@ -77,7 +77,10 @@ def read_work_item(
     """Everything about one work item, as clean Markdown/JSON the model can read.
 
     The description is Markdown (never raw HTML), with an outline of its
-    headings and paragraph paging via ``section`` and ``cursor``.
+    headings and paragraph paging via ``section`` and ``cursor``. Each outline
+    entry carries ``blank_values`` when the section has values left empty (a card
+    field or a table cell with nothing in it): a section can be non-empty and
+    still have blank values.
     """
     if issue is None:
         return {"error": "Work item not found or access denied"}
@@ -180,4 +183,5 @@ def read_work_item(
         section=section,
         cursor=cursor,
         cap=current_result_cap(),
+        html=issue.description_html,
     )

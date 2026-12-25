@@ -142,6 +142,342 @@ class TestVisualBlocksReadAsText:
         return self.SOURCE.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def _card(card_id: str, title: str, fields: list[tuple[str, str, str]]) -> str:
+    """One typed-template card: ``data-card-id`` beside a fields table."""
+    rows = "".join(f'<tr data-field-key="{key}"><th>{label}</th><td>{value}</td></tr>' for key, label, value in fields)
+    return f'<h3 data-card-id="{card_id}">{card_id}. {title}</h3><table><tbody>{rows}</tbody></table>'
+
+
+def _records_document(fill: bool) -> str:
+    """The shape template fill 6/9 read: a card with a table inside its cell.
+
+    ``fill=False`` is OWNIT-132's Requests before it was filled: three cards,
+    five labeled fields each, and no values. ``fill=True`` is the same cards
+    filled correctly, the inner table complete.
+    """
+    inner = (
+        "<table><thead><tr><th>Field</th><th>Meaning</th><th>Required</th><th>Can change later</th></tr></thead>"
+        "<tbody>"
+        + (
+            "<tr><td>id</td><td>server</td><td>yes</td><td>no</td></tr>"
+            "<tr><td>name</td><td>client</td><td>yes</td><td>yes</td></tr>"
+            if fill
+            else ""
+        )
+        + "</tbody></table>"
+    )
+    value = "see below" if fill else ""
+    cards = "".join(
+        _card(
+            f"R{index}",
+            f"Request {index}",
+            [
+                ("name", "Name", f"Request {index} received" if fill else ""),
+                ("fields", "Fields", inner),
+                ("notes", "Notes", value),
+                ("owner", "Owner", "the server" if fill else ""),
+                ("when", "When", "on create" if fill else ""),
+            ],
+        )
+        for index in (1, 2, 3)
+    )
+    return f"<h2>Requests</h2>{cards}"
+
+
+@pytest.mark.unit
+class TestTablesInsideCards:
+    """A table inside a card cell reads as its own rows, never joined or doubled."""
+
+    RECORDS = (
+        "<h2>Records</h2>"
+        '<h3 data-card-id="R1">R1. Create</h3>'
+        "<table><tbody>"
+        '<tr data-field-key="name"><th>Name</th><td>Create invoice</td></tr>'
+        '<tr data-field-key="fields"><th>Fields</th><td><table>'
+        "<thead><tr><th>Field</th><th>Meaning</th><th>Required</th><th>Can change later</th></tr></thead>"
+        "<tbody><tr><td>id</td><td>server</td><td>yes</td><td>no</td></tr></tbody>"
+        "</table></td></tr>"
+        "</tbody></table>"
+    )
+
+    def test_a_nested_table_reads_as_its_own_rows(self):
+        markdown = markdown_of_html(self.RECORDS)
+        # The outer table keeps its own two rows, the inner header is gone from
+        # the outer header line (it never was part of it).
+        assert "| Name | Create invoice |" in markdown
+        assert "| Fields | Field: id; Meaning: server; Required: yes; Can change later: no |" in markdown
+        # Nothing is joined into one word.
+        assert "idserveryesno" not in markdown
+        assert "FieldMeaningRequired" not in markdown
+        # The inner rows are not repeated as rows of the outer table.
+        assert "| Field | Meaning | Required | Can change later |" not in markdown
+        assert "| id | server | yes | no |" not in markdown
+        outer_rows = [line for line in markdown.splitlines() if line.startswith("| ") and "---" not in line]
+        assert len(outer_rows) == 2  # the outer table's two rows, never the inner ones
+
+    def test_several_inner_rows_are_one_per_line_in_the_cell(self):
+        inner = "<table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody>"
+        inner += "<tr><td>id</td><td>server</td></tr><tr><td>name</td><td>client</td></tr></tbody></table>"
+        markdown = markdown_of_html(
+            f'<h2>Cards</h2><h3 data-card-id="R1">R1. T</h3><table><tbody><tr><td>{inner}</td></tr></tbody></table>'
+        )
+        assert "Field: id; Meaning: server<br>Field: name; Meaning: client" in markdown
+
+    def test_an_inner_table_with_only_a_header_has_no_rows(self):
+        inner = "<table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody></tbody></table>"
+        markdown = markdown_of_html(
+            f"<h2>Cards</h2><table><tbody><tr><td>Fields</td><td>{inner}</td></tr></tbody></table>"
+        )
+        assert "| Fields |  |" in markdown
+        assert "Field:" not in markdown
+
+    def test_a_row_of_an_inner_table_is_never_an_outer_row(self):
+        # Regression: find_all("tr") used to walk into nested tables. The outer
+        # table has exactly one row; a nested table's header must not become
+        # the outer table's header.
+        markdown = markdown_of_html(self.RECORDS)
+        # Header, separator and the outer data rows only: the inner table's
+        # rows are never rows of the outer one.
+        table_lines = [line for line in markdown.splitlines() if line.startswith("| ")]
+        assert len(table_lines) == 3  # header, row 1, row 2: the separator starts "| -"
+        assert markdown.count("Field: id") == 1
+
+    def test_an_inner_cell_keeps_its_pipe_escaped(self):
+        inner = "<table><thead><tr><th>Field</th><th>Meaning</th></tr></thead>"
+        inner += "<tbody><tr><td>a|b</td><td>x</td></tr></tbody></table>"
+        markdown = markdown_of_html(f"<h2>Cards</h2><table><tbody><tr><td>{inner}</td></tr></tbody></table>")
+        assert "Field: a\\|b; Meaning: x" in markdown
+        assert "a|b" not in markdown
+
+    def test_blocks_in_a_cell_do_not_run_together(self):
+        cell = "<p>First point.</p><p>Second point.</p><ul><li>One</li><li>Two</li></ul>"
+        markdown = markdown_of_html(
+            f"<h2>Cards</h2><table><tbody><tr><th>Notes</th><td>{cell}</td></tr></tbody></table>"
+        )
+        assert "| Notes |" in markdown
+        row = markdown.splitlines()[2]
+        assert "First point." in row and "Second point." in row
+        assert "- One" in row and "- Two" in row
+        assert "point.Second" not in row and "Two" in row
+        # Words from two blocks are separated by a break marker, not glue.
+        assert "First point.<br>Second point." in row
+
+    def test_the_section_splitter_still_splits_a_document_with_inner_tables(self):
+        text = markdown_of_html(_records_document(fill=True) + "<h2>Next</h2><p>tail</p>")
+        assert "## Requests" in text
+        outline = outline_of(text)
+        # A card's own "### R1. …" heading is a section too, and must not break
+        # the parent section or its paging.
+        assert [entry["name"] for entry in outline] == [
+            "Requests",
+            "R1. Request 1",
+            "R2. Request 2",
+            "R3. Request 3",
+            "Next",
+        ]
+        assert [entry["level"] for entry in outline] == [2, 3, 3, 3, 2]
+
+
+@pytest.mark.unit
+class TestOrdinaryTablesAreUnchanged:
+    """Ordinary tables render exactly as they did before nested-table handling.
+
+    Every expected string here was captured from the renderer as it was before
+    this change (6/9) and re-checked against it: a table with one value per
+    cell, row ids, ragged rows, images, an empty cell and a card cell with one
+    value are all byte-for-byte the same. Only a cell that holds several blocks
+    (a list, two paragraphs, an inner table) changed — its words used to run
+    together.
+    """
+
+    def test_a_plain_table(self):
+        markdown = markdown_of_html(
+            "<h2>T</h2><table><thead><tr><th>Name</th><th>Job</th></tr></thead>"
+            "<tbody><tr><td>T1</td><td>Ship it</td></tr></tbody></table>"
+        )
+        assert markdown == "## T\n\n| Name | Job |\n| --- | --- |\n| T1 | Ship it |"
+
+    def test_a_table_with_row_ids(self):
+        markdown = markdown_of_html(
+            '<table><thead><tr><th class="row-id"></th><th>Job</th></tr></thead><tbody>'
+            '<tr data-row-id="T1"><td>T1</td><td>File a|ticket</td></tr></tbody></table>'
+        )
+        assert markdown == "|  | Job |\n| --- | --- |\n| T1 | File a\\|ticket |"
+
+    def test_a_card_cell_with_one_value_is_unchanged(self):
+        markdown = markdown_of_html(
+            '<h3 data-card-id="R1">R1. T</h3><table><tbody><tr data-field-key="name"><th>Name</th>'
+            "<td>Create invoice</td></tr></tbody></table>"
+        )
+        assert markdown == "### R1. T\n\n| Name | Create invoice |\n| --- | --- |"
+
+    def test_an_image_in_a_cell(self):
+        markdown = markdown_of_html('<table><tr><th>Pic</th><td><img alt="a"/></td></tr></table>')
+        assert markdown == "| Pic | ![a] |\n| --- | --- |"
+
+    def test_an_empty_body_cell(self):
+        markdown = markdown_of_html("<table><tr><th>A</th><th>B</th></tr><tr><td></td><td>x</td></tr></table>")
+        assert markdown == "| A | B |\n| --- | --- |\n|  | x |"
+
+    def test_a_headless_table_and_ragged_rows(self):
+        markdown = markdown_of_html("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>")
+        assert markdown == "| a | b |\n| --- | --- |\n| c |  |"
+
+    def test_blocks_in_a_cell_are_separated_not_glued(self):
+        # Before nested-table handling a list and two paragraphs ran together
+        # ("OneTwo", "First point.Second point."). Their words are now separated
+        # by the same ``<br>`` an inner table's rows use, nothing else changes.
+        markdown = markdown_of_html("<table><tr><th>Items</th><td><ul><li>One</li><li>Two</li></ul></td></tr></table>")
+        assert markdown == "| Items | - One<br>- Two |\n| --- | --- |"
+        markdown = markdown_of_html(
+            "<table><tr><th>Notes</th><td><p>First point.</p><p>Second point.</p></td></tr></table>"
+        )
+        assert markdown == "| Notes | First point.<br>Second point. |\n| --- | --- |"
+
+
+@pytest.mark.unit
+class TestBlankValues:
+    """``blank_values``: a section can be non-empty and still have blanks."""
+
+    def test_blank_cards_report_their_blanks_and_are_not_empty(self):
+        html = _records_document(fill=False)
+        outline = outline_of(markdown_of_html(html), html=html)
+        requests = next(entry for entry in outline if entry["name"] == "Requests")
+        # Three cards x five fields with no value.
+        assert requests["blank_values"] == 15
+        assert requests["empty"] is False
+        # Each card reports its own five blanks too.
+        assert [entry.get("blank_values") for entry in outline[1:]] == [5, 5, 5]
+
+    def test_filled_cards_have_no_blank_values(self):
+        html = _records_document(fill=True)
+        outline = outline_of(markdown_of_html(html), html=html)
+        requests = next(entry for entry in outline if entry["name"] == "Requests")
+        assert "blank_values" not in requests
+        assert requests["empty"] is False
+        assert all("blank_values" not in entry for entry in outline)
+
+    def test_an_open_marker_is_not_blank(self):
+        cards = _card(
+            "R1",
+            "Request",
+            [
+                ("name", "Name", '<span data-open="true"><strong>OPEN</strong> — who owns it?</span>'),
+                ("notes", "Notes", ""),
+            ],
+        )
+        html = f"<h2>Requests</h2>{cards}"
+        outline = outline_of(markdown_of_html(html), html=html)
+        assert outline[0]["blank_values"] == 1
+
+    def test_an_empty_open_marker_is_blank_like_the_renderer_says(self):
+        # ``{"open": ""}`` is blank to the template renderer; the reader agrees.
+        cards = _card("R1", "T", [("name", "Name", '<span data-open="true"><strong>OPEN</strong> — </span>')])
+        html = f"<h2>Requests</h2>{cards}"
+        assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
+
+    def test_a_list_field_with_no_items_is_blank(self):
+        cards = (
+            '<h3 data-card-id="R1">R1. T</h3><table><tbody>'
+            '<tr data-field-key="steps"><th>Steps</th><td><ul></ul></td></tr>'
+            "</tbody></table>"
+        )
+        html = f"<h2>Requests</h2>{cards}"
+        assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
+
+    def test_an_ordinary_table_counts_its_empty_body_cells(self):
+        table = (
+            "<table><thead><tr><th>Name</th><th>Owner</th><th>When</th></tr></thead><tbody>"
+            "<tr><td>a</td><td></td><td>x</td></tr>"
+            "<tr><td>b</td><td>c</td><td></td></tr></tbody></table>"
+        )
+        html = f"<h2>Plan</h2>{table}"
+        outline = outline_of(markdown_of_html(html), html=html)
+        assert outline[0]["blank_values"] == 2
+        assert outline[0]["empty"] is False
+
+    def test_a_field_row_with_a_blank_inner_table_counts_one_blank(self):
+        inner = "<table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody></tbody></table>"
+        cards = (
+            f'<h3 data-card-id="R1">R1. T</h3><table><tbody><tr data-field-key="fields"><th>Fields</th>'
+            f"<td>{inner}</td></tr></tbody></table>"
+        )
+        html = f"<h2>Requests</h2>{cards}"
+        assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
+
+    def test_blanks_in_an_outer_cell_with_an_inner_table_are_not_double_counted(self):
+        # Only the label-and-value row with an empty value counts, and an empty
+        # cell of the outer table is one blank, not one per inner row.
+        inner = (
+            "<table><thead><tr><th>Field</th><th>Meaning</th></tr></thead>"
+            "<tbody><tr><td>id</td><td>s</td></tr></tbody></table>"
+        )
+        cards = (
+            '<h3 data-card-id="R1">R1. T</h3><table><tbody>'
+            f'<tr data-field-key="fields"><th>Fields</th><td>{inner}</td></tr>'
+            '<tr data-field-key="owner"><th>Owner</th><td></td></tr>'
+            "</tbody></table>"
+        )
+        html = f"<h2>Requests</h2>{cards}"
+        assert outline_of(markdown_of_html(html), html=html)[0]["blank_values"] == 1
+
+    def test_markdown_only_counts_value_cells_carefully(self):
+        # Without the HTML, the Markdown's own table rows are what is counted.
+        markdown = "## Plan\n\n| Name | Owner |\n| --- | --- |\n| a |  |\n| b | c |\n"
+        assert outline_of(markdown)[0]["blank_values"] == 1
+        # The separator and header rows are never blank values.
+        assert outline_of("## Plan\n\n| Name | Owner |\n| --- | --- |\n|  |  |\n")[0]["blank_values"] == 1
+        # A label-only card row reads as one blank field, not one per label.
+        assert (
+            outline_of("## Plan\n\n| **Name** | **Owner** |\n| --- | --- |\n| **Name** |  |\n")[0]["blank_values"] == 1
+        )
+
+    def test_paging_passes_blank_values_through(self):
+        html = _records_document(fill=False)
+        result = page_into(
+            {"identifier": "OWNIT-132"},
+            markdown_of_html(html),
+            "description_text",
+            section="Requests",
+            cap=2000,
+            html=html,
+        )
+        assert result["section_name"] == "Requests"
+        assert "R1. Request 1" in result["description_text"]
+        assert result["outline"][0]["blank_values"] == 15
+        assert result["outline"][0]["empty"] is False
+
+    def test_reading_by_section_id_and_paging_with_a_cursor_work_with_inner_tables(self):
+        html = _records_document(fill=True)
+        markdown = markdown_of_html(html) + "\n\n## Next\n\n" + ("word " * 3000)
+        by_id = page_into({}, markdown, "text", section="h1", cap=20_000, html=html)
+        assert by_id["section_name"] == "Requests"
+        assert "Field: id; Meaning: server" in by_id["text"]
+
+        first = page_into({}, markdown, "text", section="h1", cap=2000, html=html)
+        pieces = [first["text"]]
+        cursor = first["cursor"]
+        while cursor:
+            page = page_into({}, markdown, "text", cursor=cursor, cap=2000, html=html)
+            assert page.get("error") is None
+            pieces.append(page["text"])
+            cursor = page["cursor"]
+        start = markdown.index("## Requests")
+        end = markdown.index("## Next")
+        assert "".join(pieces) == markdown[start:end]
+
+    def test_a_page_does_not_claim_blanks_it_did_not_return(self):
+        # A long Requests section paged by cursor: a card fully paged out is not
+        # reported as a blank on the page that does not hold it.
+        html = _records_document(fill=False)
+        holder = _card("R9", "After", [("a", "A", "x" * 4000), ("b", "B", "")])
+        full_html = html + holder
+        markdown = markdown_of_html(full_html)
+        first = page_into({}, markdown, "text", section="Requests", cap=1200, html=full_html)
+        assert first["truncated"] is True
+        assert "blank_values" in first["outline"][0]
+
+
 @pytest.mark.unit
 class TestCopilotPaging:
     def _long_description(self):

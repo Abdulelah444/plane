@@ -1617,6 +1617,7 @@ def _get_work_item(user, slug, filters, identifier):
         section=filters.get("section"),
         cursor=filters.get("cursor"),
         cap=current_result_cap(),
+        html=issue.description_html,
     )
 
 

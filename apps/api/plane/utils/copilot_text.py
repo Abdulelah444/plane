@@ -264,9 +264,145 @@ def _render_list(node: Tag, ordered: bool, depth: int = 0) -> str:
     return "\n".join(lines)
 
 
+#: Separates the blocks of one table cell in Markdown. Markdown cannot nest a
+#: table inside a cell (and no table cell may hold a line break), so an inner
+#: table's rows, a second paragraph or a list item each go on their own line
+#: inside the cell, joined by this marker. It is never a ``|`` and never a
+#: newline, so ``|``-joining, cell escaping and the section/paging split (which
+#: only ever looks at ``\n`` and leading ``#``) are unaffected by it.
+_CELL_BREAK = "<br>"
+
+
+def _own_rows(table: Tag) -> list[Tag]:
+    """The ``<tr>`` of this table only: never a row of a table inside a cell.
+
+    Rows sit directly under ``table`` or inside its ``thead``/``tbody``/
+    ``tfoot``; a nested table's rows belong to it, not here. Only the table's own
+    children are read, so a row written inside a cell can never be mistaken for
+    the outer table's — which is what ``find_all("tr")`` used to do.
+    """
+    rows: list[Tag] = []
+    for child in table.children:
+        if not isinstance(child, Tag):
+            continue
+        name = (child.name or "").lower()
+        if name == "tr":
+            rows.append(child)
+        elif name in ("thead", "tbody", "tfoot"):
+            rows.extend(row for row in child.find_all("tr", recursive=False))
+    return rows
+
+
+def _nearest_table(node: Tag) -> Optional[Tag]:
+    """The table a node is written in, searching outwards by tag name.
+
+    ``node.find_parent()`` cannot be used for this: for some rows of a table
+    nested in a cell it returns an element outside the nested table, so a nested
+    table could look like a top-level one. A tag-name walk is exact.
+    """
+    return node.find_parent("table")
+
+
+def _contains_table(node: Tag) -> bool:
+    return any((tag.name or "").lower() == "table" for tag in node.find_all("table"))
+
+
+def _inner_table_lines(table: Tag) -> list[str]:
+    """A nested table as ``Label: value; …`` lines, one per body row.
+
+    The first row is the header; every later row is read against it. A row's
+    cells are written ``<label>: <value>``, so no two values run together (the
+    cell's ``|`` are escaped once for the whole row by the caller). A table with
+    only a header has no rows.
+    """
+    grids = []
+    for row in _own_rows(table):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if cells:
+            grids.append([_cell_text(cell) for cell in cells])
+    if len(grids) < 2:
+        return []
+    header = grids[0]
+    lines: list[str] = []
+    for cells in grids[1:]:
+        pieces = []
+        for index, value in enumerate(cells):
+            label = header[index] if index < len(header) else ""
+            if label:
+                pieces.append(f"{label}: {value}" if value else f"{label}:")
+            elif value:
+                pieces.append(value)
+        lines.append("; ".join(pieces) if pieces else "")
+    return lines
+
+
+def _cell_text(cell: Tag) -> str:
+    """One table cell as a single line of Markdown, with its blocks separated.
+
+    An inner table becomes one line per row (Markdown cannot nest tables); a
+    paragraph, heading or list item inside the cell keeps its words apart from
+    its neighbour's with ``_CELL_BREAK``. A cell that holds no block starts and
+    ends exactly as it always has: only text between two blocks is separated,
+    so `` <ul>…`` still renders inline as it did.
+
+    ``cell`` itself may be a ``<li>`` (a list inside a cell), whose items are
+    rendered as its own blocks.
+    """
+    lines: list[str] = []
+    seen_block = False
+
+    def walk(node: Tag) -> None:
+        nonlocal seen_block
+        pieces: list[str] = []
+        inline: list[str] = []
+
+        def flush() -> None:
+            value = _collapse_space("".join(inline))
+            if value:
+                pieces.append(value)
+            inline.clear()
+
+        for child in node.children:
+            if not isinstance(child, Tag):
+                inline.append(_inline(child))
+                continue
+            name = (child.name or "").lower()
+            if name in _SKIP_TAGS:
+                continue
+            if name == "table":
+                flush()
+                seen_block = True
+                for line in _inner_table_lines(child):
+                    pieces.append(line)
+                continue
+            if name in ("ul", "ol"):
+                flush()
+                seen_block = True
+                for item in child.find_all("li", recursive=False):
+                    item_text = _cell_text(item)
+                    if item_text:
+                        pieces.append(f"{'-' if name == 'ul' else '1.'} {item_text}")
+                continue
+            if name in _BLOCK_TAGS:
+                flush()
+                seen_block = True
+                walk(child)
+                continue
+            inline.append(_inline(child))
+        flush()
+        for piece in pieces:
+            if piece and piece not in lines:
+                lines.append(piece)
+
+    walk(cell)
+    if not seen_block:
+        return _collapse_space(_inline_children(cell))
+    return _CELL_BREAK.join(lines)
+
+
 def _render_table(node: Tag) -> str:
     rows: list[list[str]] = []
-    for row in node.find_all("tr"):
+    for row in _own_rows(node):
         cells = row.find_all(["th", "td"], recursive=False)
         if not cells:
             cells = row.find_all(["th", "td"])
@@ -274,8 +410,9 @@ def _render_table(node: Tag) -> str:
             continue
         rendered = []
         for cell in cells:
-            value = _collapse_space(_inline_children(cell)).replace("|", "\\|")
-            rendered.append(value)
+            # ``|`` is escaped exactly once, here, for the whole cell — an inner
+            # table's cells included, which arrive unescaped.
+            rendered.append(_cell_text(cell).replace("|", "\\|"))
         rows.append(rendered)
     if not rows:
         return ""
@@ -517,24 +654,118 @@ def _sections_of(text: str) -> list[dict]:
     return headings
 
 
-def outline_of(text: str) -> list[dict]:
-    """Every Markdown heading with its id, level, size and emptiness.
+def _is_blank_cell(cell: Tag) -> bool:
+    """Whether a table cell has no value the renderer would count as filled.
 
-    The ``id`` (``h1``, ``h2``…) is what ``section`` accepts; a heading name is
-    accepted only when it is unique.
+    A table inside the cell is a value when it has at least one body row (a
+    header-only table holds nothing, as the renderer's ``_value_present`` says).
     """
-    return [
-        {
-            "id": section["id"],
-            "name": section["name"],
-            "heading": section["name"],
-            "level": section["level"],
-            "size": section["size"],
-            "chars": section["size"],
-            "empty": section["empty"],
-        }
-        for section in _sections_of(text or "")
-    ]
+    # Only a table this cell directly holds (``find`` would search outwards).
+    nested = next(iter(cell.find_all("table", recursive=False)), None)
+    if nested is not None:
+        return not _own_rows(nested)[1:]
+    text = _collapse_space(_plain_text(cell))
+    if not text:
+        return True
+    # "OPEN — " with no question is the one OPEN the template renderer calls blank
+    # (``{"open": ""}``); any other text, an OPEN question included, is an answer.
+    plain = _collapse_space(text.replace("*", ""))
+    return bool(re.fullmatch(r"OPEN\s*[\u2014\u2013-]*", plain))
+
+
+def _bolded_th(cell: Tag) -> bool:
+    """A card field's label cell: ``<th>`` holding bold text, as our renderer writes it."""
+    if (cell.name or "").lower() != "th":
+        return False
+    bold = cell.find(["strong", "b"])
+    return bold is not None and bool(_collapse_space(_plain_text(bold)))
+
+
+def _count_blanks(table: Tag) -> int:
+    """Blank values of one (not nested) table, one per empty value slot.
+
+    A card field row (``data-field-key``) is one value, so it is one blank when
+    any of its cells holds nothing — never more, however many cells that is.
+    Every other body row counts each empty cell; a header row (the first row, or
+    any row inside ``thead``) never counts, since a label is not a value. A
+    ``<th>`` counts as blank only when it is styled as a value slot (bold text),
+    so an ordinary table's labels are never mistaken for missing values.
+    """
+    total = 0
+    for index, row in enumerate(_own_rows(table)):
+        blanks = sum(1 for cell in row.find_all(["th", "td"], recursive=False) if _is_blank_cell(cell))
+        if row.get("data-field-key") is not None:
+            # One field is one value: blank only when every cell is blank.
+            total += 1 if blanks else 0
+            continue
+        if index == 0:
+            continue
+        parent = row.parent
+        if parent is not None and parent.name is not None and parent.name.lower() == "thead":
+            continue
+        for cell in row.find_all(["th", "td"], recursive=False):
+            if _is_blank_cell(cell) or _bolded_th(cell):
+                total += 1
+    return total
+
+
+def html_blanks_of(html: Optional[str]) -> dict[str, int]:
+    """Blank values of a stored HTML document, keyed by the card (or heading).
+
+    A card (``data-card-id``) is the one place where every value slot is known
+    from the markers our renderer writes (``data-field-key`` on its rows,
+    ``data-row-id`` on a table's rows), so its key is its id (``R1``) and its
+    count is every blank in its span — a ``<th>`` label with no value, an inner
+    table's empty cell. Nothing is guessed from the text, and OPEN counts as
+    filled, the rule the template renderer itself applies
+    (``template_blocks._value_present``).
+
+    An ordinary table outside every card is counted the same careful way and
+    keyed by the heading before it (its text, as ``outline_of`` names it); a
+    table before any heading is keyed by ``""``. A table inside a cell is
+    covered by the row that holds it, so it is never counted twice. A card with
+    no blanks is present with a count of 0, so a caller can drop it.
+
+    This reads the raw HTML deliberately: the markers are attributes, which
+    every stored document still has, and the Markdown a reader gets has lost
+    them. Pass the HTML to :func:`outline_of` and its ``blank_values`` is exact,
+    where Markdown alone can only be best-effort (see
+    :func:`_markdown_blanks_of`).
+    """
+    if not html:
+        return {}
+    soup = BeautifulSoup(strip_comment_marks(html), "html.parser")
+    _replace_data_blocks(soup)
+    order = soup.find_all(True)
+    position = {id(node): index for index, node in enumerate(order)}
+    cards = [node for node in order if node.get("data-card-id") is not None]
+    counts: dict[str, int] = {}
+    card_spans: list[tuple[int, int]] = []
+    for index, card in enumerate(cards):
+        start = position[id(card)]
+        end = position[id(cards[index + 1])] if index + 1 < len(cards) else len(order)
+        card_spans.append((start, end))
+        total = 0
+        for node in order[start:end]:
+            if (node.name or "").lower() != "table" or _nearest_table(node) is not None:
+                continue
+            total += _count_blanks(node)
+        counts[str(card.get("data-card-id"))] = total
+    headings = [node for node in order if (node.name or "").lower() in _HEADING_TAGS and _plain_text(node)]
+    for index, node in enumerate(order):
+        if (node.name or "").lower() != "table" or _nearest_table(node) is not None:
+            continue
+        if any(start <= index < end for start, end in card_spans):
+            continue
+        count = _count_blanks(node)
+        if not count:
+            continue
+        key = ""
+        for heading in headings:
+            if position[id(heading)] < index:
+                key = _heading_name(_plain_text(heading))
+        counts[key] = counts.get(key, 0) + count
+    return counts
 
 
 def sections_of(text: str) -> list[dict]:
@@ -551,6 +782,266 @@ def sections_of(text: str) -> list[dict]:
     for section in sections:
         section["body"] = text[section["line_end"] : section["end"]]
     return sections
+
+
+_TABLE_ROW_RE = re.compile(r"^\s*\|.*\|\s*$")
+# A separator cell holds at least one dash; `re.match` would accept an empty cell.
+_SEPARATOR_CELL_RE = re.compile(r"^:?-+:?$")
+
+
+def _table_cells(line: str) -> list[str]:
+    """The cells of one Markdown table line, honouring escaped ``|``."""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    cells: list[str] = []
+    current: list[str] = []
+    escaped = False
+    for char in body:
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif char == "\\":
+            current.append(char)
+            escaped = True
+        elif char == "|":
+            cells.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    cells.append("".join(current))
+    return [cell.strip() for cell in cells]
+
+
+def _markdown_cell_blank(cell: str) -> bool:
+    value = cell.strip()
+    if not value or value in ("-", "_"):
+        return True
+    if value.upper().startswith("**OPEN**"):
+        rest = re.sub(r"<[^>]*>", "", value[len("**OPEN**") :])
+        rest = re.sub(r"^[\s\u2014\u2013-]+", "", rest).strip()
+        return not rest
+    return False
+
+
+def _is_label(cell: str) -> bool:
+    return cell.startswith("**") and cell.endswith("**") and len(cell) > 4
+
+
+def _markdown_blanks_of(body: str) -> int:
+    """Blank value cells in the Markdown of one section (best effort).
+
+    The Markdown has already lost the card markers, so only what the text shows
+    can be counted. A table line is split on its own ``|``; the table's first
+    line is its header and a ``---`` line is a separator, so only body rows are
+    counted (a table inside a cell is one cell of the row that holds it, never a
+    table of its own). In a body row an empty cell is a blank; a row that is
+    nothing but bold labels is a label-only card field and counts as one blank;
+    an OPEN marker with no question after it is blank. Nothing inside a fence is
+    a table.
+
+    What this cannot do: a label-only card row and an ordinary table that puts
+    its labels in bold look the same here, and an ordinary table with a
+    deliberately empty data cell counts as a blank. :func:`html_blanks_of` is
+    the accurate path; this is the best a reader with only Markdown gets.
+    """
+    count = 0
+    in_fence = False
+    first_line_of_table = True
+    for line in body.splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            first_line_of_table = True
+            continue
+        if in_fence or not _TABLE_ROW_RE.fullmatch(line):
+            first_line_of_table = True
+            continue
+        cells = _table_cells(line)
+        if any(_SEPARATOR_CELL_RE.fullmatch(cell.replace(" ", "")) for cell in cells if cell):
+            first_line_of_table = False
+            continue
+        if first_line_of_table:
+            first_line_of_table = False
+            continue
+        blank = sum(1 for cell in cells if _markdown_cell_blank(cell))
+        if not blank:
+            continue
+        if all(_is_label(cell) or _markdown_cell_blank(cell) for cell in cells):
+            count += 1
+        else:
+            count += blank
+    return count
+
+
+def _markdown_blanks_by_section(text: str, sections: list[dict]) -> dict[str, int]:
+    """Section id -> blanks in that heading's own body, from the Markdown alone.
+
+    A heading's body stops at the next heading of *any* level (see
+    :func:`_sections_of` for the other shape), so a card under its own ``###``
+    heading is counted once, on the card, and never again on the ``##`` above it.
+    The HTML path rolls children into their parents; this one cannot, because
+    the same table would be counted twice.
+    """
+    counts: dict[str, int] = {}
+    ordered = sorted(sections, key=lambda item: item["start"])
+    for index, section in enumerate(ordered):
+        body_end = len(text)
+        for following in ordered[index + 1 :]:
+            if following["start"] > section["start"]:
+                body_end = following["start"]
+                break
+        # ``line_end`` runs to the heading line's newline; a body line must keep
+        # its leading ``|``, so count from just after that newline.
+        body_start = max(section["start"], section["line_end"] - 1)
+        count = _markdown_blanks_of(text[body_start:body_end])
+        if count:
+            counts[section["id"]] = count
+    return counts
+
+
+def _blanks_for(
+    blanks: Optional[dict[str, int]],
+    text: str,
+    sections: list[dict],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Blank values per section: ``(own, total)``, by section id.
+
+    * ``own`` is what a section's *own* body holds — its heading line up to the
+      next heading of any level, so a ``### R1. …`` card is own to itself and
+      never counted again on its ``##`` parent.
+    * ``total`` is a section's own blanks plus its sub-sections' (up to the next
+      heading of equal or higher level), so a ``## Requests`` heading with three
+      blank cards reports all of them. No blank is counted twice.
+
+    ``blanks`` is :func:`html_blanks_of`'s output, keyed by card id for a card
+    and by heading text for an ordinary table under that heading (``""`` for a
+    table before any heading). Its keys are matched to sections here by
+    position; the HTML says what is blank and the Markdown says where it is
+    printed, and the HTML count wins when the two disagree. ``blanks`` of
+    ``None`` counts the Markdown alone (:func:`_markdown_blanks_of`).
+    """
+    ordered = sorted(sections, key=lambda item: item["start"])
+    own = _markdown_blanks_by_section(text, sections) if blanks is None else _html_own(text, ordered, blanks)
+    return own, _roll_up(own, sections)
+
+
+def _html_own(text: str, ordered: list[dict], blanks: dict[str, int]) -> dict[str, int]:
+    """``own`` per section, from the HTML's counts and the Markdown's positions."""
+    entries = {str(key): int(value or 0) for key, value in blanks.items() if int(value or 0) > 0}
+    if not entries:
+        return _markdown_blanks_by_section(text, ordered)
+
+    # (offset, heading text) for every heading, in document order.
+    headings: list[tuple[int, str]] = []
+    in_fence = False
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        stripped = line.rstrip("\r\n")
+        if _FENCE_RE.match(stripped):
+            in_fence = not in_fence
+        elif not in_fence:
+            match = _HEADING_LINE_RE.match(stripped)
+            if match and _heading_name(match.group(2)):
+                headings.append((offset, _heading_name(match.group(2))))
+        offset += len(line)
+
+    def heading_of(name: str) -> Optional[tuple[int, str]]:
+        found: Optional[tuple[int, str]] = None
+        for start, heading in headings:
+            if heading == name or heading.startswith(f"{name}.") or heading.startswith(f"{name} "):
+                found = (start, heading)
+        return found
+
+    own: dict[str, int] = {}
+    for key, count in entries.items():
+        heading = heading_of(key)
+        if heading is not None:
+            target = _section_at(ordered, heading[0])
+        else:
+            # An ordinary table under a heading, keyed by that heading's text.
+            exact = [start for start, name in headings if name == key]
+            if exact:
+                target = _section_at(ordered, exact[0])
+            elif key == "":
+                target = ordered[0] if ordered else None
+            else:
+                target = None
+        if target is not None:
+            own[target["id"]] = own.get(target["id"], 0) + count
+    return own
+
+
+def _section_at(ordered: list[dict], start: Optional[int]) -> Optional[dict]:
+    """The section whose start is the nearest at or before ``start``."""
+    if start is None:
+        return ordered[0] if ordered else None
+    found = None
+    for item in ordered:
+        if item["start"] <= start:
+            found = item
+    return found
+
+
+def _roll_up(own: dict[str, int], sections: list[dict]) -> dict[str, int]:
+    """``own`` plus every sub-section's, for each heading (no blank twice)."""
+    ordered = sorted(sections, key=lambda item: item["start"])
+    counts = {item["id"]: own.get(item["id"], 0) for item in ordered}
+    for index in range(len(ordered) - 1, -1, -1):
+        item = ordered[index]
+        for child in ordered[index + 1 :]:
+            if child["start"] >= item["end"]:
+                break
+            counts[item["id"]] += counts[child["id"]]
+    return counts
+
+
+def outline_of(
+    text: str,
+    *,
+    html: Optional[str] = None,
+    blanks: Optional[dict[str, int]] = None,
+) -> list[dict]:
+    """Every Markdown heading with its id, level, size, emptiness and blanks.
+
+    The ``id`` (``h1``, ``h2``…) is what ``section`` accepts; a heading name is
+    accepted only when it is unique. ``empty`` is true only when the section has
+    no text at all — it is not changed by ``blank_values``, which is what fill
+    and paging rely on.
+
+    ``blank_values`` is the count of values a section shows a slot for but has
+    not filled (an empty card field, an empty table body cell). A section can be
+    non-``empty`` and still have blank values: a typed-template card draws its
+    labels, so a card with five labels and no values is filled with text and has
+    five blanks. It is left out when the count is zero.
+
+    The count is exact when it is given: ``blanks`` from :func:`html_blanks_of`
+    (card id -> blanks, computed on the HTML that still has
+    ``data-card-id``/``data-field-key``). With neither ``html`` nor ``blanks``
+    the Markdown is counted instead — see :func:`_markdown_blanks_of` for what
+    that can and cannot see.
+    """
+    sections = _sections_of(text or "")
+    if blanks is None and html is not None:
+        blanks = html_blanks_of(html)
+    _, blank_counts = _blanks_for(blanks, text or "", sections)
+    outline = []
+    for section in sections:
+        entry = {
+            "id": section["id"],
+            "name": section["name"],
+            "heading": section["name"],
+            "level": section["level"],
+            "size": section["size"],
+            "chars": section["size"],
+            "empty": section["empty"],
+        }
+        count = blank_counts.get(section["id"], 0)
+        if count > 0:
+            entry["blank_values"] = count
+        outline.append(entry)
+    return outline
 
 
 _SECTION_ID_RE = re.compile(r"^h[0-9]+$", re.IGNORECASE)
@@ -662,6 +1153,7 @@ def page_into(
     cursor: Optional[str] = None,
     offset: Optional[int] = None,
     cap: Optional[int] = None,
+    html: Optional[str] = None,
 ) -> dict:
     """Add Markdown/text paging fields to ``payload`` for a long document.
 
@@ -673,11 +1165,19 @@ def page_into(
     that matches several headings is reported as ambiguous with their ids and
     sizes, never silently resolved to the first one. A cursor encodes the
     heading id, so paging survives duplicate heading names.
+
+    Pass the stored ``html`` the ``text`` came from whenever there is one: the
+    outline's ``blank_values`` is then counted from the card markers the
+    Markdown no longer has (see :func:`html_blanks_of`). Without it the Markdown
+    is counted instead. When a page holds only part of a section, only the
+    blanks inside that part are reported for it, so a page never claims a
+    section it did not fully return is complete.
     """
     text = text or ""
     limit = _as_positive_int(cap) or current_result_cap()
     sections = _sections_of(text)
-    public_outline = outline_of(text)
+    blanks = html_blanks_of(html) if html is not None else None
+    public_outline = outline_of(text, blanks=blanks)
 
     decoded = _decode_cursor(cursor) if cursor else None
     if cursor and decoded is None:
@@ -767,6 +1267,10 @@ def page_into(
         candidate["has_more"] = truncated
         candidate["next_offset"] = start + take if truncated else None
         candidate[content_key] = selected[start : start + take]
+        if truncated and blanks is not None:
+            candidate["outline"] = _outline_for_slice(
+                public_outline, text, sections, blanks, section_id, start, start + take
+            )
         return candidate
 
     full = build(remaining)
@@ -786,6 +1290,48 @@ def page_into(
     if len(json.dumps(best, default=str)) > limit:
         best = _shrink_payload(best, limit)
     return best
+
+
+def _outline_for_slice(
+    public_outline: list[dict],
+    text: str,
+    sections: list[dict],
+    blanks: dict[str, int],
+    section_id: Optional[str],
+    start: int,
+    end: int,
+) -> list[dict]:
+    """The outline for a page that holds only ``text[start:end]`` of the document.
+
+    Only blanks whose text the page returned are reported. The page is a slice
+    of one section (or of the whole document), so every other section was paged
+    out completely and keeps its whole count; a blank is never credited to a
+    page that did not hold it.
+    """
+    ordered = sorted(sections, key=lambda item: item["start"])
+    own, total = _blanks_for(blanks, text, sections)
+    window = (max(0, start), max(0, end))
+    for item in ordered:
+        if item["id"] == section_id:
+            window = (max(start, item["start"]), max(start, min(end, item["end"])))
+    # What the slice's own table rows show. The HTML can know blanks the
+    # Markdown cannot print (a card's empty list field, say); those are shared
+    # in proportion to the part of the section the page returned.
+    shown_here = _markdown_blanks_of(text[window[0] : window[1]])
+    outline = []
+    for entry in public_outline:
+        item = dict(entry)
+        item.pop("blank_values", None)
+        count = total.get(item["id"], 0)
+        if item["id"] == section_id:
+            hidden = max(0, count - own.get(item["id"], 0))
+            size = max(1, item["size"])
+            share = -(-hidden * (window[1] - window[0]) // size)
+            count = min(count, shown_here + share)
+        if count > 0:
+            item["blank_values"] = count
+        outline.append(item)
+    return outline
 
 
 def _shrink_payload(value: Any, limit: int) -> Any:

@@ -136,6 +136,42 @@ class TestReadWorkItem:
     def test_a_missing_item_is_an_error_not_a_crash(self, create_user):
         assert "error" in read_work_item(create_user, None)
 
+    @pytest.mark.django_db
+    def test_it_reports_blank_card_values_from_the_stored_html(self, project, create_user):
+        # A typed-template card whose rows are filled and one whose rows are not:
+        # the Markdown shows only labels for both, the HTML's card markers tell
+        # them apart, and the reader must use the markers.
+        def card(card_id, value):
+            return (
+                f'<h3 data-card-id="{card_id}">{card_id}. T</h3><table><tbody>'
+                f'<tr data-field-key="a"><th>Name</th><td>{value}</td></tr>'
+                f'<tr data-field-key="b"><th>Owner</th><td>{value}</td></tr>'
+                "</tbody></table>"
+            )
+
+        blank = Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Blank card",
+            description_html="<h2>Requests</h2>" + card("R1", ""),
+            created_by=create_user,
+        )
+        filled = Issue.objects.create(
+            project=project,
+            workspace=project.workspace,
+            name="Filled card",
+            description_html="<h2>Requests</h2>" + card("R1", "a value"),
+            created_by=create_user,
+        )
+
+        blank_outline = read_work_item(create_user, blank, include_comments=False)["outline"]
+        requests = next(entry for entry in blank_outline if entry["name"] == "Requests")
+        assert requests["blank_values"] == 2
+        assert requests["empty"] is False
+
+        filled_outline = read_work_item(create_user, filled, include_comments=False)["outline"]
+        assert all("blank_values" not in entry for entry in filled_outline)
+
 
 @pytest.mark.contract
 class TestExecuteCapabilities:
