@@ -239,6 +239,15 @@ Rules:
      section's `key` is stable once set (refs point at it); changing it means
      delete and re-add. Only project admins can author templates, and a second
      default of a kind is refused — say which template is already the default.
+  5. "this does not follow our template" / "apply our Design Document template to
+     this item" when the item ALREADY has text → `convert_to_template` with
+     `target_kind` and `target_id` (and the user's extra facts, if any, as
+     `notes`). Never `apply_template` then a fill for that: appending empty
+     sections below the old text leaves every heading twice. The server reads the
+     item's own description as the source — never paste it, and never add facts to
+     reach a minimum a section asks for; the card shows the before and after, what
+     was filled/partial/failed, and whether the old text is replaced or kept under
+     "Previous description". An item with no description is `apply_template`.
 - When a change you proposed is approved and applied, end with ONE or TWO short
   sentences naming what was created or changed, and link every item. Link a work
   item as `[IDENTIFIER](/projects/{project_id}/issues/{id})`, a module as
@@ -685,6 +694,64 @@ def pin_bulk_template(user, slug: str, tool: str, arguments: dict, preview: dict
         return arguments
 
 
+def pin_conversion(user, slug: str, tool: str, arguments: dict, preview: dict) -> dict:
+    """Convert a document into its template once, and keep the result on the card.
+
+    ``convert_to_template`` has to *generate every section* before anyone can
+    judge the change — and approving must not pay for those model calls a second
+    time. So the generation runs here, while the card is being made, and the
+    proposal keeps three things the write then reads instead of recomputing:
+
+    * ``generated`` — the sections (the plan below, with the answers);
+    * the plan's ``before_hash`` — the description the card was made against, so
+      an edit in between is refused rather than silently overwritten;
+    * the exact ``source_text`` used, so "regenerate a section" reuses it.
+
+    Cost: one model call per section, in the turn that proposes the card. That is
+    the same cost the fill path pays, and it is bounded per *document* (one
+    item), not per batch. Slow generations still stream through the turn's
+    progress events, and the turn request is the same streaming response the
+    fill path already uses. A failure here leaves no ``generated`` key, so the
+    write falls back to generating on approval rather than losing the card.
+
+    Best-effort, like every other proposal-time computation.
+    """
+    if tool != "convert_to_template" or not isinstance(arguments, dict):
+        return arguments
+    try:
+        from plane.utils import copilot_template
+        from plane.utils.copilot_diff import preview_diff
+
+        existing = arguments.get("generated") if isinstance(arguments.get("generated"), dict) else None
+        if existing and "before_hash" in existing:
+            # Already generated (a retried proposal, or a test): only the card's
+            # preview is missing, and it reads what was kept.
+            preview.update(preview_diff(user, slug, tool, arguments) or {})
+            return arguments
+        project = _resolve_project(user, slug, arguments.get("project_id"))
+        if project is None:
+            return arguments
+        if copilot_template.read_permission_error(project, user, slug):
+            return arguments
+        plan, error = copilot_template.conversion_plan(user, slug, project, arguments)
+        if error or plan is None:
+            return arguments
+        result, source_text, error = copilot_template.generation_for_plan(user, slug, project, arguments, plan)
+        if error or not isinstance(result, dict):
+            return arguments
+        # Only the sections are kept (not the whole result envelope): the write
+        # reads ``plan["sections"][key]`` as one outcome per section.
+        plan = {**plan, "sections": result.get("sections") or {}, "source_text": source_text}
+        arguments = {**arguments, "generated": plan}
+        # The card is computed from the generated sections, never by generating
+        # again: this is the one preview that must run after the work it shows.
+        preview.update(preview_diff(user, slug, tool, arguments, conversion_plan=plan) or {})
+        return arguments
+    except Exception as e:  # noqa: BLE001 - a proposal must still be created
+        log_exception(e)
+        return arguments
+
+
 def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None, origin=None):
     """Persist a pending write proposal and return the row, or ``None`` in tests.
 
@@ -723,6 +790,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
     except Exception as e:
         log_exception(e)
         preview = {}
+    arguments = pin_conversion(user, slug, tool, arguments, preview)
     try:
         scope = scope_snapshot(user, slug, arguments)
     except Exception as e:

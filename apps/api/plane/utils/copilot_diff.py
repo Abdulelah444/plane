@@ -25,6 +25,8 @@ without shipping 14 identical rows.
 
 from __future__ import annotations
 
+from typing import Optional
+
 
 from plane.utils.copilot._helpers import _issue_identifier, _resolve_issue, _resolve_scope
 from plane.utils.copilot_text import markdown_of_html
@@ -563,6 +565,7 @@ _TEMPLATE_TOOLS = frozenset(
         "apply_template_to_many",
         "create_document_from_template",
         "fill_empty_sections",
+        "convert_to_template",
         "regenerate_template_section",
         "edit_template_card",
         "edit_template_row",
@@ -719,6 +722,41 @@ def _template_preview(user, slug: str, tool: str, args: dict) -> dict:
         payload["after"] = "\n".join(headings)
         payload["is_new"] = True
     return payload
+
+
+def _conversion_preview(user, slug: str, args: dict, conversion_plan: Optional[dict] = None) -> dict:
+    """The card for ``convert_to_template``: template, outcomes, before/after.
+
+    Read from the plan (``args["conversion"]``/``args["generated"]``) when the
+    proposal kept one, so a card is a lookup and never pays for a model call a
+    second time. ``replaces_content`` is true only when every section landed and
+    nothing Markdown cannot carry would be lost; otherwise the card says the old
+    text is kept under "Previous description".
+    """
+    from plane.db.models import Project
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    conversion_project = _resolve_project(user, slug, args.get("project_id"))
+    if conversion_project is None:
+        try:
+            conversion_project = Project.objects.filter(pk=args.get("project_id"), workspace__slug=slug).first()
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            return {}
+    if conversion_project is None:
+        return {}
+    # The plan itself is kept on ``arguments["generated"]``, and the proposal
+    # stores those arguments — so the card must never carry it (the card's
+    # technical details would embed the whole generation, and the write would
+    # tape a second plan into itself). The caller that just generated passes it
+    # back explicitly instead.
+    card_args = {key: value for key, value in args.items() if key != "generated"}
+    try:
+        return copilot_template.conversion_preview(
+            user, slug, conversion_project, card_args, conversion_plan or card_args.get("conversion")
+        )
+    except Exception:  # noqa: BLE001 - a preview must never break the proposal
+        return {"tool": "convert_to_template", "items": [], "count": 0, "sections": []}
 
 
 def _template_admin_preview(user, slug: str, tool: str, args: dict) -> dict:
@@ -937,7 +975,7 @@ _TEMPLATE_ADMIN_TOOLS = frozenset(
 )
 
 
-def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
+def preview_diff(user, slug: str, tool: str, args: dict, conversion_plan: Optional[dict] = None) -> dict:
     """Compute a readable before/after preview for an update proposal.
 
     Returns ``{}`` for tools this module does not cover (the card then falls back
@@ -967,6 +1005,9 @@ def preview_diff(user, slug: str, tool: str, args: dict) -> dict:
 
     if tool == "apply_template_to_many":
         return _bulk_template_preview(user, slug, tool, args)
+
+    if tool == "convert_to_template":
+        return _conversion_preview(user, slug, args, conversion_plan)
 
     if tool in _TEMPLATE_TOOLS:
         return _template_preview(user, slug, tool, args)

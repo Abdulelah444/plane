@@ -25,6 +25,13 @@ Three writes, mirroring what the Templates UI offers on each surface:
   from a source and write them in. On an existing document the sections land
   *in place*, so a skeleton applied earlier is filled where it stands and the
   content around it is left alone.
+* **Convert an existing document into its template** (:func:`convert_to_template`)
+  — the answer to "this does not follow our template". The source is the
+  document's own description, every section is generated before anything is
+  written (on the card), and one set of sections is written: the old text is
+  replaced when everything landed, or kept below the converted sections under
+  one "Previous description" heading when a section failed or content Markdown
+  cannot carry (images, mentions, embeds, visual blocks) would be lost.
 * **Regenerate / edit / flags** — the same section-level tools the UI's
   generation panel offers.
 
@@ -572,6 +579,862 @@ def _resolve_source(
         "Give me a source to fill the sections from: paste text (text), name a vault file "
         "(vault_path), or attach a file to the chat (attachment_id)."
     )
+
+
+def _extra_source(project: Project, *, user=None, slug: str = "", vault_path: str = "", attachment_id: str = ""):
+    """A document the user added for the conversion, read as text.
+
+    ``(text, name, error)``. The item's own description is never a parameter
+    here: it is read from the item itself, so nothing can be paraphrased on the
+    way in (OWNIT-132's invented rows came from a pasted source).
+    """
+    if not (vault_path or attachment_id):
+        return "", "", None
+    resolved = _resolve_source(
+        project,
+        user=user,
+        slug=slug,
+        vault_path=str(vault_path or "").strip(),
+        attachment_id=str(attachment_id or "").strip(),
+    )
+    if isinstance(resolved, str):
+        return "", "", resolved
+    text, name = resolved
+    return text, name, None
+
+
+def read_permission_error(project: Project, user, slug: str = "") -> Optional[str]:
+    """Why this person cannot write a project template's document, or ``None``.
+
+    The same rule the template routes apply (ADMIN or MEMBER, never a guest),
+    checked before any model call so a read-only guest never pays for one.
+    """
+    from plane.db.models import ProjectMember
+
+    if user is None or getattr(user, "pk", None) is None:
+        return "You need edit access to convert this document"
+    role = (
+        ProjectMember.objects.filter(workspace=project.workspace, project=project, member=user, is_active=True)
+        .values_list("role", flat=True)
+        .first()
+    )
+    if role is not None and role <= 5:
+        return (
+            "You have read-only access to this project, so you cannot change a description. "
+            "Ask a project member to convert it."
+        )
+    return None
+
+
+def _target_now(project, target_kind: str, target_id, *, user=None, slug: str = ""):
+    """One existing document by id, for the acting user (routes through their access)."""
+    from plane.utils.copilot._helpers import _resolve_issue, _resolve_page
+
+    if target_kind == "page":
+        if user is not None and slug:
+            return _resolve_page(user, slug, str(project.id), str(target_id))
+        return Page.objects.filter(pk=target_id, workspace=project.workspace).first()
+    return _resolve_issue(user, slug, str(project.id), str(target_id))
+
+
+# ---------------------------------------------------------------------------
+# What Markdown cannot carry
+# ---------------------------------------------------------------------------
+
+#: What each kept element is called on the card.
+PRESERVED_KINDS = {
+    "image": "image",
+    "attachment": "attachment",
+    "mention": "mention",
+    "embed": "embed",
+    "block": "visual block",
+}
+
+
+def _preserved_label(element, kind: str) -> str:
+    """A short, human name for one element that Markdown would drop."""
+    if kind == "image":
+        return (element.get("alt") or "").strip() or "an image"
+    if kind == "mention":
+        return (element.get_text() or "").strip() or "a mention"
+    if kind == "attachment":
+        text = element.get("data-name") or element.get("title") or element.get("href") or ""
+        return str(text).strip() or "an attachment"
+    if element.name == "a":
+        return (element.get_text() or "").strip() or "a link"
+    if element.name in ("iframe", "video", "audio"):
+        return (element.get("title") or "").strip() or "an embed"
+    if kind == "block":
+        return (element.get("data-block-kind") or "").strip() or "a visual block"
+    return (element.get_text() or "").strip() or kind
+
+
+def preserved_content(html: Optional[str]) -> list[dict]:
+    """The elements in ``html`` that a Markdown round trip would lose.
+
+    ``markdown_of_html`` keeps headings, prose, lists and tables. Images,
+    attachments, mentions, embeds (an ``<iframe>``, or a link to another Plane
+    item or page) and visual data blocks are reduced to a caption or dropped —
+    so they are listed here, and the original stays under "Previous description"
+    whenever one of them is present.
+    """
+    if not html:
+        return []
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    found: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(element, kind: str) -> None:
+        marker = (kind, str(element))
+        if marker in seen:
+            return
+        seen.add(marker)
+        found.append({"kind": kind, "label": _preserved_label(element, kind)})
+
+    for element in soup.find_all(["img", "attachment"]):
+        add(element, "image" if element.name == "img" else "attachment")
+    for element in soup.find_all(attrs={"data-type": "mention"}):
+        add(element, "mention")
+    for element in soup.find_all(attrs={"data-block": True}):
+        add(element, "block")
+    for element in soup.find_all(["iframe", "video", "audio"]):
+        add(element, "embed")
+    for element in soup.find_all("a"):
+        href = str(element.get("href") or "")
+        if any(part in href for part in ("/issues/", "/pages/", "/projects/")):
+            add(element, "embed")
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Write: convert an existing document into its template, in one approval
+# ---------------------------------------------------------------------------
+
+#: The label the user's chat notes carry in the source, and on the card.
+CHAT_NOTES_LABEL = "Added by the user in chat"
+
+#: The single heading the old description is kept under when anything is lost.
+PREVIOUS_DESCRIPTION_HEADING = "Previous description"
+
+
+def description_hash(html: Optional[str]) -> str:
+    """A stable fingerprint of a description, for "did it change since the card?"."""
+    import hashlib
+
+    return hashlib.sha256((html or "").encode("utf-8")).hexdigest()
+
+
+def _heading_key(text: str) -> str:
+    """A heading's words only (no markup, case or punctuation), for matching."""
+    import re
+
+    plain = re.sub(r"[*_`~]+", "", str(text or ""))
+    return re.sub(r"[^a-z0-9]+", "", plain.lower())
+
+
+def _outline(markdown: str) -> list[dict]:
+    """``[{"key", "name", "level", "body"}]`` for every heading in a document.
+
+    A heading's body is its own text, from after the heading line to the next
+    heading of the same or a higher level.
+    """
+    from plane.utils.copilot_text import _sections_of
+
+    rows = []
+    for heading in _sections_of(markdown or ""):
+        body = (markdown or "")[heading["line_end"] : heading["end"]].strip()
+        rows.append(
+            {
+                "key": _heading_key(heading["name"]),
+                "name": heading["name"],
+                "level": heading["level"],
+                "body": body,
+                "start": heading["start"],
+                "end": heading["end"],
+            }
+        )
+    return rows
+
+
+def _row_named(rows: list[dict], heading: str) -> Optional[dict]:
+    """The document's own outline row for a template heading, if it has one."""
+    want = _heading_key(heading)
+    return next((row for row in rows if row["key"] == want), None)
+
+
+def _span_html(current: str, span: tuple[int, int]) -> str:
+    """One section node of the document, as stored."""
+    return current[span[0] : span[1]]
+
+
+def _conversion_source(target, extra_text: str, extra_name: str, notes: str) -> str:
+    """The item's own text, plus any added document and the user's chat notes.
+
+    Each part is labelled with where it came from, so the model treats the
+    user's remarks as remarks and never as the document's facts.
+    """
+    from plane.utils.copilot_text import markdown_of_html
+
+    parts = ["From the document itself:\n" + (markdown_of_html(getattr(target, "description_html", "") or ""))]
+    if extra_text.strip():
+        parts.append(f"\nFrom {extra_name or 'an added document'}:\n{extra_text.strip()}")
+    if notes.strip():
+        parts.append(f"\n{CHAT_NOTES_LABEL}:\n{notes.strip()}")
+    return "\n".join(parts)
+
+
+def _generate_conversion(user, template, source: str, only: Optional[set], project):
+    """Generate the template's sections once, before anything is written.
+
+    Returns ``(result, provider, error)``. The provider is resolved once (an
+    unconfigured model must fail the whole call, not half of it).
+    """
+    from plane.utils.ai_provider import AIProviderError, resolve_provider
+    from plane.utils.template_generation import generate_document
+
+    try:
+        provider = resolve_provider(user, task="sections")
+    except AIProviderError as exc:
+        return None, None, str(exc)
+    try:
+        result = generate_document(provider, template, source, only=only, project=project, user=user)
+    except AIProviderError as exc:
+        return None, None, str(exc)
+    return result, provider, None
+
+
+def conversion_plan(user, slug: str, project: Project, args: dict) -> tuple[Optional[dict], Optional[str]]:
+    """Everything a conversion would do, computed once: ``(plan, error)``.
+
+    The plan is plain JSON, kept on the proposal so the write, the preview and
+    the card all read the same decisions: which document, at which version
+    (``before_hash``), which sections the document already answers, and what
+    Markdown cannot carry.
+    """
+    from plane.utils.copilot_text import markdown_of_html
+
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    ref = args.get("target_id") or args.get("identifier")
+    if not ref:
+        return None, f"Name the {TARGET_LABEL[target_kind]} to convert (target_kind + target_id)."
+    template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+    if isinstance(template, str):
+        return None, template
+    sections = list(template.sections.all())
+    if not sections:
+        return None, f"“{template.name}” has no sections to write."
+    target, error = resolve_target(project, target_kind, ref, user=user, slug=slug)
+    if error:
+        return None, error
+    current = getattr(target, "description_html", "") or ""
+    if is_untouched(current):
+        return None, (
+            f"“{getattr(target, 'name', ref)}” has no description to convert. Write the empty "
+            "sections with apply_template, then fill them with create_document_from_template."
+        )
+
+    from copy import deepcopy
+
+    # The description is stored on the plan (the hash is checked against it, and
+    # a document that vanished still lets the card say what it said). Two
+    # independent copies go out, so no caller can ever alter what the write or
+    # the undo snapshot reads.
+    before = deepcopy(current)
+
+    headings = [section.heading for section in sections]
+    rows = _outline(markdown_of_html(current))
+    keys = [section.key for section in sections]
+    # A node of this very template is one of the template's sections already:
+    # whatever it holds is what that section says (an empty skeleton node is an
+    # empty section, and is never sent for again).
+    from plane.utils.template_sections_html import find_section_spans
+
+    spans = find_section_spans(current, template.id, keys)
+
+    answered: dict = {}
+    to_generate: list[str] = []
+    for section in sections:
+        # The document's own prose under this heading first: the person's words
+        # are what the section says. Then a node of this very template, which is
+        # that section already (an empty skeleton node stays an empty section).
+        found = _row_named(rows, section.heading)
+        if found is not None:
+            answered[section.key] = {"heading": found["name"], "body": found["body"]}
+        elif section.key in spans:
+            answered[section.key] = {"heading": section.heading, "html": _span_html(current, spans[section.key])}
+        else:
+            to_generate.append(section.key)
+    return {
+        "template_id": str(template.id),
+        "template_name": template.name,
+        "template_kind": template.kind,
+        "target_kind": target_kind,
+        "target_id": str(target.id),
+        "target_name": getattr(target, "name", "") or "",
+        "identifier": _issue_identifier(target) if target_kind != "page" else "",
+        "before": before,
+        "before_hash": description_hash(before),
+        "before_text": markdown_of_html(before),
+        "headings": headings,
+        "answered": answered,
+        "generate": to_generate,
+        "preserved": preserved_content(current),
+    }, None
+
+
+def _plan_text(plan: dict) -> str:
+    from plane.utils.copilot_text import markdown_of_html
+
+    return markdown_of_html(plan.get("before") or "")
+
+
+def generation_for_plan(
+    user, slug: str, project: Project, args: dict, plan: dict
+) -> tuple[Optional[dict], str, Optional[str]]:
+    """Generate a plan's sections from the item's own text: ``(result, source, error)``."""
+    extra_text, extra_name, error = _extra_source(
+        project,
+        user=user,
+        slug=slug,
+        vault_path=str(args.get("vault_path") or "").strip(),
+        attachment_id=str(args.get("attachment_id") or "").strip(),
+    )
+    if error:
+        return None, "", error
+    target = _target_now(project, plan["target_kind"], plan["target_id"], user=user, slug=slug)
+    if target is not None:
+        body = _conversion_source(target, "", "", "")
+    else:
+        # The document was read when the card was made; its text is on the plan.
+        body = f"From the document itself:\n{_plan_text(plan)}"
+    parts = [body]
+    if extra_text.strip():
+        parts.append(f"\nFrom {extra_name or 'an added document'}:\n{extra_text.strip()}")
+    notes = str(args.get("notes") or "")
+    if notes.strip():
+        parts.append(f"\n{CHAT_NOTES_LABEL}:\n{notes.strip()}")
+    source = "\n".join(parts)
+    template = ProjectTemplate.objects.filter(project=project, pk=plan["template_id"]).first()
+    if template is None:
+        return None, "", "That template no longer exists in this project."
+    only = set(plan.get("generate") or [])
+    if not only:
+        # Every section is answered by the document's own text; there is nothing
+        # to ask the model, and nothing to pay for.
+        return {"sections": {}, "open_items": [], "checks": [], "source_truncated": False}, source, None
+    result, _provider, error = _generate_conversion(user, template, source, only, project)
+    if error:
+        return None, "", error
+    return result, source, None
+
+
+def _section_placeholders(html: str) -> list[str]:
+    """The parts of a description a reader must not lose, as plain sentences."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    lines = []
+    for image in soup.find_all("img"):
+        alt = (image.get("alt") or "").strip()
+        src = (image.get("src") or "").strip()
+        lines.append(f"An image is kept above: {alt}" if alt else "An image is kept above.")
+        if src:
+            lines.append(src)
+    for mention in soup.find_all(attrs={"data-type": "mention"}):
+        lines.append(f"A mention is kept above: {(mention.get_text() or '').strip()}")
+    for attachment in soup.find_all("attachment"):
+        name = attachment.get("data-name") or attachment.get("href") or ""
+        lines.append(f"An attachment is kept above: {name}")
+    for block in soup.find_all(attrs={"data-block": True}):
+        kind = block.get("data-block-kind") or "visual"
+        lines.append(f"A {kind} block is kept above.")
+    for element in soup.find_all(["iframe", "video", "audio"]):
+        lines.append(f"An {element.get('title') or element.name} embed is kept above.")
+    return lines
+
+
+def _escape(text: str) -> str:
+    import html as _html
+
+    return _html.escape(str(text or ""))
+
+
+def _previous_description(html: str) -> str:
+    """The old description, marked so the editor keeps its media and nodes.
+
+    Media cannot be reproduced from Markdown (an image URL, a mention id, a
+    visual block's payload all live in attributes), so the original HTML stays
+    inside an ``ai-section``: the editor has a safe representation for it that
+    it round-trips exactly, and the heading above it is a plain ``<h1>`` so no
+    template heading (always ``<h2>``) repeats at the same level.
+    """
+    placeholders = _section_placeholders(html)
+    kept = "".join(f"<p>{_escape(line)}</p>" for line in placeholders)
+    name = _escape(PREVIOUS_DESCRIPTION_HEADING)
+    return (
+        f"<h1>{name}</h1>"
+        f'<ai-section data-section-key="previous-description" data-section-name="{name}" '
+        f'data-status="filled">{kept}{html}</ai-section>'
+    )
+
+
+def replace_description(target, html: str, user) -> None:
+    """Write a new description, and record the old one in version history.
+
+    The version row is created before the overwrite, so "what did it say before
+    the conversion?" is answerable from the item's history, not only from undo.
+    """
+    from crum import set_current_user
+    from django.utils import timezone
+
+    if target._meta.model_name == "issue":
+        from plane.db.models import IssueDescriptionVersion
+
+        IssueDescriptionVersion.objects.create(
+            workspace_id=target.workspace_id,
+            project_id=target.project_id,
+            created_by_id=target.created_by_id,
+            updated_by_id=target.updated_by_id,
+            owned_by_id=user.id,
+            last_saved_at=timezone.now(),
+            issue_id=target.id,
+            description_binary=target.description_binary,
+            description_html=target.description_html,
+            description_stripped=target.description_stripped,
+            description_json=target.description_json or {},
+        )
+
+    from crum import get_current_user
+
+    previous = get_current_user()
+    set_current_user(user)
+    try:
+        target.description_html = html
+        target.save(update_fields=["description_html", "updated_at"])
+    finally:
+        set_current_user(previous)
+
+
+def _store_conversion_run(user, project, template, target, target_kind, plan, generated, source_text):
+    """Store the converted run so regenerate / edit / flags act on the document.
+
+    Each section's row is written from the same outcome the document was drawn
+    from — never from an empty one: a section the document already answered is
+    ``done`` (it is content, so a later fill never rewrites it), and a section
+    that failed keeps the model's own reason ("The AI provider timed out.") even
+    when it wrote nothing at all. ``restore_description`` re-splices a section of
+    such a run in place (the run is sections-only).
+    """
+    from plane.utils.template_generation import nothing_to_fill
+
+    sections = list(template.sections.all())
+    entries = []
+    data_by_key = {}
+    for order, section in enumerate(sections):
+        answered = (plan.get("answered") or {}).get(section.key)
+        outcome = generated.get(section.key) if isinstance(generated.get(section.key), dict) else {}
+        if answered is not None:
+            node = _answered_node(template, section, answered)
+            body = _node_body(node)
+            error = ""
+            # The run records outcomes ("done", "partial", "failed"), not the
+            # node's fill state: a section read from the document is done.
+            status = STATUS_DONE
+        else:
+            body = outcome.get("html") or ""
+            data = outcome.get("data")
+            if data is None and outcome.get("markdown"):
+                # Free text keeps its answer as paragraphs, the same shape the
+                # background job stores — so a section with words is not "failed".
+                data = {"0": {"paragraphs": [outcome["markdown"]]}}
+            error = _outcome_error(outcome)
+            if not error and data is None:
+                reason = nothing_to_fill({"heading": section.heading, "blocks": section.blocks or []})
+                error = reason or "This section was not written; ask to convert again."
+            status = outcome.get("status") or (STATUS_FAILED if data is None else STATUS_DONE)
+            if data is not None:
+                data_by_key[section.key] = data
+        entries.append(
+            {
+                "key": section.key,
+                "heading": section.heading,
+                "order": order,
+                "status": status,
+                "data": None if answered is not None else outcome.get("data"),
+                "html": body,
+                "markdown": "" if answered is not None else (outcome.get("markdown") or ""),
+                "error": error,
+                "attempts": int(outcome.get("attempts") or 0),
+                "elapsed_ms": int(outcome.get("elapsed_ms") or 0),
+            }
+        )
+
+    flags = _run_flags(template, data_by_key)
+    run_target = {
+        "target_kind": TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
+        "target_issue": target if target_kind != "page" else None,
+        "target_page": target if target_kind == "page" else None,
+    }
+    _retire_previous_runs(project, template, target, target_kind)
+    generation = TemplateGeneration.objects.create(
+        project=template.project,
+        workspace=template.project.workspace,
+        template=template,
+        status=JOB_DONE,
+        source_text=source_text,
+        source_name=f"{getattr(target, 'name', '') or 'Document'} (converted)",
+        source_chars=len(source_text or ""),
+        open_items=_open_items(sections, data_by_key),
+        checks=flags["flags"],
+        unchecked_rules=flags["unchecked"],
+        write_mode=TemplateGeneration.WRITE_SECTIONS,
+        created_by=user,
+        updated_by=user,
+        **run_target,
+    )
+    for entry in entries:
+        generation.section_runs.create(**entry)
+    return generation
+
+
+def _outcome_error(outcome: dict) -> str:
+    """One readable reason from a section's outcome (a list, a sentence, nothing)."""
+    error = outcome.get("error_text") or outcome.get("error") or outcome.get("skip_reason")
+    if isinstance(error, (list, tuple)):
+        return "; ".join(str(part) for part in error if str(part).strip())
+    return str(error or "")
+
+
+def _open_items(sections, data_by_key: dict) -> list:
+    from plane.utils.template_blocks import collect_open_items_across
+
+    return collect_open_items_across(
+        [{"key": section.key, "heading": section.heading, "blocks": section.blocks or []} for section in sections],
+        data_by_key,
+    )
+
+
+def _section_node(template, section, html: str, *, done: bool = False) -> str:
+    """One section as its ``templateSection`` node; ``done`` marks it filled.
+
+    ``done`` is what a section the document already answered needs: its body is
+    real content even when it is a single empty paragraph.
+    """
+    return section_html(
+        template.id,
+        section.key,
+        section.heading,
+        html or "",
+        status=STATUS_FILLED if (done or html) else "empty",
+    )
+
+
+def _conversion_analysis(template, plan, generated) -> dict:
+    """The three groups + what happens to the old text, from a plan and its result."""
+    from plane.utils.template_generation import nothing_to_fill
+
+    rows = []
+    for section in template.sections.all():
+        answered = plan.get("answered", {}).get(section.key)
+        if answered is not None:
+            rows.append(
+                {
+                    "key": section.key,
+                    "heading": section.heading,
+                    "status": "done",
+                    "error": "",
+                    "missing": [],
+                    "kept_from_document": True,
+                }
+            )
+            continue
+        key = section.key
+        outcome = generated.get(key)
+        if not isinstance(outcome, dict):
+            outcome = None
+        if outcome is None:
+            # A section the run never asked for. When its only block is a visual
+            # the author did not mean, the reason is its own sentence, not
+            # "was not written" (every path answers this the same way).
+            reason = nothing_to_fill({"heading": section.heading, "blocks": section.blocks or []})
+            status = "failed"
+            error = reason or "This section was not written; ask to convert again."
+            missing = [reason] if reason else []
+            html = ""
+        else:
+            if outcome.get("data") is None and outcome.get("markdown"):
+                # Free text keeps its answer as paragraphs (see _store_run).
+                outcome = {**outcome, "data": {"0": {"paragraphs": [outcome["markdown"]]}}}
+            status = outcome.get("status") or ("failed" if outcome.get("data") is None else "done")
+            error = outcome.get("error_text") or ""
+            missing = _missing_values(outcome)
+            html = outcome.get("html") or ""
+        rows.append(
+            {
+                "key": key,
+                "heading": section.heading,
+                "status": status,
+                "error": error,
+                "missing": missing,
+                "html": html,
+                "kept_from_document": False,
+            }
+        )
+    groups = _three_groups(rows, [])
+    preserved = list(plan.get("preserved") or [])
+    keeps_old_text = bool(preserved) or bool(groups["partial"]) or bool(groups["failed"])
+    return {"rows": rows, "groups": groups, "preserved": preserved, "keeps_old_text": keeps_old_text}
+
+
+def conversion_preview(user, slug: str, project: Project, args: dict, plan: Optional[dict] = None) -> dict:
+    """The card for a conversion: template, outcomes, before/after, what is kept.
+
+    ``plan`` is the conversion's plan (with the generated sections) when the
+    caller has one — the proposal that generated it. Without one, the plan is
+    read from the document, for a card that has not generated yet.
+    """
+    payload = {"tool": "convert_to_template", "items": [], "count": 0, "sections": []}
+    if not isinstance(plan, dict) or not plan.get("before_hash"):
+        candidate = args.get("generated") if isinstance(args.get("generated"), dict) else args.get("conversion")
+        if isinstance(candidate, dict) and candidate.get("before_hash"):
+            plan = candidate
+    if not isinstance(plan, dict) or not plan.get("before_hash"):
+        computed, error = conversion_plan(user, slug, project, args)
+        if error:
+            payload["error"] = error
+            return payload
+        plan = computed
+    template = ProjectTemplate.objects.filter(project=project, pk=plan["template_id"]).first()
+    payload.update(
+        {
+            "template": plan["template_name"],
+            "template_kind": plan["template_kind"],
+            "identifier": plan.get("identifier") or plan.get("target_name") or "",
+            "sections": plan["headings"],
+            "count": len(plan["headings"]),
+            "before": plan["before_text"],
+            "preserved": plan["preserved"],
+        }
+    )
+    if plan.get("preserved"):
+        payload["keeps_old_text"] = True
+        payload["keeps_old_text_under"] = PREVIOUS_DESCRIPTION_HEADING
+        payload["replaces_content"] = False
+    generated = plan.get("sections") if isinstance(plan.get("sections"), dict) else None
+    if template is None or generated is None:
+        # Generation has not run yet: the card can only say what it will keep.
+        payload["after"] = plan["before_text"]
+        return payload
+    analysis = _conversion_analysis(template, plan, generated)
+    groups = analysis["groups"]
+    payload.update(
+        {
+            "filled": groups["filled"],
+            "partial": groups["partial"],
+            "failed": groups["failed"],
+            "keeps_old_text": analysis["keeps_old_text"],
+            "replaces_content": not analysis["keeps_old_text"],
+            "kept_from_document": [row["heading"] for row in analysis["rows"] if row["kept_from_document"]],
+            "open_items": list(generated.get("open_items") or []),
+            "after": "\n".join(plan["headings"]),
+        }
+    )
+    if analysis["keeps_old_text"]:
+        payload["keeps_old_text_under"] = PREVIOUS_DESCRIPTION_HEADING
+        if groups["failed"] or groups["partial"]:
+            payload["summary"] = (
+                f"{groups['summary']} The old text is kept below the converted sections under "
+                f"“{PREVIOUS_DESCRIPTION_HEADING}”, so nothing is lost."
+            )
+        else:
+            payload["summary"] = (
+                f"All {len(plan['headings'])} sections are filled. Some content Markdown cannot carry is "
+                f"kept below under “{PREVIOUS_DESCRIPTION_HEADING}”, so nothing is lost."
+            )
+    else:
+        payload["summary"] = (
+            f"All {len(plan['headings'])} sections are filled. The old text is replaced by the converted sections."
+        )
+    return payload
+
+
+def convert_to_template(user, slug: str, project: Project, args: dict) -> dict:
+    """Rewrite an existing document into its template, from its own text.
+
+    "This does not follow our design document template" used to mean *append the
+    empty sections below the old text, then fill them* — so every heading
+    appeared twice. This writes one set of sections instead:
+
+    * the source is the item itself (``markdown_of_html`` of its description),
+      never a pasted copy; an extra document (``vault_path`` / ``attachment_id``)
+      and the user's own chat ``notes`` are added, each labelled;
+    * every section is generated **before** anything is written (the proposal
+      hook keeps the generated sections on ``generated``), so approving does not
+      pay for the model again;
+    * when every section landed and nothing Markdown cannot carry would be lost,
+      the description becomes the converted document; otherwise the old text is
+      kept below the converted sections under one "Previous description"
+      heading, so nothing is lost and no heading repeats at the same level;
+    * a document that changed since the card was made is refused, and the answer
+      offers to run again (``needs_rerun``).
+
+    A document that already carries this template's sections is converted into
+    one set: its own nodes are never copied a second time. A section the
+    document answers under its heading keeps the person's words (its own prose,
+    or a node of this template's body); whatever else the document held — the
+    old prose, the skeleton's empty nodes — is only kept below, under one
+    heading, when something in it would be lost, so no heading ever appears
+    twice at the same level.
+    """
+    from plane.utils.content_validator import validate_html_content
+
+    problem = read_permission_error(project, user, slug)
+    if problem:
+        return {"error": problem}
+
+    plan = args.get("generated") if isinstance(args.get("generated"), dict) else None
+    if plan is None or "before_hash" not in plan:
+        plan = args.get("conversion") if isinstance(args.get("conversion"), dict) else None
+    if plan is None or "before_hash" not in plan:
+        plan, error = conversion_plan(user, slug, project, args)
+        if error:
+            return {"error": error}
+        plan = {**plan}
+
+    target_kind = plan["target_kind"]
+    target = _target_now(project, target_kind, plan["target_id"], user=user, slug=slug)
+    if target is None:
+        return {"error": f"{TARGET_LABEL[target_kind].capitalize()} not found or access denied"}
+    template = ProjectTemplate.objects.filter(project=project, pk=plan["template_id"]).first()
+    if template is None:
+        return {"error": "That template no longer exists in this project."}
+
+    current = getattr(target, "description_html", "") or ""
+    if description_hash(current) != plan["before_hash"]:
+        return {
+            "error": (
+                "This document changed after the card was made, so converting it now would replace "
+                "text nobody reviewed. Run convert_to_template again to see the change."
+            ),
+            "needs_rerun": True,
+        }
+
+    # A plan made while proposing carries its generated sections and the exact
+    # source text, so approval calls no model at all; one made now generates.
+    generated = plan.get("sections") if isinstance(plan.get("sections"), dict) else None
+    source_text = plan.get("source_text") or ""
+    if generated is None:
+        result, source_text, error = generation_for_plan(user, slug, project, args, plan)
+        if error:
+            return {"error": error}
+        generated = (result or {}).get("sections")
+
+    if not isinstance(generated, dict):
+        return {
+            "error": (
+                "The generated sections kept on this card are not usable. Run "
+                "convert_to_template again to generate them."
+            ),
+            "needs_rerun": True,
+        }
+    written, analysis = _converted_document(template, target, plan, generated)
+    valid, message, clean_html = validate_html_content(written)
+    if not valid:
+        return {"error": f"Generated document rejected: {message}"}
+    clean_html = clean_html or written
+
+    replace_description(target, clean_html, user)
+    generation = _store_conversion_run(user, project, template, target, target_kind, plan, generated, source_text)
+
+    groups = analysis["groups"]
+    payload = {
+        "document": getattr(target, "name", ""),
+        "kind": target_kind,
+        "template": template.name,
+        "template_kind": template.kind,
+        "id": str(target.id),
+        "generation_id": str(generation.id),
+        "summary": groups["summary"],
+        "filled": groups["filled"],
+        "partial": groups["partial"],
+        "failed": groups["failed"],
+        "failed_sections": groups["failed_sections"],
+        "kept": groups["kept"],
+        "old_text_replaced": True,
+        "kept_from_document": [row["heading"] for row in analysis["rows"] if row["kept_from_document"]],
+        "open_items": list(generation.open_items or []),
+        "flags": list(generation.checks or []),
+        "html": clean_html,
+    }
+    if analysis["keeps_old_text"]:
+        payload["old_text_kept_under"] = PREVIOUS_DESCRIPTION_HEADING
+    else:
+        # A plan made earlier may have expected to keep it; the write did not.
+        payload["old_text_kept_under"] = None
+    if analysis["preserved"]:
+        payload["preserved"] = analysis["preserved"]
+    if target_kind != "page":
+        payload["identifier"] = _issue_identifier(target)
+    return payload
+
+
+def _answered_body(markdown_body: str, heading: str) -> str:
+    """A document section's own Markdown, as a section body."""
+    from plane.utils.markdown_free_text import markdown_to_editor_html
+
+    return markdown_to_editor_html(str(markdown_body or "").strip(), heading)
+
+
+def _answered_node(template, section, answered: dict) -> str:
+    """One section the document already answers, as its ``templateSection`` node.
+
+    Prose is written as the section's body; a node of this template is kept with
+    its own body (the heading is written once, by the section).
+    """
+    if answered.get("html"):
+        body = _node_body(answered["html"])
+    else:
+        body = _answered_body(answered.get("body") or "", section.heading)
+    done = _has_content(body)
+    return _section_node(template, section, body, done=done)
+
+
+def _node_body(node_html: str) -> str:
+    """A section node's body (everything after its own heading)."""
+    from plane.utils.template_sections_html import _body_of
+
+    return _body_of(node_html) if node_html.startswith("<section") else node_html
+
+
+def _converted_document(template, target, plan, generated) -> tuple[str, dict]:
+    """The description a conversion writes, and what it decided."""
+    analysis = _conversion_analysis(template, plan, generated)
+    rows_by_key = {row["key"]: row for row in analysis["rows"]}
+    nodes = {}
+    for section in template.sections.all():
+        row = rows_by_key[section.key]
+        if row["kept_from_document"]:
+            nodes[section.key] = _answered_node(template, section, plan["answered"][section.key])
+        else:
+            # A generated section is drawn exactly as far as its outcome says:
+            # a "partial" answer is usable content, a "failed" or blank one is an
+            # empty node, so a partial section never renders as a blank card.
+            usable = row["status"] != "failed"
+            nodes[section.key] = _section_node(
+                template, section, (row.get("html") or "") if usable else "", done=usable and bool(row.get("html"))
+            )
+    # One set of sections, in template order — whether or not the document
+    # already carried nodes of this template (which would otherwise be left
+    # beside the new ones, so a heading appeared twice). Whatever else the
+    # document said is only kept below, under one heading, when something in it
+    # would be lost.
+    written = "".join(nodes[section.key] for section in template.sections.all())
+    current = getattr(target, "description_html", "") or ""
+    if analysis["keeps_old_text"]:
+        written += _previous_description(current)
+    return written, analysis
 
 
 # ---------------------------------------------------------------------------

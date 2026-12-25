@@ -338,7 +338,7 @@ def visual_kind_of_block(block: dict) -> str:
 #: Fixed sentence, safe to show and to store.
 VISUAL_OFF_REASON = (
     "This visual block is turned off in the template, so nothing was drawn for this section. "
-    "Turn it on (or give it a kind or a prompt), or write instructions for the section."
+    "Turn it on (or give it a kind), or write instructions for the section."
 )
 
 

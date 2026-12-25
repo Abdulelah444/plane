@@ -1317,6 +1317,11 @@ def _snap_template_document(user, slug, args, project, project_id):
     Captured before execution, so the undo plan can (a) archive a document the
     write created, or (b) put back the exact description an existing one had, and
     either way retire the run the write stored.
+
+    The document is resolved through the acting user, because a snapshot runs as
+    the approver (including from the undo endpoint): a page the person can reach
+    must be found there. The document a conversion's plan recorded is the
+    fallback, so a snapshot never loses the "before" of a write the plan named.
     """
     from plane.utils import copilot_template
 
@@ -1324,7 +1329,17 @@ def _snap_template_document(user, slug, args, project, project_id):
         return {}
     target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
     ref = args.get("target_id") or args.get("identifier")
-    existing = copilot_template.existing_target(project, target_kind, ref) if ref else None
+    existing = copilot_template.existing_target(project, target_kind, ref, user=user, slug=slug) if ref else None
+    if existing is None:
+        plan = args.get("generated") if isinstance(args.get("generated"), dict) else {}
+        if plan.get("target_id") and plan.get("before") is not None:
+            return {
+                "project_id": str(project.id),
+                "target_kind": plan.get("target_kind") or target_kind,
+                "target_id": str(plan["target_id"]),
+                "existed": True,
+                "html": plan.get("before") or "",
+            }
     return {
         "project_id": str(project.id),
         "target_kind": target_kind,
@@ -2864,6 +2879,7 @@ SNAPSHOT: dict[str, Callable] = {
     "apply_template_to_many": _snap_template_documents,
     "create_document_from_template": _snap_template_document,
     "fill_empty_sections": _snap_template_document,
+    "convert_to_template": _snap_template_document,
     "regenerate_template_section": _snap_template_run,
     "edit_template_card": _snap_template_run,
     "edit_template_row": _snap_template_run,
@@ -2974,6 +2990,7 @@ INVERSE: dict[str, Callable] = {
     "apply_template_to_many": _inv_restore_documents,
     "create_document_from_template": _inv_restore_document,
     "fill_empty_sections": _inv_restore_document,
+    "convert_to_template": _inv_restore_document,
     "regenerate_template_section": _inv_restore_document,
     "edit_template_card": _inv_restore_document,
     "edit_template_row": _inv_restore_document,

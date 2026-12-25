@@ -279,6 +279,11 @@ def validate_html_content(html_content: str):
             tags=ALLOWED_TAGS,
             attributes=ATTRIBUTES,
             url_schemes=SAFE_PROTOCOLS,
+            # ``ai-section`` is a Copilot block the editor renders around its
+            # children; keeping them inside it is what lets a converted
+            # document carry the previous description (image, mention, visual
+            # block) exactly as it was.
+            clean_content_tags={"script", "style"},
         )
         # Report removals to logger (Sentry) if anything was stripped
         diff = _compute_html_sanitization_diff(html_content, clean_html)

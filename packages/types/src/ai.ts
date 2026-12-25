@@ -331,6 +331,8 @@ export type TCopilotPreviewDiff = {
     | "move_work_items_to_project"
     /** One template applied to many documents: one before/after row per document. */
     | "apply_template_to_many"
+    /** One existing document converted into its template, from its own text. */
+    | "convert_to_template"
     /** A description revert: the current body against the saved version's body. */
     | "restore_work_item_description";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
@@ -343,6 +345,22 @@ export type TCopilotPreviewDiff = {
   sections?: string[];
   /** Present on a bulk template proposal with ``fill``: where the sections come from. */
   filled_from?: string;
+  /** Present on a conversion (``convert_to_template``): the three outcomes. */
+  filled?: string[];
+  partial?: Array<{ key: string; heading: string; missing: string[] }>;
+  failed?: Array<{ key: string; heading: string; error: string }>;
+  /** Sections written from the document's own headings, not the model. */
+  kept_from_document?: string[];
+  /** The open questions the conversion left, for a person to answer. */
+  open_items?: Array<{ question: string; section?: string }>;
+  /** Whether the old text is replaced, and — when not — the one heading it is kept under. */
+  replaces_content?: boolean;
+  keeps_old_text?: boolean;
+  keeps_old_text_under?: string;
+  /** Content Markdown cannot carry, kept below "Previous description". */
+  preserved?: Array<{ kind: string; label: string }>;
+  /** One sentence for the card: what was converted and what happens to the old text. */
+  summary?: string;
 };
 
 /** One step of a grouped plan: a write with its own items and diff. */

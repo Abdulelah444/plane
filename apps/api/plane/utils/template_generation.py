@@ -345,7 +345,10 @@ def _answer_rules_text() -> str:
         "instructions describe (a table, a checklist, a list), the answer format is always the "
         "JSON described here. Put each field directly on the card under its key — never inside "
         "`fields`, and never use the label as the key. Every field and every column must be "
-        'present. Any single value may be {"open": "question"} instead of content.\n'
+        'present. Any single value may be {"open": "question"} instead of content. '
+        "When the source has too few facts for a minimum the instructions ask for (at least five "
+        'rows, three cards, …), never invent one: return a shorter list and ask about the gap '
+        'with {"open": "question"}. A made-up row reads like a fact.'
     )
 
 
@@ -1002,10 +1005,14 @@ def generate_document(
     results: dict = {}
     stop_reason: str | None = None
     started = time.monotonic()
+    # Earlier sections reach a later one as their *structured data*. A free-text
+    # section has none, so its Markdown rides along as its paragraphs — without
+    # this it reached the next section as a blank entry and left nothing behind.
+    earlier_data: dict = {}
 
     for section in sections:
         key = section["key"]
-        earlier = {k: data_by_key[k] for k in data_by_key}
+        earlier = dict(earlier_data)
         declared_blocks = section.get("blocks") or []
 
         if selected is not None and key not in selected:
@@ -1067,7 +1074,7 @@ def generate_document(
                     "elapsed_ms": _elapsed_ms(section_started),
                 }
                 # Free text still contributes to later sections as plain text.
-                data_by_key[key] = {"0": {"paragraphs": [markdown]}}
+                earlier_data[key] = {"0": {"paragraphs": [markdown]}}
                 continue
             else:
                 outcome = generate_section(
@@ -1135,6 +1142,7 @@ def generate_document(
             )
             continue
         data_by_key[key] = data
+        earlier_data[key] = data
         results[key] = _section_result(
             data,
             "",

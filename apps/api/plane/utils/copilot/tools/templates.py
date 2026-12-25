@@ -16,9 +16,15 @@ The flow these tools teach, in the same order the Templates UI offers it:
 3. ``fill_empty_sections`` / ``create_document_from_template`` — fill the empty
    sections from a document: pasted text, a vault file, or a file attached to the
    chat. On an existing document the sections are filled in place.
-4. ``regenerate_template_section`` / ``edit_template_card`` / ``edit_template_row``
+4. ``convert_to_template`` — an existing document that should follow a template
+   ("this does not follow our design document template") becomes that template in
+   one approval. The source is the document's own description (plus the user's
+   chat ``notes``); the sections are generated on the card, and the old text is
+   replaced or kept below one "Previous description" heading. Never
+   ``apply_template`` + a fill for this: that leaves every heading twice.
+5. ``regenerate_template_section`` / ``edit_template_card`` / ``edit_template_row``
    / ``list_template_flags`` — the section-level affordances of the generation
-   panel, acting on the run step 3 stored.
+   panel, acting on the run step 3 or 4 stored.
 
 Authoring a template is the other half, and mirrors the Templates settings
 screen step by step (``copilot_template_admin`` holds the rules): ``create_template``
@@ -115,6 +121,35 @@ def _execute_fill_empty_sections(user, slug, args, project, project_id):
     from plane.utils import copilot_template
 
     return copilot_template.fill_empty_sections(user, slug, project, args)
+
+
+def _execute_convert_to_template(user, slug, args, project, project_id):
+    from plane.utils import copilot_template
+
+    return copilot_template.convert_to_template(user, slug, project, args)
+
+
+def _validate_convert_to_template(user, slug, args):
+    """Everything a conversion can know before the card: permissions, kind, target.
+
+    The empty-description case is told to use ``apply_template`` instead — the
+    gap that made the copilot paste the item's text by hand in the first place.
+    """
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := copilot_template.read_permission_error(project, user, slug):
+        return problem
+    if not (args.get("target_id") or args.get("identifier")):
+        return "Name the document to convert (target_kind + target_id)."
+    origins = [key for key in ("vault_path", "attachment_id") if args.get(key)]
+    if len(origins) > 1:
+        return "Give one extra source: vault_path or attachment_id."
+    _plan, error = copilot_template.conversion_plan(user, slug, project, args)
+    return error
 
 
 def _execute_regenerate_template_section(user, slug, args, project, project_id):
@@ -716,6 +751,25 @@ def _describe_fill_empty_sections(user, slug, args):
     return f"Fill the empty template sections from {where}"
 
 
+def _describe_convert_to_template(user, slug, args):
+    """One sentence for the card: which document becomes which template."""
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    target_kind = _target_kind(args)
+    noun = copilot_template.TARGET_LABEL[target_kind]
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = None
+    if project is not None:
+        resolved = copilot_template.resolve_for_target(
+            project, args.get("template_id") or args.get("template"), target_kind
+        )
+        template = resolved if not isinstance(resolved, str) else None
+    label = f"“{template.name}”" if template is not None else "its template"
+    ref = args.get("target_id") or args.get("identifier") or ""
+    return f"Convert {noun} {ref} into {label}"
+
+
 def _describe_apply_template_to_many(user, slug, args):
     """One sentence for the card: what template, how many documents, filled or not."""
     from plane.utils import copilot_template
@@ -1055,6 +1109,69 @@ TOOLS = [
         execute=_execute_fill_empty_sections,
         describe=_describe_fill_empty_sections,
         validate=_validate_fill_empty_sections,
+    ),
+    Tool(
+        name="convert_to_template",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "convert_to_template",
+                "description": (
+                    'Rewrite an EXISTING work item or page into its template, in one approval — '
+                    'the right tool for "this does not follow our design document template". '
+                    "Never apply_template then fill_empty_sections for that: appending empty "
+                    "sections below the old text leaves every heading twice. The source is the "
+                    "document's own description (read by the server; there is no text argument — "
+                    "do NOT paste the item's text here). Add `notes` only for facts the user gave "
+                    "you in chat, which are labelled as such. Omit template_id for the project's "
+                    "default template of that kind. Every section is generated before the card, "
+                    "which shows the before and after text, the sections filled/partial/failed, "
+                    "the open questions, and whether the old text is replaced. When a section "
+                    "fails or content Markdown cannot carry (images, mentions, embeds, visual "
+                    "blocks) is present, the old text is kept below the converted sections under "
+                    "\"Previous description\". An item that changed after the card is refused: "
+                    "propose it again. A task template applies to work items, a page template to "
+                    "pages. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "target_kind": TARGET_KIND_SCHEMA,
+                        "target_id": {
+                            "type": "string",
+                            "description": "The existing work item (id or PROJ-42) or page to convert",
+                        },
+                        "template_id": {
+                            "type": "string",
+                            "description": "Template id or name; omit for the project's default of this kind",
+                        },
+                        "notes": {
+                            "type": "string",
+                            "description": (
+                                "Facts the user added in chat, which the document does not say. "
+                                "Never repeat the document's own text here, and never invent facts "
+                                "to reach a minimum a section asks for."
+                            ),
+                        },
+                        "vault_path": {
+                            "type": "string",
+                            "description": "Optional extra document in the Vault, e.g. /Specs/Tenancy.md",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "Optional file attached to this chat, as an extra document",
+                        },
+                    },
+                    "required": ["project_id", "target_kind", "target_id"],
+                },
+            },
+        },
+        execute=_execute_convert_to_template,
+        describe=_describe_convert_to_template,
+        validate=_validate_convert_to_template,
     ),
     Tool(
         name="apply_template_to_many",
