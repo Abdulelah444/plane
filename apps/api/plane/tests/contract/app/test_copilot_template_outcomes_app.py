@@ -424,10 +424,13 @@ class TestFillEmptyIncludesPartial:
         first = _fill(create_user, project, applied["generation_id"])
         assert [item["key"] for item in first["partial"]] == ["requests"]
 
-        # Nothing else is empty, so a second fill says so rather than pretending.
+        # The section is still blank on the saved document, so a second fill is
+        # offered rather than refused, and it reports the section as still
+        # partial instead of pretending the blanks went away.
         second = _fill(create_user, project, first["generation_id"])
-        assert "error" in second
-        assert "already has content" in second["error"]
+        assert "error" not in second, second
+        assert [item["key"] for item in second["partial"]] == ["requests"]
+        assert "Requests" not in second["filled"]
 
     def test_a_partial_section_edited_by_hand_is_not_overwritten(
         self, project, create_user, task_template, monkeypatch

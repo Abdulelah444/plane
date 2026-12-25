@@ -229,7 +229,10 @@ class TestFillIsRefusedWhenItMustFail:
         )
 
         assert problem
-        assert "already has content" in problem or "no empty" in problem.lower()
+        # Nothing is left because the saved document is complete, and the
+        # sentence names what can still be done instead.
+        assert "complete" in problem and "nothing left to fill" in problem
+        assert "regenerate_template_section" in problem
 
     @pytest.mark.django_db
     def test_a_skeleton_with_an_empty_section_is_allowed(self, project, create_user, task_template):

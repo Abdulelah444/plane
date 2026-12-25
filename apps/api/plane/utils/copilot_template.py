@@ -2583,21 +2583,25 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
         )
 
     """Which sections the model writes: everything for a new document, every
-    section on an explicit "all_sections", and otherwise only the empty ones.
+    section on an explicit "all_sections", and otherwise only the empty ones and
+    the partly filled ones.
+
+    "Nothing to fill" is decided on the saved document, never on a run: a
+    whole-document run (a conversion) writes a row for every section, and a row
+    that says ``done`` or ``skipped`` is not a section complete on the page.
     """
     if target is None or args.get("all_sections"):
         to_generate = {section.key for section in template.sections.all()}
     else:
-        to_generate = {section.key for section in template.sections.all() if not _has_content(already.get(section.key))}
+        saved = verified_sections(template, getattr(target, "description_html", ""))
+        blanks = saved.get("blank_values") or {}
+        to_generate = {
+            section.key
+            for section in template.sections.all()
+            if not _has_content(already.get(section.key)) or blanks.get(section.heading)
+        }
         if not to_generate:
-            return {
-                "error": (
-                    f"Every section of “{template.name}” on this document already has content. "
-                    "Pass all_sections: true to regenerate them, or regenerate one section "
-                    "(regenerate_template_section) or edit a card or row."
-                ),
-                "filled_sections": sorted(already),
-            }
+            return {"error": fill_complete_message(template), "filled_sections": sorted(already)}
 
     # A partly filled section is worth another try (see fill_empty_sections) — but
     # never at the cost of a person's edit on the document itself.
@@ -3419,20 +3423,23 @@ def fill_lookup(user, slug: str, project: Project, args: dict) -> tuple[Optional
     # values is not complete, however it was stored (see _blank_values_in).
     saved = verified_sections(template, current)
     labels = {section.key: section.heading for section in template.sections.all()}
-    rows = {row.key: row for row in generation.section_runs.all()}
     to_fill, empty, filled, blank = set(), [], [], {}
     for section in template.sections.all():
-        row = rows.get(section.key)
         count = (saved.get("blank_values") or {}).get(section.heading)
-        if not bodies.get(section.key) or row is None or row.data is None:
+        body = bodies.get(section.key)
+        if body is None or not _has_content(body):
+            # The saved document has no body here: nothing to fill, and the
+            # stored answer (if any) waits to be drawn (recover_from_saved_runs).
             to_fill.add(section.key)
             empty.append(section.heading)
-        elif row.status == STATUS_PARTIAL:
-            to_fill.add(section.key)
         elif count:
+            # A saved value is blank: the section is not complete, whatever its
+            # row says (the same blank_values count a read reports).
             to_fill.add(section.key)
             blank[section.heading] = count
         else:
+            # Written, with content, and no blank value left: complete on the
+            # page. A conversion's row for it is never needed to decide that.
             filled.append(labels[section.key])
     return (
         FillLookup(
@@ -3552,16 +3559,44 @@ def recover_from_saved_runs(project: Project, template, target, target_kind: str
     return recovery
 
 
-def fill_problem(project: Project, generation: TemplateGeneration) -> Optional[str]:
-    """Why a fill of this run can only move the same blanks, or ``None``.
+def fill_complete_message(template) -> str:
+    """Why a fill has nothing to do: every section on the saved document is complete.
 
-    A fill is refused before its card when every section left to fill is one
-    whose saved answer is itself blank (or the answer is an unrenderable visual):
-    the repair would redraw exactly the blanks the document already shows, so the
-    right next step is a fresh answer for that section or a person's own edit —
-    not a model call that cannot do better than the answer already stored.
-    A section the answer *can* complete is not this problem: the fill repairs it
-    from the database (see :func:`recover_from_saved_runs`). No model is called.
+    The one sentence every "nothing left" path returns (the proposal check, the
+    write and the fill itself), and it names the tools that can still do
+    something — a fresh answer for one section, or a person's own edit. A
+    whole-document run (a conversion writes one for every section) is never the
+    reason, so a fill right after a conversion cannot be refused for work the
+    conversion did not actually finish.
+    """
+    return (
+        f"Every section of “{template.name}” on this saved document is complete, so there is nothing left "
+        "to fill. To change a section that is already filled, regenerate it for a fresh answer "
+        "(regenerate_template_section) or edit a card or row (edit_template_card / edit_template_row); "
+        "to rewrite the whole document from new text, convert_to_template."
+    )
+
+
+def fill_problem(project: Project, generation: TemplateGeneration) -> Optional[str]:
+    """Why a fill of this run has nothing a re-render can give it, or ``None``.
+
+    Read from the saved document, never from the run's own statuses — a
+    conversion stores a row for every section however it was written. Three
+    answers, and only the last refuses:
+
+    * every section on the page is complete: nothing left to fill
+      (:func:`fill_complete_message`), refused;
+    * a section left to fill has no stored answer (the model is simply asked),
+      or one that completes it / is newer than the page (the fill repairs it
+      from the database, see :func:`recover_from_saved_runs`), or the model
+      answered it only partly (a fill asks again for a better answer): offered;
+    * every section left to fill has a saved answer that is itself blank and is
+      exactly what the page already shows — a re-render can only draw the same
+      blanks, so the next step is a fresh answer for that section
+      (``regenerate_template_section``) or a person's own edit
+      (``edit_template_card`` / ``edit_template_row``): refused.
+
+    No model is called either way.
     """
     from plane.utils.template_blocks import render_blocks
 
@@ -3574,30 +3609,37 @@ def fill_problem(project: Project, generation: TemplateGeneration) -> Optional[s
     if error:
         return error
     if not lookup.to_fill:
-        return (
-            f"Every section of “{lookup.template.name}” on this document already has content, so there is "
-            "nothing to fill. Regenerate one section (regenerate_template_section) or edit a card or row instead."
-        )
+        return fill_complete_message(lookup.template)
+    template = lookup.template
+    current = _document_html(project, lookup.target_kind, lookup.target_id)
+    shown = section_bodies(current, template.id, [section.key for section in template.sections.all()])
     rows = {row.key: row for row in generation.section_runs.all()}
+    blanks_on_page = lookup.blank or {}
     stuck = []
-    for section in lookup.template.sections.all():
+    for section in template.sections.all():
         if section.key not in lookup.to_fill:
             continue
         row = rows.get(section.key)
-        if row is None or row.data is None:
-            return None  # Nothing stored: a source is genuinely needed.
+        if row is None or row.data is None or row.status == STATUS_PARTIAL:
+            return None  # No answer, or only a partial one: a fill has real work.
         body = render_blocks(section.blocks or [], row.data, section={"blocks": section.blocks or []}, project=project)
         count = _blank_values_in(body, section.blocks or [])
-        if not count:
-            return None  # The stored answer completes it: this fill repairs it.
+        same_blank = (
+            count > 0
+            and section.heading in blanks_on_page
+            and _normalize_html(body) == _normalize_html(shown.get(section.key))
+        )
+        if not same_blank:
+            return None  # The stored answer completes it, or is newer than the page.
         stuck.append((section.heading, count))
     if not stuck:
         return None
     named = ", ".join(f"{heading} ({count} blank value{'s' if count != 1 else ''})" for heading, count in stuck)
     return (
-        f"Every section left to fill already has a saved answer that is itself blank: {named}. "
-        "Filling again would draw the same blanks. Regenerate that section for a fresh answer "
-        "(regenerate_template_section) or write the values in yourself (edit_template_card), then fill the rest."
+        f"Every section left to fill already has all a re-render can give it: {named}. "
+        "Its saved answer is itself blank, so filling again would draw the same blanks. Regenerate that "
+        "section for a fresh answer (regenerate_template_section) or write the values in yourself "
+        "(edit_template_card / edit_template_row), then fill the rest."
     )
 
 
@@ -3616,6 +3658,10 @@ def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
     lookup, error = fill_lookup(user, slug, project, args)
     if error:
         return {"error": error}
+    # The same refusal the card makes: the saved document is complete, or every
+    # section left to fill has nothing a re-render can give it.
+    if problem := fill_problem(project, lookup.generation):
+        return {"error": problem}
     generation = lookup.generation
     return create_document(
         user,

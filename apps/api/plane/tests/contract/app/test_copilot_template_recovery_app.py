@@ -71,7 +71,8 @@ SECTIONS = [
 GOOD = {
     "needs": {"0": {"rows": [{"from": "Billing"}]}},
     "requests": {"0": {"cards": [{"title": "Create", "who": "Admin", "refused_when": ["no role", "no key"]}]}},
-    "notes": {"0": {"paragraphs": ["Some notes."]}},
+    # A free-text section's stored answer is the prose itself.
+    "notes": "<p>Some notes.</p>",
 }
 
 #: The OWNIT-132 shape: the stored answer draws cards whose every value is blank.
@@ -93,7 +94,13 @@ def task_template(project):
 
 
 def _render(template, section, data) -> str:
-    """The section body ``render_blocks`` draws for ``data`` — what a stored answer shows."""
+    """The section body ``render_blocks`` draws for ``data`` — what a stored answer shows.
+
+    A free-text section has no blocks, and its answer is stored as the body itself
+    (the shape a conversion keeps), so that is what it shows.
+    """
+    if not (section.blocks or []) and isinstance(data, str):
+        return data
     return render_blocks(section.blocks or [], data, section={"blocks": section.blocks or []})
 
 

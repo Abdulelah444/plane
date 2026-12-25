@@ -613,7 +613,9 @@ class TestFillInPlace:
             {"project_id": str(project.id), "generation_id": first["generation_id"], "text": "src two"},
         )
         assert "error" in second
-        assert "already has content" in second["error"]
+        # It says the document is complete now, and names what can still be done.
+        assert "complete" in second["error"] and "nothing left to fill" in second["error"]
+        assert "regenerate_template_section" in second["error"]
 
     def test_create_document_on_an_existing_skeleton_fills_in_place(
         self, project, create_user, task_template, monkeypatch
@@ -917,7 +919,7 @@ class TestEdgeCases:
             {"project_id": str(project.id), "generation_id": filled["generation_id"], "text": "src2"},
         )
         assert "error" in again
-        assert "already has content" in again["error"]
+        assert "complete" in again["error"] and "nothing left to fill" in again["error"]
 
 
 # ---------------------------------------------------------------------------
