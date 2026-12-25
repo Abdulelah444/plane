@@ -43,6 +43,26 @@ def resolve(user, slug: str, attachment_id: str) -> Optional[FileAsset]:
         return None
 
 
+def resolve_by_id(slug: str, attachment_id: str) -> Optional[FileAsset]:
+    """A chat attachment in this workspace by id alone, or ``None``.
+
+    Used only to *name* an attachment in a step line, where there is no acting
+    user to scope by. It is never used to read bytes: :func:`resolve` stays the
+    gate for content.
+    """
+    if not attachment_id:
+        return None
+    try:
+        return FileAsset.objects.filter(
+            pk=attachment_id,
+            workspace__slug=slug,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            is_deleted=False,
+        ).first()
+    except Exception:  # noqa: BLE001 - a bad UUID must resolve to "not found"
+        return None
+
+
 def read_bytes(asset: FileAsset) -> Optional[bytes]:
     """The stored bytes of an attachment, through the internal storage client."""
     from plane.settings.storage import S3Storage, StorageUnavailable

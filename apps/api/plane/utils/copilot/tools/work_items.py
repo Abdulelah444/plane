@@ -37,7 +37,10 @@ from plane.utils.copilot._helpers import (
     _bulk_targets,
     _change_fields,
     _chat_attachment_bytes,
+    _clean_step_text,
+    _is_uuid,
     _issue_identifier,
+    _reference_name,
     _resolve_issue,
     _resolve_label_objects,
     _resolve_member_ids,
@@ -1652,14 +1655,20 @@ def _activity_search_work_items(args, index, total):
     return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
 
 
+def _work_item_target(args):
+    """The work item as a line reads it: its identifier, never its UUID."""
+    identifier = args.get("identifier")
+    if _is_uuid(identifier):
+        return _reference_name("work_item", identifier, "identifier")
+    return _clean_step_text(identifier) or "a work item"
+
+
 def _activity_get_work_item(args, index, total):
-    target = args.get("identifier") or args.get("project_id") or "work items"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    return f"Reading {_work_item_target(args)}" + (f", part {index} of {total}" if total > 1 else "")
 
 
 def _activity_read_work_item(args, index, total):
-    target = args.get("identifier") or args.get("project_id") or "work items"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    return f"Reading {_work_item_target(args)}" + (f", part {index} of {total}" if total > 1 else "")
 
 
 def _activity_list_work_item_comments(args, index, total):

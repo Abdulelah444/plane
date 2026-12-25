@@ -14,8 +14,9 @@ them per area) means a resolution rule lives in one place too.
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Optional
+from typing import Callable, Optional
 
+from django.db.models import Q
 from django.utils import timezone
 
 from plane.db.models import (
@@ -1111,7 +1112,8 @@ def target_phrase(entity_key, args) -> str:
         )
         target = pick(_TARGET_KEYS)
         if not target:  # only UUIDs were given: say the noun, never the id
-            phrase = plural
+            # "Reading page", not "Reading pages": one item is named or implied.
+            phrase = plural if first in _QUERY_KEYS else ("an item" if singular == "item" else f"a {singular}")
         elif key == "work_item" and first in _WORK_ITEM_WORDS:
             # "Reading OWNIT-12", never "Reading work item \"OWNIT-12\"".
             phrase = target
@@ -1135,6 +1137,282 @@ def target_phrase(entity_key, args) -> str:
 def _step_line(text: str) -> str:
     """Collapse an activity line to one line, capped at :data:`STEP_LINE_MAX`."""
     return _clip_step_line(text)
+
+
+# The model (key, kind): which entity's column a UUID in ``args`` belongs to,
+# and whether the step line shows the whole column ("page name") or its last
+# part ("vault file" -> its basename).
+_REFERENCE_KEYS = {
+    "identifier": ("work_item", "identifier"),
+    "work_item_id": ("work_item", "identifier"),
+    "issue_id": ("work_item", "identifier"),
+    "page_id": ("page", "name"),
+    "module_id": ("module", "name"),
+    "cycle_id": ("cycle", "name"),
+    "project_id": ("project", "identifier"),
+    "view_id": ("view", "name"),
+    "label_id": ("label", "name"),
+    "state_id": ("state", "name"),
+    "member_id": ("member", "name"),
+    "assignee_id": ("member", "name"),
+    "attachment_id": ("attachment", "basename"),
+    "file_id": ("vault_file", "basename"),
+}
+
+# A reference never travels raw to the panel; one that will not resolve is
+# reported as a plain noun instead — "Reading a page", never "Reading 7dad…".
+_REFERENCE_NOUNS = {
+    "work_item": "a work item",
+    "page": "a page",
+    "module": "a module",
+    "cycle": "a cycle",
+    "project": "a project",
+    "view": "a view",
+    "label": "a label",
+    "state": "a state",
+    "member": "a member",
+    "attachment": "a file",
+    "vault_file": "a vault file",
+}
+
+# A paged file read carries the heading id it jumped to ("h2"); the heading's
+# name is what the reader recognises.
+_SECTION_IDS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+
+# The scope of the activity line being built: ``{"workspace": slug, "names":
+# {(entity, id): name}}``. A step line resolves the ids it carries once, before
+# it is built (:func:`_prime_activity_line`), so a read that pages a 24-page
+# document names the same page 24 times with a single lookup. It is created per
+# call and discarded with the line, so no name can outlive the call that
+# resolved it — or leak into another turn, thread or test.
+_active_scope: dict = {}
+
+
+def _last_part(value) -> str:
+    """The last non-empty path part: ``"/Specs/Tenancy.md"`` -> ``"Tenancy.md"``."""
+    parts = [part for part in str(value or "").split("/") if part]
+    return parts[-1] if parts else ""
+
+
+def _safe_path(value):
+    """A file path fit for a step line, or ``None`` when it carries an id.
+
+    A path is the one place an id can ride along unseen (``/<uuid>.md``), so a
+    path with a UUID in any part is not printed at all: the caller then names
+    the file itself, which is the only thing worth knowing.
+    """
+    text = _clean_step_text(value)
+    for part in text.split("/"):
+        part = part.strip(" .")
+        stem = part.rsplit(".", 1)[0] if "." in part else part
+        if _is_uuid(part) or _is_uuid(stem):
+            return None
+    # ``_clean_step_text`` blanks a UUID-bearing value ("<uuid>.md" keeps only
+    # its extension), so empty means "nothing printable", not "no path".
+    return text or None
+
+
+def _reference_value(entity: str, kind: str, value: str, workspace) -> Optional[str]:
+    """Look one entity up by its machine id; its display name, or ``None``.
+
+    One indexed lookup on the primary key. A row is only reported when it lives
+    in the workspace the turn runs in, so a stray id from another workspace can
+    never be named back to this one.
+    """
+    from plane.db.models import Cycle, Issue, Module, Page, Project, ProjectVaultFile
+    from plane.db.models import Label as LabelModel
+    from plane.db.models import ProjectPage as ProjectPageModel
+    from plane.db.models import State as StateModel
+    from plane.db.models import User
+    from plane.utils import copilot_attachment
+
+    if entity == "work_item":
+        issue = Issue.all_objects.filter(pk=value).values("project__identifier", "sequence_id").first()
+        if issue is None or issue["sequence_id"] is None:
+            return None
+        return f"{issue['project__identifier']}-{issue['sequence_id']}"
+    if entity == "vault_file":
+        row = (
+            ProjectVaultFile.objects.filter(pk=value, deleted_at__isnull=True)
+            .values("name", "project__workspace__slug")
+            .first()
+        )
+        if row is None or (workspace and row["project__workspace__slug"] != workspace):
+            return None
+        return _last_part(row["name"])
+    if entity == "attachment":
+        if not workspace:
+            return None
+        asset = copilot_attachment.resolve_by_id(workspace, value)
+        if asset is None:
+            return None
+        return _last_part((asset.attributes or {}).get("name") or "")
+    if entity == "member":
+        member = User.objects.filter(pk=value).values("first_name", "last_name", "email").first()
+        if member is None:
+            return None
+        name = " ".join(part for part in (member["first_name"], member["last_name"]) if part).strip()
+        return name or member["email"] or ""
+    if entity == "project":
+        row = Project.objects.filter(pk=value, workspace__slug=workspace).values("identifier", "name").first()
+        if row is None:
+            return None
+        return row["identifier"] or row["name"]
+    if entity == "page":
+        # A page reaches a project through ProjectPage, not a foreign key.
+        page = Page.objects.filter(pk=value).values("name", "workspace__slug").first()
+        if page is None:
+            return None
+        if page["workspace__slug"] == workspace:
+            return page["name"] or None
+        shared = ProjectPageModel.objects.filter(
+            page_id=value, project__identifier__iexact=workspace, deleted_at__isnull=True
+        ).exists()
+        return (page["name"] or None) if shared else None
+    scoped = {
+        "module": Module,
+        "cycle": Cycle,
+        "label": LabelModel,
+        "state": StateModel,
+    }
+    # ``workspace`` is a slug, or (as step lines often get it) a project's
+    # identifier; a row is named only when it belongs to one of them.
+    row = (
+        scoped[entity]
+        .objects.filter(pk=value)
+        .filter(Q(workspace__slug=workspace) | Q(project__identifier__iexact=workspace))
+        .values("name")
+        .first()
+    )
+    return (row or {}).get("name") or None
+
+
+def _reference_name(entity, value, kind: str = "name", workspace=None, display=None) -> str:
+    """The human name a step line shows for a machine id, or a plain noun.
+
+    Every read-tool label goes through here before it is printed, so the panel
+    never shows a raw UUID. A UUID is looked up once per turn (see
+    :func:`_prime_reference_names`) and the lookup is remembered; anything that
+    fails to resolve — wrong workspace, deleted row, no database at all —
+    degrades to the entity's noun ("a page", "the file"), never to the id.
+
+    ``display`` stores a name a tool already resolved (``read_page`` finds its
+    page by name or id; the resolver's job is only to know which), so that
+    lookup is never repeated.
+    """
+    entity = entity if isinstance(entity, str) else ""
+    noun = _REFERENCE_NOUNS.get(entity, "an item")
+    try:
+        if not _is_uuid(value):
+            return _clean_step_text(value) or noun
+        value = str(value)
+        # A name belongs to the workspace it was resolved in: asking for the
+        # same id under another workspace resolves again rather than borrowing.
+        scope_workspace = workspace or _active_scope.get("workspace")
+        names = _active_scope.setdefault("names", {})
+        key = (entity, value, scope_workspace)
+        if display is not None:
+            names[key] = _clean_step_text(display) or noun
+            return names[key]
+        if key not in names:
+            try:
+                name = _reference_value(entity, kind, value, scope_workspace)
+            except Exception:  # noqa: BLE001 - a lookup must never raise
+                name = None
+            names[key] = _clean_step_text(name) or noun
+        return names[key]
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return noun
+
+
+def _prime_reference_names(user, slug: str, args) -> None:
+    """Fill the step-line name cache for one tool call, on one connection slot.
+
+    ``_reference_name`` is called when the step line is built, which may be on
+    a worker thread. Resolving here — on the connection slot the read is about
+    to use — means the worker only reads the cache: each id is resolved once,
+    in one indexed lookup, and a resolver that cannot reach the database
+    degrades to the plain noun instead of failing the line.
+    """
+    if isinstance(slug, str) and slug:
+        _active_scope["workspace"] = slug
+    if not isinstance(args, dict):
+        return
+    for key, (entity, kind) in _REFERENCE_KEYS.items():
+        value = args.get(key)
+        if isinstance(value, str) and _is_uuid(value.strip()):
+            _reference_name(entity, value.strip(), kind)
+
+
+def _prime_activity_line(tool: str, args, user=None, slug: str = "", fresh: bool = True) -> None:
+    """Resolve the ids a tool call needs before its activity line is built.
+
+    ``fresh`` starts a new scope (the default: one tool call, one scope). A
+    read that pages through a document passes ``fresh=False`` so each page
+    reuses the name resolved for the first, instead of looking it up again.
+
+    Never raises: naming a step is cosmetic, so a failure here leaves the scope
+    cold and the line says the plain noun.
+    """
+    from plane.utils.copilot.base import registry
+    from plane.utils.exception_logger import log_exception
+
+    # A fresh scope per call: ids resolved here are reused by every page of
+    # the same read, and by nothing after it. A tool whose labels need more
+    # than the shared keys primes that too, through ``prime``.
+    if fresh:
+        _active_scope.clear()
+    try:
+        _prime_reference_names(user, slug, args)
+        entry = registry.get(tool)
+        prime = entry.prime if entry is not None else None
+        if prime is not None:
+            prime(user, slug, args if isinstance(args, dict) else {})
+    except Exception as e:  # noqa: BLE001 - a label must never end a turn
+        log_exception(e)
+
+
+def _section_name(section) -> str:
+    """The heading a paged read jumped to: ``"h2"`` stays an id, a name is a name."""
+    text = _clean_step_text(section)
+    return "" if text.strip().lower() in _SECTION_IDS else text
+
+
+def _document_phrase(name_key: str = "name", path_key: str = "path", section_key: str = "section") -> Callable:
+    """The object of a paged file read: ``'the file "Tenancy.md", section "Pricing"'``.
+
+    A file is named by its basename (a full vault path is long and repeats the
+    folder), and the section it is reading follows. A UUID in the name's place
+    is resolved to the file it names — or dropped for "the file" — so a raw id
+    never reaches the panel. Never raises.
+    """
+
+    def phrase(args) -> str:
+        try:
+            args = args if isinstance(args, dict) else {}
+            # The value that names the file: a path, or a name the model gave.
+            raw = args.get(name_key)
+            raw = raw.strip() if isinstance(raw, str) else ""
+            path = _safe_path(args.get(path_key))
+            if not raw and path:
+                # One key (a vault path) carries both the file and the text.
+                raw = path
+            if raw and _is_uuid(raw):
+                # An id names nothing on its own: look the file up, or say "the file".
+                name = _reference_name("attachment", raw, "basename")
+                file_phrase = "the file" if name == _REFERENCE_NOUNS["attachment"] else f'the file "{name}"'
+            else:
+                # A path is named by its basename, not its folder.
+                basename = _last_part(_safe_path(raw) or "") if raw else _last_part(path or "")
+                file_phrase = f'the file "{basename}"' if basename else "the file"
+            section = _section_name(args.get(section_key))
+            if section:
+                file_phrase = f'{file_phrase}, section "{section}"'
+            return _clip_step_line(file_phrase)
+        except Exception:  # noqa: BLE001 - a label must never raise
+            return "the file"
+
+    return phrase
 
 
 def _resolve_member_ids(project_id, refs) -> tuple[list, list]:

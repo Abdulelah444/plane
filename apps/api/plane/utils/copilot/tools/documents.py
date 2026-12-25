@@ -6,6 +6,7 @@
 
 from plane.utils.copilot.base import Tool, registry
 from plane.utils.copilot._helpers import (
+    _document_phrase,
     _resolve_issue,
     _resolve_project,
 )
@@ -84,9 +85,11 @@ def _activity_extract_document_structure(args, index, total):
     return "Extracting the document's structure"
 
 
+_attachment_phrase = _document_phrase(name_key="attachment_id", path_key="path")
+
+
 def _activity_read_attachment(args, index, total):
-    target = args.get("path") or args.get("attachment_id") or "the file"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    return f"Reading {_attachment_phrase(args)}" + (f", part {index} of {total}" if total > 1 else "")
 
 
 TOOLS = [

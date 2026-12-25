@@ -72,6 +72,10 @@ class Tool:
     # write tool that neither implements an inverse nor opts out is a coverage
     # error, caught by ``test_ai_copilot_undo``.
     undoable: Optional[bool] = None
+    # ``(user, slug, args) -> None``: resolve what ``activity_line`` needs
+    # (an id's display name) before the line is built, on the connection that
+    # will serve the read. Optional; never raises.
+    prime: Optional[Callable] = None
     # ``False`` marks a write as explicitly not undoable (its card says so); any
     # other value is derived from whether ``inverse`` is set.
     no_undo_reason: str = ""

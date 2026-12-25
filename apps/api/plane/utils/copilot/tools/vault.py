@@ -7,6 +7,7 @@
 from plane.utils.copilot.base import Tool, registry
 from plane.utils.copilot._helpers import (
     _chat_attachment_bytes,
+    _document_phrase,
     _resolve_project,
 )
 from crum import set_current_user
@@ -189,8 +190,10 @@ def _activity_vault_file_info(args, index, total):
 
 
 def _activity_vault_read_file(args, index, total):
-    target = args.get("path") or args.get("attachment_id") or "the file"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    # One argument carries both the file and the page of text; a path is a
+    # name, not an id, so the line reads its basename.
+    phrase = _document_phrase(name_key="path", path_key="path")(args)
+    return f"Reading {phrase}" + (f", part {index} of {total}" if total > 1 else "")
 
 
 TOOLS = [

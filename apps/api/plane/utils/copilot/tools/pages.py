@@ -13,10 +13,13 @@ from plane.db.models import (
 )
 from plane.utils.copilot._helpers import (
     MAX_CONTEXT_ITEMS,
+    _REFERENCE_NOUNS,
     _can_edit_page,
     _is_project_admin,
+    _reference_name,
     _resolve_page,
     _resolve_project,
+    _section_name,
 )
 from plane.utils.copilot_registry import (
     page_queryset,
@@ -775,8 +778,22 @@ def _activity_list_page_versions(args, index, total):
 
 
 def _activity_read_page(args, index, total):
-    target = args.get("page_id") or args.get("project_id") or "a page"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    name = _reference_name("page", args.get("page_id"), "name")
+    line = "Reading a page" if name == _REFERENCE_NOUNS["page"] else f'Reading the page "{name}"'
+    section = _section_name(args.get("section"))
+    if section:
+        line += f', section "{section}"'
+    return line + (f", part {index} of {total}" if total > 1 else "")
+
+
+def _prime_read_page(user, slug, args):
+    """Resolve page_id to the page's name, when it is a name at all."""
+    try:
+        page = _resolve_page(user, slug, args.get("project_id"), args.get("page_id") or "")
+        if page is not None and page.name:
+            _reference_name("page", args.get("page_id"), "name", display=page.name)
+    except Exception:  # noqa: BLE001 - a step line must never fail the turn
+        return
 
 
 TOOLS = [
@@ -1049,6 +1066,7 @@ TOOLS = [
         run=_run_read_page,
         describe=_describe_read_page,
         activity_line=_activity_read_page,
+        prime=_prime_read_page,
     ),
     Tool(
         name='search_pages',

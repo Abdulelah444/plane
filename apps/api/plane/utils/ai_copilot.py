@@ -43,6 +43,7 @@ from plane.utils.copilot import (
 )
 from plane.utils.copilot._helpers import (
     _clean_step_text,
+    _prime_activity_line,
     _resolve_project,
     _resolve_workspace,
     _step_line,
@@ -487,15 +488,40 @@ def _general_activity_line(tool: str) -> Callable:
     return label
 
 
-def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
+# The keys that say "continue where the last page stopped": a read that passes
+# one is the same document as the read before it, not a new one.
+_PAGING_KEYS = ("cursor", "offset")
+
+
+def _read_signature(tool: str, args) -> tuple:
+    """What makes two read calls the same read, for naming purposes.
+
+    The tool plus the target it reads — everything but the paging position.
+    Two pages of one document share a signature, so the document's name is
+    resolved once; two different documents do not.
+    """
+    args = args if isinstance(args, dict) else {}
+    return (tool, tuple(sorted((key, str(value)) for key, value in args.items() if key not in _PAGING_KEYS)))
+
+
+def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str = "", fresh: bool = True) -> str:
     """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5".
 
-    Never raises: a broken label is a cosmetic problem, not a reason to end a
-    turn, so any failure falls back to the plain "Reading <tool name>" line.
+    ``workspace`` is the slug an id in ``args`` is resolved against; without it
+    the line infers one from the arguments, and an id that cannot be named is
+    shown as a plain noun. ``fresh`` opens a new name scope; a paged read
+    passes ``False`` after its first page so the name is looked up once. Never
+    raises: a broken label is a cosmetic problem, not a reason to end a turn,
+    so any failure falls back to the plain "Reading <tool name>" line.
     """
     if tool == "load_tools":
         return "Loading tools"
     entry = registry.get(tool)
+    # Resolve any ids the line needs first: the tool's own resolver, then the
+    # general one for the shared keys. Both are best-effort.
+    args = args if isinstance(args, dict) else {}
+    slug = workspace or _clean_step_text(args.get("project_id")) or _clean_step_text(args.get("slug"))
+    _prime_activity_line(tool, args, slug=slug, fresh=fresh)
     if entry is not None and entry.activity_line is not None:
         try:
             return _step_line(entry.activity_line(args, index, total))
@@ -1939,6 +1965,9 @@ def run_loop(
     # budget and the usage screen. Providers that do not report usage leave this
     # at zero.
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "calls": 0}
+    # The reads this turn has already named, so another page of the same
+    # document reuses its name instead of looking it up again (see _read_signature).
+    turn_reads: set = set()
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
     for round_index in range(MAX_TOOL_ROUNDS):
@@ -2101,6 +2130,17 @@ def run_loop(
                 area = (item["args"].get("area") or "").strip()
                 if area in _area_names():
                     loaded_areas.add(area)
+
+        # Name the ids this round's reads carry, before any line is built: the
+        # step lines are emitted below, some from a worker thread, so each name
+        # is resolved here, once, on the connection that will serve the read.
+        # A continuation of a read already named in this turn (another page of
+        # the same document) reuses that name instead of looking it up again.
+        for index in read_indices:
+            item = parsed[index]
+            signature = _read_signature(item["call"]["name"], item["args"])
+            _prime_activity_line(item["call"]["name"], item["args"], user, slug, fresh=signature not in turn_reads)
+            turn_reads.add(signature)
 
         # Run the round's read calls. A single read still runs inline (the common
         # case, and keeps the request thread's DB connection/transaction intact);

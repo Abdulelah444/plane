@@ -239,8 +239,9 @@ class TestGeneralActivityLines:
         assert self.line("get", {"entity": "work_item", "id": "OWNIT-12"}) == "Reading OWNIT-12"
 
     def test_get_with_only_a_uuid_says_the_noun(self):
-        line = self.line("get", {"entity": "work_item", "id": self.UUID})
-        assert line == "Reading work items"
+        line = self.line("get", {"entity": "work_item", "id": f"  {self.UUID}"})
+        # One item is named or implied: "a work item", never "work items".
+        assert line == "Reading a work item"
         assert self.UUID not in line
 
     def test_list_reports_a_query_and_a_project_scope(self):
@@ -254,12 +255,13 @@ class TestGeneralActivityLines:
 
     def test_list_ignores_a_scoped_uuid(self):
         line = self.line("list", {"entity": "page", "filters": {"project_id": self.UUID}})
-        assert line == "Listing pages"
+        assert line == "Listing a page"
         assert self.UUID not in line
 
     def test_describe_reads_as_a_lookup(self):
-        assert self.line("describe", {"entity": "vault_file"}) == "Looking up vault files"
-        assert self.line("describe", {}) == "Looking up an entity"
+        assert self.line("describe", {"entity": "vault_file"}) == "Looking up a vault file"
+        # No entity at all: the helper's own noun, not a machine string.
+        assert self.line("describe", {}) == "Looking up an item"
 
     def test_a_section_is_named(self):
         line = self.line("get", {"entity": "module", "id": "Tenancy", "section": "h2"})
@@ -304,6 +306,228 @@ class TestGeneralActivityLines:
         from plane.utils.copilot._helpers import target_phrase
 
         # An alias resolves to the registry entity, so the plural is right.
-        assert target_phrase("issue", {}) == "work items"
-        assert target_phrase("quicklink", {}) == "quick links"
-        assert target_phrase("draft_issue", {}) == "draft work items"
+        assert target_phrase("issue", {}) == "a work item"
+        assert target_phrase("quicklink", {}) == "a quick link"
+        assert target_phrase("draft_issue", {}) == "a draft work item"
+
+
+@pytest.mark.unit
+class TestHumanNamesInStepLines:
+    """A step line names what it reads, never the machine id it was given.
+
+    The panel shows one line per read, so "Reading the page "Renewals"" is the
+    line a person gets; "Reading 7dad219a-…" is not. The ids a tool call carries
+    are resolved before the line is built, in one lookup per id, and anything
+    that will not resolve (another workspace, a deleted row, no database at all)
+    falls back to a plain noun rather than the id. Without a database these
+    tests pin the fallback; ``TestReferenceNames`` pins the lookups themselves.
+    """
+
+    UUID = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+    OTHER = "0b9c1d2e-3f40-4a51-8b62-7c8d9e0f1a2b"
+
+    def line(self, tool, args, index=1, total=1):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        return ai_copilot_module._activity_line(tool, args, index, total)
+
+    def test_read_page_names_the_page_not_its_id(self):
+        line = self.line("read_page", {"project_id": "OWNIT", "page_id": self.UUID})
+        assert line == "Reading a page"
+        assert self.UUID not in line
+
+    def test_read_page_names_the_section(self):
+        line = self.line("read_page", {"project_id": "OWNIT", "page_id": "Renewals", "section": "Pricing"})
+        assert line == 'Reading the page "Renewals", section "Pricing"'
+
+    def test_a_heading_id_is_not_printed_as_a_section_name(self):
+        # The model pages by heading id ("h2"); its name is what a reader knows.
+        line = self.line("read_page", {"project_id": "OWNIT", "page_id": "Renewals", "section": "h2"})
+        assert line == 'Reading the page "Renewals"'
+
+    def test_attachment_names_its_basename_and_section(self):
+        line = self.line("read_attachment", {"attachment_id": self.UUID, "section": "h3"})
+        assert line == "Reading the file"
+        assert self.UUID not in line
+        line = self.line("read_attachment", {"attachment_id": "spec.docx", "section": "Scope"})
+        assert line == 'Reading the file "spec.docx", section "Scope"'
+
+    def test_vault_read_uses_the_basename_of_the_path(self):
+        line = self.line("vault_read_file", {"project_id": "OWNIT", "path": "/Specs/Designs/Tenancy-source.md"})
+        assert line == 'Reading the file "Tenancy-source.md"'
+        line = self.line("vault_read_file", {"project_id": "OWNIT", "path": "/Specs/Tenancy.md", "section": "Pricing"})
+        assert line == 'Reading the file "Tenancy.md", section "Pricing"'
+
+    @pytest.mark.parametrize(
+        "tool,args",
+        [
+            ("read_page", {"project_id": "OWNIT", "page_id": UUID}),
+            ("read_page", {"project_id": "OWNIT", "page_id": UUID, "section": UUID}),
+            ("read_attachment", {"attachment_id": UUID}),
+            ("vault_read_file", {"project_id": "OWNIT", "path": f"  /{UUID}.md  "}),
+            ("vault_read_file", {"project_id": "OWNIT", "path": f"  {UUID}  "}),
+            ("get_work_item", {"project_id": "OWNIT", "identifier": UUID}),
+            ("list_work_item_comments", {"project_id": "OWNIT", "identifier": UUID}),
+            ("vault_file_info", {"project_id": "OWNIT", "path": f"  {UUID}  "}),
+        ],
+    )
+    def test_no_line_ever_carries_a_uuid(self, tool, args):
+        line = self.line(tool, args)
+        assert line, "a step line is never empty"
+        assert len(line) <= 100
+        assert "\n" not in line
+        assert "_" not in line, "an underscored tool name never reaches the panel"
+        assert self.UUID not in line
+
+    def test_a_padded_id_is_still_an_id(self):
+        # A model may pad a value; surrounding space must not turn an id into
+        # something the line prints as if it were a name.
+        line = self.line("get", {"entity": "work_item", "id": self.UUID})
+        assert line == "Reading a work item"
+        assert self.UUID not in line
+
+    def test_document_phrase_never_raises(self):
+        from plane.utils.copilot._helpers import _document_phrase
+
+        phrase = _document_phrase()
+        for args in (None, [], "", {"path": object()}, {"name": {"bad": 1}}, {"attachment_id": 12345}):
+            assert isinstance(phrase(args), str)
+
+    def test_reference_name_never_raises(self):
+        from plane.utils.copilot._helpers import _reference_name
+
+        for entity, value in (
+            (None, None),
+            ("page", object()),
+            ({"bad": 1}, self.UUID),
+            ("no_such_entity", self.UUID),
+            ("page", ""),
+        ):
+            assert isinstance(_reference_name(entity, value), str)
+            assert self.UUID not in _reference_name(entity, value)
+
+    def test_prime_activity_line_never_raises(self):
+        from plane.utils.copilot._helpers import _prime_activity_line
+
+        for tool, args in (("no_such_tool", {"page_id": self.UUID}), ("read_page", None), (None, [])):
+            assert _prime_activity_line(tool, args) is None
+
+
+@pytest.mark.django_db
+class TestReferenceNames:
+    """The resolver behind those lines: one indexed lookup, scoped to the workspace."""
+
+    UUID_KEYS = [("page_id", "page"), ("module_id", "module"), ("project_id", "project")]
+
+    @pytest.fixture
+    def project(self, workspace, create_user):
+        from plane.db.models import Project, ProjectMember
+
+        project = Project.objects.create(name="Renewals", identifier="REN", workspace=workspace)
+        ProjectMember.objects.create(workspace=workspace, project=project, member=create_user, role=20, is_active=True)
+        return project
+
+    def line(self, tool, args, index=1, total=1):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        return ai_copilot_module._activity_line(tool, args, index, total)
+
+    def test_read_page_names_the_real_page(self, workspace, create_user, project):
+        from plane.db.models import Page, ProjectPage
+        from plane.utils.copilot._helpers import _active_scope
+
+        _active_scope.clear()
+        page = Page.objects.create(workspace=workspace, name="Renewals policy", owned_by=create_user)
+        ProjectPage.objects.create(project=project, page=page, workspace=workspace, created_by=create_user)
+        assert self.line("read_page", {"project_id": "REN", "page_id": str(page.id)}) == (
+            'Reading the page "Renewals policy"'
+        )
+
+    def test_the_same_id_is_resolved_once_within_a_call(self, workspace, create_user, project):
+        from plane.db.models import Page, ProjectPage
+        from plane.utils.copilot import _helpers
+
+        _helpers._active_scope.clear()
+        page = Page.objects.create(workspace=workspace, name="Paged doc", owned_by=create_user)
+        ProjectPage.objects.create(project=project, page=page, workspace=workspace, created_by=create_user)
+        calls = []
+        real = _helpers._reference_value
+
+        def counting(*args, **kwargs):
+            calls.append(args)
+            return real(*args, **kwargs)
+
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setattr(_helpers, "_reference_value", counting)
+        try:
+            args = {"project_id": "REN", "page_id": str(page.id)}
+            # One tool call resolves the ids its line needs, once...
+            from plane.utils import ai_copilot as ai_copilot_module
+
+            ai_copilot_module._activity_line("read_page", args, 1, 1)
+            # ...and every later page of that same read reuses the name.
+            for _ in range(5):
+                assert (
+                    ai_copilot_module._activity_line("read_page", args, 1, 1, fresh=False)
+                    == 'Reading the page "Paged doc"'
+                )
+        finally:
+            monkeypatch.undo()
+        assert len(calls) == 1
+
+    def test_a_second_page_of_one_document_is_the_same_read(self):
+        from plane.utils.ai_copilot import _read_signature
+
+        first = _read_signature("vault_read_file", {"project_id": "REN", "path": "/Specs/A.md"})
+        second = _read_signature("vault_read_file", {"project_id": "REN", "path": "/Specs/A.md", "cursor": "x"})
+        other = _read_signature("vault_read_file", {"project_id": "REN", "path": "/Specs/B.md"})
+        assert first == second, "a continuation of one read shares its name"
+        assert first != other, "a different document is a new read"
+
+    def test_a_page_from_another_workspace_is_not_named(self, workspace, create_user):
+        from plane.db.models import Page, Workspace
+        from plane.utils.copilot._helpers import _active_scope
+
+        _active_scope.clear()
+        other = Workspace.objects.create(name="Other", owner=create_user, slug="other-workspace")
+        page = Page.objects.create(workspace=other, name="Secret roadmap", owned_by=create_user)
+        line = self.line("read_page", {"project_id": "REN", "page_id": str(page.id)})
+        assert line == "Reading a page"
+        assert "Secret" not in line
+
+    def test_a_missing_or_malformed_id_degrades_to_a_noun(self):
+        from plane.utils.copilot._helpers import _active_scope
+
+        _active_scope.clear()
+        # A UUID that resolves to nothing (here, none of these exist) is a noun,
+        # never printed. Anything that is not an id is a name the model chose.
+        for value in ("7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a", "", None):
+            line = self.line("read_page", {"project_id": "REN", "page_id": value})
+            assert line == "Reading a page"
+        assert self.line("read_page", {"project_id": "REN", "page_id": "Renewals"}) == ('Reading the page "Renewals"')
+
+    def test_primer_resolves_with_one_lookup_per_id(self, project, create_user):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from plane.utils.copilot._helpers import _active_scope, _prime_reference_names
+
+        _active_scope.clear()
+        args = {"project_id": str(project.id), "page_id": "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"}
+        with CaptureQueriesContext(connection) as queries:
+            _prime_reference_names(create_user, "test-workspace", args)
+        # project_id -> one row; page_id -> one row. Both on a primary key index.
+        assert len(queries) == 2
+        for query in queries.captured_queries:
+            assert '"id" = ' in query["sql"] or '"id" IN ' in query["sql"]
+
+    def test_module_id_names_the_module(self, workspace, create_user, project):
+        from plane.db.models import Module, Workspace
+        from plane.utils.copilot._helpers import _active_scope, _reference_name
+
+        _active_scope.clear()
+        module = Module.objects.create(name="Tenancy", project=project, workspace=workspace)
+        assert _reference_name("module", str(module.id), "name", "test-workspace") == "Tenancy"
+        # In a workspace the module does not belong to, it is not named.
+        Workspace.objects.create(name="Other", owner=create_user, slug="other-workspace")
+        assert _reference_name("module", str(module.id), "name", "other-workspace") == "a module"
