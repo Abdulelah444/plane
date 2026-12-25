@@ -71,6 +71,7 @@ import { copilotSuggestions } from "./copilot-suggestions";
 import { useFloatingWindowGeometry } from "./window-geometry";
 import type { TCopilotContextChip } from "@/store/copilot-context.store";
 import { mergeScreenContext } from "@/store/copilot-context.store";
+import { lookupLabel } from "@/store/copilot-tool-labels";
 
 type Props = {
   workspaceSlug: string;
@@ -138,39 +139,6 @@ function formatBytes(bytes: number): string {
   const value = bytes / 1024 ** index;
   return `${value >= 10 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
 }
-
-const TOOL_LABEL_KEYS: Record<string, string> = {
-  search_work_items: "copilot.tools.searched_work_items",
-  get_work_item: "copilot.tools.read_a_work_item",
-  list_projects: "copilot.tools.listed_the_projects",
-  get_project_context: "copilot.tools.read_the_projects_context",
-  search_pages: "copilot.tools.searched_pages",
-  read_work_item: "copilot.tools.read_a_work_item",
-  read_attachment: "copilot.tools.read_the_attached_file",
-  extract_document_structure: "copilot.tools.extracted_the_documents_structure",
-  list_work_item_comments: "copilot.tools.read_comments",
-  list_threads: "copilot.tools.listed_comment_threads",
-  vault_list: "copilot.tools.listed_the_vault",
-  vault_search: "copilot.tools.searched_the_vault",
-  vault_file_info: "copilot.tools.read_a_vault_files_details",
-  vault_read_file: "copilot.tools.read_a_vault_file",
-  list_templates: "copilot.tools.listed_templates",
-  get_template: "copilot.tools.read_a_template",
-  list_template_flags: "copilot.tools.read_a_documents_flags",
-  apply_template: "copilot.tools.applied_a_template",
-  list_notifications: "copilot.tools.listed_notifications",
-  unread_notifications: "copilot.tools.summarised_unread_notifications",
-  get_notification: "copilot.tools.read_a_notification",
-  list_webhooks: "copilot.tools.listed_webhooks",
-  list_webhook_deliveries: "copilot.tools.read_webhook_deliveries",
-  list_work_item_activity: "copilot.tools.read_activity_history",
-  list_work_item_versions: "copilot.tools.read_version_history",
-  list_work_item_description_versions: "copilot.tools.read_description_history",
-  restore_work_item_description: "copilot.tools.restored_a_description_version",
-  list_archived_work_items: "copilot.tools.listed_archived_work_items",
-  list_deleted_work_items: "copilot.tools.listed_deleted_work_items",
-  list_page_versions: "copilot.tools.listed_page_versions",
-};
 
 const COUNT_LABEL_KEYS: Record<string, string> = {
   projects: "copilot.tools.projects_count",
@@ -1754,7 +1722,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           <ul className="mt-1 flex flex-col gap-1 pl-1">
                             {collapseToolResults(turn.toolResults).map((result) => (
                               <li key={result.id} className="text-caption-sm-regular text-secondary">
-                                {t(TOOL_LABEL_KEYS[result.tool] ?? `copilot.tools.${result.tool}`)}:{" "}
+                                {lookupLabel(t, result)}:{" "}
                                 <span className={cn(result.result.error ? "text-danger-primary" : "text-tertiary")}>
                                   {summarizeResult(t, result.tool, result.result)}
                                   {(result as { pageCount?: number }).pageCount &&

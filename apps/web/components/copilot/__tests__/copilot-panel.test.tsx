@@ -412,6 +412,38 @@ describe("CopilotPanel message actions", () => {
     expect(screen.getByTestId("copilot-save-as-page")).toBeTruthy();
   });
 
+  it("names each looked-up call by its tool and its target, never a machine name", async () => {
+    const user = userEvent.setup();
+    service.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "Moved." });
+      handlers.onEvent({
+        type: "tool_result",
+        id: "r1",
+        tool: "move_work_items",
+        result: { moved: 2 },
+        arguments: { work_item_ids: ["7dad219a-6a4b-4b4c-9a1a-0d4e0e0d2f21", "b"] },
+      });
+      handlers.onEvent({
+        type: "tool_result",
+        id: "r2",
+        tool: "read_page",
+        result: { name: "Renewals" },
+        arguments: {},
+      });
+      handlers.onEvent({ type: "done" });
+    });
+    renderPanel();
+    await sendMessage(user, "Move them");
+
+    const summary = screen.getByText("Looked up 2 things");
+    const list = summary.closest("details")?.textContent ?? "";
+    // The target the arguments name is shown, and no underscore or raw id is.
+    expect(list).toContain("Moving work items: 2 work items");
+    expect(list).toContain("Read page: page");
+    expect(list).not.toContain("_");
+    expect(list).not.toContain("7dad219a");
+  });
+
   it("hides the cards and Sources when the person turns those surfaces off", async () => {
     const user = userEvent.setup();
     service.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {

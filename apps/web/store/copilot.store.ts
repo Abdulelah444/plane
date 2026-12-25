@@ -38,6 +38,7 @@ import {
   type TPlaceOutcome,
   type TPlaceVisualArgs,
 } from "@/components/copilot/copilot-visual-place";
+import { clientStep } from "@/store/copilot-tool-labels";
 import { placeStore, visualKey } from "@/store/place.store";
 
 const copilotService = new AICopilotService();
@@ -577,6 +578,16 @@ export class CopilotStore implements ICopilotStore {
   /** The live translator the follow-up chips use; English by default. */
   private translate: (key: string, params?: Record<string, unknown>) => string = defaultTranslator;
 
+  /**
+   * The same translator, for the client's own step lines: a key the default
+   * copy does not know reads as nothing, so a step line can fall back to its
+   * plain phrase instead of printing ``copilot.steps.proposing_a_change``.
+   */
+  private stepText = (key: string, params?: Record<string, unknown>): string => {
+    const text = this.translate(key, params);
+    return text === key ? "" : text;
+  };
+
   constructor() {
     makeObservable(this, {
       isOpen: observable,
@@ -1084,7 +1095,9 @@ export class CopilotStore implements ICopilotStore {
         status: "waiting",
         proposed_at: e.action.proposed_at ?? new Date().toISOString(),
       });
-      this.pushStep(turn, "Proposing a change");
+      // The step is the user's language, not a fixed English sentence; the
+      // server streams a specific line per call right after it.
+      this.pushStep(turn, clientStep(this.stepText, "proposing_a_change"));
     } else if (e.type === "plan_proposed" && e.plan) {
       // A grouped job: each step becomes a card, and the plan id is recorded so
       // the decision can carry ``plan_id`` and the server runs the steps in order.
@@ -1096,7 +1109,7 @@ export class CopilotStore implements ICopilotStore {
           proposed_at: step.proposed_at ?? new Date().toISOString(),
         });
       }
-      this.pushStep(turn, `Proposing a plan of ${e.plan.steps.length} steps`);
+      this.pushStep(turn, clientStep(this.stepText, "proposing_a_plan", { count: e.plan.steps.length }));
     } else if (e.type === "tool_result") {
       turn.toolResults.push({
         id: e.id ?? `${e.tool}-${Date.now()}`,
@@ -1104,7 +1117,9 @@ export class CopilotStore implements ICopilotStore {
         result: e.result ?? {},
         arguments: e.arguments ?? {},
       });
-      this.pushStep(turn, "Looking something up");
+      // A result still settles to a readable line when the server sent no
+      // specific one for it (an older transcript, a write that was refused).
+      this.pushStep(turn, clientStep(this.stepText, "looking_something_up"));
     } else if (e.type === "budget_exhausted") {
       // The step budget ran out; mark the turn so the panel can offer Continue.
       turn.budgetExhausted = true;
@@ -1527,7 +1542,7 @@ export class CopilotStore implements ICopilotStore {
   private resumeAfterDecision = async (workspaceSlug: string, turn: TCopilotTurn) => {
     if (this.isApplyingDecision) return; // One continuation at a time across the panel.
     this.isApplyingDecision = true;
-    this.pushStep(turn, "Applying your decision…");
+    this.pushStep(turn, clientStep(this.stepText, "applying_decision"));
 
     const history = this.history();
     const read_memory = this.readMemory();
