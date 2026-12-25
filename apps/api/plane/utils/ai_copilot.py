@@ -42,7 +42,10 @@ from plane.utils.copilot import (
     registry,
 )
 from plane.utils.copilot._helpers import (
+    INTENT_KEY,
+    INTENT_SCHEMA_DESCRIPTION,
     _clean_step_text,
+    _intent_line,
     _prime_activity_line,
     _resolve_project,
     _resolve_workspace,
@@ -434,6 +437,53 @@ def _tool_schemas() -> list[dict]:
     return registry.schema_dicts()
 
 
+def _with_intent_field(schema: dict) -> dict:
+    """A copy of a read tool's schema that also offers the optional ``intent``.
+
+    Every read call may carry one short line saying what it is about to look
+    for (see :func:`~plane.utils.copilot._helpers._sanitize_intent`); the panel
+    shows it in front of the resolved target. It is added here, not in each area
+    module, so a new read tool gets it without being edited. The registered
+    schema is never edited — a new dict is returned — and never raises: a schema
+    this cannot read is returned untouched.
+    """
+    try:
+        function = schema.get("function") or {}
+        parameters = function.get("parameters")
+        if not isinstance(parameters, dict):
+            return schema
+        properties = parameters.get("properties")
+        if not isinstance(properties, dict) or INTENT_KEY in properties:
+            return schema
+        # A copy on the way out: the registered schema is shared by every turn
+        # and every tool, so it is never edited in place.
+        offered = {
+            "type": "string",
+            "description": INTENT_SCHEMA_DESCRIPTION,
+        }
+        return {
+            **schema,
+            "function": {**function, "parameters": {**parameters, "properties": {**properties, INTENT_KEY: offered}}},
+        }
+    except Exception:  # noqa: BLE001 - a schema must never break a turn
+        return schema
+
+
+def _strip_intent(args):
+    """``args`` without the model-authored ``intent``: what a tool actually runs on.
+
+    The intent is for the step line only. A tool never sees a key it did not
+    declare, the copy that runs is the same object when there is no intent (so
+    existing callers keep handing over their own dict), and an arguments value
+    that is not an object is returned as it came.
+    """
+    if not isinstance(args, dict) or INTENT_KEY not in args:
+        return args
+    stripped = dict(args)
+    stripped.pop(INTENT_KEY, None)
+    return stripped
+
+
 def _proposal_problem(user, slug: str, tool: str, args: dict) -> Optional[str]:
     """Why a proposed write must not reach an approval card, or ``None``.
 
@@ -505,6 +555,36 @@ def _read_signature(tool: str, args) -> tuple:
     return (tool, tuple(sorted((key, str(value)) for key, value in args.items() if key not in _PAGING_KEYS)))
 
 
+def _with_intent(line: str, args) -> str:
+    """The step line with the call's model-authored intent in front, if it has one.
+
+    ``line`` is the assembled read label ("Reading the page "Renewals"") — the
+    resolved target. A read call may also carry an optional ``intent`` (see
+    :func:`~plane.utils.copilot._helpers._sanitize_intent`), which becomes
+    ``"<intent>: <target>"``: the model's reason first, the resolved target
+    after. Without a usable intent the line is returned unchanged, so a model
+    that ignores the field gets exactly today's labels. Never raises.
+    """
+    try:
+        if not isinstance(args, dict) or INTENT_KEY not in args:
+            return line
+        return _intent_line(args.get(INTENT_KEY), line) or line
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return line
+
+
+def _intent_args(args, intent):
+    """The arguments a step line is built from: the call's, plus its intent.
+
+    The intent is not an argument — it is stripped before the tool runs — but
+    the label assembler reads it from ``args`` like any other value, so it is
+    put back on a copy here, and only here.
+    """
+    if intent is None:
+        return args
+    return {**(args if isinstance(args, dict) else {}), INTENT_KEY: intent}
+
+
 def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str = "", fresh: bool = True) -> str:
     """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5".
 
@@ -525,7 +605,16 @@ def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str
     _prime_activity_line(tool, args, slug=slug, fresh=fresh)
     if entry is not None and entry.activity_line is not None:
         try:
-            return _step_line(entry.activity_line(args, index, total))
+            return _with_intent(_step_line(entry.activity_line(args, index, total)), args)
+        except Exception as e:  # noqa: BLE001 - a label must never end a turn
+            log_exception(e)
+    # A tool without a line next to it is named by the shared set, so no tool
+    # ever reaches the panel as "Reading <tool name>" with its underscores
+    # taken out. ``test_every_registered_tool_has_a_line`` gates that set.
+    label = ACTIVITY_LINES.get(tool)
+    if label is not None:
+        try:
+            return _with_intent(_step_line(label(args, index, total)), args)
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
     # A tool without a line next to it is named by the shared set, so no tool
@@ -539,10 +628,10 @@ def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str
             log_exception(e)
     elif tool in GENERAL_TOOLS:
         try:
-            return _general_activity_line(tool)(args, index, total)
+            return _with_intent(_general_activity_line(tool)(args, index, total), args)
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
-    return f"Reading {tool.replace('_', ' ')}"
+    return _with_intent(f"Reading {tool.replace('_', ' ')}", args)
 
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
@@ -1243,10 +1332,14 @@ def tool_schemas(
     disabled = disabled or set()
     loaded_areas = loaded_areas or set()
 
-    general = _general_tool_schemas()
+    general = [_with_intent_field(schema) for schema in _general_tool_schemas()]
 
     by_name = {tool.name: tool for tool in registry}
-    core = [by_name[name].schema for name in CORE_TOOL_ORDER if name in by_name and name not in disabled]
+    core = [
+        _with_intent_field(by_name[name].schema) if name in READ_TOOLS else by_name[name].schema
+        for name in CORE_TOOL_ORDER
+        if name in by_name and name not in disabled
+    ]
 
     areas = _screen_areas(context) | loaded_areas
     area_schemas: list[dict] = []
@@ -1259,7 +1352,7 @@ def tool_schemas(
             ),
             key=lambda tool: tool.name,
         )
-        area_schemas.extend(tool.schema for tool in tools)
+        area_schemas.extend(_with_intent_field(tool.schema) if tool.is_read else tool.schema for tool in tools)
 
     return general + core + [_load_tools_schema()] + area_schemas
 
@@ -2118,6 +2211,7 @@ def run_loop(
         read_indices: list[int] = []
         for call in tool_calls.values():
             index = len(parsed)
+            intent = None
             try:
                 args = json.loads(call["arguments"] or "{}")
             except json.JSONDecodeError as exc:
@@ -2125,7 +2219,12 @@ def run_loop(
                 parse_error = f"Malformed JSON arguments: {exc.msg} at position {exc.pos}."
             else:
                 parse_error = None
-            parsed.append({"call": call, "args": args, "parse_error": parse_error})
+                # The optional model-written ``intent`` is a label, not an
+                # argument: keep it for the step line, and hand the tool the copy
+                # without it, so nothing receives a key it never declared.
+                intent = args.get(INTENT_KEY) if isinstance(args, dict) else None
+                args = _strip_intent(args)
+            parsed.append({"call": call, "args": args, "parse_error": parse_error, "intent": intent})
             if parse_error is None and (
                 call["name"] in READ_TOOLS or call["name"] in GENERAL_TOOLS or call["name"] == "load_tools"
             ):
@@ -2177,7 +2276,12 @@ def run_loop(
                     # so the panel shows real progress, never one generic line.
                     yield {
                         "type": "step",
-                        "text": _activity_line(item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS),
+                        "text": _activity_line(
+                            item["call"]["name"],
+                            _intent_args(item["args"], item.get("intent")),
+                            round_index + 1,
+                            MAX_TOOL_ROUNDS,
+                        ),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
@@ -2195,7 +2299,12 @@ def run_loop(
                 item = parsed[index]
                 yield {
                     "type": "step",
-                    "text": _activity_line(item["call"]["name"], item["args"], round_index + 1, MAX_TOOL_ROUNDS),
+                    "text": _activity_line(
+                        item["call"]["name"],
+                        _intent_args(item["args"], item.get("intent")),
+                        round_index + 1,
+                        MAX_TOOL_ROUNDS,
+                    ),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()

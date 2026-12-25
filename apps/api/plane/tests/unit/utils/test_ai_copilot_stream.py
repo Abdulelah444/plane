@@ -200,6 +200,52 @@ class TestProposeTurnToolRound:
 
         assert captured["args"] == {"project_id": "p1"}
 
+    def test_an_intent_leads_the_step_line_and_never_reaches_the_tool(self, monkeypatch):
+        """A model-written intent names the step; the tool only sees its arguments.
+
+        The intent is schema-only: it rides the tool call's arguments, becomes
+        the first half of the ``step`` line (in front of the resolved target),
+        and is stripped before the read runs. The wire shape does not change —
+        the event is still ``{"type": "step", "text": ...}``.
+        """
+        arguments = json.dumps({"project_id": "p1", "query": "renewal", "intent": "Checking the renewal terms"})
+        chunks_round1 = [
+            _FakeChunk(
+                [
+                    _FakeChoice(
+                        _FakeDelta(
+                            tool_calls=[_ToolCall(0, id="call_1", name="search_work_items", arguments=arguments)]
+                        )
+                    )
+                ]
+            ),
+        ]
+        chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Found one."))])]
+
+        captured = {}
+
+        def fake_run_read_tool(user, slug, name, args):
+            captured["args"] = args
+            return {"work_items": []}
+
+        fake = _FakeClient([chunks_round1, chunks_round2])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+        monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
+
+        provider_obj = type(
+            "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}
+        )()
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        # The tool never receives a key it did not declare.
+        assert captured["args"] == {"project_id": "p1", "query": "renewal"}
+        step = next(e for e in events if e["type"] == "step")
+        assert set(step) == {"type", "text"}
+        assert step["text"] == "Checking the renewal terms: Reading p1, part 1 of 60"
+        # The result reports the arguments that actually ran, not the intent.
+        result = next(e for e in events if e["type"] == "tool_result")
+        assert "intent" not in result["arguments"]
+
 
     def test_missing_tool_call_id_gets_a_synthetic_one(self, monkeypatch):
         """Ollama/local servers may stream tool calls without an id."""

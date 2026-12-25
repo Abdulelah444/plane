@@ -13,6 +13,7 @@ them per area) means a resolution rule lives in one place too.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Callable, Optional
 
@@ -1494,6 +1495,89 @@ def _many(count: int, noun: str) -> str:
     """``'the file'`` / ``'12 files'`` — never "1 files"."""
     plural = _NOUN_PLURALS.get(noun, f"{noun}s")
     return f"the {noun}" if count == 1 else f"{count} {plural}"
+
+
+# ---------------------------------------------------------------------------
+# Model-authored intent. A read call may carry an optional ``intent``: one short
+# sentence the model wrote saying what it is about to look for ("Checking the
+# contract's renewal and termination clauses"). The panel shows it instead of the
+# assembled label, followed by the step's resolved target, so the person reading
+# the steps gets the model's reason for the read — not a second model call.
+#
+# It is prompt input, so it is treated as untrusted: clamped to one English
+# clause, never longer than a line, and dropped when it is an id or the machine
+# name of a tool. It is a schema field only — stripped from the arguments before
+# the tool runs, so no tool ever sees a key it did not declare.
+# ---------------------------------------------------------------------------
+
+# The schema key a read call may carry its intent in.
+INTENT_KEY = "intent"
+# What the tool schema tells the model to write there.
+INTENT_SCHEMA_DESCRIPTION = (
+    "Optional: one short line (max 100 characters) saying what you are looking for in this read, "
+    'in plain English for the user watching your steps, e.g. "Checking the renewal terms". '
+    "No ids, no tool names."
+)
+# An intent is a clause, and a clause keeps to this many words: longer text is
+# prose the model should have written in its answer, not a step line.
+_INTENT_MAX_WORDS = 16
+# A UUID anywhere in the text makes the whole intent an id, not a sentence.
+_UUID_TEXT_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+
+
+def _sanitize_intent(value) -> str:
+    """The model's intent as a safe step line, or ``""`` when it is unusable.
+
+    Rules, in order: it must be text; one clause, not several sentences; never a
+    machine id (a UUID drops it entirely); never the underscored name of a tool
+    (the underscores are replaced, as everywhere else a value reaches a line);
+    and never longer than :data:`STEP_LINE_MAX` characters — over that it is
+    clipped, not rejected, because the model still meant something. Never raises.
+    """
+    try:
+        if not isinstance(value, str):
+            return ""
+        text = " ".join(value.split())
+        if not text:
+            return ""
+        # A UUID is an id even inside a sentence: the whole intent goes, and the
+        # step keeps its assembled label, which never shows one.
+        if _UUID_TEXT_RE.search(text):
+            return ""
+        # One clause: the first sentence, before the rest of the prose.
+        text = re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
+        words = text.split(" ")
+        if len(words) > _INTENT_MAX_WORDS:
+            text = " ".join(words[:_INTENT_MAX_WORDS]) + "…"
+        text = text.replace("_", " ")
+        text = _clip_step_line(text)
+        if not text or _is_uuid(text):
+            return ""
+        # The line reads as a sentence: first letter capitalised, no trailing "."
+        text = text[0].upper() + text[1:]
+        return text.rstrip(" .;:,") or ""
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return ""
+
+
+def _intent_line(intent, target: str) -> str:
+    """``"<intent>: <target>"``, or ``""`` when there is no usable intent.
+
+    The intent says why the model is reading; the target says what, already
+    resolved to a human name by the label this replaces. A short intent and a
+    long target still fit one line: the intent wins the room, so a target that
+    would overflow is dropped rather than clipping the intent's meaning.
+    """
+    try:
+        line = _sanitize_intent(intent)
+        if not line:
+            return ""
+        target = " ".join(str(target or "").split())
+        if not target or len(line) + 2 + len(target) > STEP_LINE_MAX:
+            return _clip_step_line(line)
+        return _clip_step_line(f"{line}: {target}")
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return ""
 
 
 def _section_phrase(args, key: str) -> str:

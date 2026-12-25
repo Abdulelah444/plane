@@ -533,6 +533,161 @@ class TestReferenceNames:
         assert _reference_name("module", str(module.id), "name", "other-workspace") == "a module"
 
 
+@pytest.mark.unit
+class TestIntentLines:
+    """A read call may carry a model-written ``intent``; the step line shows it.
+
+    The intent is the model's reason for a read ("Checking the renewal terms"),
+    written in the call's arguments. The panel shows it in front of the step's
+    resolved target, so a person watching gets the reason and the thing, not
+    only "Reading the page "Renewals"". It is schema-only: stripped before the
+    tool runs, never a second model call, and every guard below is what keeps a
+    stray value from breaking a line, a layout or a machine name.
+    """
+
+    UUID = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+
+    def line(self, tool, args, index=1, total=1):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        return ai_copilot_module._activity_line(tool, args, index, total)
+
+    # -- before / after -----------------------------------------------------
+
+    def test_an_intent_leads_the_resolved_target(self):
+        assert self.line("read_work_item", {"identifier": "OWNIT-4", "intent": "Checking the renewal terms"}) == (
+            "Checking the renewal terms: Reading OWNIT-4"
+        )
+
+    def test_a_general_tool_reads_the_same_way(self):
+        line = self.line(
+            "get", {"entity": "page", "id": "Renewals", "project_id": "OWNIT", "intent": "Confirming the price cap"}
+        )
+        assert line == 'Confirming the price cap: Reading page "Renewals"'
+
+    def test_without_an_intent_the_line_is_unchanged(self):
+        # The field is optional: a model that ignores it gets today's labels.
+        assert self.line("read_work_item", {"identifier": "OWNIT-4"}) == "Reading OWNIT-4"
+
+    def test_a_paged_read_keeps_the_part_suffix(self):
+        line = self.line("read_work_item", {"identifier": "OWNIT-4", "intent": "Tracing the decision"}, 2, 5)
+        assert line == "Tracing the decision: Reading OWNIT-4, part 2 of 5"
+
+    # -- guards: missing, odd and oversized intents -------------------------
+
+    @pytest.mark.parametrize("intent", [None, "", "   ", [], {}, 12, True, {"reason": "x"}])
+    def test_an_unusable_intent_falls_back_to_the_label(self, intent):
+        assert self.line("read_work_item", {"identifier": "OWNIT-4", "intent": intent}) == "Reading OWNIT-4"
+
+    def test_an_oversized_intent_is_clipped_to_one_line(self):
+        line = self.line("read_work_item", {"identifier": "OWNIT-4", "intent": "Checking " + "very " * 80 + "terms"})
+        assert len(line) <= 100
+        assert "\n" not in line
+        assert line.startswith("Checking very")
+
+    def test_a_multi_sentence_intent_keeps_its_first_clause(self):
+        line = self.line(
+            "read_work_item",
+            {"identifier": "OWNIT-4", "intent": "Checking the renewal terms. Then I will compare the prices."},
+        )
+        assert line == "Checking the renewal terms: Reading OWNIT-4"
+
+    @pytest.mark.parametrize(
+        "intent",
+        [
+            UUID,
+            f"Checking {UUID}",
+            f"Reading page {UUID} for the terms",
+        ],
+    )
+    def test_an_id_shaped_intent_is_dropped_entirely(self, intent):
+        line = self.line("read_work_item", {"identifier": "OWNIT-4", "intent": intent})
+        assert line == "Reading OWNIT-4"
+        assert self.UUID not in line
+
+    def test_an_underscored_tool_name_never_reaches_the_panel(self):
+        line = self.line("read_work_item", {"identifier": "OWNIT-4", "intent": "Calling read_work_item again"})
+        assert "_" not in line
+        assert "read work item" in line
+
+    def test_a_long_target_is_dropped_before_the_intent_is(self):
+        # One line: the intent wins the room, so a target that would not fit is
+        # left off rather than clipping the intent's meaning.
+        line = self.line("search", {"query": "x" * 300, "intent": "Looking for the contract"})
+        assert line == "Looking for the contract"
+        assert len(line) <= 100
+
+    def test_two_intents_worth_of_targets_still_fit_one_line(self):
+        line = self.line("search", {"query": "renewal", "intent": "Looking for the contract"})
+        assert line == 'Looking for the contract: Searching for "renewal"'
+
+    def test_the_sanitizer_never_raises(self):
+        from plane.utils.copilot._helpers import _intent_line, _sanitize_intent
+
+        for value in (None, [], "", "  ", "x" * 5000, {"a": 1}, 12345, "\n\n", ".", "é" * 200):
+            assert isinstance(_sanitize_intent(value), str)
+            assert isinstance(_intent_line(value, "Reading a page"), str)
+
+    # -- stripped before execution -----------------------------------------
+
+    def test_the_intent_is_stripped_from_the_arguments(self):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        args = {"identifier": "OWNIT-4", "intent": "Checking the renewal terms"}
+        stripped = ai_copilot_module._strip_intent(args)
+        assert stripped == {"identifier": "OWNIT-4"}
+        # The caller's dict is not mutated, and no intent means the same object.
+        assert "intent" in args
+        plain = {"identifier": "OWNIT-4"}
+        assert ai_copilot_module._strip_intent(plain) is plain
+        assert ai_copilot_module._strip_intent(None) is None
+        assert ai_copilot_module._strip_intent(["not", "a", "dict"]) == ["not", "a", "dict"]
+
+    def test_no_tool_receives_the_intent_key(self):
+        from plane.utils.copilot import registry
+
+        for tool in registry:
+            properties = (tool.schema.get("function") or {}).get("parameters", {}).get("properties") or {}
+            assert "intent" not in properties, tool.name
+
+    # -- the schema offers it on reads only ---------------------------------
+
+    def test_every_read_schema_offers_the_intent(self):
+        from plane.utils import ai_copilot as ai_copilot_module
+        from plane.utils.copilot import READ_TOOLS, registry
+
+        # General tools are always sent; one read area is loaded on top.
+        schemas = {
+            s["function"]["name"]: s
+            for s in ai_copilot_module.tool_schemas(loaded_areas=ai_copilot_module._area_names())
+        }
+        for name in sorted(READ_TOOLS):
+            properties = schemas[name]["function"]["parameters"]["properties"]
+            assert properties.get("intent", {}).get("type") == "string", name
+        # A write never offers it: nothing but a read builds a step line.
+        for tool in registry:
+            if not tool.is_read:
+                properties = (schemas.get(tool.name) or {"function": {"parameters": {"properties": {}}}})["function"][
+                    "parameters"
+                ].get("properties") or {}
+                assert "intent" not in properties, tool.name
+
+    def test_adding_the_field_does_not_mutate_the_registered_schema(self):
+        from plane.utils import ai_copilot as ai_copilot_module
+        from plane.utils.copilot import registry
+
+        ai_copilot_module.tool_schemas(loaded_areas=ai_copilot_module._area_names())
+        for tool in registry:
+            properties = (tool.schema.get("function") or {}).get("parameters", {}).get("properties") or {}
+            assert "intent" not in properties, tool.name
+
+    def test_adding_the_field_never_raises_on_a_broken_schema(self):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        for schema in ({}, {"function": None}, {"function": {}}, {"function": {"parameters": "nope"}}, None):
+            assert ai_copilot_module._with_intent_field(schema) is not None or schema is None
+
+
 def _every_tool_arguments(tool) -> list[dict]:
     """Argument sets worth trying against one tool's label.
 
