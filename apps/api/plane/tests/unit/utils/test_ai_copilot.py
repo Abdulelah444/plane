@@ -207,3 +207,103 @@ class TestAgentLoop:
         line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)
         assert line == "Reading OWNIT-4, part 2 of 5"
         assert ai_copilot._activity_line("list_projects", {}, 1, 1) == "Listing projects"
+
+
+@pytest.mark.unit
+class TestGeneralActivityLines:
+    """The four general tools name what they read, in English, on one short line.
+
+    The panel shows one line per step, so a line is what the person reads while
+    the copilot works: it must say "page "Renewals"", never "get 7dad219a-…".
+    """
+
+    UUID = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+
+    def line(self, tool, args, index=1, total=1):
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        return ai_copilot_module._activity_line(tool, args, index, total)
+
+    def test_search_names_the_words(self):
+        assert self.line("search", {"query": "tenancy"}) == 'Searching for "tenancy"'
+        assert self.line("search", {"query": "renewal  dates", "entities": ["page"]}) == 'Searching for "renewal dates"'
+
+    def test_search_without_words_says_workspace(self):
+        assert self.line("search", {"entities": ["page"]}) == "Searching for the workspace"
+
+    def test_get_names_the_page_not_its_id(self):
+        line = self.line("get", {"entity": "page", "id": "Renewals", "project_id": "OWNIT"})
+        assert line == 'Reading page "Renewals"'
+
+    def test_get_work_item_reads_the_identifier_bare(self):
+        assert self.line("get", {"entity": "work_item", "id": "OWNIT-12"}) == "Reading OWNIT-12"
+
+    def test_get_with_only_a_uuid_says_the_noun(self):
+        line = self.line("get", {"entity": "work_item", "id": self.UUID})
+        assert line == "Reading work items"
+        assert self.UUID not in line
+
+    def test_list_reports_a_query_and_a_project_scope(self):
+        assert (
+            self.line("list", {"entity": "work_item", "filters": {"project_id": "OWNIT", "query": "overdue"}})
+            == 'Listing work items matching "overdue"'
+        )
+        assert self.line("list", {"entity": "page", "filters": {"project_id": "OWNIT"}}) == (
+            "Listing the OWNIT project"
+        )
+
+    def test_list_ignores_a_scoped_uuid(self):
+        line = self.line("list", {"entity": "page", "filters": {"project_id": self.UUID}})
+        assert line == "Listing pages"
+        assert self.UUID not in line
+
+    def test_describe_reads_as_a_lookup(self):
+        assert self.line("describe", {"entity": "vault_file"}) == "Looking up vault files"
+        assert self.line("describe", {}) == "Looking up an entity"
+
+    def test_a_section_is_named(self):
+        line = self.line("get", {"entity": "module", "id": "Tenancy", "section": "h2"})
+        assert line == 'Reading module "Tenancy", section "h2"'
+
+    def test_multi_part_suffix_is_kept(self):
+        assert self.line("search", {"query": "a"}, 2, 5) == 'Searching for "a", part 2 of 5'
+
+    @pytest.mark.parametrize(
+        "tool,args",
+        [
+            ("search", {"query": "x" * 500}),
+            ("search", {"query": "x" * 500, "section": "s" * 500}),
+            ("list", {"entity": "work_item", "filters": {"project_id": "A" * 200, "query": "q" * 200}}),
+            ("list", {"entity": {"not": "a string"}, "filters": "not a dict"}),
+            ("list", {"entity": "no such entity"}),
+            ("get", None),
+            ("describe", {"entity": 12345}),
+        ],
+    )
+    def test_every_line_is_short_one_line_english(self, tool, args):
+        line = self.line(tool, args)
+        assert line, "a step line is never empty"
+        assert len(line) <= 100
+        assert "\n" not in line
+        assert "_" not in line, "an underscored tool name never reaches the panel"
+        assert self.UUID not in line
+
+    def test_target_phrase_never_raises(self):
+        from plane.utils.copilot._helpers import target_phrase
+
+        for key, args in (
+            (None, None),
+            ("", []),
+            ("work_item", {"filters": None}),
+            ("page", {"filters": {"project_id": object()}}),
+            ({"bad": 1}, {"entity": "page"}),
+        ):
+            assert isinstance(target_phrase(key, args), str)
+
+    def test_target_phrase_matches_the_registry_aliases(self):
+        from plane.utils.copilot._helpers import target_phrase
+
+        # An alias resolves to the registry entity, so the plural is right.
+        assert target_phrase("issue", {}) == "work items"
+        assert target_phrase("quicklink", {}) == "quick links"
+        assert target_phrase("draft_issue", {}) == "draft work items"

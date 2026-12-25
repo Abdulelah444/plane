@@ -23,7 +23,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
-from typing import Generator, Optional
+from typing import Callable, Generator, Optional
 from uuid import uuid4
 
 from django.db import connections, transaction
@@ -41,7 +41,13 @@ from plane.utils.copilot import (
     WORKSPACE_TOOLS,
     registry,
 )
-from plane.utils.copilot._helpers import _resolve_project, _resolve_workspace
+from plane.utils.copilot._helpers import (
+    _clean_step_text,
+    _resolve_project,
+    _resolve_workspace,
+    _step_line,
+    target_phrase,
+)
 from plane.utils.copilot_undo import (
     annotate,
     apply_plan,
@@ -446,13 +452,60 @@ def describe_action(user, slug: str, name: str, args: dict) -> str:
     return entry.describe(user, slug, args)
 
 
+def _general_activity_line(tool: str) -> Callable:
+    """An activity line for one of the four general tools.
+
+    The object comes from :func:`target_phrase`, so the line names what the
+    model actually asked for — ``Reading page "Renewals"``, ``Listing the OWNIT
+    project`` — instead of a machine key. Never raises: any failure degrades to
+    the same plain phrase the line would use without arguments.
+    """
+
+    verbs = {"list": "Listing", "get": "Reading", "search": "Searching for", "describe": "Looking up"}
+    verb = verbs.get(tool, "Reading")
+
+    def label(args, index, total):
+        args = args if isinstance(args, dict) else {}
+        try:
+            target = target_phrase(args.get("entity"), args)
+        except Exception:  # noqa: BLE001 - a label must never raise
+            target = "items"
+        if tool == "search":
+            try:
+                words = _clean_step_text(args.get("query"))
+            except Exception:  # noqa: BLE001
+                words = ""
+            line = f'{verb} "{words}"' if words else f"{verb} the workspace"
+        elif tool == "describe":
+            line = f"{verb} {target}" if target not in ("", "item") else f"{verb} an entity"
+        else:
+            line = f"{verb} {target}"
+        if total > 1:
+            line += f", part {index} of {total}"
+        return _step_line(line)
+
+    return label
+
+
 def _activity_line(tool: str, args: dict, index: int, total: int) -> str:
-    """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5"."""
+    """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5".
+
+    Never raises: a broken label is a cosmetic problem, not a reason to end a
+    turn, so any failure falls back to the plain "Reading <tool name>" line.
+    """
     if tool == "load_tools":
         return "Loading tools"
     entry = registry.get(tool)
     if entry is not None and entry.activity_line is not None:
-        return entry.activity_line(args, index, total)
+        try:
+            return _step_line(entry.activity_line(args, index, total))
+        except Exception as e:  # noqa: BLE001 - a label must never end a turn
+            log_exception(e)
+    elif tool in GENERAL_TOOLS:
+        try:
+            return _general_activity_line(tool)(args, index, total)
+        except Exception as e:  # noqa: BLE001 - a label must never end a turn
+            log_exception(e)
     return f"Reading {tool.replace('_', ' ')}"
 
 

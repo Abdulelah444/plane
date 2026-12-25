@@ -959,6 +959,184 @@ def _is_uuid(value) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------------
+# Activity lines. A read tool's step line names what it is reading, in plain
+# English: the work item's identifier, the project, the search words. The
+# pieces below are shared by the general tools (list/get/search/describe) and
+# by the area tools, so every line is grammatical, free of raw ids and bounded
+# to one short line.
+# ---------------------------------------------------------------------------
+
+# One step line never exceeds this; the panel shows a single line per step.
+STEP_LINE_MAX = 100
+
+# The plural a general tool's line reads against, e.g. "Listing pages".
+_ENTITY_PLURALS = {
+    "work_item": "work items",
+    "comment": "comments",
+    "module": "modules",
+    "view": "views",
+    "cycle": "cycles",
+    "page": "pages",
+    "intake_item": "intake items",
+    "sticky": "stickies",
+    "quick_link": "quick links",
+    "draft": "draft work items",
+    "notification": "notifications",
+    "memory": "memories",
+    "project": "projects",
+    "member": "members",
+    "export": "exports",
+    "webhook": "webhooks",
+    "agent_rule": "agent rules",
+    "vault_file": "vault files",
+    "template": "templates",
+    "label": "labels",
+    "state": "states",
+    "estimate": "estimates",
+}
+
+# Keys whose value is a query string worth showing, in the order that reads
+# best: the exact target first, then the scope, then the search words.
+_TARGET_KEYS = (
+    "identifier",
+    "id",
+    "name",
+    "path",
+    "work_item",
+    "view",
+    "module",
+    "cycle",
+    "label",
+    "state",
+    "template",
+    "query",
+    "project_id",
+)
+
+# On a work item, these are the item itself — read bare ("Reading OWNIT-12").
+_WORK_ITEM_WORDS = ("identifier", "id", "name")
+
+# Keys that head a search rather than name one item.
+_QUERY_KEYS = ("query",)
+
+# The project a read is scoped to ("pages in OWNIT").
+_SCOPE_KEYS = ("project_id",)
+
+
+def _clean_step_text(value) -> str:
+    """A short, one-line, id-free version of a value for an activity line.
+
+    A UUID says nothing to a reader, so it becomes an empty string (and the
+    caller falls through to a generic phrase). Everything else is trimmed,
+    collapsed to one line and capped, so no value can break the layout.
+    """
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return ""
+    text = " ".join(str(value).split())
+    if not text or _is_uuid(text):
+        return ""
+    text = text.replace("_", " ")
+    if len(text) > 60:
+        text = text[:59].rstrip() + "…"
+    return text
+
+
+def _clip_step_line(text: str) -> str:
+    text = " ".join(str(text or "").split())
+    if len(text) > STEP_LINE_MAX:
+        text = text[: STEP_LINE_MAX - 1].rstrip(" ,:;") + "…"
+    return text
+
+
+def target_phrase(entity_key, args) -> str:
+    """The grammatical object of an activity line, e.g. ``page "Q3 roadmap"``.
+
+    Used as ``f"Reading {target_phrase(entity, args)}"``, so the phrase is a noun
+    phrase with a leading article only where it reads naturally ("the OWNIT
+    project", "work items" — never "the work items"). Resolution order:
+
+    1. a human identifier or name from the arguments: "page \"Renewals\"",
+       "the OWNIT project", "work items matching \"tenancy\"", "OWNIT-12";
+    2. the entity's plain plural when only ids were given ("work items"), so a
+       UUID never reaches the panel;
+    3. ``"this item"`` when even the entity is unknown, so the line still reads.
+
+    Never raises: a malformed key or arguments object yields the fallback.
+    """
+    try:
+        from plane.utils.copilot_registry import entity as _registry_entity
+
+        raw_key = entity_key if isinstance(entity_key, str) else ""
+        spec = _registry_entity(raw_key.strip())
+        # Prefer the registry key and plural; a bare or unknown key still gets a
+        # readable noun instead of a machine string.
+        key = spec.key if spec is not None else raw_key.strip().lower().replace(" ", "_")
+        plural = _ENTITY_PLURALS.get(key)
+        if plural is None:
+            plural = ("items" if spec is not None else "") or (
+                key.replace("_", " ").strip() + "s" if key and key.isidentifier() else ""
+            )
+        if plural == "stickies":
+            singular = "sticky"
+        elif plural.endswith("ies"):
+            singular = plural[:-3] + "y"
+        elif plural.endswith("s") and not plural.endswith("ss"):
+            singular = plural[:-1]
+        else:
+            singular = plural if plural and plural != "items" else "item"
+
+        args = args if isinstance(args, dict) else {}
+        # Filters nest the scope (project_id) and the target (query, id…).
+        filters: dict = {}
+        nested = args.get("filters")
+        if isinstance(nested, dict):
+            filters = nested
+        section = _clean_step_text(args.get("section"))
+
+        def pick(keys) -> str:
+            for source in (filters, args):
+                for name in keys:
+                    found = _clean_step_text(source.get(name))
+                    if found:
+                        return found
+            return ""
+
+        # The first key actually supplied decides how the phrase reads:
+        # a scope ("pages in OWNIT"), a search ("pages matching …") or a named
+        # target ("page \"Renewals\"").
+        first = next(
+            (name for name in _TARGET_KEYS if _clean_step_text(filters.get(name)) or _clean_step_text(args.get(name))),
+            "",
+        )
+        target = pick(_TARGET_KEYS)
+        if not target:  # only UUIDs were given: say the noun, never the id
+            phrase = plural
+        elif key == "work_item" and first in _WORK_ITEM_WORDS:
+            # "Reading OWNIT-12", never "Reading work item \"OWNIT-12\"".
+            phrase = target
+        elif key == "project" and first != "query":
+            phrase = f"the {target} project"
+        elif first in _QUERY_KEYS:
+            phrase = f'{plural} matching "{target}"'
+        elif first in _SCOPE_KEYS:
+            # A scope on its own is a listing; a listing scoped to a project
+            # reads as "the OWNIT project" rather than "pages in OWNIT".
+            phrase = f"the {target} project"
+        else:
+            phrase = f'{singular} "{target}"'
+        if section:
+            phrase = f'{phrase}, section "{section}"'
+        return _clip_step_line(phrase)
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return "this item"
+
+
+def _step_line(text: str) -> str:
+    """Collapse an activity line to one line, capped at :data:`STEP_LINE_MAX`."""
+    return _clip_step_line(text)
+
+
 def _resolve_member_ids(project_id, refs) -> tuple[list, list]:
     """Resolve assignee references to the UUIDs of *active members of this project*.
 
