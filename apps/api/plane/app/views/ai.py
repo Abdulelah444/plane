@@ -373,6 +373,7 @@ COPILOT_TOOL_CATALOGUE = {
     "list_projects": {"label": "List projects", "kind": "read"},
     "get_project_context": {"label": "Read project context", "kind": "read"},
     "search_pages": {"label": "Search pages", "kind": "read"},
+    "read_page": {"label": "Read a whole page (body and comments)", "kind": "read"},
     "extract_document_structure": {
         "label": "Extract a document's structure (candidate modules and tasks)",
         "kind": "read",

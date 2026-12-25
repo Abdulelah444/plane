@@ -24,6 +24,7 @@ from plane.db.models import (
     ModuleIssue,
     ModuleLink,
     Page,
+    PageComment,
     PageVersion,
     Project,
     ProjectMember,
@@ -905,6 +906,67 @@ class TestPageVersions:
         assert "error" not in result, result
         page.refresh_from_db()
         assert "<p>older</p>" in page.description_html
+
+
+@pytest.mark.contract
+class TestReadPage:
+    @pytest.mark.django_db
+    def test_reads_a_public_page_owned_by_another_member(self, project, create_user, project_member):
+        page = _page(project, create_user, name="Design", description_html="<h2>Overview</h2><p>The plan.</p>")
+        result = run_read_tool(
+            project_member,
+            project.workspace.slug,
+            "read_page",
+            {"project_id": str(project.id), "page_id": str(page.id)},
+        )
+        assert "error" not in result, result
+        assert result["id"] == str(page.id)
+        assert result["name"] == "Design"
+        assert "Overview" in result["description_text"]
+        assert "The plan." in result["description_text"]
+
+    @pytest.mark.django_db
+    def test_reads_the_comments_alongside_the_body(self, project, create_user):
+        page = _page(project, create_user, description_html="<p>body</p>")
+        PageComment.objects.create(
+            page=page,
+            actor=create_user,
+            comment_html="<p>first note</p>",
+            created_by=create_user,
+            updated_by=create_user,
+        )
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "read_page",
+            {"project_id": str(project.id), "page_id": str(page.id)},
+        )
+        assert "error" not in result, result
+        assert len(result["comments"]) == 1
+        assert result["comments"][0]["author"] == create_user.email
+        assert result["comments"][0]["text"] == "first note"
+        assert "body" in result["description_text"]
+
+    @pytest.mark.django_db
+    def test_a_private_page_is_hidden_from_another_member(self, project, create_user, project_member):
+        page = _page(project, create_user, access=1, description_html="<p>secret</p>")
+        result = run_read_tool(
+            project_member,
+            project.workspace.slug,
+            "read_page",
+            {"project_id": str(project.id), "page_id": str(page.id)},
+        )
+        assert "error" in result
+
+    @pytest.mark.django_db
+    def test_an_unknown_page_is_refused(self, project, create_user):
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "read_page",
+            {"project_id": str(project.id), "page_id": str(uuid.uuid4())},
+        )
+        assert "error" in result
 
 
 @pytest.mark.contract
