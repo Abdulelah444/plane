@@ -6,6 +6,8 @@ import pytest
 from rest_framework.test import APIClient
 from pytest_django.fixtures import django_db_setup
 
+from uuid import uuid4
+
 # conftest_external is not a conftest.py, so pytest only sees its fixtures when imported here
 from plane.tests.conftest_external import mock_celery, mock_redis  # noqa: F401
 
@@ -38,9 +40,20 @@ def user_data():
 
 @pytest.fixture
 def create_user(db, user_data):
-    """Create and return a user instance"""
+    """Create and return a user instance.
+
+    ``users.username`` is unique, so it needs a real, distinct value: a user
+    built without one gets ``""``, and a second such user in the same
+    transaction fails with ``duplicate key value violates unique constraint
+    "users_username_key"`` — which poisons the transaction and errors every
+    later test in its class. Two requests for this fixture in one test (a test
+    asking for both ``setup`` and ``create_user``, say) hit exactly that. So the
+    username is the fixture's email plus a per-user suffix; the email itself is
+    left alone because tests read it back.
+    """
     user = User.objects.create(
         email=user_data["email"],
+        username=f"{user_data['email']}-{uuid4().hex[:8]}",
         first_name=user_data["first_name"],
         last_name=user_data["last_name"],
     )
