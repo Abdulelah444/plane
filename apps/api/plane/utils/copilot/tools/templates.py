@@ -239,28 +239,100 @@ def _validate_create_document_from_template(user, slug, args):
             "instead, propose apply_template (no source needed)."
         )
     if args.get("target_id"):
-        _target, error = copilot_template.resolve_target(
+        target, error = copilot_template.resolve_target(
             project, target_kind, args.get("target_id"), user=user, slug=slug
         )
         if error:
             return error
+        # A fill without all_sections only writes empty sections: on a document
+        # whose sections are all complete it can only fail, so it is not offered.
+        if problem := copilot_template.document_content_problem(args, target, template):
+            return problem
     return None
 
 
 def _validate_fill_empty_sections(user, slug, args):
+    """Everything a fill can know before the card: source, edit access, a run, empty sections.
+
+    The lookup is the write's own (:func:`fill_lookup`), so the two cannot
+    disagree: the OWNIT-132 card was offered for an item with no template and
+    failed after approval with "There is no template applied here yet". The
+    sentence it returns names the right next step — ``convert_to_template`` for
+    an item that has text, ``create_document_from_template`` for an empty one.
+    No model is called here.
+    """
+    from plane.utils import copilot_template
     from plane.utils.copilot._helpers import _resolve_project
 
     project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
         return "Project not found or access denied"
+    if problem := copilot_template.read_permission_error(project, user, slug):
+        return problem
     origins = [key for key in ("text", "vault_path", "attachment_id") if args.get(key)]
     if len(origins) > 1:
         return "Give one source: text, vault_path, or attachment_id."
     if not origins:
         return "A source is required to fill the sections."
-    if not (args.get("generation_id") or args.get("target_id")):
-        return "Name the run (generation_id) or the document (target_kind + target_id) whose sections to fill."
+    lookup, error = copilot_template.fill_lookup(user, slug, project, args)
+    if error:
+        return error
+    if not lookup.to_fill:
+        return (
+            f"Every section of “{lookup.template.name}” on this document already has content, so there is "
+            "nothing to fill. Regenerate one section (regenerate_template_section) or edit a card or row instead."
+        )
     return None
+
+
+def _validate_regenerate_template_section(user, slug, args):
+    """The run, its section and its stored source exist — all checkable without a model call."""
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := copilot_template.read_permission_error(project, user, slug):
+        return problem
+    generation = copilot_template._generation(project, args.get("generation_id"))
+    if isinstance(generation, str):
+        return generation
+    key = str(args.get("section_key") or "").strip()
+    keys = list(generation.section_runs.values_list("key", flat=True))
+    listed = f" Its sections are: {', '.join(keys)}." if keys else ""
+    if not key:
+        return f"Name the section (section_key).{listed}"
+    if key not in keys:
+        return f"There is no section “{key}” in this run.{listed}"
+    if not (generation.source_text or "").strip():
+        return (
+            "This run has no source document to regenerate from. Fill the sections first "
+            "(fill_empty_sections or create_document_from_template with this target), or edit the "
+            "section directly with edit_template_card / edit_template_row."
+        )
+    return None
+
+
+def _validate_edit_template_block(user, slug, args, kind):
+    """The run, the section's data, and the card or row and field or column exist."""
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := copilot_template.read_permission_error(project, user, slug):
+        return problem
+    return copilot_template.edit_block_problem(project, args, kind)
+
+
+def _validate_edit_template_card(user, slug, args):
+    return _validate_edit_template_block(user, slug, args, "card")
+
+
+def _validate_edit_template_row(user, slug, args):
+    return _validate_edit_template_block(user, slug, args, "row")
 
 
 def _validate_apply_template_to_many(user, slug, args):
@@ -1316,6 +1388,7 @@ TOOLS = [
         },
         execute=_execute_regenerate_template_section,
         describe=_describe_regenerate_template_section,
+        validate=_validate_regenerate_template_section,
     ),
     Tool(
         name="edit_template_card",
@@ -1342,6 +1415,7 @@ TOOLS = [
         },
         execute=_execute_edit_template_card,
         describe=_describe_edit_template_card,
+        validate=_validate_edit_template_card,
     ),
     Tool(
         name="edit_template_row",
@@ -1369,6 +1443,7 @@ TOOLS = [
         },
         execute=_execute_edit_template_row,
         describe=_describe_edit_template_row,
+        validate=_validate_edit_template_row,
     ),
     Tool(
         name="create_template",

@@ -1,0 +1,50 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""The copilot reports a template write from evidence (template fill 8/9).
+
+On OWNIT-132 the copilot said the sections were "filled with typed tables,
+request and record cards" when every card was blank, then, asked what went
+wrong, named a tool and an argument it never used. The rules that prevent that
+live in the system prompt; these tests keep them there.
+"""
+
+import pytest
+
+from plane.utils import ai_copilot
+
+
+@pytest.mark.unit
+class TestTemplateWriteRules:
+    def test_verified_wins_after_a_template_write(self):
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "`verified`" in prompt
+        # Never "filled" about a section with blank values.
+        assert "blank values" in prompt
+
+    def test_explaining_a_failure_separates_records_from_guesses(self):
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "what went wrong" in prompt
+        assert "guessing" in prompt or "guess" in prompt
+        assert "argument you did not use" in prompt
+
+    def test_never_add_facts_to_a_source(self):
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "Never add facts" in prompt
+
+    def test_the_resume_instruction_leaves_room_for_partial_sections(self):
+        resume = ai_copilot.RESUME_INSTRUCTION
+        # Still short, but it names what is partial or failed as well as what landed.
+        assert "partial" in resume
+        assert "failed" in resume
+        assert "one or two short sentences" not in resume
+
+    def test_the_prompt_did_not_bloat(self):
+        # The rules are additions to a long prompt: keep them to a few lines.
+        assert "Never add facts to a source" in ai_copilot.SYSTEM_PROMPT
+        lines = [line for line in ai_copilot.SYSTEM_PROMPT.splitlines() if line.strip()]
+        added = [
+            line for line in lines if "`verified`" in line or "Never add facts" in line or "what went wrong" in line
+        ]
+        assert 1 <= len(added) <= 6

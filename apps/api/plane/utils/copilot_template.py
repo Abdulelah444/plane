@@ -49,6 +49,7 @@ surface by it: a page template can never be applied to a work item.
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from plane.db.models import (
@@ -76,6 +77,8 @@ from plane.utils.template_sections_html import (
     skeleton_html,
     splice_sections,
 )
+
+logger = logging.getLogger("plane.api")
 
 
 # ---------------------------------------------------------------------------
@@ -1546,7 +1549,11 @@ def _apply_to_existing(args, project, template, target_kind, target_id, mode, cl
         base_html=current,
     )
     name = getattr(target, "name", "")
+    target.refresh_from_db(fields=["description_html"])
     return {
+        # A skeleton's sections are empty on purpose: that is a fact about the
+        # document, never a failure.
+        "verified": verified_sections(template, target.description_html),
         "document": name,
         "kind": target_kind,
         "mode": mode,
@@ -1574,6 +1581,7 @@ def _apply_to_new(args, project, template, target_kind, clean_skeleton, user):
             return {"error": error}
         generation = _store_skeleton_run(user, template, target_kind=TemplateGeneration.TARGET_PAGE, target_page=page)
         return {
+            "verified": verified_sections(template, _document_html(project, "page", page.id) or clean_skeleton),
             "document": page.name,
             "kind": "page",
             "mode": "template",
@@ -1590,6 +1598,7 @@ def _apply_to_new(args, project, template, target_kind, clean_skeleton, user):
         return error
     generation = _store_skeleton_run(user, template, target_kind=TemplateGeneration.TARGET_ISSUE, target_issue=issue)
     result = {
+        "verified": verified_sections(template, _document_html(project, "issue", issue.id) or clean_skeleton),
         "document": issue.name,
         "kind": "issue",
         "mode": "template",
@@ -1875,6 +1884,30 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
     return _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args)
 
 
+def document_content_problem(args: dict, target, template) -> Optional[str]:
+    """Why a document-from-template fill has nothing to do, or ``None``.
+
+    The proposal-time twin of the write's own "nothing to fill" check
+    (:func:`create_document`): a fill without ``all_sections`` writes only the
+    sections that have no content, so a document where every section already has
+    content can only end in an error. No model is called.
+    """
+    if target is None or args.get("all_sections"):
+        return None
+    already = section_bodies(
+        getattr(target, "description_html", "") or "",
+        template.id,
+        template.sections.values_list("key", flat=True),
+    )
+    if all(_has_content(already.get(section.key)) for section in template.sections.all()):
+        return (
+            f"Every section of “{template.name}” on this document already has content. Pass "
+            "all_sections: true to regenerate them, or regenerate one section "
+            "(regenerate_template_section) or edit a card or row instead."
+        )
+    return None
+
+
 def _live_run(project, template, target, target_kind):
     """The document's current run for this template, or ``None``."""
     runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
@@ -1996,6 +2029,192 @@ def _short_result(groups: dict, rows: list[dict]) -> dict:
             for row in rows
         ],
     }
+
+
+def verified_sections(template, description_html: Optional[str]) -> dict:
+    """What the saved description actually holds, read back from the database.
+
+    The fact a template write reports instead of the model's opinion: every
+    section's heading, whether it is ``present`` (its node is in the saved HTML),
+    whether it is ``empty`` (the node's body has no content), and
+    ``blank_values`` — the values a section still shows a slot for but has not
+    filled, one per empty slot, the same rule a read's ``blank_values`` follows
+    (:func:`_blank_values_in`). A key is left out when it has nothing to report,
+    so the payload stays short.
+    """
+    sections = list(template.sections.all())
+    html = description_html or ""
+    bodies = section_bodies(html, template.id, [section.key for section in sections])
+    payload: dict = {"present": [], "empty": [], "blank_values": {}}
+    for section in sections:
+        body = bodies.get(section.key)
+        if body is None:
+            continue
+        payload["present"].append(section.heading)
+        if not _has_content(body):
+            payload["empty"].append(section.heading)
+            continue
+        count = _blank_values_in(body, section.blocks or [])
+        if count:
+            payload["blank_values"][section.heading] = count
+    return payload
+
+
+#: Blocks whose payload is a table of values, so an empty cell is a blank.
+_VALUE_BLOCKS = ("table", "cards", "list")
+
+
+def _blank_values_in(body: str, blocks: list) -> int:
+    """Blank values in one saved section body, counted as a reader counts them.
+
+    The document-wide count (:func:`html_blanks_of`, used by a read's
+    ``blank_values``) keys a card by its id and an ordinary table by the heading
+    above it, which does not survive being cut out of the document. The rule is
+    the same one here: one blank per empty value slot — a card field row whose
+    value cell holds nothing (its label is not a value), a table body cell that
+    holds nothing, a cell holding a table that has no body rows. Only the blocks
+    that draw values are read at all: a prose section never has a blank.
+    """
+    shape = [block for block in blocks if isinstance(block, dict) and block.get("type") in _VALUE_BLOCKS]
+    if not shape:
+        return 0
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(body or "", "html.parser")
+    return _count_blank_slots(soup)
+
+
+def _count_blank_slots(soup) -> int:
+    """Every empty value slot in the saved body, counted once each."""
+    total = 0
+    for cell in soup.find_all(["td", "th"]):
+        if cell.find_parent(["td", "th"]) is not None:
+            # A nested cell is covered by the outer value's own test.
+            continue
+        if _is_label_cell(cell):
+            continue
+        nested = cell.find("table", recursive=False)
+        if nested is not None:
+            # An inner table is one value: blank when it has no body row.
+            inner_cells = [cell for row in _body_rows(nested) for cell in row.find_all(["td", "th"], recursive=False)]
+            total += 1 if not inner_cells else sum(1 for cell in inner_cells if _is_empty_value(cell))
+            continue
+        if _is_empty_value(cell):
+            total += 1
+    return total
+
+
+def _body_rows(table) -> list:
+    """A table's value rows: everything but a header row."""
+    rows = []
+    for row in table.find_all("tr"):
+        parent = row.parent
+        if parent is not None and (parent.name or "").lower() == "thead":
+            continue
+        if row.find(["td"]):
+            rows.append(row)
+    return rows
+
+
+def _is_label_cell(cell) -> bool:
+    """A header cell: a column's name, never a value."""
+    return (cell.name or "").lower() == "th" and not cell.find("table")
+
+
+def _is_empty_value(cell) -> bool:
+    """Whether a value slot holds nothing (text, a list, or a table's rows)."""
+    nested = cell.find("table", recursive=False)
+    if nested is not None:
+        return not _body_rows(nested)
+    return not _plain(cell)
+
+
+def _plain(node) -> str:
+    """A cell's visible text, with an empty list item counting as nothing."""
+    text = " ".join(str(node.get_text(" ")).replace("\xa0", " ").split())
+    return text
+
+
+def _verified_verdict(payload: dict, verified: Optional[dict], *, skeleton: bool) -> dict:
+    """Let ``verified`` correct ``filled`` / ``partial`` / ``failed``.
+
+    The result's own groups come from the model's answer; ``verified`` comes from
+    the document. Where they disagree, the document wins: a section listed as
+    filled that is not present, is empty, or still shows blank values is neither
+    complete nor written, so it is moved to ``partial`` (blank values, empty) or
+    ``failed`` (absent), keeps its key, and the change is logged. A skeleton
+    (``apply_template``) writes empty sections on purpose, so its empty sections
+    are only a fact about the document, never a failure.
+    """
+    if not verified:
+        return payload
+    rows = [row for row in payload.get("sections") or [] if isinstance(row, dict)]
+    if not rows:
+        return payload
+    filled = [heading for heading in payload.get("filled") or []]
+    partial = [dict(item) for item in payload.get("partial") or [] if isinstance(item, dict)]
+    failed = [dict(item) for item in payload.get("failed") or [] if isinstance(item, dict)]
+    partial_keys = {item.get("key") for item in partial}
+    failed_keys = {item.get("key") for item in failed}
+    blanks = {str(key): int(value or 0) for key, value in (verified.get("blank_values") or {}).items()}
+    empty = set(verified.get("empty") or [])
+    present = set(verified.get("present") or [])
+    for row in rows:
+        heading = row.get("heading")
+        if heading not in filled:
+            continue
+        key = row.get("key")
+        if heading not in present:
+            reason = "The saved description does not contain this section."
+            row["status"] = "failed"
+            filled.remove(heading)
+            if key not in failed_keys:
+                failed.append({"key": key, "heading": heading, "error": reason})
+                failed_keys.add(key)
+            _log_verified(heading, "filled", "failed", reason)
+        elif heading in blanks or heading in empty:
+            reason = (
+                f"The saved section still shows {blanks[heading]} blank value(s)."
+                if heading in blanks
+                else "The saved section is empty."
+            )
+            row["status"] = "partial"
+            filled.remove(heading)
+            if key not in partial_keys:
+                partial.append({"key": key, "heading": heading, "missing": [reason]})
+                partial_keys.add(key)
+            _log_verified(heading, "filled", "partial", reason)
+    payload["filled"] = filled
+    payload["partial"] = partial
+    payload["failed"] = failed
+    payload["failed_sections"] = [item.get("key") for item in failed if item.get("key")]
+    if skeleton:
+        return payload
+    summary = _summary_line(filled, partial, failed, payload.get("kept") or [])
+    if summary != payload.get("summary"):
+        _log_verified("summary", payload.get("summary") or "", "verified", summary)
+        payload["summary"] = summary
+    return payload
+
+
+def _summary_line(filled: list, partial: list, failed: list, kept: list) -> str:
+    """The one-sentence outcome, the same shape ``_three_groups`` writes."""
+    total = len(filled) + len(partial) + len(failed) + len(kept)
+    if total == 0:
+        return "Nothing was filled." if not kept else f"All {len(kept)} sections were kept."
+    pieces = [f"{len(filled)} of {total} section{'s' if total != 1 else ''} filled"]
+    if partial:
+        pieces.append(f"{len(partial)} partly filled")
+    if failed:
+        pieces.append(f"{len(failed)} failed")
+    summary = ", ".join(pieces) + "."
+    if kept:
+        summary += f" {len(kept)} kept as they were."
+    return summary
+
+
+def _log_verified(heading: str, claimed: str, actual: str, reason: str) -> None:
+    logger.warning("template write: %s was reported %s, verified %s: %s", heading, claimed, actual, reason)
 
 
 def _auth_stop_message(result: dict) -> str | None:
@@ -2123,7 +2342,9 @@ def _fill_existing(
     handled = {row["key"] for row in rows if row["status"] != "skipped"} | set(preserved)
     kept = [section.heading for section in template.sections.all() if section.key not in handled]
     groups = _three_groups(rows, kept)
+    target.refresh_from_db(fields=["description_html"])
     payload = {
+        "verified": verified_sections(template, target.description_html),
         "document": getattr(target, "name", ""),
         "kind": target_kind,
         "mode": mode,
@@ -2131,6 +2352,7 @@ def _fill_existing(
         "generation_id": str(generation.id),
     }
     payload.update(_short_result(groups, rows))
+    _verified_verdict(payload, payload["verified"], skeleton=False)
     if preserved:
         payload["kept_because_edited"] = [
             section.heading for section in template.sections.all() if section.key in preserved
@@ -2219,14 +2441,19 @@ def _fill_new(user, project, template, target_kind, result, source_text, source_
 
     rows = _outcome_sections(template, result)
     groups = _three_groups(rows, [])
+    created = target_page or target_issue
     payload = {
-        "document": (target_page or target_issue).name,
+        # Read back: the editor's own save sanitises the description too, so
+        # what is verified is what was stored, not what was generated.
+        "verified": verified_sections(template, _document_html(project, target_kind, created.id) or clean_html),
+        "document": created.name,
         "kind": target_kind,
         "mode": "generated",
-        "id": str((target_page or target_issue).id),
+        "id": str(created.id),
         "generation_id": str(generation.id),
     }
     payload.update(_short_result(groups, rows))
+    _verified_verdict(payload, payload["verified"], skeleton=False)
     if message := _auth_stop_message(result):
         payload["stopped"] = message
     payload["flags"] = list(generation.checks or [])
@@ -2265,6 +2492,135 @@ def _section_summary(template, result: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 
+class FillLookup:
+    """What "fill the empty sections here" resolves to, before any model call.
+
+    The one lookup both the proposal check and the write use, so the card can
+    never be offered for a fill the write then refuses — the OWNIT-132 gap, where
+    the approval ran and the write answered "There is no template applied here
+    yet". ``generation`` is the run it fills; ``target_id`` / ``template`` /
+    ``target_kind`` are what it acts on; ``to_fill`` the section keys that are
+    empty (no stored data or no content on the document) or partial; ``empty``
+    and ``filled`` are those two as headings, for the sentence a person reads.
+    """
+
+    def __init__(self, *, generation, target_id, template, target_kind, to_fill, empty, filled):
+        self.generation = generation
+        self.target_id = target_id
+        self.template = template
+        self.target_kind = target_kind
+        self.to_fill = to_fill
+        self.empty = empty
+        self.filled = filled
+
+    def __bool__(self) -> bool:
+        return self.generation is not None
+
+
+def _document_html(project: Project, target_kind: str, target_id) -> str:
+    """A target document's description as stored now (``""`` when it is gone)."""
+    if not target_id:
+        return ""
+    if target_kind == "page":
+        query = Page.objects.filter(pk=target_id)
+    else:
+        query = Issue.objects.filter(pk=target_id)
+    return query.values_list("description_html", flat=True).first() or ""
+
+
+def fill_lookup(user, slug: str, project: Project, args: dict) -> tuple[Optional[FillLookup], str]:
+    """``(lookup, error)`` for a fill: the run, its target, and what is left to fill.
+
+    With ``generation_id`` the run is read directly; with ``target_id`` it is the
+    latest run of the template applied to that document.
+    A document with text but no section of any template is told to use
+    ``convert_to_template``; an empty one to ``create_document_from_template``
+    with its own target; a document whose sections all have content that there is
+    nothing to fill. No model is called here.
+    """
+    generation = None
+    if args.get("generation_id"):
+        found = _generation(project, args.get("generation_id"))
+        if isinstance(found, str):
+            return None, found
+        generation = found
+    elif args.get("target_id"):
+        target_kind = normalize_target_kind(args.get("target_kind"))
+        target, error = resolve_target(project, target_kind, args.get("target_id"), user=user, slug=slug)
+        if error:
+            return None, error
+        if args.get("template_id") or args.get("template"):
+            template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+            if isinstance(template, str):
+                return None, template
+            runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
+        else:
+            runs = TemplateGeneration.objects.filter(
+                project=project, deleted_at__isnull=True, template__kind=kind_for_target(target_kind)
+            )
+        runs = runs.filter(target_page=target) if target_kind == "page" else runs.filter(target_issue=target)
+        generation = runs.order_by("-created_at").first()
+    else:
+        return None, "Name the run (generation_id) or the document (target_kind + target_id) whose sections to fill."
+
+    if generation is None:
+        target_kind = normalize_target_kind(args.get("target_kind"))
+        label = TARGET_LABEL[target_kind]
+        ref = str(args.get("target_id") or "").strip()
+        if not ref:
+            return (
+                None,
+                "There is no template applied for this run. Apply one first (apply_template), or create "
+                "the document from a template and a source (create_document_from_template).",
+            )
+        target, error = resolve_target(project, target_kind, ref, user=user, slug=slug)
+        if error:
+            return None, error
+        if not is_untouched(getattr(target, "description_html", "") or ""):
+            return (
+                None,
+                f"This {label} has text but no template applied yet, so there are no sections to fill. Use "
+                f'convert_to_template with target_kind="{target_kind}" and target_id="{target.id}" to rewrite '
+                "it into its template in one approval (never apply_template then a fill: that leaves every "
+                "heading twice).",
+            )
+        return (
+            None,
+            f"This {label} has no template applied yet. Create it from a template and a source with "
+            f'create_document_from_template (target_kind="{target_kind}", target_id="{target.id}").',
+        )
+
+    template = generation.template
+    target_kind = target_for_kind(template.kind)
+    target_id = generation.target_page_id or generation.target_issue_id
+    current = _document_html(project, target_kind, target_id)
+    bodies = section_bodies(current, template.id, template.sections.values_list("key", flat=True))
+    labels = {section.key: section.heading for section in template.sections.all()}
+    rows = {row.key: row for row in generation.section_runs.all()}
+    to_fill, empty, filled = set(), [], []
+    for section in template.sections.all():
+        row = rows.get(section.key)
+        if not bodies.get(section.key) or row is None or row.data is None:
+            to_fill.add(section.key)
+            empty.append(section.heading)
+        elif row.status == STATUS_PARTIAL:
+            to_fill.add(section.key)
+        else:
+            filled.append(labels[section.key])
+    return (
+        FillLookup(
+            generation=generation,
+            target_id=target_id,
+            template=template,
+            target_kind=target_kind,
+            to_fill=to_fill,
+            empty=empty,
+            filled=filled,
+        ),
+        "",
+    )
+
+
 def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
     """Fill a skeleton's empty sections from a source — the UI's "Fill from document".
 
@@ -2278,28 +2634,10 @@ def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
     already has complete content is kept. The source may be pasted text, a vault
     file or a chat attachment, exactly as ``create_document_from_template``.
     """
-    generation = None
-    if args.get("generation_id"):
-        found = _generation(project, args.get("generation_id"))
-        if isinstance(found, str):
-            return {"error": found}
-        generation = found
-    elif args.get("target_id"):
-        target_kind = normalize_target_kind(args.get("target_kind"))
-        template = resolve_for_target(project, args.get("template_id"), target_kind)
-        if isinstance(template, str):
-            return {"error": template}
-        target, error = resolve_target(project, target_kind, args.get("target_id"), user=user, slug=slug)
-        if error:
-            return {"error": error}
-        runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
-        runs = runs.filter(target_page=target) if target_kind == "page" else runs.filter(target_issue=target)
-        generation = runs.order_by("-created_at").first()
-    if generation is None:
-        return {
-            "error": "There is no template applied here yet. Apply one first (apply_template), or create "
-            "the document from a template and a source (create_document_from_template)."
-        }
+    lookup, error = fill_lookup(user, slug, project, args)
+    if error:
+        return {"error": error}
+    generation = lookup.generation
     return create_document(
         user,
         slug,
@@ -2498,12 +2836,16 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
             )
         else:
             generation = _store_skeleton_run(user, template, base_html=current, **run_target)
+        # What this document holds now, read back from the database, per document.
+        target.refresh_from_db(fields=["description_html"])
+        verified = verified_sections(template, target.description_html)
         applied.append(
             {
                 "id": str(target.id),
                 "name": getattr(target, "name", ""),
                 "identifier": _issue_identifier(target) if target_kind != "page" else None,
                 "generation_id": str(generation.id),
+                "verified": verified,
                 "sections_written": keys,
                 "sections_filled": (entry_groups or {}).get("filled", []),
             }
@@ -2511,10 +2853,13 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
         if entry_groups is not None:
             # The same three groups the single-document fill reports, per document:
             # a complete section is filled, a partly blank one is partial with what
-            # is missing, and a failed one carries its reason.
+            # is missing, and a failed one carries its reason — corrected by what
+            # the document actually holds.
+            _verified_verdict(entry_groups, verified, skeleton=False)
             applied[-1].update(
                 {
                     "summary": entry_groups["summary"],
+                    "sections_filled": entry_groups["filled"],
                     "partial": entry_groups["partial"],
                     "failed": entry_groups["failed"],
                 }
@@ -2613,7 +2958,25 @@ def regenerate_section(user, slug: str, project: Project, args: dict) -> dict:
         return {"error": error or "Regeneration failed"}
     # Re-render the target document from the freshly regenerated sections.
     _apply_target(generation)
-    return {**payload, "document": _rebuilt(generation)}
+    target_kind = target_for_kind(generation.template.kind)
+    target_id = generation.target_page_id or generation.target_issue_id
+    # Read back what the regenerated section holds now, so a card drawn blank is
+    # never reported as a complete section.
+    verified = verified_sections(generation.template, _document_html(project, target_kind, target_id))
+    payload = {**payload, "document": _rebuilt(generation)}
+    key = (payload.get("section") or {}).get("key")
+    row = next((item for item in generation.section_runs.all() if item.key == key), None)
+    if row is not None:
+        heading = row.heading
+        if heading in (verified.get("blank_values") or {}) or heading in (verified.get("empty") or []):
+            verified_partial = {"key": key, "heading": heading, "missing": ["The saved section is not complete."]}
+            if heading in (verified.get("blank_values") or {}):
+                count = verified["blank_values"][heading]
+                verified_partial["missing"] = [f"The saved section still shows {count} blank value(s)."]
+            _log_verified(heading, "done", "partial", verified_partial["missing"][0])
+            payload["section"] = {**payload["section"], "status": STATUS_PARTIAL}
+            payload["partial"] = [verified_partial]
+    return {**payload, "verified": verified}
 
 
 # ---------------------------------------------------------------------------
@@ -2648,9 +3011,9 @@ def edit_block(user, slug: str, project: Project, args: dict, kind: str) -> dict
     blocks = [b for b in (section.blocks or []) if isinstance(b, dict)]
     value = args.get("value")
     if kind == "card":
-        _edit_card(data, blocks, args.get("card_id"), args.get("field"), value)
+        problem = _edit_card(data, blocks, args.get("card_id"), str(args.get("field") or "").strip(), value)
     else:
-        _edit_row(
+        problem = _edit_row(
             data,
             blocks,
             args.get("row_id"),
@@ -2658,6 +3021,10 @@ def edit_block(user, slug: str, project: Project, args: dict, kind: str) -> dict
             args.get("column"),
             value,
         )
+    if problem:
+        # An unknown card, row, field or column changes nothing, so it must not
+        # report success: the caller gets the valid ids and keys instead.
+        return {"error": problem}
 
     html = render_blocks(section.blocks or [], data)
     from django.utils import timezone
@@ -2667,7 +3034,10 @@ def edit_block(user, slug: str, project: Project, args: dict, kind: str) -> dict
     )
     _refresh(generation)
     _apply_target(generation)
+    target_kind = target_for_kind(generation.template.kind)
+    target_id = generation.target_page_id or generation.target_issue_id
     return {
+        "verified": verified_sections(generation.template, _document_html(project, target_kind, target_id)),
         "section": section_key,
         "kind": kind,
         "html": html,
@@ -2686,45 +3056,131 @@ def _row_id(block: dict, index: int) -> str:
     return f"{prefix}{index + 1}"
 
 
-def _edit_card(data: dict, blocks: list, card_id: str, field: str, value) -> None:
-    """Set one field of one card (located by its code-assigned id)."""
+def _block_at(blocks: list, key, kind: str) -> dict | None:
+    """The block a payload key belongs to (a block index, else the first of ``kind``)."""
+    if isinstance(key, str) and key.isdigit() and int(key) < len(blocks):
+        return blocks[int(key)]
+    if not blocks:
+        return None
+    # Fall back to the first block of this kind when keys are not block indexes.
+    return next((b for b in blocks if b.get("type") == kind), None)
+
+
+def _edit_card(data: dict, blocks: list, card_id: str, field: str, value) -> Optional[str]:
+    """Set one field of one card, or return why there was nothing to set."""
+    wanted = str(card_id or "").strip()
+    if not wanted:
+        return "card_id is required (the card to edit, e.g. R1)."
+    matched = field_keys = None
     for key, payload in data.items():
         if not isinstance(payload, dict):
             continue
         cards = payload.get("cards")
         if not isinstance(cards, list):
             continue
-        block = blocks[int(key)] if isinstance(key, str) and key.isdigit() and int(key) < len(blocks) else None
-        if blocks and block is None:
-            # Fall back to the first cards block when keys are not block indexes.
-            block = next((b for b in blocks if b.get("type") == "cards"), None)
-        for index, card in enumerate(cards):
-            if not isinstance(card, dict):
-                continue
-            if card_id and _card_id(block or {}, index) != str(card_id):
-                continue
-            card[field] = value
+        block = _block_at(blocks, key, "cards") or {}
+        found = next(
+            (card for index, card in enumerate(cards) if isinstance(card, dict) and _card_id(block, index) == wanted),
+            None,
+        )
+        if found is not None:
+            matched = found
+            field_keys = [str(item.get("key")) for item in (block.get("fields") or []) if isinstance(item, dict)]
+            break
+    if matched is None:
+        valid = _ids_in(data, "cards", blocks)
+        hint = f" The cards here are {', '.join(valid)}." if valid else " This section has no cards."
+        return f"There is no card “{wanted}” in this section.{hint}"
+    if field not in (field_keys or []):
+        hint = f" Its fields are {', '.join(field_keys)}." if field_keys else " It has no editable fields."
+        return f"“{field}” is not a field of card {wanted}.{hint}"
+    matched[field] = value
+    return None
 
 
-def _edit_row(data: dict, blocks: list, row_id: str, index, column: str, value) -> None:
-    """Set one cell of one table row (located by its code-assigned row id)."""
+def _edit_row(data: dict, blocks: list, row_id: str, index, column: str, value) -> Optional[str]:
+    """Set one cell of one table row, or return why there was nothing to set."""
+    by_index = index is not None and isinstance(index, int)
+    wanted = str(row_id or "").strip()
+    if not by_index and not wanted:
+        return "row_id or row_index is required (the row to edit, e.g. R1 or 0)."
+    if not str(column or "").strip():
+        return "column is required (the column key to change)."
+    column = str(column).strip()
+    matched = columns = None
     for key, payload in data.items():
         if not isinstance(payload, dict):
             continue
         rows = payload.get("rows")
         if not isinstance(rows, list):
             continue
-        block = blocks[int(key)] if isinstance(key, str) and key.isdigit() and int(key) < len(blocks) else None
-        if blocks and block is None:
-            block = next((b for b in blocks if b.get("type") == "table"), None)
-        for rindex, row in enumerate(rows):
-            if index is not None and isinstance(index, int):
-                if rindex != index:
-                    continue
-            elif str(_row_id(block or {}, rindex)) != str(row_id):
-                continue
-            if isinstance(row, dict):
-                row[column] = value
+        block = _block_at(blocks, key, "table") or {}
+        found = next(
+            (
+                row
+                for rindex, row in enumerate(rows)
+                if isinstance(row, dict)
+                and ((by_index and rindex == index) or (not by_index and _row_id(block, rindex) == wanted))
+            ),
+            None,
+        )
+        if found is not None:
+            matched = found
+            columns = [str(item.get("key")) for item in (block.get("columns") or []) if isinstance(item, dict)]
+            break
+    if matched is None:
+        valid = _ids_in(data, "rows", blocks)
+        label = str(index) if by_index else wanted
+        hint = f" The rows here are {', '.join(valid)}." if valid else " This section has no table rows."
+        return f"There is no row “{label}” in this section.{hint}"
+    if column not in (columns or []):
+        hint = f" Its columns are {', '.join(columns)}." if columns else " It has no columns."
+        return f"“{column}” is not a column of this table.{hint}"
+    matched[column] = value
+    return None
+
+
+def edit_block_problem(project: Project, args: dict, kind: str) -> Optional[str]:
+    """Why a card/row edit cannot apply, or ``None`` — without changing anything.
+
+    The same checks the write makes (:func:`edit_block`), run before the approval
+    card: the run, its section and its stored data exist, and the named card or
+    row and field or column are real. What it returns is the sentence the model
+    then gets, listing the valid ids or keys.
+    """
+    generation = _generation(project, args.get("generation_id"))
+    if isinstance(generation, str):
+        return generation
+    section_key = args.get("section_key")
+    row = generation.section_runs.filter(key=section_key).first()
+    if row is None:
+        return f"There is no section “{section_key}” in this run."
+    if row.data is None:
+        return f"The section “{section_key}” has no data to edit yet. Fill it first."
+    section = generation.template.sections.filter(key=section_key).first()
+    if section is None:
+        return f"“{section_key}” is no longer a section of this template."
+    data = dict(row.data)
+    blocks = [b for b in (section.blocks or []) if isinstance(b, dict)]
+    if kind == "card":
+        return _edit_card(data, blocks, args.get("card_id"), str(args.get("field") or "").strip(), args.get("value"))
+    return _edit_row(data, blocks, args.get("row_id"), args.get("row_index"), args.get("column"), args.get("value"))
+
+
+def _ids_in(data: dict, list_key: str, blocks: list) -> list[str]:
+    """Every card or row id a section's stored data has, in order."""
+    kind = "cards" if list_key == "cards" else "table"
+    ids: list[str] = []
+    for key, payload in data.items():
+        if not isinstance(payload, dict):
+            continue
+        items = payload.get(list_key)
+        if not isinstance(items, list):
+            continue
+        block = _block_at(blocks, key, kind) or {}
+        make = _card_id if list_key == "cards" else _row_id
+        ids.extend(make(block, position) for position in range(len(items)))
+    return ids
 
 
 def _generation(project: Project, ref: str) -> TemplateGeneration | str:
