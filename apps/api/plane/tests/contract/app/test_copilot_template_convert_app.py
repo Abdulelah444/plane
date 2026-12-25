@@ -49,7 +49,7 @@ from plane.db.models import (
     TemplateGeneration,
     User,
 )
-from plane.db.models.template_generation import STATUS_FAILED
+from plane.db.models.template_generation import STATUS_FAILED, STATUS_SKIPPED
 from plane.utils import ai_copilot
 from plane.utils.ai_copilot import (
     ALL_TOOLS,
@@ -490,8 +490,13 @@ class TestTheCard:
         preview = proposal.preview_diff
         assert preview["template"] == "Design Document (typed)"
         assert preview["sections"] == [heading for _key, heading, _p, _b in TEN_SECTIONS]
-        assert len(preview["filled"]) == len(TEN_SECTIONS)
-        assert preview["partial"] == [] and preview["failed"] == []
+        # "Visual document section" is the one section the document does not
+        # answer, so it is the section the run asks for and fills; the other nine
+        # are not asked for, and the card names them as skipped — never as failed.
+        assert preview["filled"] == ["Visual document section"]
+        assert preview["skipped_sections"] == [key for key, *_rest in TEN_SECTIONS if key != "visualdoc"]
+        assert preview["failed"] == [] and preview["partial"] == []
+        assert preview["summary"].startswith("1 of 10 sections filled, 9 skipped.")
         assert preview["replaces_content"] is True
         assert preview["keeps_old_text"] is False
         assert preview["before"].startswith("## Summary")
@@ -623,15 +628,22 @@ class TestApproval:
         # The generation stored with the card is the document's record of why.
         assert "timed out" in applied["failed"][0]["error"].lower() or applied["failed"][0]["error"]
 
-    def test_everything_filled_replaces_the_old_text(self, project, create_user, template, monkeypatch):
-        _stub_model(monkeypatch)
-        # Nine headings answered by its own text; the Visual section is written
-        # by the model (its answer is in COMPLETE), so every section is complete.
-        item = _issue(project)
+    def test_an_item_whose_sections_are_all_answered_replaces_the_old_text(
+        self, project, create_user, template, monkeypatch
+    ):
+        calls = _stub_model(monkeypatch)
+        # The document already carries this template's own section nodes (a
+        # skeleton applied earlier), so this run asks the model for nothing: it
+        # answers every section itself.
+        skeleton = skeleton_html(template)
+        item = _issue(project, description_html=OLD_TEXT + skeleton)
 
         applied = self._approve(create_user, project, item)
 
-        assert applied["failed"] == [] and applied["partial"] == []
+        assert "error" not in applied, applied
+        assert calls.count == 0
+        assert applied["partial"] == [] and applied["failed"] == []
+        assert applied["skipped_sections"] == [] and applied["failed_sections"] == []
         assert applied["old_text_replaced"] is True
         assert not applied.get("old_text_kept_under")
         html = item.description_html
@@ -693,6 +705,98 @@ class TestApproval:
         assert "error" not in converted, converted
         versions = IssueDescriptionVersion.objects.filter(issue=item)
         assert versions.filter(description_html=OLD_TEXT).exists()
+
+
+# ---------------------------------------------------------------------------
+# A section nobody asked for is skipped, never a failure
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract
+class TestASkippedSectionIsNotAFailure:
+    def test_a_conversion_narrowed_to_one_section_skips_the_rest(self, project, create_user, template, monkeypatch):
+        """A run told to write one section stores the others as skipped, not failed."""
+        from plane.utils.copilot_template import SKIPPED_REASON, conversion_preview
+
+        replies = dict(COMPLETE)
+        replies["Needs"] = '{"0": {"rows": [{"from": "Billing", "why": "Invoices"}]}}'
+        _stub_model(monkeypatch, replies)
+        item = _issue(project)
+        args = {"project_id": str(project.id), "target_kind": "issue", "target_id": str(item.id)}
+        proposal = create_proposal(create_user, project.workspace.slug, "convert_to_template", args)
+        # A conversion narrowed to one section: the rest are deliberately not
+        # asked for, and must never read as failures.
+        kept = {**proposal.arguments["generated"], "generate": ["needs"]}
+        narrowed = {**proposal.arguments, "generated": kept}
+        # The card says the same thing before approval, from the same plan.
+        preview = conversion_preview(create_user, project.workspace.slug, project, {**args, "generated": kept}, kept)
+        # Needs was asked for; "Visual document section" has nothing to fill and
+        # keeps its own reason, so it is the generation's only skip.
+        rest = [key for key, *_others in TEN_SECTIONS if key not in ("needs", "visualdoc")]
+        assert preview["skipped_sections"] == rest
+        assert preview["skipped"] == [
+            {"key": key, "heading": heading, "reason": SKIPPED_REASON}
+            for key, heading, *_others in TEN_SECTIONS
+            if key not in ("needs", "visualdoc")
+        ]
+        # Needs and the visual landed; nobody failed.
+        assert preview["failed"] == []
+        assert preview["filled"] == ["Needs", "Visual document section"]
+        assert preview["summary"].startswith("2 of 10 sections filled, 8 skipped.")
+
+        applied = execute_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template",
+            resume_arguments("convert_to_template", narrowed, None),
+        )
+
+        assert "error" not in applied, applied
+        assert [row["key"] for row in applied["skipped"]] == rest
+        assert applied["skipped_sections"] == rest
+        assert applied["skipped"][0]["heading"] == "Summary"
+        # Needs was asked for and landed; nobody failed.
+        assert applied["filled"] == ["Needs", "Visual document section"]
+        assert applied["failed"] == [] and applied["failed_sections"] == []
+        assert applied["summary"].startswith("2 of 10 sections filled, 8 skipped.")
+        # The stored run keeps the same truth, and a skipped section has no
+        # invented failure reason.
+        run = TemplateGeneration.objects.get(pk=applied["generation_id"])
+        for key in rest:
+            row = run.section_runs.get(key=key)
+            assert row.status == STATUS_SKIPPED, key
+            assert row.error == "", key
+        assert run.section_runs.get(key="needs").status == "done"
+        # The document still carries every section, in template order.
+        item.refresh_from_db()
+        assert item.description_html.count("data-template-section=") == len(TEN_SECTIONS)
+
+    def test_a_section_the_document_never_answers_is_not_called_skipped(
+        self, project, create_user, template, monkeypatch
+    ):
+        """A section nothing could ever answer stays its own failure, not a skip."""
+        _stub_model(monkeypatch)
+        # "Visual document section" is the only heading the document does not
+        # answer, so it is the one section the run asks for — and it lands.
+        item = _issue(project)
+        proposal = create_proposal(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template",
+            {"project_id": str(project.id), "target_kind": "issue", "target_id": str(item.id)},
+        )
+        applied = execute_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template",
+            resume_arguments("convert_to_template", proposal.arguments, None),
+        )
+        assert "error" not in applied, applied
+        # Every section was asked for (the one the document does not answer) or
+        # never asked for. Nothing was a failure, and every skip says so.
+        assert applied["failed_sections"] == []
+        assert applied["filled"] == ["Visual document section"]
+        assert applied["skipped_sections"] == [key for key, *_rest in TEN_SECTIONS if key != "visualdoc"]
 
 
 # ---------------------------------------------------------------------------

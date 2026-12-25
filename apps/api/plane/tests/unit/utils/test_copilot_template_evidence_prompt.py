@@ -35,6 +35,17 @@ class TestTemplateWriteRules:
         assert "recovered_from_saved" in prompt
         assert "regenerate_template_section" in prompt
 
+    def test_a_skipped_section_is_never_reported_as_a_failure(self):
+        """A section nobody asked for is skipped: `skipped`, never "failed"."""
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "`skipped`" in prompt
+        assert "skipped" in ai_copilot.RESUME_INSTRUCTION
+        # The rule says what a skipped section is and that it is not a failure.
+        start = prompt.index("`skipped` (and")
+        rule = " ".join(prompt[start : start + 520].split())
+        assert "never failed" in rule
+        assert "never count them in" in rule
+
     def test_never_add_facts_to_a_source(self):
         prompt = ai_copilot.SYSTEM_PROMPT
         assert "Never add facts" in prompt
@@ -59,4 +70,4 @@ class TestTemplateWriteRules:
             or "recovered_from_saved" in line
             or "saved_answer_still_blank" in line
         ]
-        assert 1 <= len(added) <= 7
+        assert 1 <= len(added) <= 8

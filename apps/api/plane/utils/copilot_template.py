@@ -66,6 +66,7 @@ from plane.db.models.template_generation import (
     STATUS_DONE,
     STATUS_FAILED,
     STATUS_PARTIAL,
+    STATUS_SKIPPED,
     STATUS_WITH_CONTENT,
 )
 from plane.utils.template_sections_html import (
@@ -721,6 +722,10 @@ CHAT_NOTES_LABEL = "Added by the user in chat"
 #: The single heading the old description is kept under when anything is lost.
 PREVIOUS_DESCRIPTION_HEADING = "Previous description"
 
+#: Why a section nobody asked for is skipped — a run generates only the sections
+#: it was asked for, so the rest are deliberately left alone, not failed.
+SKIPPED_REASON = "Not asked for in this run."
+
 
 def description_hash(html: Optional[str]) -> str:
     """A stable fingerprint of a description, for "did it change since the card?"."""
@@ -1033,12 +1038,22 @@ def _store_conversion_run(user, project, template, target, target_kind, plan, ge
     from plane.utils.template_generation import nothing_to_fill
 
     sections = list(template.sections.all())
+    # The same decision the document and its card were drawn from, so the run
+    # never disagrees with what was written (and never invents a failure for a
+    # section nobody asked for).
+    rows_by_key = {row["key"]: row for row in _conversion_analysis(template, plan, generated)["rows"]}
     entries = []
     data_by_key = {}
     for order, section in enumerate(sections):
         answered = (plan.get("answered") or {}).get(section.key)
         outcome = generated.get(section.key) if isinstance(generated.get(section.key), dict) else {}
-        if answered is not None:
+        row = rows_by_key.get(section.key) or {}
+        if answered is not None and not row.get("kept_from_document"):
+            # The document could answer it, but this run never asked for it.
+            body = ""
+            error = ""
+            status = STATUS_SKIPPED
+        elif answered is not None:
             node = _answered_node(template, section, answered)
             body = _node_body(node)
             error = ""
@@ -1139,9 +1154,19 @@ def _conversion_analysis(template, plan, generated) -> dict:
     from plane.utils.template_generation import nothing_to_fill
 
     rows = []
+    only = set(plan.get("generate") or [])
     for section in template.sections.all():
         answered = plan.get("answered", {}).get(section.key)
-        if answered is not None:
+        outcome = generated.get(section.key)
+        if not isinstance(outcome, dict):
+            outcome = None
+        # A run that names what it asked for (``generate``) is authoritative: a
+        # section it left out was never asked for, and is skipped. A plan with
+        # no such list bears no record of what was asked, so an answered section
+        # stays done, exactly as before. A visual nothing could ever fill is
+        # the one exception: it keeps its own failure sentence.
+        asked = (outcome is None or outcome.get("status") != STATUS_SKIPPED) if not only else section.key in only
+        if answered is not None and asked:
             rows.append(
                 {
                     "key": section.key,
@@ -1153,18 +1178,37 @@ def _conversion_analysis(template, plan, generated) -> dict:
                 }
             )
             continue
+        if answered is not None:
+            # The document could answer this one, but the run was narrowed and
+            # never asked for it: it is skipped, and its words wait for a run
+            # that does ask (the old text is kept, so nothing is lost).
+            rows.append(
+                {
+                    "key": section.key,
+                    "heading": section.heading,
+                    "status": STATUS_SKIPPED,
+                    "error": "",
+                    "missing": [],
+                    "html": "",
+                    "kept_from_document": False,
+                }
+            )
+            continue
         key = section.key
-        outcome = generated.get(key)
-        if not isinstance(outcome, dict):
-            outcome = None
         if outcome is None:
-            # A section the run never asked for. When its only block is a visual
-            # the author did not mean, the reason is its own sentence, not
-            # "was not written" (every path answers this the same way).
+            # A section the run never asked for. A visual the author did not mean
+            # has nothing to fill whatever the run asked for, so it is a real
+            # failure with its own sentence; everything else is simply skipped —
+            # nobody asked, so it never reads as a failure.
             reason = nothing_to_fill({"heading": section.heading, "blocks": section.blocks or []})
-            status = "failed"
-            error = reason or "This section was not written; ask to convert again."
-            missing = [reason] if reason else []
+            if reason:
+                status = STATUS_FAILED
+                error = reason
+                missing = [reason]
+            else:
+                status = STATUS_SKIPPED
+                error = ""
+                missing = []
             html = ""
         else:
             if outcome.get("data") is None and outcome.get("markdown"):
@@ -1237,6 +1281,9 @@ def conversion_preview(user, slug: str, project: Project, args: dict, plan: Opti
             "filled": groups["filled"],
             "partial": groups["partial"],
             "failed": groups["failed"],
+            # A section the run never asked for is skipped, never a failure.
+            "skipped": groups["skipped"],
+            "skipped_sections": groups["skipped_sections"],
             "keeps_old_text": analysis["keeps_old_text"],
             "replaces_content": not analysis["keeps_old_text"],
             "kept_from_document": [row["heading"] for row in analysis["rows"] if row["kept_from_document"]],
@@ -1246,7 +1293,7 @@ def conversion_preview(user, slug: str, project: Project, args: dict, plan: Opti
     )
     if analysis["keeps_old_text"]:
         payload["keeps_old_text_under"] = PREVIOUS_DESCRIPTION_HEADING
-        if groups["failed"] or groups["partial"]:
+        if groups["failed"] or groups["partial"] or groups["skipped"]:
             payload["summary"] = (
                 f"{groups['summary']} The old text is kept below the converted sections under "
                 f"“{PREVIOUS_DESCRIPTION_HEADING}”, so nothing is lost."
@@ -1256,6 +1303,11 @@ def conversion_preview(user, slug: str, project: Project, args: dict, plan: Opti
                 f"All {len(plan['headings'])} sections are filled. Some content Markdown cannot carry is "
                 f"kept below under “{PREVIOUS_DESCRIPTION_HEADING}”, so nothing is lost."
             )
+    elif groups["skipped"]:
+        payload["summary"] = (
+            f"{groups['summary']} The old text is replaced by the converted sections; the skipped "
+            f"sections were not asked for in this run."
+        )
     else:
         payload["summary"] = (
             f"All {len(plan['headings'])} sections are filled. The old text is replaced by the converted sections."
@@ -1352,25 +1404,23 @@ def convert_to_template(user, slug: str, project: Project, args: dict) -> dict:
     generation = _store_conversion_run(user, project, template, target, target_kind, plan, generated, source_text)
 
     groups = analysis["groups"]
-    payload = {
-        "document": getattr(target, "name", ""),
-        "kind": target_kind,
-        "template": template.name,
-        "template_kind": template.kind,
-        "id": str(target.id),
-        "generation_id": str(generation.id),
-        "summary": groups["summary"],
-        "filled": groups["filled"],
-        "partial": groups["partial"],
-        "failed": groups["failed"],
-        "failed_sections": groups["failed_sections"],
-        "kept": groups["kept"],
-        "old_text_replaced": True,
-        "kept_from_document": [row["heading"] for row in analysis["rows"] if row["kept_from_document"]],
-        "open_items": list(generation.open_items or []),
-        "flags": list(generation.checks or []),
-        "html": clean_html,
-    }
+    payload = {}
+    payload.update(_short_result(groups, analysis["rows"]))
+    payload.update(
+        {
+            "document": getattr(target, "name", ""),
+            "kind": target_kind,
+            "template": template.name,
+            "template_kind": template.kind,
+            "id": str(target.id),
+            "generation_id": str(generation.id),
+            "old_text_replaced": True,
+            "kept_from_document": [row["heading"] for row in analysis["rows"] if row["kept_from_document"]],
+            "open_items": list(generation.open_items or []),
+            "flags": list(generation.checks or []),
+            "html": clean_html,
+        }
+    )
     if analysis["keeps_old_text"]:
         payload["old_text_kept_under"] = PREVIOUS_DESCRIPTION_HEADING
     else:
@@ -1964,7 +2014,11 @@ def _normalize_html(html: Optional[str]) -> str:
 
 
 def _outcome_sections(template, result: dict) -> list[dict]:
-    """Every section's outcome, in template order, as the result payloads say."""
+    """Every section's outcome, in template order, as the result payloads say.
+
+    The status is the run's own: a section ``generate_document`` marks
+    ``skipped`` stays ``skipped``, never a failure.
+    """
     rows = []
     for section in template.sections.all():
         outcome = result.get("sections", {}).get(section.key) or {}
@@ -2002,10 +2056,13 @@ def _missing_values(outcome: dict) -> list[str]:
 
 
 def _three_groups(rows: list[dict], kept: list[str] | None = None) -> dict:
-    """``filled`` / ``partial`` / ``failed`` (+ ``failed_sections``, ``summary``).
+    """``filled`` / ``partial`` / ``failed`` / ``skipped`` (and their summaries).
 
     ``filled`` is only the sections that are complete: attempted is never the same
-    as filled. ``kept`` names sections left alone because they already had content.
+    as filled. A ``skipped`` section is one the run never asked for: it is named
+    apart from ``failed`` (which was asked for and failed), so a deliberate skip
+    never reads as a failure. ``kept`` names sections left alone because they
+    already had content.
     """
     filled = [row["heading"] for row in rows if row["status"] == "done"]
     partial = [
@@ -2018,9 +2075,14 @@ def _three_groups(rows: list[dict], kept: list[str] | None = None) -> dict:
         for row in rows
         if row["status"] == "failed"
     ]
+    skipped = [
+        {"key": row["key"], "heading": row["heading"], "reason": row["error"] or SKIPPED_REASON}
+        for row in rows
+        if row["status"] == STATUS_SKIPPED
+    ]
     kept = list(kept or [])
     attempted = len(filled) + len(partial) + len(failed)
-    total = attempted + len(kept)
+    total = attempted + len(skipped) + len(kept)
     if total == 0:
         summary = "Nothing was filled." if not kept else f"All {len(kept)} sections were kept."
     else:
@@ -2029,6 +2091,8 @@ def _three_groups(rows: list[dict], kept: list[str] | None = None) -> dict:
             pieces.append(f"{len(partial)} partly filled")
         if failed:
             pieces.append(f"{len(failed)} failed")
+        if skipped:
+            pieces.append(f"{len(skipped)} skipped")
         summary = ", ".join(pieces) + "."
         if kept:
             summary += f" {len(kept)} kept as they were."
@@ -2036,7 +2100,11 @@ def _three_groups(rows: list[dict], kept: list[str] | None = None) -> dict:
         "filled": filled,
         "partial": partial,
         "failed": failed,
+        # Existing callers read this as the keys of the sections that failed. A
+        # skipped section is deliberately not in it.
         "failed_sections": [row["key"] for row in failed],
+        "skipped": skipped,
+        "skipped_sections": [row["key"] for row in skipped],
         "kept": kept,
         "summary": summary,
     }
@@ -2050,6 +2118,8 @@ def _short_result(groups: dict, rows: list[dict]) -> dict:
         "partial": groups["partial"],
         "failed": groups["failed"],
         "failed_sections": groups["failed_sections"],
+        "skipped": groups["skipped"],
+        "skipped_sections": groups["skipped_sections"],
         "kept": groups["kept"],
         "sections": [
             {"key": row["key"], "heading": row["heading"], "status": row["status"], "error": row["error"]}
@@ -2217,16 +2287,19 @@ def _verified_verdict(payload: dict, verified: Optional[dict], *, skeleton: bool
     payload["failed_sections"] = [item.get("key") for item in failed if item.get("key")]
     if skeleton:
         return payload
-    summary = _summary_line(filled, partial, failed, payload.get("kept") or [])
+    summary = _summary_line(
+        filled, partial, failed, payload.get("kept") or [], [row for row in rows if row.get("status") == STATUS_SKIPPED]
+    )
     if summary != payload.get("summary"):
         _log_verified("summary", payload.get("summary") or "", "verified", summary)
         payload["summary"] = summary
     return payload
 
 
-def _summary_line(filled: list, partial: list, failed: list, kept: list) -> str:
+def _summary_line(filled: list, partial: list, failed: list, kept: list, skipped: list | None = None) -> str:
     """The one-sentence outcome, the same shape ``_three_groups`` writes."""
-    total = len(filled) + len(partial) + len(failed) + len(kept)
+    skipped = list(skipped or [])
+    total = len(filled) + len(partial) + len(failed) + len(skipped) + len(kept)
     if total == 0:
         return "Nothing was filled." if not kept else f"All {len(kept)} sections were kept."
     pieces = [f"{len(filled)} of {total} section{'s' if total != 1 else ''} filled"]
@@ -2234,6 +2307,8 @@ def _summary_line(filled: list, partial: list, failed: list, kept: list) -> str:
         pieces.append(f"{len(partial)} partly filled")
     if failed:
         pieces.append(f"{len(failed)} failed")
+    if skipped:
+        pieces.append(f"{len(skipped)} skipped")
     summary = ", ".join(pieces) + "."
     if kept:
         summary += f" {len(kept)} kept as they were."
@@ -2376,7 +2451,7 @@ def _fill_existing(
         _seed_untouched_sections(generation, template, to_generate | set(preserved), set(previous_keys))
 
     rows = _outcome_sections(template, result)
-    handled = {row["key"] for row in rows if row["status"] != "skipped"} | set(preserved)
+    handled = {row["key"] for row in rows if row["status"] not in ("skipped", STATUS_SKIPPED)} | set(preserved)
     kept = [section.heading for section in template.sections.all() if section.key not in handled]
     groups = _three_groups(rows, kept)
     target.refresh_from_db(fields=["description_html"])
@@ -3068,6 +3143,7 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
                     "sections_filled": entry_groups["filled"],
                     "partial": entry_groups["partial"],
                     "failed": entry_groups["failed"],
+                    "skipped": entry_groups["skipped_sections"],
                 }
             )
 
@@ -3093,6 +3169,7 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
         # how many failed, and in which documents.
         partially_filled = sum(len(entry.get("partial") or []) for entry in applied)
         failed_count = sum(len(entry.get("failed") or []) for entry in applied)
+        skipped_count = sum(len(entry.get("skipped") or []) for entry in applied)
         sections_word = "1 section" if payload["filled"] == 1 else f"{payload['filled']} sections"
         documents_word = "1 document" if len(applied) == 1 else f"{len(applied)} documents"
         summary = f"{sections_word} filled across {documents_word}"
@@ -3100,6 +3177,8 @@ def bulk_apply_template(user, slug: str, project: Project, args: dict) -> dict:
             summary += f", {partially_filled} partly filled"
         if failed_count:
             summary += f", {failed_count} failed"
+        if skipped_count:
+            summary += f", {skipped_count} skipped"
         payload["summary"] = summary + "."
         payload["documents_with_failures"] = sum(1 for entry in applied if entry.get("failed"))
         payload["generated"] = generated

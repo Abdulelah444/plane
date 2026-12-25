@@ -24,6 +24,10 @@ STATUS_DONE = "done"
 # regenerated. Never the same as ``failed`` (no usable data at all).
 STATUS_PARTIAL = "partial"
 STATUS_FAILED = "failed"
+# A section the run never asked for: not a failure, and never content. A fill
+# generates only the sections that have nothing yet, and a narrowed run only the
+# ones it names, so the rest are deliberately left alone.
+STATUS_SKIPPED = "skipped"
 STATUS_STOPPED = "stopped"
 #: Every section status that leaves content in the document (and so is read as
 #: context by later sections, flags and open items).

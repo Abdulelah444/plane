@@ -252,7 +252,10 @@ Rules:
   say how many sections are complete, and name each one that is partial or
   failed with the reason it gives. Never call a section "filled" when it still
   has blank values or is empty in `verified`. `apply_template`'s empty sections
-  are meant to be empty, not a failure. A result that names
+  are meant to be empty, not a failure. A result's `skipped` (and
+  `skipped_sections`) names sections the run never asked for — a fill writes only
+  the empty ones, so say they were skipped, never failed, and never count them in
+  the failures; only `failed` was asked for and did not land. A result that names
   `recovered_from_saved` redrew those sections from answers already stored — say
   so, and never imply the model wrote them. `saved_answer_still_blank` names a
   section whose saved answer is itself blank: a fresh answer needs
@@ -283,7 +286,8 @@ RESUME_INSTRUCTION = (
     "Continue from there: if it was approved, the tool result appears after this; "
     "summarize what changed in a couple of short sentences with links to every item "
     "created or changed, naming each section that is partial or failed (and why) "
-    "and, after a template write, reporting from `verified`. "
+    "and, after a template write, reporting from `verified`. Sections a result "
+    "lists as skipped were not asked for: never report them as failed. "
     "If it was rejected, heed the note and either adjust your plan "
     "and propose a new change, or stop. Never re-propose the identical action that was "
     "rejected, and never re-run a tool the user already saw run."
@@ -2133,6 +2137,11 @@ def run_loop(
                 write_started = time.monotonic()
                 proposal = create_proposal(user, slug, call["name"], args, editable_fields, origin=origin)
                 finish_span(write_span, latency_ms=(time.monotonic() - write_started) * 1000, action="proposed")
+                if proposal is not None:
+                    # The card's stored arguments are what approval runs: a
+                    # pinned generation (``convert_to_template``) must travel on
+                    # the card, not only in the copy that built its preview.
+                    args = dict(proposal.arguments)
                 action = {
                     "id": str(proposal.id) if proposal is not None else call["id"],
                     "tool": call["name"],

@@ -26,7 +26,7 @@ from plane.db.models import (
     TemplateGeneration,
     TemplateGenerationSection,
 )
-from plane.db.models.template_generation import STATUS_DONE, STATUS_FAILED, STATUS_PARTIAL
+from plane.db.models.template_generation import STATUS_DONE, STATUS_FAILED, STATUS_PARTIAL, STATUS_SKIPPED
 from plane.utils.ai_copilot import execute_action
 from plane.utils.ai_provider import ResolvedAIProvider
 
@@ -81,9 +81,14 @@ SECTIONS = [
 ]
 
 
-def _template(project, *, name="Design doc", sections=None):
+def _template(project, *, name="Design doc", sections=None, is_default=True):
     template = ProjectTemplate.objects.create(
-        project=project, workspace=project.workspace, name=name, kind="task", is_default=True, rules="Use the source."
+        project=project,
+        workspace=project.workspace,
+        name=name,
+        kind="task",
+        is_default=is_default,
+        rules="Use the source.",
     )
     for order, section in enumerate(SECTIONS if sections is None else sections):
         ProjectTemplateSection.objects.create(template=template, order=order, **section)
@@ -310,6 +315,55 @@ class TestFilledMeansComplete:
         assert "Billing" in issue.description_html
         assert "Create" in issue.description_html
         assert sorted(filled["filled"]) == ["Needs", "Requests"]
+
+
+@pytest.mark.contract
+class TestASkippedSectionIsNotAFailure:
+    def test_a_conversion_narrowed_to_one_section_skips_the_rest(self, project, create_user, task_template):
+        """The stored run says ``skipped``, not ``failed``, for what nobody asked for."""
+        from plane.utils.copilot_template import _conversion_analysis
+
+        # Its own template: a bare visual (nothing to fill, ever) beside two
+        # sections the source could answer.
+        visual_template = _template(
+            project,
+            name="With a bare visual",
+            is_default=False,
+            sections=[
+                *SECTIONS,
+                {"key": "diagram", "heading": "Diagram", "prompt": "", "blocks": [{"type": "mermaid"}]},
+            ],
+        )
+        plan = {
+            # The document answers nothing except where the run could not ask
+            # (its bare visual), so every askable section is one it never asked for.
+            "answered": {
+                section["key"]: {"heading": section["heading"], "body": "From the document."}
+                for section in SECTIONS
+                if section["key"] == "diagram"
+            },
+            "preserved": [],
+            "generate": [],
+        }
+        # The run was narrowed: nothing was generated after all.
+        generated = {}
+
+        analysis = _conversion_analysis(visual_template, plan, generated)
+
+        rows = {row["key"]: row for row in analysis["rows"]}
+        # The visual nobody asked for is a genuine failure, with its own reason.
+        assert rows["diagram"]["status"] == STATUS_FAILED
+        assert rows["diagram"]["error"]
+        # No section was asked for: the askable ones are skipped — never failed,
+        # and never counted as though they had been written.
+        assert rows["needs"]["status"] == STATUS_SKIPPED
+        assert rows["needs"]["error"] == ""
+        assert rows["notes"]["status"] == STATUS_SKIPPED
+        groups = analysis["groups"]
+        assert [row["key"] for row in groups["failed"]] == ["diagram"]
+        assert groups["failed_sections"] == ["diagram"]
+        assert groups["skipped_sections"] == ["needs", "requests", "notes"]
+        assert "failed" in groups["summary"] and "skipped" in groups["summary"]
 
 
 @pytest.mark.contract
