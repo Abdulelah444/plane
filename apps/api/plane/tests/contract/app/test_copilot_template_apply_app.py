@@ -12,8 +12,8 @@ The acceptance flow this file pins down, one step at a time:
   ``templateSectionsToHtml`` emits, and creates the work item with its fields in
   the same call.
 * "fill it from a pasted doc" — ``fill_empty_sections`` /
-  ``create_document_from_template`` write only the empty sections, in place, and
-  leave the rest of the description alone.
+  ``create_document_from_template`` fill the empty and still-blank sections, in
+  place, and leave the rest of the description alone.
 * "edit a card" — ``edit_template_card`` acts on the run the fill stored and the
   edited section is spliced back into the document.
 

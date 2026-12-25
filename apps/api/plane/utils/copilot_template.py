@@ -3306,7 +3306,7 @@ def _section_summary(template, result: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Write: fill the empty sections of an applied skeleton (no new source)
+# Write: fill the empty and still-blank sections of an applied skeleton
 # ---------------------------------------------------------------------------
 
 

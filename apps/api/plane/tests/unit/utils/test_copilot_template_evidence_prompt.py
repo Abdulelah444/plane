@@ -57,6 +57,16 @@ class TestTemplateWriteRules:
         assert "failed" in resume
         assert "one or two short sentences" not in resume
 
+    def test_fill_guidance_covers_blank_sections_and_recovery(self):
+        """The prompt must not claim `fill_empty_sections` only fills empties."""
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "fill only the empty sections" not in prompt
+        start = prompt.index("It fills the empty")
+        rule = " ".join(prompt[start : start + 260].split())
+        assert "still-blank (partial)" in rule
+        assert "recovering a saved answer" in rule
+        assert "leaves the rest of the description alone" in rule
+
     def test_the_prompt_did_not_bloat(self):
         # The rules are additions to a long prompt: keep them to a few lines.
         assert "Never add facts to a source" in ai_copilot.SYSTEM_PROMPT

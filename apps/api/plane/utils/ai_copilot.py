@@ -221,8 +221,9 @@ Rules:
      `fill: true` also fills every item's sections from one source.
   2. "fill it from this document" → `fill_empty_sections` (the UI's "Fill from
      document") with pasted text, a `vault_path`, or an `attachment_id` from the
-     chat. It fills only the empty sections, in place, and leaves the rest of the
-     description alone. `create_document_from_template` does the same and can
+     chat. It fills the empty and the still-blank (partial) sections in place,
+     recovering a saved answer when it already has one, and leaves the rest of
+     the description alone. `create_document_from_template` does the same and can
      also create the document in one step when no skeleton exists yet; on an
      existing document it never replaces content on its own.
   3. "regenerate this section", "change card R1's owner", "list the flags" →
