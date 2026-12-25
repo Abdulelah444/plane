@@ -29,6 +29,7 @@ import {
   WorkspaceBudgetsSection,
   WorkspaceInlineAISection,
   WorkspaceSafetySection,
+  WorkspaceStepTitlesSection,
   WorkspaceVersionHistorySection,
   useWorkspaceCopilotSettings,
 } from "./copilot-sections";
@@ -306,6 +307,8 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
   const [liveSafety, setLiveSafety] = useState<TCopilotSafetySettings | null>(null);
   const [liveBudgets, setLiveBudgets] = useState<TCopilotBudgets | null>(null);
   const [liveVersionHistory, setLiveVersionHistory] = useState<TVersionHistorySettings | null>(null);
+  const [liveStepTitles, setLiveStepTitles] = useState<boolean | null>(null);
+  const stepTitles = liveStepTitles ?? copilotSettings?.llm_step_titles ?? false;
   const surfaces = liveSurfaces ?? copilotSettings?.surfaces;
   const safety = liveSafety ?? copilotSettings?.safety;
   const budgets = liveBudgets ?? copilotSettings?.budgets;
@@ -551,6 +554,16 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           }}
         />
       )}
+
+      <WorkspaceStepTitlesSection
+        workspaceSlug={workspaceSlug}
+        isAdmin={isAdmin}
+        enabled={stepTitles}
+        onSaved={(next) => {
+          setLiveStepTitles(next);
+          void mutateCopilotSettings();
+        }}
+      />
 
       {versionHistory && (
         <WorkspaceVersionHistorySection

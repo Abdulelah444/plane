@@ -4,7 +4,7 @@
 
 """pages Copilot tools."""
 
-from plane.utils.copilot.base import Tool, registry
+from plane.utils.copilot.base import Tool, register_name_label, registry
 from plane.db.models import (
     Page,
     PageComment,
@@ -1315,3 +1315,18 @@ TOOLS = [
 
 for _tool in TOOLS:
     registry.register(_tool)
+
+# The verb phrase a model-written step title is written beside (see
+# ``plane.utils.copilot.base.NAME_LABELS``): the panel's line names its target,
+# so the title is told what the action is, not what the target is.
+for _name, _label in {
+    "read_page": lambda args: "Reading a page",
+    "create_page": lambda args: "Creating a page",
+    "update_page": lambda args: "Updating a page",
+    "delete_page": lambda args: "Deleting a page",
+    "archive_page": lambda args: "Archiving a page",
+    "duplicate_page": lambda args: "Duplicating a page",
+    "set_page_access": lambda args: "Changing who can see a page",
+    "set_page_lock": lambda args: "Locking or unlocking a page",
+}.items():
+    register_name_label(_name, _label)

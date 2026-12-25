@@ -934,6 +934,8 @@ export type TWorkspaceAgentSettings = {
   safety?: TCopilotSafetySettings;
   /** Whether search by meaning is on for this workspace. */
   search_by_meaning?: boolean;
+  /** Whether the copilot may have the model write a short title on each step (off by default). */
+  llm_step_titles?: boolean;
   /** How much description history this workspace keeps, and the dedup window. */
   version_history?: TVersionHistorySettings;
   budgets?: TCopilotBudgets;
@@ -989,6 +991,8 @@ export type TWorkspaceAgentSettingsUpdate = {
     Pick<TCopilotSafetySettings, "plan_threshold_cards" | "plan_threshold_items" | "max_items_per_change">
   >;
   search_by_meaning?: boolean;
+  /** Turn model-written step titles on or off for the workspace. */
+  llm_step_titles?: boolean;
   /** How many versions to keep per work item/page; null puts the workspace back on the instance default. */
   version_history?: { limit: number | null };
   /** Daily token caps; null clears a cap (unlimited). */

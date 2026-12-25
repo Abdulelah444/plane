@@ -11,7 +11,7 @@ survives there as a thin deprecated alias. Both are now switchable with the same
 write settings as their neighbours.
 """
 
-from plane.utils.copilot.base import Tool, registry
+from plane.utils.copilot.base import Tool, register_name_label, registry
 from plane.db.models import (
     Cycle,
     CycleIssue,
@@ -2796,3 +2796,23 @@ TOOLS = [
 
 for _tool in TOOLS:
     registry.register(_tool)
+
+# The verb phrase a model-written step title is written beside (see
+# ``plane.utils.copilot.base.NAME_LABELS``). The work-item lines name the item
+# ("Reading OWNIT-4", "Updating OWNIT-4"), so the title is given the action and
+# the item is named by the line it leads.
+for _name, _label in {
+    "read_work_item": lambda args: "Reading a work item",
+    "create_work_item": lambda args: "Creating a work item",
+    "create_work_items": lambda args: "Creating work items",
+    "update_work_item": lambda args: "Updating a work item",
+    "update_work_items": lambda args: "Updating work items",
+    "archive_work_item": lambda args: "Archiving a work item",
+    "archive_work_items": lambda args: "Archiving work items",
+    "delete_work_item": lambda args: "Deleting a work item",
+    "delete_work_items": lambda args: "Deleting work items",
+    "restore_work_item": lambda args: "Restoring a work item",
+    "add_work_item_comment": lambda args: "Commenting on a work item",
+    "move_work_items": lambda args: "Moving work items",
+}.items():
+    register_name_label(_name, _label)

@@ -19,7 +19,9 @@ from plane.utils.copilot.base import (
     Tool,
     ToolRegistry,
     acting_as,
+    register_name_label,
     registry,
+    tool_name_label,
 )
 from plane.utils.copilot import tools as _tools  # noqa: F401  (registers areas)
 

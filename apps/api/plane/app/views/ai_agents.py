@@ -69,6 +69,7 @@ from plane.utils.copilot_agent_safety import (
     max_consecutive_failures,
 )
 from plane.utils.copilot_embedding import SEARCH_BY_MEANING_KEY, search_by_meaning_enabled
+from plane.utils.copilot.step_titles import STEP_TITLES_KEY, forget_titles_enabled as step_titles_forget
 from plane.utils.version_history import (
     VERSION_HISTORY_LIMIT_KEY,
     history_limit,
@@ -785,6 +786,9 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                 },
             },
             "search_by_meaning": search_by_meaning_enabled(workspace),
+            # Whether the copilot may ask the model for a short title on each
+            # step. Off unless an admin turns it on (see step_titles).
+            "llm_step_titles": (workspace.ai_settings or {}).get(STEP_TITLES_KEY) is True,
             # How much description history a work item (or page) keeps. The
             # instance sets a default from the environment; a workspace admin
             # may keep more or fewer for their own workspace. The dedup window
@@ -940,6 +944,13 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                     {"error": "search_by_meaning must be true or false"}, status=status.HTTP_400_BAD_REQUEST
                 )
             updates[SEARCH_BY_MEANING_KEY] = value
+        if "llm_step_titles" in request.data:
+            value = request.data.get("llm_step_titles")
+            if not isinstance(value, bool):
+                return Response(
+                    {"error": "llm_step_titles must be true or false"}, status=status.HTTP_400_BAD_REQUEST
+                )
+            updates[STEP_TITLES_KEY] = value
         if "version_history" in request.data:
             sent = request.data.get("version_history")
             if not isinstance(sent, dict):
@@ -998,7 +1009,7 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
                 {
                     "error": "Send agent_approval_policy, agents_enabled, members_can_create_rules, builtins, "
                     "agent_daily_tokens, agent_max_consecutive_failures, surfaces, safety, search_by_meaning, "
-                    "version_history or budgets."
+                    "llm_step_titles, version_history or budgets."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -1022,6 +1033,11 @@ class CopilotAgentSettingsEndpoint(BaseAPIView):
         except Exception as exc:  # noqa: BLE001 - a settings write failure is a 500, logged
             log_exception(exc)
             return Response({"error": "The setting could not be saved."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        # The step-title switch is read once a turn and remembered for a short
+        # while; forget the old answer so this save applies to the very next step.
+        if STEP_TITLES_KEY in updates:
+            step_titles_forget(workspace)
 
         # A kill switch is only kept if it is a switch: the stored value is what
         # every rule's next trigger reads, so an admin flipping it off pauses

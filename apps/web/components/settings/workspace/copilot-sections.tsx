@@ -367,6 +367,93 @@ export const WorkspaceBudgetsSection = observer(function WorkspaceBudgetsSection
   );
 });
 
+/**
+ * The workspace admin's switch for model-written step titles.
+ *
+ * Off by default: with it off, every step keeps the line the server assembled
+ * from the call's own arguments — free, instant, and identical for everyone.
+ * With it on, each read step also asks the person's own AI provider for a short
+ * title, cached so the same step is never paid for twice. A title that cannot
+ * be made is simply not shown, so the steps always read.
+ */
+export const WorkspaceStepTitlesSection = observer(function WorkspaceStepTitlesSection({
+  workspaceSlug,
+  isAdmin,
+  enabled,
+  onSaved,
+}: Props & { enabled: boolean; onSaved: (next: boolean) => void }) {
+  const [draft, setDraft] = useState<boolean | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const value = draft ?? enabled;
+
+  const save = async () => {
+    if (draft === null) return;
+    setIsSaving(true);
+    try {
+      const response = await copilotService.updateWorkspaceAgentSettings(workspaceSlug, { llm_step_titles: draft });
+      onSaved(response?.llm_step_titles ?? draft);
+      setDraft(null);
+      setToast({ type: "success", title: "Saved", message: "Step titles updated." });
+    } catch {
+      setToast({ type: "error", title: "Error", message: "Could not save the step title setting." });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-h6-medium text-primary">Step titles</h3>
+        <p className="text-body-sm-regular text-tertiary">
+          When the copilot works, it shows a line for each step. Turn this on to have the model write each line from
+          what the step is doing, using each person's own AI provider. It is off by default: the built-in lines are free
+          and always correct, and a title that cannot be made quietly falls back to them.
+        </p>
+      </div>
+      <label className="flex cursor-pointer items-start justify-between gap-4 rounded-md border border-subtle px-4 py-3">
+        <span className="flex flex-col">
+          <span className="text-body-sm-medium text-primary">Let the model title each step</span>
+          <span className="text-caption-sm-regular text-tertiary">
+            Costs a small model call per new step, cached afterwards. Budgets still apply.
+          </span>
+        </span>
+        <input
+          type="checkbox"
+          className="mt-1 size-4"
+          checked={value}
+          disabled={!isAdmin || isSaving}
+          aria-label="Let the model title each step"
+          data-testid="llm-step-titles"
+          onChange={(event) => setDraft(event.target.checked)}
+        />
+      </label>
+      {isAdmin && draft !== null && (
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            stretch="auto"
+            variant="primary"
+            onClick={save}
+            disabled={isSaving}
+            loading={isSaving}
+            label="Save step titles"
+          />
+          <Button
+            size="sm"
+            stretch="auto"
+            variant="secondary"
+            onClick={() => setDraft(null)}
+            disabled={isSaving}
+            label="Cancel"
+          />
+        </div>
+      )}
+    </div>
+  );
+});
+
 /** Read the workspace settings payload once for all three new sections. */
 export function useWorkspaceCopilotSettings(workspaceSlug: string) {
   return useSWR(`WORKSPACE_COPILOT_AGENT_SETTINGS_${workspaceSlug}`, () =>

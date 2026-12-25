@@ -99,6 +99,43 @@ class Tool:
 
 ToolHandler = Callable[[object, str, dict], dict]
 
+# Name labels: ``{tool name: (args) -> "a verb phrase"}`` for the tools whose
+# assembled line names only its target ("Reading the page "Renewals"").
+#
+# They exist for one reason: when a workspace switches model-written step titles
+# on, the model is shown a plain verb phrase for the *action* ("Reading a page")
+# beside the call, so its title agrees with the step. A name label lives next to
+# its tool but is deliberately not ``Tool.activity_line``: the activity line is
+# the panel's line and a coverage-test contract, and a name label is never shown
+# on its own. ``test_ai_copilot_activity_lines`` gates these too — a label here
+# that does not exist, or an unregistered label, fails the suite.
+#
+# Each one must be total: with nothing supplied it still returns a verb phrase,
+# never an id, never ``""``.
+NAME_LABELS: dict[str, Callable] = {}
+
+
+def register_name_label(name: str, label: Callable) -> None:
+    """Declare the verb phrase a model-written title is written beside."""
+    NAME_LABELS[name] = label
+
+
+def tool_name_label(tool: str, args=None) -> str:
+    """The verb phrase for ``tool``, or ``""`` when it declares none.
+
+    Never raises: a label that throws is a missing label, and a missing label
+    just leaves the title to read the tool's action from its name.
+    """
+    label = NAME_LABELS.get(tool)
+    if label is None:
+        return ""
+    try:
+        text = " ".join(str(label(args if isinstance(args, dict) else {}) or "").split())
+    except Exception:  # noqa: BLE001 - a name label must never raise
+        return ""
+    return text
+
+
 
 class ToolRegistry:
     """All declared Copilot tools, keyed by name, with derived tier sets."""

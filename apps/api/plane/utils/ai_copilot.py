@@ -40,6 +40,7 @@ from plane.utils.copilot import (
     READ_TOOLS,
     WORKSPACE_TOOLS,
     registry,
+    tool_name_label,  # noqa: F401 - re-exported for the title tests and callers
 )
 from plane.utils.copilot._helpers import (
     INTENT_KEY,
@@ -50,9 +51,11 @@ from plane.utils.copilot._helpers import (
     _resolve_project,
     _resolve_workspace,
     _step_line,
+    _with_title,
     target_phrase,
 )
 from plane.utils.copilot.activity_lines import LINES as ACTIVITY_LINES
+from plane.utils.copilot import step_titles
 from plane.utils.copilot_undo import (
     annotate,
     apply_plan,
@@ -510,13 +513,15 @@ def _general_activity_line(tool: str) -> Callable:
     The object comes from :func:`target_phrase`, so the line names what the
     model actually asked for — ``Reading page "Renewals"``, ``Listing the OWNIT
     project`` — instead of a machine key. Never raises: any failure degrades to
-    the same plain phrase the line would use without arguments.
+    the same plain phrase the line would use without arguments. ``titler`` is
+    keyword-only so a name label (``label(args, index, total)``) can never
+    collide with it.
     """
 
     verbs = {"list": "Listing", "get": "Reading", "search": "Searching for", "describe": "Looking up"}
     verb = verbs.get(tool, "Reading")
 
-    def label(args, index, total):
+    def label(args, index, total, *, titler=None):
         args = args if isinstance(args, dict) else {}
         try:
             target = target_phrase(args.get("entity"), args)
@@ -555,7 +560,7 @@ def _read_signature(tool: str, args) -> tuple:
     return (tool, tuple(sorted((key, str(value)) for key, value in args.items() if key not in _PAGING_KEYS)))
 
 
-def _with_intent(line: str, args) -> str:
+def _with_intent(line: str, args, *, titler=None, tool: str = "") -> str:
     """The step line with the call's model-authored intent in front, if it has one.
 
     ``line`` is the assembled read label ("Reading the page "Renewals"") — the
@@ -563,10 +568,17 @@ def _with_intent(line: str, args) -> str:
     :func:`~plane.utils.copilot._helpers._sanitize_intent`), which becomes
     ``"<intent>: <target>"``: the model's reason first, the resolved target
     after. Without a usable intent the line is returned unchanged, so a model
-    that ignores the field gets exactly today's labels. Never raises.
+    that ignores the field gets exactly today's labels.
+
+    When the workspace switched model-written step titles on, ``titler`` writes
+    the title for this very step and leads the line with it; the call's own
+    intent is not spent on a title. Never raises.
     """
     try:
-        if not isinstance(args, dict) or INTENT_KEY not in args:
+        titled = _with_title(line, tool, args, titler)
+        if titled != line:
+            return titled
+        if not (isinstance(args, dict) and INTENT_KEY in args):
             return line
         return _intent_line(args.get(INTENT_KEY), line) or line
     except Exception:  # noqa: BLE001 - a label must never raise
@@ -585,15 +597,21 @@ def _intent_args(args, intent):
     return {**(args if isinstance(args, dict) else {}), INTENT_KEY: intent}
 
 
-def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str = "", fresh: bool = True) -> str:
+def _activity_line(
+    tool: str, args: dict, index: int, total: int, workspace: str = "", fresh: bool = True, titler=None
+) -> str:
     """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5".
 
     ``workspace`` is the slug an id in ``args`` is resolved against; without it
     the line infers one from the arguments, and an id that cannot be named is
     shown as a plain noun. ``fresh`` opens a new name scope; a paged read
-    passes ``False`` after its first page so the name is looked up once. Never
-    raises: a broken label is a cosmetic problem, not a reason to end a turn,
-    so any failure falls back to the plain "Reading <tool name>" line.
+    passes ``False`` after its first page so the name is looked up once.
+
+    ``titler`` is the turn's :class:`~plane.utils.copilot.step_titles.StepTitler`
+    and is absent unless the workspace switched model-written step titles on:
+    with none supplied, every branch below returns exactly the assembled label.
+    Never raises: a broken label is a cosmetic problem, not a reason to end a
+    turn, so any failure falls back to the plain "Reading <tool name>" line.
     """
     if tool == "load_tools":
         return "Loading tools"
@@ -605,7 +623,8 @@ def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str
     _prime_activity_line(tool, args, slug=slug, fresh=fresh)
     if entry is not None and entry.activity_line is not None:
         try:
-            return _with_intent(_step_line(entry.activity_line(args, index, total)), args)
+            line = _step_line(entry.activity_line(args, index, total))
+            return _with_intent(line, args, titler=titler, tool=tool)
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
     # A tool without a line next to it is named by the shared set, so no tool
@@ -614,24 +633,17 @@ def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str
     label = ACTIVITY_LINES.get(tool)
     if label is not None:
         try:
-            return _with_intent(_step_line(label(args, index, total)), args)
+            line = _step_line(label(args, index, total))
+            return _with_intent(line, args, titler=titler, tool=tool)
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
-    # A tool without a line next to it is named by the shared set, so no tool
-    # ever reaches the panel as "Reading <tool name>" with its underscores
-    # taken out. ``test_every_registered_tool_has_a_line`` gates that set.
-    label = ACTIVITY_LINES.get(tool)
-    if label is not None:
+    if tool in GENERAL_TOOLS:
         try:
-            return _step_line(label(args, index, total))
+            line = _general_activity_line(tool)(args, index, total)
+            return _with_intent(line, args, titler=titler, tool=tool)
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
-    elif tool in GENERAL_TOOLS:
-        try:
-            return _with_intent(_general_activity_line(tool)(args, index, total), args)
-        except Exception as e:  # noqa: BLE001 - a label must never end a turn
-            log_exception(e)
-    return _with_intent(f"Reading {tool.replace('_', ' ')}", args)
+    return _with_intent(f"Reading {tool.replace('_', ' ')}", args, titler=titler, tool=tool)
 
 
 def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
@@ -2029,6 +2041,18 @@ def _announces_action(text: str) -> bool:
     return _ACTION_ANNOUNCE_RE.search(text) is not None
 
 
+def _workspace_for_slug(slug: str):
+    """The workspace a turn runs in, or ``None`` without a database.
+
+    The step titler needs the workspace's settings; a pure unit test has no
+    database at all, and "no workspace" reads as "titles are off".
+    """
+    try:
+        return _resolve_workspace(slug)
+    except Exception:  # noqa: BLE001 - no database means no titles
+        return None
+
+
 def run_loop(
     client,
     model: str,
@@ -2043,6 +2067,53 @@ def run_loop(
     max_tokens: Optional[int] = None,
     parallel_tool_calls: bool = False,
     origin=None,
+) -> Generator[dict, None, None]:
+    """Run one assistant turn's streaming loop, with its step titles wired in.
+
+    This is the entry point both ``propose_turn`` and ``resume_turn`` use. It
+    owns the turn's :class:`~plane.utils.copilot.step_titles.StepTitler` (off
+    unless the workspace switched model-written step titles on) and closes it
+    however the loop ends, then hands everything else to :func:`_loop`.
+    """
+    # Model-written step titles: off unless the workspace switched them on.
+    # ``run_loop`` is not handed the turn's provider, so the titler resolves the
+    # user's own provider itself, once, on the first step that wants a title.
+    titler = step_titles.StepTitler(user, _workspace_for_slug(slug))
+    try:
+        yield from _loop(
+            client,
+            model,
+            conversation,
+            user=user,
+            slug=slug,
+            disabled_tools=disabled_tools,
+            cap=cap,
+            context=context,
+            loaded_areas=loaded_areas,
+            max_tokens=max_tokens,
+            parallel_tool_calls=parallel_tool_calls,
+            origin=origin,
+            titler=titler,
+        )
+    finally:
+        titler.close()
+
+
+def _loop(
+    client,
+    model: str,
+    conversation: list[dict],
+    *,
+    user,
+    slug: str,
+    disabled_tools: set[str],
+    cap: int,
+    context: Optional[dict] = None,
+    loaded_areas: Optional[set[str]] = None,
+    max_tokens: Optional[int] = None,
+    parallel_tool_calls: bool = False,
+    origin=None,
+    titler=None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -2060,7 +2131,8 @@ def run_loop(
 
     ``origin`` is set only by a proactive rule's run: it stamps every proposal
     (and plan) this loop creates as that rule's, for a human to approve. A chat
-    turn leaves it ``None``.
+    turn leaves it ``None``. ``titler`` is the turn's step titler, created by
+    :func:`run_loop`; with none supplied no step is ever titled.
     """
     proposed: list[dict] = []
     loaded_areas = set(loaded_areas or ())
@@ -2281,6 +2353,8 @@ def run_loop(
                             _intent_args(item["args"], item.get("intent")),
                             round_index + 1,
                             MAX_TOOL_ROUNDS,
+                            workspace=slug,
+                            titler=titler,
                         ),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
@@ -2304,6 +2378,8 @@ def run_loop(
                         _intent_args(item["args"], item.get("intent")),
                         round_index + 1,
                         MAX_TOOL_ROUNDS,
+                        workspace=slug,
+                        titler=titler,
                     ),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])

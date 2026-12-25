@@ -1580,6 +1580,51 @@ def _intent_line(intent, target: str) -> str:
         return ""
 
 
+# ---------------------------------------------------------------------------
+# Model-written step titles. Off unless a workspace switches them on (see
+# ``plane.utils.copilot.step_titles``). The titler arrives by keyword and the
+# label functions never see it, so a label stays total: without a title the line
+# is exactly the assembled label, and a title that cannot be made is ``None``.
+# ---------------------------------------------------------------------------
+
+
+def _clip_title(title: str, target: str) -> str:
+    """``"<title>: <target>"``, or the title alone when the two will not fit.
+
+    The target is dropped before the title is clipped — the title is the part a
+    person asked for — and the whole line stays within ``STEP_LINE_MAX``.
+    """
+    title = " ".join(str(title or "").split())
+    if not title:
+        return ""
+    target = " ".join(str(target or "").split())
+    if not target or len(title) + 2 + len(target) > STEP_LINE_MAX:
+        return _clip_step_line(title)
+    return _clip_step_line(f"{title}: {target}")
+
+
+def _with_title(line: str, tool: str, args, titler) -> str:
+    """The assembled step line, led by a model-written title when one arrives.
+
+    ``line`` is what the label already says ("Reading the page "Renewals""). A
+    titler is only present when the workspace switched titles on, and it never
+    raises; anything other than a usable title returns the caller's line
+    untouched, so the fallback is free and identical to today's output.
+    """
+    if titler is None:
+        return line
+    try:
+        title = titler.title(tool, args)
+    except Exception:  # noqa: BLE001 - a title must never end a turn
+        return line
+    if not isinstance(title, str) or not title.strip():
+        return line
+    try:
+        return _clip_title(title, line) or line
+    except Exception:  # noqa: BLE001
+        return line
+
+
 def _section_phrase(args, key: str) -> str:
     """``', section "Pricing"'`` for a real heading name, else nothing."""
     try:

@@ -837,3 +837,405 @@ class TestEveryToolHasAnActivityLine:
             line = ai_copilot._activity_line(tool.name, {}, 2, 5)
             assert not line.startswith("Reading "), f"{tool.name} is a write, not a read: {line!r}"
             assert ", part 2 of 5" not in line, f"{tool.name} is a write, never paged: {line!r}"
+
+
+class _FakeStepTitler:
+    """A titler that answers from a table, so a line can be tested without a model."""
+
+    def __init__(self, titles, error=None):
+        self._titles = titles
+        self._error = error
+        self.calls = []
+
+    def title(self, tool, args):
+        self.calls.append((tool, args))
+        if self._error is not None:
+            raise self._error
+        return self._titles.get(tool)
+
+    def close(self):
+        return None
+
+
+class _FakeProvider:
+    """The shape ``require_personal_provider`` returns."""
+
+    api_key = "k"
+    base_url = "https://example.test/v1"
+    model = "cheap-model"
+    label = "Mine"
+    source = "user"
+
+
+class _FakeWorkspace:
+    _next = 0
+
+    def __init__(self, settings=None):
+        self.ai_settings = settings if settings is not None else {}
+        self.slug = "ws"
+        # A distinct id per fake workspace: the switch is cached per row, so
+        # two fakes must never share an answer.
+        type(self)._next += 1
+        self.id = f"ws-{type(self)._next}"
+
+
+@pytest.mark.unit
+class TestModelWrittenStepTitles:
+    """Lever 3: optional LLM-titled steps, off by default and always optional.
+
+    A title is a cosmetic improvement on the assembled line, so every rule here
+    is about *not* making things worse: off unless an admin switched it on, the
+    person's own provider, the same budget, a cache so a step is not paid for
+    twice, a timeout, and a silent fall back to the template on any failure.
+    """
+
+    def line(self, tool, args, titler=None):
+        return ai_copilot._activity_line(tool, args, 1, 1, titler=titler)
+
+    # -- the switch is OFF unless an admin said otherwise -------------------
+
+    @pytest.mark.parametrize(
+        "settings",
+        [None, {}, {"llm_step_titles": False}, {"llm_step_titles": "yes"}, {"llm_step_titles": 1}],
+    )
+    def test_titles_are_off_unless_stored_as_true(self, settings):
+        from plane.utils.copilot.step_titles import titles_enabled
+
+        workspace = _FakeWorkspace(settings if isinstance(settings, dict) else {})
+        if settings is None:
+            workspace.ai_settings = None
+        assert titles_enabled(workspace) is False
+
+    def test_an_admin_turning_it_on_enables_it(self):
+        from plane.utils.copilot.step_titles import STEP_TITLES_KEY, titles_enabled
+
+        assert titles_enabled(_FakeWorkspace({STEP_TITLES_KEY: True})) is True
+
+    def test_no_workspace_means_no_titles(self):
+        from plane.utils.copilot.step_titles import titles_enabled
+
+        assert titles_enabled(None) is False
+
+    def test_a_broken_settings_value_never_raises(self):
+        from plane.utils.copilot.step_titles import titles_enabled
+
+        class _Broken:
+            @property
+            def ai_settings(self):
+                raise RuntimeError("boom")
+
+            slug = "broken"
+
+        assert titles_enabled(_Broken()) is False
+
+    def test_without_a_titler_the_line_is_exactly_todays_label(self):
+        assert self.line("read_work_item", {"identifier": "OWNIT-4"}) == "Reading OWNIT-4"
+
+    # -- the title leads the resolved target -------------------------------
+
+    def test_a_title_leads_the_journalled_target(self):
+        titler = _FakeStepTitler({"read_work_item": "Checking the renewal terms"})
+        line = self.line("read_work_item", {"identifier": "OWNIT-4"}, titler=titler)
+        assert line == "Checking the renewal terms: Reading OWNIT-4"
+
+    def test_a_general_tool_reads_the_same_way(self):
+        titler = _FakeStepTitler({"search": "Finding the contract"})
+        line = self.line("search", {"query": "renewal"}, titler=titler)
+        assert line == 'Finding the contract: Searching for "renewal"'
+
+    def test_a_shared_line_tool_is_titled_too(self):
+        titler = _FakeStepTitler({"create_module": "Setting up the billing module"})
+        line = self.line("create_module", {"name": "Billing"}, titler=titler)
+        assert line.startswith("Setting up the billing module")
+
+    def test_a_title_wins_over_the_model_intent(self):
+        # The title was written for this very step; the call's own intent is a
+        # second-best line and only used when there is no title.
+        titler = _FakeStepTitler({"read_work_item": "Checking the renewal terms"})
+        line = self.line(
+            "read_work_item",
+            {"identifier": "OWNIT-4", "intent": "Confirming the price cap"},
+            titler=titler,
+        )
+        assert line == "Checking the renewal terms: Reading OWNIT-4"
+        assert "price cap" not in line
+
+    def test_without_a_title_the_intent_still_leads(self):
+        titler = _FakeStepTitler({})
+        line = self.line(
+            "read_work_item",
+            {"identifier": "OWNIT-4", "intent": "Confirming the price cap"},
+            titler=titler,
+        )
+        assert line == "Confirming the price cap: Reading OWNIT-4"
+
+    # -- a title can never break the line contract -------------------------
+
+    def test_a_long_title_is_clipped_to_one_line(self):
+        titler = _FakeStepTitler({"read_work_item": "Checking " + "very " * 60 + "carefully"})
+        line = self.line("read_work_item", {"identifier": "OWNIT-4"}, titler=titler)
+        assert len(line) <= 100
+        assert "\n" not in line
+
+    def test_a_target_that_would_overflow_drops_before_a_long_title_clips(self):
+        # The title is the part a person asked for, so a very long title keeps
+        # the room and the target is left off rather than clipping the title.
+        titler = _FakeStepTitler({"read_work_item": "Checking " + "very " * 15 + "carefully"})
+        line = self.line("read_work_item", {"identifier": "OWNIT-4"}, titler=titler)
+        assert line.startswith("Checking very")
+        assert "OWNIT-4" not in line
+        assert len(line) <= 100
+
+    def test_a_short_target_still_rides_a_long_title_when_it_fits(self):
+        # Only the whole-line cap decides: a target that fits is kept, clipped
+        # if it must be, and the title leads.
+        titler = _FakeStepTitler({"read_work_item": "Checking the renewal terms"})
+        line = self.line("read_work_item", {"identifier": "x" * 300}, titler=titler)
+        assert line.startswith("Checking the renewal terms: Reading xx")
+        assert len(line) <= 100
+
+    @pytest.mark.parametrize("answer", [None, "", "   ", 12, [], {"x": 1}, True])
+    def test_an_unusable_title_falls_back_to_the_template(self, answer):
+        titler = _FakeStepTitler({"read_work_item": answer})
+        assert self.line("read_work_item", {"identifier": "OWNIT-4"}, titler=titler) == "Reading OWNIT-4"
+
+    def test_a_titler_that_raises_never_ends_a_line(self):
+        titler = _FakeStepTitler({}, error=RuntimeError("provider down"))
+        assert self.line("read_work_item", {"identifier": "OWNIT-4"}, titler=titler) == "Reading OWNIT-4"
+
+    def test_a_titler_that_is_not_a_titler_is_ignored(self):
+        # Defensive: the caller passes whatever the turn built; a bad object
+        # must degrade, never raise.
+        assert self.line("read_work_item", {"identifier": "OWNIT-4"}, titler="nope") == "Reading OWNIT-4"
+
+    # -- the user's own provider, never the instance key -------------------
+
+    def test_the_titler_uses_the_users_personal_provider(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+
+        calls = []
+        monkeypatch.setattr(
+            "plane.utils.ai_provider.require_personal_provider",
+            lambda user, task="chat": calls.append(task) or _FakeProvider(),
+        )
+
+        titler = step_titles.StepTitler(object(), _FakeWorkspace({"llm_step_titles": True}), enabled=True)
+        assert titler._resolve_provider() is not None
+        assert calls == ["chat"]
+
+    def test_without_a_personal_provider_there_are_no_titles(self, monkeypatch):
+        from plane.utils.ai_provider import AIProviderError
+        from plane.utils.copilot import step_titles
+
+        def _refuse(user, task="chat"):
+            raise AIProviderError("no personal provider", code="personal_provider_required")
+
+        monkeypatch.setattr("plane.utils.ai_provider.require_personal_provider", _refuse)
+        titler = step_titles.StepTitler(object(), _FakeWorkspace({"llm_step_titles": True}), enabled=True)
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) is None
+
+    def test_a_supplied_provider_is_the_fast_path(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+
+        def _never(*args, **kwargs):
+            raise AssertionError("a provider was resolved again")
+
+        monkeypatch.setattr("plane.utils.ai_provider.require_personal_provider", _never)
+        provider = _FakeProvider()
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=provider, enabled=True
+        )
+        assert titler._resolve_provider() is provider
+
+    # -- the same budget as the turn --------------------------------------
+
+    def test_a_reached_budget_stops_titles_and_does_not_ask_again(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+        from plane.utils.copilot_usage import CopilotBudgetError
+
+        asked = []
+        monkeypatch.setattr(
+            "plane.utils.copilot_usage.check_token_budget",
+            lambda workspace, user: (_ for _ in ()).throw(CopilotBudgetError("spent")),
+        )
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=_FakeProvider(), enabled=True
+        )
+        monkeypatch.setattr(titler, "_timed_call", lambda *a: asked.append(a) or "Should not happen")
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) is None
+        # A second step does not even consult the budget again.
+        assert titler.title("read_work_item", {"identifier": "OWNIT-5"}) is None
+        assert asked == []
+
+    def test_a_raised_budget_error_that_is_not_a_budget_error_also_stops(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+
+        monkeypatch.setattr(
+            "plane.utils.copilot_usage.check_token_budget",
+            lambda workspace, user: (_ for _ in ()).throw(ValueError("odd")),
+        )
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=_FakeProvider(), enabled=True
+        )
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) is None
+
+    # -- cached by the call shape, never by the id ------------------------
+
+    def test_the_cache_key_never_holds_an_id(self):
+        from plane.utils.copilot.step_titles import _cache_key
+
+        uuid = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+        key = _cache_key("read_page", {"page_id": uuid, "project_id": "OWNIT"})
+        assert uuid not in key
+        # Two different pages map to one shape: a page read is a page read, so
+        # the same step in a later turn is a cache hit, not another call.
+        other = {"page_id": "0f0e0d0c-0000-0000-0000-000000000000", "project_id": "OWNIT"}
+        assert key == _cache_key("read_page", other)
+        # A different call shape is a different key.
+        assert key != _cache_key("read_page", {"page_id": uuid, "project_id": "OWNIT", "section": "h2"})
+
+    def test_the_same_step_is_answered_from_the_cache(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+
+        store = {}
+        monkeypatch.setattr(step_titles, "_cached_title", lambda tool, args: store.get(_fake_key(tool, args)))
+        def _store(tool, args, title):
+            store[_fake_key(tool, args)] = title
+
+        monkeypatch.setattr(step_titles, "_store_title", _store)
+
+        class _Counting:
+            def __init__(self):
+                self.n = 0
+
+            def __call__(self, provider, tool, args):
+                self.n += 1
+                return "Checking the renewal terms"
+
+        counter = _Counting()
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=_FakeProvider(), enabled=True
+        )
+        monkeypatch.setattr(step_titles, "_call_title", counter)
+        monkeypatch.setattr(titler, "_has_budget", lambda: True)
+
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) == "Checking the renewal terms"
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) == "Checking the renewal terms"
+        assert counter.n == 1
+
+    def test_a_stored_title_comes_back_from_the_redis_cache(self, settings):
+        # The real cache (Redis in the test stack), so a title survives the turn
+        # that paid for it and the id never lands in the key.
+        from plane.utils.copilot import step_titles
+
+        uuid = "5e4b3a29-0000-4000-8000-000000000123"
+        args = {"identifier": uuid, "name": "Untitled"}
+        step_titles._store_title("read_work_item", args, "Checking the renewal terms")
+        try:
+            assert step_titles._cached_title("read_work_item", args) == "Checking the renewal terms"
+            key = step_titles._cache_key("read_work_item", args)
+            assert uuid not in key
+        finally:
+            from django.core.cache import cache
+
+            cache.delete(step_titles._cache_key("read_work_item", args))
+
+    # -- a timed-out call is given up, the turn keeps going ---------------
+
+    def test_a_timed_out_title_call_is_given_up_and_falls_back(self, monkeypatch):
+        import time as _time
+
+        from plane.utils.copilot import step_titles
+
+        monkeypatch.setattr(step_titles, "_cached_title", lambda tool, args: None)
+        monkeypatch.setattr(step_titles, "_store_title", lambda *a: None)
+        monkeypatch.setattr(step_titles, "TITLE_TIMEOUT_SECONDS", 0.05)
+
+        def _slow(provider, tool, args):
+            _time.sleep(0.4)
+            return "Too late"
+
+        monkeypatch.setattr(step_titles, "_call_title", _slow)
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=_FakeProvider(), enabled=True
+        )
+        monkeypatch.setattr(titler, "_has_budget", lambda: True)
+
+        started = _time.monotonic()
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) is None
+        assert _time.monotonic() - started < 0.35
+        # The turn does not ask again; the rest of its steps keep their template.
+        assert titler.title("read_work_item", {"identifier": "OWNIT-5"}) is None
+        titler.close()
+
+    def test_a_provider_error_is_no_title(self, monkeypatch):
+        from plane.utils.copilot import step_titles
+
+        monkeypatch.setattr(step_titles, "_cached_title", lambda tool, args: None)
+        monkeypatch.setattr(step_titles, "_store_title", lambda *a: None)
+
+        def _boom(provider, tool, args):
+            raise RuntimeError("provider rejected us")
+
+        monkeypatch.setattr(step_titles, "_call_title", _boom)
+        titler = step_titles.StepTitler(
+            object(), _FakeWorkspace({"llm_step_titles": True}), provider=_FakeProvider(), enabled=True
+        )
+        monkeypatch.setattr(titler, "_has_budget", lambda: True)
+        assert titler.title("read_work_item", {"identifier": "OWNIT-4"}) is None
+        # One failed step does not stop the next: only a timeout does.
+        assert titler._gave_up is False
+
+    def test_title_never_raises_for_odd_arguments(self):
+        from plane.utils.copilot import step_titles
+
+        titler = step_titles.StepTitler(None, None, enabled=False)
+        for args in (None, [], "x", {"a": {"b": 1}}, {"x": "y" * 5000}):
+            assert titler.title("read_work_item", args) is None
+        titler.close()
+
+    def test_the_compact_arguments_never_carry_an_id(self):
+        from plane.utils.copilot.step_titles import _compact_args
+
+        uuid = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+        compact = _compact_args({"page_id": uuid, "name": "Renewals", "intent": "Checking", "empty": ""})
+        assert uuid not in str(compact)
+        assert compact == {"name": "Renewals"}
+
+
+def _fake_key(tool, args):
+    return (tool, str(sorted((args or {}).items())) if isinstance(args, dict) else str(args))
+
+
+@pytest.mark.unit
+class TestNameLabelsForTitles:
+    """The verb phrases a title is written beside must stay honest.
+
+    A name label is never shown on its own, so nothing else would notice a typo,
+    an id or a machine name in one. These are the same rules the activity-line
+    gate holds every panel line to.
+    """
+
+    UUID = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+
+    def labels(self):
+        from plane.utils.copilot.base import NAME_LABELS
+
+        return NAME_LABELS
+
+    def test_every_name_label_belongs_to_a_registered_tool(self):
+        from plane.utils.copilot.base import registry
+
+        orphans = sorted(name for name in self.labels() if name not in registry)
+        assert not orphans, f"Name labels for tools that are not registered: {orphans}"
+
+    def test_every_name_label_is_one_short_clean_phrase(self):
+        for name in self.labels():
+            for args in ({}, {"id": self.UUID, "page_id": self.UUID, "name": "x" * 300}, None):
+                text = ai_copilot.tool_name_label(name, args)
+                assert text, f"{name} has no name label for {args!r}"
+                assert "\n" not in text
+                assert len(text) <= 60
+                assert self.UUID not in text
+                assert "_" not in text
+                assert text[0].isupper()

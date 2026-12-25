@@ -11,6 +11,7 @@ import {
   WorkspaceBudgetsSection,
   WorkspaceInlineAISection,
   WorkspaceSafetySection,
+  WorkspaceStepTitlesSection,
   WorkspaceVersionHistorySection,
 } from "../copilot-sections";
 
@@ -186,6 +187,39 @@ describe("WorkspaceBudgetsSection", () => {
     expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
       budgets: expect.objectContaining({ user_token_budget: null }),
     });
+  });
+});
+
+describe("WorkspaceStepTitlesSection", () => {
+  beforeEach(() => {
+    service.updateWorkspaceAgentSettings.mockReset();
+    toast.mockReset();
+  });
+
+  it("is off, and shows no save button until it is changed", () => {
+    render(<WorkspaceStepTitlesSection workspaceSlug="ws" isAdmin enabled={false} onSaved={vi.fn()} />);
+
+    expect((screen.getByTestId("llm-step-titles") as HTMLInputElement).checked).toBe(false);
+    expect(screen.queryByText("Save step titles")).toBeNull();
+  });
+
+  it("saves the switch as the one boolean the server expects", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    service.updateWorkspaceAgentSettings.mockResolvedValue({ llm_step_titles: true });
+    render(<WorkspaceStepTitlesSection workspaceSlug="ws" isAdmin enabled={false} onSaved={onSaved} />);
+
+    await user.click(screen.getByTestId("llm-step-titles"));
+    await user.click(screen.getByText("Save step titles"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", { llm_step_titles: true });
+    expect(onSaved).toHaveBeenCalledWith(true);
+  });
+
+  it("locks the switch for a member who may not change it", () => {
+    render(<WorkspaceStepTitlesSection workspaceSlug="ws" isAdmin={false} enabled onSaved={vi.fn()} />);
+
+    expect((screen.getByTestId("llm-step-titles") as HTMLInputElement).disabled).toBe(true);
   });
 });
 

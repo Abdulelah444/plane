@@ -636,3 +636,60 @@ class TestPausedRunsAreRecorded:
         rule.refresh_from_db()
         # Resumed, but with no provider the live reason now explains the pause.
         assert rule.paused_code == CopilotAgentRule.PAUSE_NO_PROVIDER
+
+
+@pytest.mark.contract
+class TestStepTitlesSwitch:
+    """Model-written step titles are a workspace switch that starts OFF.
+
+    The setting only decides whether the copilot *may* ask the model for a
+    title; it never changes what a step says when off, and it is stored beside
+    the other copilot switches without disturbing them.
+    """
+
+    @pytest.mark.django_db
+    def test_titles_are_off_by_default(self, session_client, workspace):
+        response = session_client.get(_settings_url(workspace.slug))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["llm_step_titles"] is False
+
+    @pytest.mark.django_db
+    def test_an_admin_turns_it_on_and_it_is_stored(self, session_client, workspace):
+        from plane.utils.copilot.step_titles import STEP_TITLES_KEY, titles_enabled
+
+        response = session_client.patch(_settings_url(workspace.slug), {"llm_step_titles": True}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["llm_step_titles"] is True
+        workspace.refresh_from_db()
+        assert workspace.ai_settings[STEP_TITLES_KEY] is True
+        # The save forgets the cached answer, so the very next step sees it.
+        assert titles_enabled(workspace) is True
+
+    @pytest.mark.django_db
+    def test_turning_it_on_leaves_the_other_switches_alone(self, session_client, workspace):
+        session_client.patch(_settings_url(workspace.slug), {"agents_enabled": False}, format="json")
+        session_client.patch(_settings_url(workspace.slug), {"llm_step_titles": True}, format="json")
+
+        workspace.refresh_from_db()
+        assert workspace.ai_settings["agents_enabled"] is False
+        assert workspace.ai_settings["llm_step_titles"] is True
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("value", ["yes", 1, None])
+    def test_a_value_that_is_not_a_boolean_is_refused(self, session_client, workspace, value):
+        response = session_client.patch(_settings_url(workspace.slug), {"llm_step_titles": value}, format="json")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.django_db
+    def test_a_member_cannot_turn_it_on(self, session_client, workspace):
+        member = _member(workspace)
+        session_client.force_authenticate(user=member)
+
+        response = session_client.patch(_settings_url(workspace.slug), {"llm_step_titles": True}, format="json")
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        workspace.refresh_from_db()
+        assert (workspace.ai_settings or {}).get("llm_step_titles") is None
