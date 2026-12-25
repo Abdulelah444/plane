@@ -179,7 +179,20 @@
       "target_date": "Data docelowa",
       "to": "Do",
       "unchanged": "Bez zmian",
-      "propose_changes": "Zaproponuj {count, plural, one{# zmianę} few{# zmiany} many{# zmian} other{# zmiany}}"
+      "propose_changes": "Zaproponuj {count, plural, one{# zmianę} few{# zmiany} many{# zmian} other{# zmiany}}",
+      "conversion_template": "Szablon: {template}",
+      "conversion_filled": "Wypełnione",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# sekcja ukończona} few{# sekcje ukończone} many{# sekcji ukończonych} other{# sekcji ukończonych}}",
+      "conversion_partial": "Częściowo puste",
+      "conversion_partial_section": "{heading} — brakuje {missing}",
+      "conversion_failed": "Niepowodzenie",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Zapisano na podstawie nagłówków samego dokumentu",
+      "conversion_preserved": "Zachowano pod „Poprzedni opis”",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Otwarte pytania",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Otwórz Copilot",

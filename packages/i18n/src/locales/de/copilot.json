@@ -179,7 +179,20 @@
       "target_date": "Zieldatum",
       "to": "Zu",
       "unchanged": "Unverändert",
-      "propose_changes": "{count, plural, one{# Änderung} other{# Änderungen}} vorschlagen"
+      "propose_changes": "{count, plural, one{# Änderung} other{# Änderungen}} vorschlagen",
+      "conversion_template": "Vorlage: {template}",
+      "conversion_filled": "Ausgefüllt",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# Abschnitt vollständig} other{# Abschnitte vollständig}}",
+      "conversion_partial": "Teilweise leer",
+      "conversion_partial_section": "{heading} — fehlt: {missing}",
+      "conversion_failed": "Fehlgeschlagen",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Aus den eigenen Überschriften des Dokuments geschrieben",
+      "conversion_preserved": "Unter „Vorherige Beschreibung“ erhalten",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Offene Fragen",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Copilot öffnen",

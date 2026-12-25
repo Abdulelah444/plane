@@ -179,7 +179,20 @@
       "target_date": "目标日期",
       "to": "移动到",
       "unchanged": "无变化",
-      "propose_changes": "{count, plural, one{提议 # 项更改} other{提议 # 项更改}}"
+      "propose_changes": "{count, plural, one{提议 # 项更改} other{提议 # 项更改}}",
+      "conversion_template": "模板：{template}",
+      "conversion_filled": "已完成",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, other{# 个部分已完成}}",
+      "conversion_partial": "部分空白",
+      "conversion_partial_section": "{heading} — 缺少 {missing}",
+      "conversion_failed": "失败",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "根据文档自身的标题撰写",
+      "conversion_preserved": "保留在“上一版说明”下",
+      "conversion_preserved_item": "{kind}：{label}",
+      "conversion_open_items": "待解决的问题",
+      "conversion_open_item_in_section": "{question}（{section}）"
     },
     "launcher": {
       "open": "打开 Copilot",

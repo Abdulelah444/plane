@@ -179,7 +179,20 @@
       "target_date": "Cieľový dátum",
       "to": "do",
       "unchanged": "Bez zmeny",
-      "propose_changes": "Navrhnúť {count, plural, one{# zmenu} few{# zmeny} many{# zmeny} other{# zmien}}"
+      "propose_changes": "Navrhnúť {count, plural, one{# zmenu} few{# zmeny} many{# zmeny} other{# zmien}}",
+      "conversion_template": "Šablóna: {template}",
+      "conversion_filled": "Vyplnené",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# dokončená sekcia} few{# dokončené sekcie} many{# dokončenej sekcie} other{# dokončených sekcií}}",
+      "conversion_partial": "Čiastočne prázdne",
+      "conversion_partial_section": "{heading} — chýba {missing}",
+      "conversion_failed": "Zlyhalo",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Napísané z vlastných nadpisov dokumentu",
+      "conversion_preserved": "Zachované pod „Predchádzajúci popis“",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Otvorené otázky",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Otvoriť Copilot",

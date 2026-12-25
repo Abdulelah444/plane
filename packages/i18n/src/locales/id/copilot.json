@@ -179,7 +179,20 @@
       "target_date": "Tanggal target",
       "to": "Ke:",
       "unchanged": "Tidak berubah",
-      "propose_changes": "Usulkan {count, plural, one{# perubahan} other{# perubahan}}"
+      "propose_changes": "Usulkan {count, plural, one{# perubahan} other{# perubahan}}",
+      "conversion_template": "Templat: {template}",
+      "conversion_filled": "Terisi",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# bagian lengkap} other{# bagian lengkap}}",
+      "conversion_partial": "Sebagian kosong",
+      "conversion_partial_section": "{heading} — kurang {missing}",
+      "conversion_failed": "Gagal",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Ditulis dari judul dokumen itu sendiri",
+      "conversion_preserved": "Dipertahankan di bawah \"Description sebelumnya\"",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Pertanyaan terbuka",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Buka copilot",

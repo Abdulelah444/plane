@@ -570,6 +570,110 @@ const SINGLE_ITEM_DIFF_TOOLS = new Set<TCopilotPreviewDiff["tool"]>([
   "restore_work_item_description",
 ]);
 
+/** One status group on a conversion card: a label and its sections. */
+function ConversionGroup(props: { title: string; tone: "ok" | "warn" | "danger"; items: string[] }) {
+  const { title, tone, items } = props;
+  if (!items.length) return null;
+  return (
+    <div className="mt-1">
+      <p
+        className={cn(
+          "text-caption-sm-medium",
+          tone === "ok" && "text-secondary",
+          tone === "warn" && "text-tertiary",
+          tone === "danger" && "text-danger-primary"
+        )}
+      >
+        {title}
+      </p>
+      <ul className="ml-3 list-disc text-caption-sm-regular text-secondary">
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * The per-section outcome of a ``convert_to_template`` proposal: which sections
+ * are complete, which are partly blank (and what is missing), which failed (and
+ * why), what is kept under "Previous description", and the open questions left
+ * for a person. Rendered alongside the before/after diff, never instead of it.
+ */
+function ConversionStatus(props: { diff: TCopilotPreviewDiff }) {
+  const { diff } = props;
+  const { t } = useTranslation();
+  const filled = diff.filled ?? [];
+  const partial = diff.partial ?? [];
+  const failed = diff.failed ?? [];
+  const preserved = diff.preserved ?? [];
+  const openItems = diff.open_items ?? [];
+  const keptFromDocument = diff.kept_from_document ?? [];
+  if (!filled.length && !partial.length && !failed.length && !preserved.length && !openItems.length) return null;
+  return (
+    <div className="mt-1 rounded-sm bg-layer-2 px-2 py-1" data-testid="conversion-status">
+      {diff.summary && <p className="text-caption-sm-regular text-primary">{diff.summary}</p>}
+      <ConversionGroup
+        title={t("copilot.actions.conversion_filled_count", { count: filled.length })}
+        tone="ok"
+        items={filled.map((heading) => t("copilot.actions.conversion_filled_section", { heading }))}
+      />
+      <ConversionGroup
+        title={t("copilot.actions.conversion_partial")}
+        tone="warn"
+        items={partial.map((row) =>
+          t("copilot.actions.conversion_partial_section", {
+            heading: row.heading,
+            missing: (row.missing ?? []).join(", "),
+          })
+        )}
+      />
+      <ConversionGroup
+        title={t("copilot.actions.conversion_failed")}
+        tone="danger"
+        items={failed.map((row) =>
+          t("copilot.actions.conversion_failed_section", { heading: row.heading, error: row.error })
+        )}
+      />
+      {keptFromDocument.length > 0 && (
+        <p className="mt-1 text-caption-sm-regular text-tertiary">
+          {t("copilot.actions.conversion_kept_from_document")}: {keptFromDocument.join(", ")}
+        </p>
+      )}
+      {preserved.length > 0 && (
+        <div className="mt-1">
+          <p className="text-caption-sm-medium text-secondary">{t("copilot.actions.conversion_preserved")}</p>
+          <ul className="ml-3 list-disc text-caption-sm-regular text-tertiary">
+            {preserved.map((item) => (
+              <li key={`${item.kind}-${item.label}`}>
+                {t("copilot.actions.conversion_preserved_item", { kind: item.kind, label: item.label })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {openItems.length > 0 && (
+        <div className="mt-1">
+          <p className="text-caption-sm-medium text-secondary">{t("copilot.actions.conversion_open_items")}</p>
+          <ul className="ml-3 list-disc text-caption-sm-regular text-tertiary">
+            {openItems.map((item) => (
+              <li key={`${item.section ?? ""}-${item.question}`}>
+                {item.section
+                  ? t("copilot.actions.conversion_open_item_in_section", {
+                      question: item.question,
+                      section: item.section,
+                    })
+                  : item.question}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The readable diff for an ``update_work_item(s)`` proposal. A single item shows
  * one field list; a bulk update shows per-item rows, collapsing past ten and
@@ -616,8 +720,19 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
   const visible = expanded ? diff.items : diff.items.slice(0, BULK_DIFF_ITEM_CAP);
   const hiddenCount = diff.count - diff.items.length;
   const first = diff.items[0];
+  const conversion = diff.tool === "convert_to_template";
   return (
     <div className="mt-1">
+      {conversion && (
+        <>
+          {diff.template && (
+            <p className="text-caption-sm-regular text-tertiary">
+              {t("copilot.actions.conversion_template", { template: diff.template })}
+            </p>
+          )}
+          <ConversionStatus diff={diff} />
+        </>
+      )}
       {first && diff.items.length > 1 && <DiffFieldList fields={first.fields} />}
       <ul className="mt-1 divide-y divide-subtle rounded-sm bg-layer-2">
         {visible.map((item) => (

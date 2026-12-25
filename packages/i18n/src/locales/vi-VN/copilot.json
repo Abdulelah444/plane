@@ -179,7 +179,20 @@
       "target_date": "Ngày đích",
       "to": "Đến:",
       "unchanged": "Không đổi",
-      "propose_changes": "Đề xuất {count, plural, one{# thay đổi} other{# thay đổi}}"
+      "propose_changes": "Đề xuất {count, plural, one{# thay đổi} other{# thay đổi}}",
+      "conversion_template": "Mẫu: {template}",
+      "conversion_filled": "Đã điền",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, other{# phần đã hoàn thành}}",
+      "conversion_partial": "Còn trống một phần",
+      "conversion_partial_section": "{heading} — thiếu {missing}",
+      "conversion_failed": "Thất bại",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Được viết từ chính các tiêu đề của tài liệu",
+      "conversion_preserved": "Được giữ dưới \"Mô tả trước đó\"",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Câu hỏi còn mở",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Mở Copilot",

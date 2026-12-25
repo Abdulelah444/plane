@@ -179,7 +179,20 @@
       "target_date": "期日",
       "to": "移動先",
       "unchanged": "変更なし",
-      "propose_changes": "{count, plural, one{#件の変更を提案} other{#件の変更を提案}}"
+      "propose_changes": "{count, plural, one{#件の変更を提案} other{#件の変更を提案}}",
+      "conversion_template": "テンプレート: {template}",
+      "conversion_filled": "入力済み",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# 件のセクションが完了} other{# 件のセクションが完了}}",
+      "conversion_partial": "一部未入力",
+      "conversion_partial_section": "{heading} — 不足: {missing}",
+      "conversion_failed": "失敗",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "ドキュメント自体の見出しから作成",
+      "conversion_preserved": "「以前の説明」の下に保持",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "未解決の質問",
+      "conversion_open_item_in_section": "{question}（{section}）"
     },
     "launcher": {
       "open": "Copilot を開く",

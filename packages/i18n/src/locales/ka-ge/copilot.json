@@ -179,7 +179,20 @@
       "target_date": "სამიზნე თარიღი",
       "to": "დანიშნულება:",
       "unchanged": "უცვლელი",
-      "propose_changes": "{count, plural, one{# ცვლილების} other{# ცვლილების}} წინადადება"
+      "propose_changes": "{count, plural, one{# ცვლილების} other{# ცვლილების}} წინადადება",
+      "conversion_template": "შაბლონი: {template}",
+      "conversion_filled": "შევსებულია",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# სექცია დასრულებულია} other{# სექცია დასრულებულია}}",
+      "conversion_partial": "ნაწილობრივ ცარიელი",
+      "conversion_partial_section": "{heading} — აკლია {missing}",
+      "conversion_failed": "ვერ შესრულდა",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "დაწერილია დოკუმენტის საკუთარი სათაურებიდან",
+      "conversion_preserved": "შენახულია „წინა აღწერის“ ქვეშ",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "ღია კითხვები",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "კოპილოტის გახსნა",

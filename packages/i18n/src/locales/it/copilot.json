@@ -179,7 +179,20 @@
       "target_date": "Data obiettivo",
       "to": "Verso",
       "unchanged": "Invariato",
-      "propose_changes": "Proponi {count, plural, one{# modifica} other{# modifiche}}"
+      "propose_changes": "Proponi {count, plural, one{# modifica} other{# modifiche}}",
+      "conversion_template": "Modello: {template}",
+      "conversion_filled": "Completata",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# sezione completa} many{# sezioni complete} other{# sezioni complete}}",
+      "conversion_partial": "Parzialmente vuota",
+      "conversion_partial_section": "{heading} — mancano {missing}",
+      "conversion_failed": "Non riuscita",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Scritta dai titoli del documento stesso",
+      "conversion_preserved": "Conservato in «Descrizione precedente»",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Domande aperte",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Apri il Copilot",

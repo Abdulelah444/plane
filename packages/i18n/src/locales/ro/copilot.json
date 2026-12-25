@@ -179,7 +179,20 @@
       "target_date": "Data țintă",
       "to": "Către:",
       "unchanged": "Neschimbat",
-      "propose_changes": "Propune {count, plural, one{# modificare} few{# modificări} other{# de modificări}}"
+      "propose_changes": "Propune {count, plural, one{# modificare} few{# modificări} other{# de modificări}}",
+      "conversion_template": "Șablon: {template}",
+      "conversion_filled": "Completat",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# secțiune completă} few{# secțiuni complete} other{# de secțiuni complete}}",
+      "conversion_partial": "Parțial gol",
+      "conversion_partial_section": "{heading} — lipsește {missing}",
+      "conversion_failed": "Eșuat",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Scris din titlurile proprii ale documentului",
+      "conversion_preserved": "Păstrat sub „Descrierea anterioară”",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Întrebări deschise",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Deschide copilotul",

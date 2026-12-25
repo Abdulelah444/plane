@@ -179,7 +179,20 @@
       "target_date": "마감일",
       "to": "이동 대상",
       "unchanged": "변경 없음",
-      "propose_changes": "{count, plural, one{변경 사항 #건 제안} other{변경 사항 #건 제안}}"
+      "propose_changes": "{count, plural, one{변경 사항 #건 제안} other{변경 사항 #건 제안}}",
+      "conversion_template": "템플릿: {template}",
+      "conversion_filled": "채워짐",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{#개 섹션 완료} other{#개 섹션 완료}}",
+      "conversion_partial": "일부 비어 있음",
+      "conversion_partial_section": "{heading} — 누락: {missing}",
+      "conversion_failed": "실패",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "문서 자체의 제목에서 작성됨",
+      "conversion_preserved": "\"이전 설명\" 아래에 보존됨",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "열린 질문",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Copilot 열기",

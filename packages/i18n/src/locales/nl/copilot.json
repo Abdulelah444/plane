@@ -179,7 +179,20 @@
       "target_date": "Streefdatum",
       "to": "Tot",
       "unchanged": "Ongewijzigd",
-      "propose_changes": "{count, plural, one{# wijziging voorstellen} other{# wijzigingen voorstellen}}"
+      "propose_changes": "{count, plural, one{# wijziging voorstellen} other{# wijzigingen voorstellen}}",
+      "conversion_template": "Sjabloon: {template}",
+      "conversion_filled": "Ingevuld",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# sectie compleet} other{# secties compleet}}",
+      "conversion_partial": "Gedeeltelijk leeg",
+      "conversion_partial_section": "{heading} — ontbreekt {missing}",
+      "conversion_failed": "Mislukt",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Geschreven op basis van de eigen koppen van het document",
+      "conversion_preserved": "Bewaard onder 'Vorige beschrijving'",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Openstaande vragen",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Copilot openen",

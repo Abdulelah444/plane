@@ -179,7 +179,20 @@
       "target_date": "Цільова дата",
       "to": "до",
       "unchanged": "Без змін",
-      "propose_changes": "Запропонувати {count, plural, one{# зміну} few{# зміни} many{# змін} other{# зміни}}"
+      "propose_changes": "Запропонувати {count, plural, one{# зміну} few{# зміни} many{# змін} other{# зміни}}",
+      "conversion_template": "Шаблон: {template}",
+      "conversion_filled": "Заповнено",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# розділ завершено} few{# розділи завершено} many{# розділів завершено} other{# розділу завершено}}",
+      "conversion_partial": "Частково порожньо",
+      "conversion_partial_section": "{heading} — бракує: {missing}",
+      "conversion_failed": "Не виконано",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Записано за власними заголовками документа",
+      "conversion_preserved": "Збережено в розділі «Попередній опис»",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Відкриті питання",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Відкрити Copilot",

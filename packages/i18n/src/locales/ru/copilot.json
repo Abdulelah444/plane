@@ -179,7 +179,20 @@
       "target_date": "Целевая дата",
       "to": "по",
       "unchanged": "Без изменений",
-      "propose_changes": "Предложить {count, plural, one{# изменение} few{# изменения} many{# изменений} other{# изменения}}"
+      "propose_changes": "Предложить {count, plural, one{# изменение} few{# изменения} many{# изменений} other{# изменения}}",
+      "conversion_template": "Шаблон: {template}",
+      "conversion_filled": "Заполнено",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# раздел завершён} few{# раздела завершены} many{# разделов завершено} other{# раздела завершено}}",
+      "conversion_partial": "Частично пусто",
+      "conversion_partial_section": "{heading} — не хватает: {missing}",
+      "conversion_failed": "Не выполнено",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Записано по собственным заголовкам документа",
+      "conversion_preserved": "Сохранено в разделе «Предыдущее описание»",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Открытые вопросы",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Открыть Copilot",

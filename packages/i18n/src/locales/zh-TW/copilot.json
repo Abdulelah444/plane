@@ -179,7 +179,20 @@
       "target_date": "目標日期",
       "to": "移動到",
       "unchanged": "無變更",
-      "propose_changes": "{count, plural, one{提案 # 項變更} other{提案 # 項變更}}"
+      "propose_changes": "{count, plural, one{提案 # 項變更} other{提案 # 項變更}}",
+      "conversion_template": "範本：{template}",
+      "conversion_filled": "已完成",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, other{# 個部分已完成}}",
+      "conversion_partial": "部分空白",
+      "conversion_partial_section": "{heading} — 缺少 {missing}",
+      "conversion_failed": "失敗",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "根據文件本身的標題撰寫",
+      "conversion_preserved": "保留在「上一版說明」下",
+      "conversion_preserved_item": "{kind}：{label}",
+      "conversion_open_items": "待解決的問題",
+      "conversion_open_item_in_section": "{question}（{section}）"
     },
     "launcher": {
       "open": "開啟 Copilot",

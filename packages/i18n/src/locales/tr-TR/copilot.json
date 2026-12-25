@@ -179,7 +179,20 @@
       "target_date": "Hedef tarih",
       "to": "Hedef:",
       "unchanged": "Değişmedi",
-      "propose_changes": "{count, plural, one{# değişiklik öner} other{# değişiklik öner}}"
+      "propose_changes": "{count, plural, one{# değişiklik öner} other{# değişiklik öner}}",
+      "conversion_template": "Şablon: {template}",
+      "conversion_filled": "Dolduruldu",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# bölüm tamamlandı} other{# bölüm tamamlandı}}",
+      "conversion_partial": "Kısmen boş",
+      "conversion_partial_section": "{heading} — eksik {missing}",
+      "conversion_failed": "Başarısız",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Belgenin kendi başlıklarından yazıldı",
+      "conversion_preserved": "\"Önceki açıklama\" altında korundu",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Açık sorular",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Copilot'u aç",

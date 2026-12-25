@@ -179,7 +179,20 @@
       "target_date": "Target date",
       "to": "To",
       "unchanged": "Unchanged",
-      "propose_changes": "Propose {count, plural, one{# change} other{# changes}}"
+      "propose_changes": "Propose {count, plural, one{# change} other{# changes}}",
+      "conversion_template": "Template: {template}",
+      "conversion_filled": "Filled",
+      "conversion_filled_section": "{heading}",
+      "conversion_filled_count": "{count, plural, one{# section complete} other{# sections complete}}",
+      "conversion_partial": "Partly blank",
+      "conversion_partial_section": "{heading} — missing {missing}",
+      "conversion_failed": "Failed",
+      "conversion_failed_section": "{heading} — {error}",
+      "conversion_kept_from_document": "Written from the document's own headings",
+      "conversion_preserved": "Preserved under \"Previous description\"",
+      "conversion_preserved_item": "{kind}: {label}",
+      "conversion_open_items": "Open questions",
+      "conversion_open_item_in_section": "{question} ({section})"
     },
     "launcher": {
       "open": "Open copilot",
