@@ -1637,6 +1637,7 @@ TOOLS = [
         },
         execute=_execute_create_template,
         describe=_describe_create_template,
+        activity_line=_activity_create_template,
         validate=_validate_create_template,
     ),
     Tool(
@@ -1676,6 +1677,7 @@ TOOLS = [
         },
         execute=_execute_update_template,
         describe=_describe_update_template,
+        activity_line=_activity_update_template,
         validate=_validate_update_template,
     ),
     Tool(
@@ -1704,6 +1706,7 @@ TOOLS = [
         },
         execute=_execute_duplicate_template,
         describe=_describe_duplicate_template,
+        activity_line=_activity_duplicate_template,
         validate=_validate_duplicate_template,
     ),
     Tool(

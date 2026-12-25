@@ -49,6 +49,7 @@ from plane.utils.copilot._helpers import (
     _step_line,
     target_phrase,
 )
+from plane.utils.copilot.activity_lines import LINES as ACTIVITY_LINES
 from plane.utils.copilot_undo import (
     annotate,
     apply_plan,
@@ -525,6 +526,15 @@ def _activity_line(tool: str, args: dict, index: int, total: int, workspace: str
     if entry is not None and entry.activity_line is not None:
         try:
             return _step_line(entry.activity_line(args, index, total))
+        except Exception as e:  # noqa: BLE001 - a label must never end a turn
+            log_exception(e)
+    # A tool without a line next to it is named by the shared set, so no tool
+    # ever reaches the panel as "Reading <tool name>" with its underscores
+    # taken out. ``test_every_registered_tool_has_a_line`` gates that set.
+    label = ACTIVITY_LINES.get(tool)
+    if label is not None:
+        try:
+            return _step_line(label(args, index, total))
         except Exception as e:  # noqa: BLE001 - a label must never end a turn
             log_exception(e)
     elif tool in GENERAL_TOOLS:

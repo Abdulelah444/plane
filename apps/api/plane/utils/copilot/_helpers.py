@@ -1415,6 +1415,122 @@ def _document_phrase(name_key: str = "name", path_key: str = "path", section_key
     return phrase
 
 
+# ---------------------------------------------------------------------------
+# Named nouns. A step line names what a tool touches — "the page "Renewals"",
+# "OWNIT-12", "the file "Tenancy.md"" — and falls back to a plain noun of the
+# right article ("a page", "the files") when no name was given. Every label
+# below is built from these, so one noun cannot be spelled two ways.
+# ---------------------------------------------------------------------------
+
+# noun -> whether its article is "the" (a known subject) or "a" (an arbitrary one).
+_NOUN_ARTICLES = {
+    "page": "a",
+    "file": "the",
+    "vault file": "the",
+    "attachment": "a",
+    "comment": "the",
+    "module": "the",
+    "cycle": "the",
+    "view": "the",
+    "template": "the",
+    "template section": "the",
+    "label": "the",
+    "state": "the",
+    "project": "the",
+    "intake item": "the",
+    "draft": "the",
+    "sticky": "the",
+    "quick link": "the",
+    "webhook": "the",
+    "agent rule": "the",
+    "notification": "the",
+    "rule": "the",
+    "memory": "the",
+    "work item": "the",
+}
+
+# Counted nouns used by "…N of the files…": the phrase never says "1 files".
+_NOUN_PLURALS = {
+    "file": "files",
+    "page": "pages",
+    "vault file": "files",
+    "work item": "work items",
+    "identifier": "work items",
+    "member": "members",
+    "section": "sections",
+    "email": "invitees",
+}
+
+
+def _noun(noun: str, name=None) -> str:
+    """A named noun phrase: ``'the page "Renewals"'``, or its plain fallback.
+
+    A named entity always takes "the" — a name is a definite subject — while
+    the unnamed fallback keeps the noun's own article ("a page", "the files").
+    ``name`` is already human; an id never reaches here (callers resolve first),
+    and one that does is dropped rather than printed. Never raises.
+    """
+    try:
+        text = _clean_step_text(name)
+        article = _NOUN_ARTICLES.get(noun, "the")
+        return f'the {noun} "{text}"' if text else f"{article} {noun}"
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return f"a {noun}"
+
+
+def _count(value) -> int:
+    """How many things an argument names.
+
+    A list of objects counts its objects (``create_work_items`` sends
+    ``[{"name": …}, …]``), a list of scalars counts its scalars, and a single
+    value counts as one.
+    """
+    if isinstance(value, (list, tuple, set)):
+        return len(value)
+    return 0 if value in (None, "") else 1
+
+
+def _many(count: int, noun: str) -> str:
+    """``'the file'`` / ``'12 files'`` — never "1 files"."""
+    plural = _NOUN_PLURALS.get(noun, f"{noun}s")
+    return f"the {noun}" if count == 1 else f"{count} {plural}"
+
+
+def _section_phrase(args, key: str) -> str:
+    """``', section "Pricing"'`` for a real heading name, else nothing."""
+    try:
+        section = _section_name((args if isinstance(args, dict) else {}).get(key))
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return ""
+    return f', section "{section}"' if section else ""
+
+
+def _created(noun: str, name) -> str:
+    """A creation line with the name when there is one: never ``the page ""``."""
+    try:
+        text = _clean_step_text(name)
+        return f'the {noun} "{text}"' if text else f"a {noun}"
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return f"a {noun}"
+
+
+def _member_name(value) -> str:
+    """A member as a line reads it: a name, a "Name <email>", or the e-mail."""
+    try:
+        if isinstance(value, dict):
+            name = _clean_step_text(value.get("name"))
+            if name:
+                return name
+            email = _clean_step_text(value.get("email"))
+            local = email.split("@", 1)[0] if email else ""
+            return local.replace(".", " ").replace("-", " ").title() if local else ""
+        text = _clean_step_text(value)
+        # "Abdulelah <a.b@x.com>" is known only by the part before the address.
+        return text.split("<", 1)[0].strip() or text
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return ""
+
+
 def _resolve_member_ids(project_id, refs) -> tuple[list, list]:
     """Resolve assignee references to the UUIDs of *active members of this project*.
 

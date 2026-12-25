@@ -531,3 +531,154 @@ class TestReferenceNames:
         # In a workspace the module does not belong to, it is not named.
         Workspace.objects.create(name="Other", owner=create_user, slug="other-workspace")
         assert _reference_name("module", str(module.id), "name", "other-workspace") == "a module"
+
+
+def _every_tool_arguments(tool) -> list[dict]:
+    """Argument sets worth trying against one tool's label.
+
+    The interesting cases are: nothing at all, a list where a string was asked
+    for, an absurdly long value, and the same for every declared parameter —
+    a model can send any of them, and a label still has to come out readable.
+    """
+    try:
+        params = (tool.schema.get("function", {}) or {}).get("parameters", {}) or {}
+        names = list((params.get("properties") or {}).keys())
+    except Exception:  # noqa: BLE001 - a broken schema must not break the gate
+        names = []
+    cases = [{}, {name: None for name in names}, {name: ["not", "a", "string"] for name in names}]
+    cases.append({name: "x" * 300 for name in names})
+    cases.append({name: {"nested": True} for name in names})
+    return cases
+
+
+@pytest.mark.unit
+class TestEveryToolHasAnActivityLine:
+    """The anti-regression gate: no registered tool may ship without a step line.
+
+    A tool with no line used to fall back to "Reading <tool name>" with the
+    underscores taken out — "Reading update work item" — which told the person
+    watching nothing about what was happening. Every registered tool is now
+    covered either by a line next to the tool (``Tool.activity_line``), by the
+    shared set in ``activity_lines.LINES``, or by the four general tools' own
+    labelling. A new tool that lands in none of those fails here, which is the
+    point: the panel is a product surface, and a tool that cannot describe
+    itself has not been finished.
+
+    The gate also holds the line itself to the contract the panel depends on:
+    one English line, at most 100 characters, no raw UUID and no machine name.
+    """
+
+    UUID = "7dad219a-2c39-4f2e-9a8b-1f2e3d4c5b6a"
+
+    def tools(self):
+        from plane.utils.copilot.base import registry
+
+        return registry.all()
+
+    def test_the_registry_is_not_empty(self):
+        # A gate over an empty registry passes for the wrong reason.
+        assert len(self.tools()) > 100
+
+    def test_every_registered_tool_has_a_line(self):
+        from plane.utils.copilot.activity_lines import LINES
+        from plane.utils.copilot.base import GENERAL_TOOLS
+
+        missing = sorted(
+            tool.name
+            for tool in self.tools()
+            if tool.activity_line is None and tool.name not in LINES and tool.name not in GENERAL_TOOLS
+        )
+        assert not missing, (
+            "These tools have no activity line, so the panel would show a machine name: "
+            f"{missing}. Give each a label in plane/utils/copilot/activity_lines.py."
+        )
+
+    def test_no_shared_line_is_orphaned(self):
+        # A label for a tool that no longer exists is dead code that hides a
+        # rename; either the tool moved or the label should go.
+        from plane.utils.copilot.activity_lines import LINES
+        from plane.utils.copilot.base import registry
+
+        orphans = sorted(name for name in LINES if name not in registry)
+        assert not orphans, f"Lines for tools that are not registered: {orphans}"
+
+    def test_no_shared_line_shadows_the_tool_itself(self):
+        # When both exist the tool's own line wins, so the shared one would be
+        # silently ignored. That is a bug waiting to confuse the next reader.
+        from plane.utils.copilot.activity_lines import LINES
+
+        shadowed = sorted(tool.name for tool in self.tools() if tool.activity_line is not None and tool.name in LINES)
+        assert not shadowed, f"Declared twice (tool and shared set): {shadowed}"
+
+    def test_every_tool_line_is_readable_and_safe_with_no_arguments(self):
+        """Every line, with nothing supplied: short, one line, no UUID or tool name."""
+        self.assert_line_contract(lambda tool: {})
+
+    def test_every_tool_line_survives_hostile_arguments(self):
+        """Every line, handed a list where a string was asked for, and so on."""
+        for tool in self.tools():
+            for args in _every_tool_arguments(tool):
+                self.assert_line(tool, args)
+
+    def assert_line(self, tool, args):
+        line = ai_copilot._activity_line(tool.name, args, 1, 1)
+        assert isinstance(line, str) and line.strip(), f"{tool.name} produced no line for {args!r}"
+        assert "\n" not in line, f"{tool.name} produced more than one line: {line!r}"
+        assert len(line) <= 100, f"{tool.name} is {len(line)} chars: {line!r}"
+        assert self.UUID not in line, f"{tool.name} leaked an id: {line!r}"
+        # The machine name never reaches the panel, in any spelling.
+        assert "_" not in line, f"{tool.name} leaked a machine name: {line!r}"
+        assert tool.name not in line, f"{tool.name} named itself instead of its action: {line!r}"
+        # An English sentence starts with a capital.
+        assert line[0].isupper(), f"{tool.name} does not start a sentence: {line!r}"
+        return line
+
+    def assert_line_contract(self, args_for):
+        for tool in self.tools():
+            self.assert_line(tool, args_for(tool))
+
+    def test_every_read_tool_names_what_it_reads(self):
+        # The reads are what the panel shows while it works; each must say what
+        # it is reading, not merely that it is reading.
+        from plane.utils.copilot.base import GENERAL_TOOLS
+
+        generic = {"Reading a page", "Reading a work item", "Reading the file"}
+        for tool in self.tools():
+            if not tool.is_read:
+                continue
+            line = ai_copilot._activity_line(tool.name, {}, 1, 1)
+            if tool.name in GENERAL_TOOLS:
+                continue
+            assert line not in {"Reading", "Reading a"}, f"{tool.name} has an empty read line"
+            # A bare noun is the documented fallback; a machine name is not.
+            if line in generic:
+                continue
+            assert line.startswith(
+                (
+                    "Reading",
+                    "Listing",
+                    "Searching",
+                    "Summarising",
+                    "Computing",
+                    "Counting",
+                    "Aggregating",
+                    "Extracting",
+                    "Finding",
+                    "Checking",
+                )
+            ), f"{tool.name} reads as {line!r}, not an activity"
+
+    def test_paging_suffix_never_breaks_the_limit(self):
+        # A long target plus ", part 12 of 60" must still fit one line.
+        for tool in self.tools():
+            line = ai_copilot._activity_line(tool.name, {"name": "y" * 300, "query": "q" * 300}, 12, 60)
+            assert len(line) <= 100, f"{tool.name} overflows when paged: {line!r}"
+
+    def test_a_write_line_is_a_sentence_not_a_tool_name(self):
+        # Writes never get "Reading …" and never get the paged suffix.
+        for tool in self.tools():
+            if tool.is_read:
+                continue
+            line = ai_copilot._activity_line(tool.name, {}, 2, 5)
+            assert not line.startswith("Reading "), f"{tool.name} is a write, not a read: {line!r}"
+            assert ", part 2 of 5" not in line, f"{tool.name} is a write, never paged: {line!r}"
