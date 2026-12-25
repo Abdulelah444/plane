@@ -259,7 +259,9 @@ def _validate_fill_empty_sections(user, slug, args):
     failed after approval with "There is no template applied here yet". The
     sentence it returns names the right next step — ``convert_to_template`` for
     an item that has text, ``create_document_from_template`` for an empty one.
-    No model is called here.
+    A section left to fill whose saved answer is itself blank is refused too
+    (:func:`fill_problem`): filling again would draw the same blanks. No model
+    is called here.
     """
     from plane.utils import copilot_template
     from plane.utils.copilot._helpers import _resolve_project
@@ -277,11 +279,8 @@ def _validate_fill_empty_sections(user, slug, args):
     lookup, error = copilot_template.fill_lookup(user, slug, project, args)
     if error:
         return error
-    if not lookup.to_fill:
-        return (
-            f"Every section of “{lookup.template.name}” on this document already has content, so there is "
-            "nothing to fill. Regenerate one section (regenerate_template_section) or edit a card or row instead."
-        )
+    if problem := copilot_template.fill_problem(project, lookup.generation):
+        return problem
     return None
 
 
@@ -973,8 +972,8 @@ SECTION_FIELDS = {
             'A `ref` points at another section as \\"<key>.<field>\\". An empty list means free '
             "text (Markdown).\n"
             "A VISUAL block says what the picture is, so the generator can draw it: "
-            "{type: \\\"html\\\", title?, kind: \\\"html\\\"|\\\"mermaid\\\"|\\\"chart\\\", prompt: "
-            "\\\"what the visual must show, in words\\\", allow_scripts?, allow_api?, min_height?, "
+            '{type: \\"html\\", title?, kind: \\"html\\"|\\"mermaid\\"|\\"chart\\", prompt: '
+            '\\"what the visual must show, in words\\", allow_scripts?, allow_api?, min_height?, '
             "enabled?}. `kind` picks what the model writes — an interactive document, a Mermaid "
             "diagram or a chart — and `prompt` is the instruction it gets (a block with neither is "
             "ignored unless `enabled` is true). For kind html: `allow_scripts` defaults to true "
@@ -1154,8 +1153,10 @@ TOOLS = [
                     "Fill the empty sections of a template already applied to a document — the "
                     'UI\'s "Fill from document". Acts on the run an apply_template stored '
                     "(generation_id) or on the latest run for a document (target_kind + "
-                    "target_id). Only empty (or failed) sections are written, in place; content "
-                    "around them is kept. The source is pasted text (text), a vault file "
+                    "target_id). Only the sections that are empty, failed, or still show blank "
+                    "values are written, in place; content around them is kept. A section whose "
+                    "saved answer is good is redrawn from that stored answer without calling the "
+                    "model. The source is pasted text (text), a vault file "
                     "(vault_path), or a file attached to the chat (attachment_id). The run is "
                     "stored, so sections can then be regenerated or edited. Requires approval."
                 ),
@@ -1191,7 +1192,7 @@ TOOLS = [
             "function": {
                 "name": "convert_to_template",
                 "description": (
-                    'Rewrite an EXISTING work item or page into its template, in one approval — '
+                    "Rewrite an EXISTING work item or page into its template, in one approval — "
                     'the right tool for "this does not follow our design document template". '
                     "Never apply_template then fill_empty_sections for that: appending empty "
                     "sections below the old text leaves every heading twice. The source is the "
@@ -1203,7 +1204,7 @@ TOOLS = [
                     "the open questions, and whether the old text is replaced. When a section "
                     "fails or content Markdown cannot carry (images, mentions, embeds, visual "
                     "blocks) is present, the old text is kept below the converted sections under "
-                    "\"Previous description\". An item that changed after the card is refused: "
+                    '"Previous description". An item that changed after the card is refused: '
                     "propose it again. A task template applies to work items, a page template to "
                     "pages. Requires approval."
                 ),

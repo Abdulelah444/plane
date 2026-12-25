@@ -29,6 +29,12 @@ class TestTemplateWriteRules:
         assert "guessing" in prompt or "guess" in prompt
         assert "argument you did not use" in prompt
 
+    def test_a_recovered_section_is_not_reported_as_written(self):
+        """Template fill 9/9: a section redrawn from its stored answer is not the model's."""
+        prompt = ai_copilot.SYSTEM_PROMPT
+        assert "recovered_from_saved" in prompt
+        assert "regenerate_template_section" in prompt
+
     def test_never_add_facts_to_a_source(self):
         prompt = ai_copilot.SYSTEM_PROMPT
         assert "Never add facts" in prompt
@@ -45,6 +51,12 @@ class TestTemplateWriteRules:
         assert "Never add facts to a source" in ai_copilot.SYSTEM_PROMPT
         lines = [line for line in ai_copilot.SYSTEM_PROMPT.splitlines() if line.strip()]
         added = [
-            line for line in lines if "`verified`" in line or "Never add facts" in line or "what went wrong" in line
+            line
+            for line in lines
+            if "`verified`" in line
+            or "Never add facts" in line
+            or "what went wrong" in line
+            or "recovered_from_saved" in line
+            or "saved_answer_still_blank" in line
         ]
-        assert 1 <= len(added) <= 6
+        assert 1 <= len(added) <= 7

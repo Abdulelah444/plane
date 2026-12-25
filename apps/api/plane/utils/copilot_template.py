@@ -1858,6 +1858,32 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
     for key in preserved:
         to_generate.discard(key)
 
+    recovered = None
+    if target is not None and to_generate:
+        # An answer already in the database is used before the model is asked
+        # for another: a stored good answer repairs its section here, so only the
+        # sections that have none are generated (see recover_from_saved_runs).
+        # A visual-only attempt never needs a provider, so it runs first.
+        recovered = recover_from_saved_runs(project, template, target, target_kind)
+        to_generate -= {section.key for section in template.sections.all() if section.heading in recovered.sections}
+
+    if target is not None and not to_generate:
+        return _fill_existing(
+            user,
+            project,
+            template,
+            target,
+            target_kind,
+            mode,
+            {"sections": {}},
+            source_text,
+            source_name,
+            None,
+            to_generate,
+            preserved,
+            recovered,
+        )
+
     try:
         provider = resolve_provider(user, task="sections")
         # The project and the acting person are where a document too large to
@@ -1880,6 +1906,7 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
             provider,
             to_generate,
             preserved,
+            recovered,
         )
     return _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args)
 
@@ -2264,6 +2291,7 @@ def _fill_existing(
     provider,
     to_generate,
     preserved=(),
+    recovered=None,
 ):
     """Write generated sections into an existing document, in place."""
     from plane.utils.content_validator import validate_html_content
@@ -2286,7 +2314,7 @@ def _fill_existing(
 
     spans_before = section_bodies(current, template.id, keys)
     has_sections = bool(spans_before)
-    sections_html = "".join(rendered.get(section.key) for section in template.sections.all())
+    sections_html = "".join(rendered.get(section.key) or "" for section in template.sections.all())
     written, replaced, appended = sections_html, [], list(rendered)
     if has_sections:
         headings = {section.key: section.heading for section in template.sections.all()}
@@ -2302,6 +2330,15 @@ def _fill_existing(
             }
     else:
         written = merge(current, sections_html, "append")
+    if recovered is not None and recovered.changed:
+        # The sections repaired from their stored answers go in with this write,
+        # so one approval saves the recovered document and the new ones together.
+        written, _replaced, _appended = splice_sections(
+            written,
+            template.id,
+            recovered.rendered,
+            {section.key: section.heading for section in template.sections.all()},
+        )
 
     valid, message, clean_html = validate_html_content(written)
     if not valid:
@@ -2361,6 +2398,10 @@ def _fill_existing(
         payload["stopped"] = message
     payload["replaced_in_place"] = [template.sections.get(key=key).heading for key in replaced]
     payload["appended"] = [template.sections.get(key=key).heading for key in appended]
+    if recovered is not None:
+        payload["recovered_from_saved"] = list(recovered.sections)
+        if recovered.still_blank:
+            payload["saved_answer_still_blank"] = dict(recovered.still_blank)
     payload["flags"] = list(generation.checks or [])
     payload["open_items"] = list(generation.open_items or [])
     return payload
@@ -2502,9 +2543,13 @@ class FillLookup:
     ``target_kind`` are what it acts on; ``to_fill`` the section keys that are
     empty (no stored data or no content on the document) or partial; ``empty``
     and ``filled`` are those two as headings, for the sentence a person reads.
+    ``blank`` holds the sections the saved document still shows blank values for:
+    a stored ``done`` row is not the same as a complete section, so those are in
+    ``to_fill`` too (their saved answer is used first, see
+    :func:`recover_from_saved_runs`), and are never in ``filled``.
     """
 
-    def __init__(self, *, generation, target_id, template, target_kind, to_fill, empty, filled):
+    def __init__(self, *, generation, target_id, template, target_kind, to_fill, empty, filled, blank=None):
         self.generation = generation
         self.target_id = target_id
         self.template = template
@@ -2512,6 +2557,7 @@ class FillLookup:
         self.to_fill = to_fill
         self.empty = empty
         self.filled = filled
+        self.blank = dict(blank or {})
 
     def __bool__(self) -> bool:
         return self.generation is not None
@@ -2595,16 +2641,24 @@ def fill_lookup(user, slug: str, project: Project, args: dict) -> tuple[Optional
     target_id = generation.target_page_id or generation.target_issue_id
     current = _document_html(project, target_kind, target_id)
     bodies = section_bodies(current, template.id, template.sections.values_list("key", flat=True))
+    # What the saved document actually shows. A row's own ``done`` status only
+    # says an answer was stored; a section whose saved HTML still has blank
+    # values is not complete, however it was stored (see _blank_values_in).
+    saved = verified_sections(template, current)
     labels = {section.key: section.heading for section in template.sections.all()}
     rows = {row.key: row for row in generation.section_runs.all()}
-    to_fill, empty, filled = set(), [], []
+    to_fill, empty, filled, blank = set(), [], [], {}
     for section in template.sections.all():
         row = rows.get(section.key)
+        count = (saved.get("blank_values") or {}).get(section.heading)
         if not bodies.get(section.key) or row is None or row.data is None:
             to_fill.add(section.key)
             empty.append(section.heading)
         elif row.status == STATUS_PARTIAL:
             to_fill.add(section.key)
+        elif count:
+            to_fill.add(section.key)
+            blank[section.heading] = count
         else:
             filled.append(labels[section.key])
     return (
@@ -2616,14 +2670,166 @@ def fill_lookup(user, slug: str, project: Project, args: dict) -> tuple[Optional
             to_fill=to_fill,
             empty=empty,
             filled=filled,
+            blank=blank,
         ),
         "",
     )
 
 
+class Recovery:
+    """What re-rendering a document's saved answers changed, and what it could not fix.
+
+    ``sections`` are the headings repaired from their stored data, ``still_blank``
+    the heading -> blank-value count of the sections whose stored answer is blank
+    itself, ``html`` the new description (the old one when nothing changed), and
+    ``changed`` whether ``html`` differs from what was stored.
+    """
+
+    def __init__(self, *, html: str, sections=None, still_blank=None):
+        self.html = html
+        self.sections = list(sections or [])
+        self.still_blank = dict(still_blank or {})
+        self.changed = bool(self.sections)
+        #: ``{section_key: node_html}`` for every section drawn from its stored answer.
+        self.rendered: dict[str, str] = {}
+
+    def __bool__(self) -> bool:
+        return self.changed
+
+
+def _changed_spans(before: dict[str, str], after: dict[str, str]) -> set[str]:
+    """The section keys whose node differs between two descriptions."""
+    return {key for key in after if key not in before or _normalize_html(before[key]) != _normalize_html(after[key])}
+
+
+def recover_from_saved_runs(project: Project, template, target, target_kind: str) -> Recovery:
+    """Re-render a document's sections from the answers already in the database.
+
+    The OWNIT-132 document shows cards with every value blank because the HTML
+    was written from a bad answer and nothing ever looked at it again. When the
+    run's stored data for a section is good, that is the answer worth keeping: it
+    is rendered again here, from the schema, and written into the document in
+    place — no model call, nothing invented. A section whose stored answer is
+    blank itself is re-rendered too (so it matches its data exactly) and is
+    reported in ``still_blank`` with its count, never as filled.
+
+    The full fill calls this, so a document whose only work is such a recovery is not
+    refused. The regeneration endpoint (:func:`regenerate_section`) is left alone:
+    asking for a fresh answer for a specific section means paying for it.
+    Nothing is saved; the caller writes ``html`` (see :func:`_fill_existing`).
+    """
+    from plane.utils.template_blocks import render_blocks
+
+    current = getattr(target, "description_html", "") or ""
+    if not current:
+        return Recovery(html=current)
+    sections = list(template.sections.all())
+    runs = TemplateGeneration.objects.filter(project=project, template=template, deleted_at__isnull=True)
+    runs = runs.filter(target_page=target) if target_kind == "page" else runs.filter(target_issue=target)
+    run = runs.order_by("-created_at").first()
+    if run is None:
+        return Recovery(html=current)
+
+    # A visual too large to inline is stored once, so a second attempt finds it.
+    floating = any(
+        isinstance(block, dict) and block.get("type") == "html"
+        for section in sections
+        for block in (section.blocks or [])
+    )
+    rendered: dict[str, str] = {}
+    recovered, still_blank = [], {}
+    for row in run.section_runs.all():
+        section = next((item for item in sections if item.key == row.key), None)
+        if section is None or row.data is None:
+            continue
+        body = render_blocks(
+            section.blocks or [],
+            row.data,
+            section={"blocks": section.blocks or []},
+            project=project,
+            user=getattr(run, "created_by", None) if floating else None,
+        )
+        if not _has_content(body):
+            continue
+        count = _blank_values_in(body, section.blocks or [])
+        if count:
+            still_blank[section.heading] = count
+        else:
+            recovered.append(section.heading)
+        rendered[section.key] = _filled_node(template, section, body)
+    if not rendered:
+        return Recovery(html=current, still_blank=still_blank)
+
+    headings = {section.key: section.heading for section in sections}
+    written, _replaced, _appended = splice_sections(current, template.id, rendered, headings)
+    # Only a section whose drawn body actually changed counts as repaired, and
+    # one that still shows blanks is never a repair: it is re-rendered to match
+    # its answer and reported there. A section already good is re-rendered to the
+    # same HTML, so it is left out too.
+    changed = _changed_spans(
+        section_bodies(current, template.id, list(rendered)), section_bodies(written, template.id, list(rendered))
+    )
+    repaired = [
+        section.heading
+        for section in sections
+        if section.key in changed and section.heading in recovered and section.heading not in still_blank
+    ]
+    recovery = Recovery(html=written, sections=repaired, still_blank=still_blank)
+    recovery.rendered = rendered
+    return recovery
+
+
+def fill_problem(project: Project, generation: TemplateGeneration) -> Optional[str]:
+    """Why a fill of this run can only move the same blanks, or ``None``.
+
+    A fill is refused before its card when every section left to fill is one
+    whose saved answer is itself blank (or the answer is an unrenderable visual):
+    the repair would redraw exactly the blanks the document already shows, so the
+    right next step is a fresh answer for that section or a person's own edit —
+    not a model call that cannot do better than the answer already stored.
+    A section the answer *can* complete is not this problem: the fill repairs it
+    from the database (see :func:`recover_from_saved_runs`). No model is called.
+    """
+    from plane.utils.template_blocks import render_blocks
+
+    lookup, error = fill_lookup(
+        getattr(generation, "created_by", None),
+        getattr(project.workspace, "slug", ""),
+        project,
+        {"generation_id": str(generation.id)},
+    )
+    if error:
+        return error
+    if not lookup.to_fill:
+        return (
+            f"Every section of “{lookup.template.name}” on this document already has content, so there is "
+            "nothing to fill. Regenerate one section (regenerate_template_section) or edit a card or row instead."
+        )
+    rows = {row.key: row for row in generation.section_runs.all()}
+    stuck = []
+    for section in lookup.template.sections.all():
+        if section.key not in lookup.to_fill:
+            continue
+        row = rows.get(section.key)
+        if row is None or row.data is None:
+            return None  # Nothing stored: a source is genuinely needed.
+        body = render_blocks(section.blocks or [], row.data, section={"blocks": section.blocks or []}, project=project)
+        count = _blank_values_in(body, section.blocks or [])
+        if not count:
+            return None  # The stored answer completes it: this fill repairs it.
+        stuck.append((section.heading, count))
+    if not stuck:
+        return None
+    named = ", ".join(f"{heading} ({count} blank value{'s' if count != 1 else ''})" for heading, count in stuck)
+    return (
+        f"Every section left to fill already has a saved answer that is itself blank: {named}. "
+        "Filling again would draw the same blanks. Regenerate that section for a fresh answer "
+        "(regenerate_template_section) or write the values in yourself (edit_template_card), then fill the rest."
+    )
+
+
 def fill_empty_sections(user, slug: str, project: Project, args: dict) -> dict:
     """Fill a skeleton's empty sections from a source — the UI's "Fill from document".
-
     This is the one-step form of "apply, then fill": it uses the run an
     ``apply_template`` stored (by ``generation_id``) or the template applied to
     a document (by ``target_id``), so the model never has to know which run is

@@ -252,7 +252,11 @@ Rules:
   say how many sections are complete, and name each one that is partial or
   failed with the reason it gives. Never call a section "filled" when it still
   has blank values or is empty in `verified`. `apply_template`'s empty sections
-  are meant to be empty, not a failure.
+  are meant to be empty, not a failure. A result that names
+  `recovered_from_saved` redrew those sections from answers already stored — say
+  so, and never imply the model wrote them. `saved_answer_still_blank` names a
+  section whose saved answer is itself blank: a fresh answer needs
+  `regenerate_template_section`, not another fill.
 - When the user asks what went wrong, read the actual tool calls and results in
   this chat and re-read the item first. Separate what the records show from what
   you are guessing, and never name a tool or an argument you did not use.
