@@ -675,3 +675,76 @@ class TestUndoAndRegistration:
         assert first.description_html == "<p>one</p>"
         assert second.description_html == ""
         assert TemplateGeneration.objects.filter(project=project, deleted_at__isnull=True).count() == 0
+
+
+@pytest.mark.unit
+class TestConvertManyRegistration:
+    """The bulk conversion is registered wherever the other template writes are."""
+
+    def test_the_tool_and_its_undo_hooks_are_registered(self):
+        from plane.utils.copilot_undo import INVERSE, SNAPSHOT
+
+        assert "convert_to_template_to_many" in ALL_TOOLS
+        assert "convert_to_template_to_many" in MUTATING_TOOLS
+        assert "convert_to_template_to_many" in entity_write_tools("template")
+        assert "convert_to_template_to_many" in SNAPSHOT
+        assert "convert_to_template_to_many" in INVERSE
+
+    def test_the_diff_module_knows_the_tool(self):
+        from plane.utils.copilot_diff import _TEMPLATE_TOOLS
+
+        assert "convert_to_template_to_many" in _TEMPLATE_TOOLS
+
+    def test_the_description_states_the_count_and_the_template(self, project, create_user, task_template):
+        first = _issue(project, name="First")
+        second = _issue(project, name="Second")
+        described = describe_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {
+                "project_id": str(project.id),
+                "target_kind": "issue",
+                "identifiers": [str(first.id), str(second.id)],
+            },
+        )
+        assert "2" in described
+        assert "Design doc" in described
+        assert "convert" in described.lower()
+
+    def test_the_inverse_restores_every_document_and_discards_every_run(self):
+        plan = build_plan(
+            "convert_to_template_to_many",
+            {"project_id": "p-1"},
+            {
+                "project_id": "p-1",
+                "documents": [
+                    {"target_kind": "issue", "target_id": "i-1", "html": "<p>one</p>"},
+                    {"target_kind": "issue", "target_id": "i-2", "html": "<p>two</p>"},
+                ],
+            },
+            {
+                "count": 2,
+                "documents": [
+                    {"id": "i-1", "generation_id": "g-1", "status": "converted"},
+                    {"id": "i-2", "generation_id": "g-2", "status": "converted"},
+                ],
+            },
+        )
+        assert plan["undoable"] is True
+        assert [step["op"] for step in plan["steps"]] == [
+            "set_descriptions",
+            "set_descriptions",
+            "discard_template_runs",
+        ]
+        assert [step["html"] for step in plan["steps"][:2]] == ["<p>one</p>", "<p>two</p>"]
+        assert plan["steps"][2]["generation_ids"] == ["g-1", "g-2"]
+
+    def test_a_batch_that_wrote_nothing_is_not_undoable(self):
+        plan = build_plan(
+            "convert_to_template_to_many",
+            {},
+            {"project_id": "p-1", "documents": []},
+            {"count": 0, "documents": [], "error": "nothing to convert"},
+        )
+        assert plan["undoable"] is False

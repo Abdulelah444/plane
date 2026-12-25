@@ -22,6 +22,8 @@ The flow these tools teach, in the same order the Templates UI offers it:
    chat ``notes``); the sections are generated on the card, and the old text is
    replaced or kept below one "Previous description" heading. Never
    ``apply_template`` + a fill for this: that leaves every heading twice.
+   ``convert_to_template_to_many`` is the same conversion for a whole set of
+   documents in one card, each item read from its own text.
 5. ``regenerate_template_section`` / ``edit_template_card`` / ``edit_template_row``
    / ``list_template_flags`` — the section-level affordances of the generation
    panel, acting on the run step 3 or 4 stored.
@@ -129,6 +131,12 @@ def _execute_convert_to_template(user, slug, args, project, project_id):
     return copilot_template.convert_to_template(user, slug, project, args)
 
 
+def _execute_convert_to_template_to_many(user, slug, args, project, project_id):
+    from plane.utils import copilot_template
+
+    return copilot_template.convert_to_template_to_many(user, slug, project, args)
+
+
 def _validate_convert_to_template(user, slug, args):
     """Everything a conversion can know before the card: permissions, kind, target.
 
@@ -150,6 +158,42 @@ def _validate_convert_to_template(user, slug, args):
         return "Give one extra source: vault_path or attachment_id."
     _plan, error = copilot_template.conversion_plan(user, slug, project, args)
     return error
+
+
+def _validate_convert_to_template_to_many(user, slug, args):
+    """Everything a bulk conversion can know before the card.
+
+    The same checks a single conversion makes — edit access, a template of this
+    kind with sections, every document found — plus the bulk call's own rule:
+    two or more documents, or a scope. One item is the single tool's job. A
+    document with nothing to convert is not refused here: the card names it and
+    the others still convert, so one empty item never hides the rest.
+    """
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return "Project not found or access denied"
+    if problem := copilot_template.read_permission_error(project, user, slug):
+        return problem
+    target_kind = _target_kind(args)
+    template = copilot_template.resolve_for_target(
+        project, args.get("template_id") or args.get("template"), target_kind
+    )
+    if isinstance(template, str):
+        return template
+    if not template.sections.exists():
+        return f"“{template.name}” has no sections to write."
+    origins = [key for key in ("vault_path", "attachment_id") if args.get(key)]
+    if len(origins) > 1:
+        return "Give one extra source: vault_path or attachment_id."
+    refs, error = copilot_template.bulk_target_refs(user, slug, project, args)
+    if error:
+        return error
+    if not args.get("scope") and len(refs or []) < 2:
+        return "convert_to_template_to_many is for two or more documents. To convert one, use convert_to_template."
+    return None
 
 
 def _execute_regenerate_template_section(user, slug, args, project, project_id):
@@ -841,6 +885,39 @@ def _describe_convert_to_template(user, slug, args):
     return f"Convert {noun} {ref} into {label}"
 
 
+def _describe_convert_to_template_to_many(user, slug, args):
+    """One sentence for the card: which template, and how many documents become it."""
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project, _resolve_scope, _SCOPE_PREVIEW
+
+    target_kind = _target_kind(args)
+    noun = copilot_template.TARGET_LABEL[target_kind]
+    project = _resolve_project(user, slug, args.get("project_id"))
+    template = None
+    if project is not None:
+        resolved = copilot_template.resolve_for_target(
+            project, args.get("template_id") or args.get("template"), target_kind
+        )
+        template = resolved if not isinstance(resolved, str) else None
+    label = f"“{template.name}”" if template is not None else (args.get("template_id") or "its template")
+    if args.get("scope"):
+        resolved = _resolve_scope(user, slug, args.get("project_id", ""), args.get("scope"))
+        if resolved is None:
+            return f"Convert {noun}s into {label} (scope could not be resolved)"
+        entries = resolved["entries"]
+        names = ", ".join(entry["identifier"] for entry in entries[:_SCOPE_PREVIEW])
+        names += "…" if len(entries) > _SCOPE_PREVIEW else ""
+        return f"Convert {len(entries)} {noun}{'' if len(entries) == 1 else 's'} into {label}" + (
+            f" ({names})" if names else ""
+        )
+    refs = args.get("identifiers") or []
+    if not isinstance(refs, list):
+        refs = [refs]
+    count = len(refs)
+    names = ", ".join(str(ref) for ref in refs[:_SCOPE_PREVIEW]) + ("…" if count > _SCOPE_PREVIEW else "")
+    return f"Convert {count} {noun}{'' if count == 1 else 's'} into {label}" + (f" ({names})" if names else "")
+
+
 def _describe_apply_template_to_many(user, slug, args):
     """One sentence for the card: what template, how many documents, filled or not."""
     from plane.utils import copilot_template
@@ -1245,6 +1322,72 @@ TOOLS = [
         execute=_execute_convert_to_template,
         describe=_describe_convert_to_template,
         validate=_validate_convert_to_template,
+    ),
+    Tool(
+        name="convert_to_template_to_many",
+        tier="mutating",
+        area="templates",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "convert_to_template_to_many",
+                "description": (
+                    "Rewrite MANY existing work items (or pages) into their template in ONE approval — "
+                    'the right tool for "this does not follow our template" across a whole set, e.g. '
+                    '"redo all 18 Tenancy items with the Design Document template". Never propose '
+                    "convert_to_template once per item, and never apply_template + a fill: appending "
+                    "empty sections below the old text leaves every heading twice. Name every item in "
+                    "`identifiers`, or give a `scope` (a saved view or the same filter object the bulk "
+                    "work-item tools take). Each item is converted from ITS OWN description, read by the "
+                    "server — there is no text argument, so do NOT paste one item's text or one shared "
+                    "document here. Add `notes` only for facts the user gave you in chat (they apply to "
+                    "every item and are labelled as such). Omit template_id for the project's default "
+                    "template of that kind. Every section of every item is generated before the card, "
+                    "which shows one row per item: the sections filled/partial/failed, whether the old "
+                    'text is replaced or kept under "Previous description", and what could not be '
+                    "converted. One item's failure never stops the others; an item that changed after "
+                    "the card is refused on its own and must be run again. A task template applies to "
+                    "work items, a page template to pages. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "target_kind": TARGET_KIND_SCHEMA,
+                        "template_id": {
+                            "type": "string",
+                            "description": "Template id or name; omit for the project's default of this kind",
+                        },
+                        "identifiers": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "The work items (id or PROJ-42) or pages to convert",
+                        },
+                        "scope": scope_schema(),
+                        "notes": {
+                            "type": "string",
+                            "description": (
+                                "Facts the user added in chat that every item shares. Never repeat a "
+                                "document's own text here, and never invent facts to reach a minimum a "
+                                "section asks for."
+                            ),
+                        },
+                        "vault_path": {
+                            "type": "string",
+                            "description": "Optional extra document in the Vault, e.g. /Specs/Tenancy.md",
+                        },
+                        "attachment_id": {
+                            "type": "string",
+                            "description": "Optional file attached to this chat, as an extra document",
+                        },
+                    },
+                    "required": ["project_id"],
+                },
+            },
+        },
+        execute=_execute_convert_to_template_to_many,
+        describe=_describe_convert_to_template_to_many,
+        validate=_validate_convert_to_template_to_many,
     ),
     Tool(
         name="apply_template_to_many",

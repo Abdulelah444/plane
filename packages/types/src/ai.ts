@@ -333,10 +333,19 @@ export type TCopilotPreviewDiff = {
     | "apply_template_to_many"
     /** One existing document converted into its template, from its own text. */
     | "convert_to_template"
+    /** Many documents converted into their template in one approval, per item. */
+    | "convert_to_template_to_many"
     /** A description revert: the current body against the saved version's body. */
     | "restore_work_item_description";
   /** Per-item change rows; capped for bulk, with ``count`` carrying the total. */
-  items: Array<{ identifier: string; fields: TCopilotDiffField[] }>;
+  items: Array<{
+    identifier: string;
+    fields: TCopilotDiffField[];
+    /** Present on a bulk conversion: what happened to this item on the card. */
+    status?: "converted" | "converted_with_old_text" | "needs_rerun" | "empty" | "failed";
+    /** Present on a bulk conversion: whether this item keeps its old text below one heading. */
+    keeps_old_text?: boolean;
+  }>;
   count: number;
   /** Present on a rule proposal: the dry run the card shows in plain words. */
   rule_preview?: TCopilotRulePreview;

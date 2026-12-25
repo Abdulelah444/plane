@@ -566,6 +566,7 @@ _TEMPLATE_TOOLS = frozenset(
         "create_document_from_template",
         "fill_empty_sections",
         "convert_to_template",
+        "convert_to_template_to_many",
         "regenerate_template_section",
         "edit_template_card",
         "edit_template_row",
@@ -757,6 +758,40 @@ def _conversion_preview(user, slug: str, args: dict, conversion_plan: Optional[d
         )
     except Exception:  # noqa: BLE001 - a preview must never break the proposal
         return {"tool": "convert_to_template", "items": [], "count": 0, "sections": []}
+
+
+def _many_conversion_preview(user, slug: str, args: dict, conversion_plan: Optional[dict] = None) -> dict:
+    """The card for ``convert_to_template_to_many``: one row per document.
+
+    ``items`` holds one row per document with its own before/after text and its
+    own outcome (filled / partial / failed sections, and whether its old text is
+    kept under "Previous description"); ``count`` is the real number of
+    documents. Read from the plan and the generation kept on the proposal
+    (``args["plan"]`` / ``args["items"]``), so a card is a lookup and never pays
+    for the model a second time. Those two keys never reach the card's
+    technical details (they are the whole generation, per document).
+    """
+    from plane.db.models import Project
+    from plane.utils import copilot_template
+    from plane.utils.copilot._helpers import _resolve_project
+
+    conversion_project = _resolve_project(user, slug, args.get("project_id"))
+    if conversion_project is None:
+        try:
+            conversion_project = Project.objects.filter(pk=args.get("project_id"), workspace__slug=slug).first()
+        except Exception:  # noqa: BLE001 - a preview must never break the proposal
+            return {}
+    if conversion_project is None:
+        return {}
+    # ``plan`` and ``items`` are the proposal's own keys (the generation), and are
+    # never removed here: the card is built from them.
+    card_args = {key: value for key, value in args.items() if key != "generated"}
+    if conversion_plan is not None:
+        card_args["plan"] = conversion_plan
+    try:
+        return copilot_template._many_plan_card(user, slug, conversion_project, card_args)
+    except Exception:  # noqa: BLE001 - a preview must never break the proposal
+        return {"tool": "convert_to_template_to_many", "items": [], "count": 0, "sections": []}
 
 
 def _template_admin_preview(user, slug: str, tool: str, args: dict) -> dict:
@@ -1008,6 +1043,9 @@ def preview_diff(user, slug: str, tool: str, args: dict, conversion_plan: Option
 
     if tool == "convert_to_template":
         return _conversion_preview(user, slug, args, conversion_plan)
+
+    if tool == "convert_to_template_to_many":
+        return _many_conversion_preview(user, slug, args, conversion_plan)
 
     if tool in _TEMPLATE_TOOLS:
         return _template_preview(user, slug, tool, args)

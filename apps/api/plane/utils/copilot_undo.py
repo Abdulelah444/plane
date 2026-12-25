@@ -1482,6 +1482,92 @@ def _inv_restore_visual(args, before, result):
     )
 
 
+def _snap_conversion_documents(user, slug, args, project, project_id):
+    """Every document a bulk conversion is about to change, with its description.
+
+    The plan a card kept (``args["plan"]``) already resolved every document, so
+    the snapshot reads that first — an item whose description changed after the
+    card is still recorded with its live text, which is what undo must restore.
+    Without a plan (a direct call) the documents are resolved from the call.
+    """
+    from plane.utils import copilot_template
+
+    if project is None:
+        return {}
+    target_kind = copilot_template.normalize_target_kind(args.get("target_kind"))
+    plan = args.get("plan") if isinstance(args.get("plan"), dict) else {}
+    entries = [item for item in plan.get("items") or [] if item.get("state") == "ready"]
+    if entries:
+        refs = [item.get("target_id") for item in entries]
+    else:
+        try:
+            refs, error = copilot_template.bulk_target_refs(user, slug, project, args)
+        except Exception:  # noqa: BLE001 - a snapshot must never block a write
+            return {}
+        if error:
+            return {}
+    documents = []
+    for ref in refs or []:
+        target, problem = copilot_template.resolve_target(project, target_kind, ref, user=user, slug=slug)
+        if problem:
+            continue
+        documents.append(
+            {
+                "target_kind": target_kind,
+                "target_id": str(target.id),
+                "html": getattr(target, "description_html", "") or "",
+                "name": getattr(target, "name", ""),
+            }
+        )
+    return {"project_id": str(project.id), "documents": documents}
+
+
+def _inv_restore_converted_documents(args, before, result):
+    """Undo a bulk conversion: restore every document it wrote, discard its runs.
+
+    Only the documents the write actually changed are restored (an item that was
+    refused — changed since the card, empty, or failed — is left exactly as it
+    is), and every run the write stored is retired in the same plan.
+    """
+    if result.get("error"):
+        return _not_undoable("No document was changed.")
+    written_ids = {
+        str(entry.get("id"))
+        for entry in result.get("documents") or []
+        if entry.get("status") in ("converted", "converted_with_old_text") and entry.get("id")
+    }
+    documents = [
+        document for document in before.get("documents") or [] if str(document.get("target_id")) in written_ids
+    ]
+    if not documents:
+        return _not_undoable("No document was changed, so there is nothing to undo.")
+    steps = [
+        {
+            "op": "set_descriptions",
+            "target_kind": document.get("target_kind") or "issue",
+            "target_id": document.get("target_id"),
+            "html": document.get("html") or "",
+        }
+        for document in documents
+    ]
+    generation_ids = [
+        str(entry["generation_id"])
+        for entry in result.get("documents") or []
+        if entry.get("generation_id") and str(entry.get("id")) in written_ids
+    ]
+    if generation_ids:
+        steps.append(
+            {
+                "op": "discard_template_runs",
+                "project_id": before.get("project_id"),
+                "generation_ids": generation_ids,
+            }
+        )
+    count = len(documents)
+    noun = "document" if count == 1 else "documents"
+    return forget_bulk_template_plan(_plan(steps, f"Restore the previous description of {count} {noun}"))
+
+
 def _snap_template_documents(user, slug, args, project, project_id):
     """Every document a bulk template write is about to change, with its description.
 
@@ -2880,6 +2966,7 @@ SNAPSHOT: dict[str, Callable] = {
     "create_document_from_template": _snap_template_document,
     "fill_empty_sections": _snap_template_document,
     "convert_to_template": _snap_template_document,
+    "convert_to_template_to_many": _snap_conversion_documents,
     "regenerate_template_section": _snap_template_run,
     "edit_template_card": _snap_template_run,
     "edit_template_row": _snap_template_run,
@@ -2991,6 +3078,7 @@ INVERSE: dict[str, Callable] = {
     "create_document_from_template": _inv_restore_document,
     "fill_empty_sections": _inv_restore_document,
     "convert_to_template": _inv_restore_document,
+    "convert_to_template_to_many": _inv_restore_converted_documents,
     "regenerate_template_section": _inv_restore_document,
     "edit_template_card": _inv_restore_document,
     "edit_template_row": _inv_restore_document,

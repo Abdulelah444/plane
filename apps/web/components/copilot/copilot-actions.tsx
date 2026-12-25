@@ -675,6 +675,41 @@ function ConversionStatus(props: { diff: TCopilotPreviewDiff }) {
 }
 
 /**
+ * The status of one document in a bulk conversion: converted, converted with its
+ * old text kept below "Previous description", refused because it changed since
+ * the card, or nothing to convert. Rendered on each row so one refused item is
+ * never lost inside a batch total.
+ */
+const CONVERSION_STATUS_TONE: Record<string, "ok" | "warn" | "danger"> = {
+  converted: "ok",
+  converted_with_old_text: "warn",
+  needs_rerun: "danger",
+  empty: "warn",
+  failed: "danger",
+};
+
+function ConversionItemStatus(props: { status?: string; keepsOldText: boolean }) {
+  const { status, keepsOldText } = props;
+  const { t } = useTranslation();
+  if (!status) return null;
+  const tone = CONVERSION_STATUS_TONE[status] ?? "warn";
+  const key = status === "converted" && keepsOldText ? "converted_with_old_text" : status;
+  const label = t(`copilot.actions.conversion_item_${key}`);
+  return (
+    <span
+      className={cn(
+        "ml-2 inline rounded-full px-1.5 py-0.5 text-caption-sm-regular",
+        tone === "ok" && "bg-accent-subtle text-primary",
+        tone === "warn" && "bg-layer-2 text-tertiary",
+        tone === "danger" && "bg-danger-subtle text-danger-primary"
+      )}
+    >
+      {label === `copilot.actions.conversion_item_${key}` ? status : label}
+    </span>
+  );
+}
+
+/**
  * The readable diff for an ``update_work_item(s)`` proposal. A single item shows
  * one field list; a bulk update shows per-item rows, collapsing past ten and
  * summarising the rest as a count per field ("priority: 14 items medium → high").
@@ -721,38 +756,52 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
   const hiddenCount = diff.count - diff.items.length;
   const first = diff.items[0];
   const conversion = diff.tool === "convert_to_template";
+  const manyConversion = diff.tool === "convert_to_template_to_many";
+  // The bulk conversion's per-item status lives on each row object, keyed by the
+  // same identifier the row is drawn with.
+  const rowStatus = new Map(diff.items.map((row) => [row.identifier, row]));
   return (
     <div className="mt-1">
-      {conversion && (
+      {(conversion || manyConversion) && (
         <>
           {diff.template && (
             <p className="text-caption-sm-regular text-tertiary">
               {t("copilot.actions.conversion_template", { template: diff.template })}
             </p>
           )}
-          <ConversionStatus diff={diff} />
+          {manyConversion ? (
+            diff.summary && <p className="text-caption-sm-regular text-primary">{diff.summary}</p>
+          ) : (
+            <ConversionStatus diff={diff} />
+          )}
         </>
       )}
       {first && diff.items.length > 1 && <DiffFieldList fields={first.fields} />}
       <ul className="mt-1 divide-y divide-subtle rounded-sm bg-layer-2">
-        {visible.map((item) => (
-          <li key={item.identifier} className="px-2 py-1">
-            <span className="text-caption-sm-medium text-secondary">{item.identifier}</span>
-            {item.fields.some((field) => field.is_text) ? (
-              <div className="mt-0.5 pl-2">
-                {item.fields.map((field) => (
-                  <DiffRow key={field.field} field={field} />
-                ))}
-              </div>
-            ) : (
-              item.fields.map((field) => (
-                <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
-                  {field.field}: {field.before || "—"} → {field.after || "—"}
-                </span>
-              ))
-            )}
-          </li>
-        ))}
+        {visible.map((item) => {
+          const status = rowStatus.get(item.identifier);
+          return (
+            <li key={item.identifier} className="px-2 py-1">
+              <span className="text-caption-sm-medium text-secondary">{item.identifier}</span>
+              {manyConversion && (
+                <ConversionItemStatus status={status?.status} keepsOldText={Boolean(status?.keeps_old_text)} />
+              )}
+              {item.fields.some((field) => field.is_text) ? (
+                <div className="mt-0.5 pl-2">
+                  {item.fields.map((field) => (
+                    <DiffRow key={field.field} field={field} />
+                  ))}
+                </div>
+              ) : (
+                item.fields.map((field) => (
+                  <span key={field.field} className="ml-2 inline text-caption-sm-regular text-tertiary">
+                    {field.field}: {field.before || "—"} → {field.after || "—"}
+                  </span>
+                ))
+              )}
+            </li>
+          );
+        })}
       </ul>
       {(hiddenCount > 0 || diff.items.length > BULK_DIFF_ITEM_CAP) && (
         <button

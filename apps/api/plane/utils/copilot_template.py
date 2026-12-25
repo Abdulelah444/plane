@@ -32,6 +32,9 @@ Three writes, mirroring what the Templates UI offers on each surface:
   replaced when everything landed, or kept below the converted sections under
   one "Previous description" heading when a section failed or content Markdown
   cannot carry (images, mentions, embeds, visual blocks) would be lost.
+  :func:`convert_to_template_to_many` does the same for a whole set of documents
+  in one approval card, each item read from its own text and reporting its own
+  outcome — one item's failure never stops the others.
 * **Regenerate / edit / flags** — the same section-level tools the UI's
   generation panel offers.
 
@@ -1430,6 +1433,701 @@ def convert_to_template(user, slug: str, project: Project, args: dict) -> dict:
         payload["preserved"] = analysis["preserved"]
     if target_kind != "page":
         payload["identifier"] = _issue_identifier(target)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Write: convert many existing documents into their template, in one approval
+# ---------------------------------------------------------------------------
+
+#: One document's verdict in a bulk conversion. Each one names what happened to
+#: that document's description, so no document's result hides inside a batch total.
+CONVERTED = "converted"
+#: Converted, but something was kept: a failed or partial section, a skipped
+#: section, or content Markdown cannot carry. The old text is below one heading.
+CONVERTED_KEEPING = "converted_with_old_text"
+#: Refused because the description changed after the card was made.
+NEEDS_RERUN = "needs_rerun"
+#: Refused because there is no text to convert (a skeleton's turn is `apply_template`).
+EMPTY = "empty"
+#: Refused for any other reason; the row carries the sentence.
+FAILED = "failed"
+
+CONVERSION_STATUS_LABEL = {
+    CONVERTED: "converted",
+    CONVERTED_KEEPING: "converted, old text kept",
+    NEEDS_RERUN: "changed since the card; run it again",
+    EMPTY: "nothing to convert",
+    FAILED: "not converted",
+}
+
+
+def _item_event(identifier: str, name: str, ref_id: str, target_kind: str) -> dict:
+    """The identity keys every per-document result row carries."""
+    return {
+        "identifier": identifier,
+        "name": name,
+        "id": str(ref_id) if ref_id else "",
+        "kind": TARGET_LABEL[target_kind],
+    }
+
+
+def _key_headings(template) -> list[tuple[str, str]]:
+    return [(section.key, section.heading) for section in template.sections.all()]
+
+
+def _plan_before(item: dict) -> str:
+    """One plan item's own text, as the card reads it (``markdown_of_html``)."""
+    from plane.utils.copilot_text import markdown_of_html
+
+    if item.get("before_text"):
+        return item["before_text"]
+    return markdown_of_html(item.get("before") or "")
+
+
+def _refused_row(refused: dict, target_kind: str) -> dict:
+    """The row for a document a bulk write could never reach (unknown, denied)."""
+    return {
+        **_item_event(refused.get("identifier") or "", refused.get("name") or "", "", target_kind),
+        "status": FAILED,
+        "reason": refused.get("reason") or "not found",
+        "needs_rerun": False,
+        "before": "",
+        "filled": [],
+        "partial": [],
+        "failed": [],
+        "skipped": [],
+        "preserved": [],
+        "keeps_old_text": False,
+        "old_text_replaced": False,
+        "after": "",
+    }
+
+
+def _bulk_item_row(
+    *,
+    template,
+    target,
+    target_kind: str,
+    plan: dict,
+    generated: Optional[dict],
+    status: str,
+    reason: str = "",
+    identifier: Optional[str] = None,
+    name: Optional[str] = None,
+) -> dict:
+    """One document's row: what its sections became and what happens to its old text.
+
+    Three sources, in order: what was written (a conversion's own analysis), what
+    the card can say before anything is written (the plan's sections), or only
+    the document's text (a refusal). The sections list is always the template's,
+    so every row says the same thing in the same order.
+    """
+    from plane.utils.copilot_text import markdown_of_html
+
+    headings = [section.heading for section in template.sections.all()]
+    before_text = markdown_of_html(plan.get("before") or "")
+    if name is None:
+        name = getattr(target, "name", "") or plan.get("target_name") or ""
+    if identifier is None:
+        identifier = (
+            _issue_identifier(target)
+            if target is not None and target_kind != "page"
+            else (plan.get("identifier") or name or str(plan.get("target_id") or ""))
+        )
+    row = {
+        **_item_event(identifier, name, plan.get("target_id"), target_kind),
+        "status": status,
+        "reason": reason,
+        "needs_rerun": status == NEEDS_RERUN,
+        "before": before_text,
+        # What the card reads as "will be filled / partial / failed / skipped".
+        "filled": [],
+        "partial": [],
+        "failed": [],
+        "skipped": [],
+        "preserved": list(plan.get("preserved") or []),
+        "keeps_old_text": False,
+        "old_text_replaced": False,
+        "old_text_kept_under": None,
+        "after": before_text,
+        "open_items": [],
+    }
+    if status not in (CONVERTED, CONVERTED_KEEPING):
+        return row
+    analysis = _conversion_analysis(template, plan, generated) if isinstance(generated, dict) else None
+    if analysis is not None:
+        groups = analysis["groups"]
+        row.update(
+            {
+                "filled": groups["filled"],
+                "partial": groups["partial"],
+                "failed": groups["failed"],
+                "skipped": groups["skipped_sections"],
+                "keeps_old_text": analysis["keeps_old_text"],
+                "old_text_replaced": not analysis["keeps_old_text"],
+                "kept_from_document": [entry["heading"] for entry in analysis["rows"] if entry["kept_from_document"]],
+                "sections_written": [entry["heading"] for entry in analysis["rows"] if not entry["kept_from_document"]],
+            }
+        )
+        if analysis["keeps_old_text"]:
+            row["old_text_kept_under"] = PREVIOUS_DESCRIPTION_HEADING
+        if isinstance(generated, dict):
+            row["open_items"] = list(generated.get("open_items") or [])
+        row["after"] = row_after_text(before_text, headings, analysis["keeps_old_text"])
+    else:
+        # The card before generation: what the plan already knows.
+        row["skipped"] = list(plan.get("answered") or {})
+        row["after"] = row_after_text(before_text, headings, bool(row["preserved"]))
+        row["keeps_old_text"] = bool(row["preserved"])
+        row["old_text_replaced"] = not row["preserved"]
+        if row["preserved"]:
+            row["old_text_kept_under"] = PREVIOUS_DESCRIPTION_HEADING
+    return row
+
+
+def row_after_text(before_text: str, headings: list[str], keeps_old_text: bool) -> str:
+    """How a converted description reads: the headings, plus the kept old text."""
+    text = "\n".join(headings)
+    if keeps_old_text:
+        text += f"\n\n# {PREVIOUS_DESCRIPTION_HEADING}\n{before_text}"
+    return text
+
+
+def _verify_converted(item: dict, template, description_html: str) -> None:
+    """Correct one document's row with what its saved description actually holds.
+
+    A section still blank in the saved document (a partial answer, an empty card)
+    is missing values, so the row says so per section instead of trusting the
+    model's own claim (the same rule a single conversion reports by).
+    """
+    verified = verified_sections(template, description_html)
+    empty = set(verified.get("empty") or [])
+    blank = verified.get("blank_values") or {}
+    for entry in item.get("filled") or []:
+        missing = []
+        if entry in empty:
+            missing.append("the section is empty")
+        if blank.get(entry):
+            missing.append(f"{blank[entry]} blank value{'s' if blank[entry] != 1 else ''}")
+        if missing:
+            item["filled"] = [heading for heading in item["filled"] if heading != entry]
+            item["partial"].append({"key": "", "heading": entry, "missing": missing})
+    if item["partial"] or item["failed"]:
+        item["keeps_old_text"] = True
+        item["old_text_replaced"] = False
+        item["old_text_kept_under"] = PREVIOUS_DESCRIPTION_HEADING
+
+
+def bulk_conversion_plan(
+    user, slug: str, project: Project, args: dict, *, template=None, refs: Optional[list] = None
+) -> tuple[Optional[dict], Optional[str]]:
+    """Everything a bulk conversion would do, computed once: ``(plan, error)``.
+
+    The template is resolved once for the whole call (its kind must fit the
+    targets), then one item's plan is read exactly as a single conversion's is —
+    its own text, its own hash, its own sections the document already answers.
+    A document with nothing to convert is in the plan with the reason, never an
+    error for the whole card: one empty item must not hide the other seventeen.
+    """
+    from plane.utils.copilot_text import markdown_of_html
+
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    if template is None:
+        template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+        if isinstance(template, str):
+            return None, template
+    sections = list(template.sections.all())
+    if not sections:
+        return None, f"“{template.name}” has no sections to write."
+    if refs is None:
+        refs, error = bulk_target_refs(user, slug, project, args)
+        if error:
+            return None, error
+    if not refs:
+        return None, f"Nothing to convert: name {TARGET_LABEL[target_kind]}s or a scope."
+
+    from plane.utils.template_sections_html import find_section_spans
+
+    keys = [section.key for section in sections]
+    headings = [section.heading for section in sections]
+    plan: dict = {
+        "template_id": str(template.id),
+        "template_name": template.name,
+        "template_kind": template.kind,
+        "target_kind": target_kind,
+        "referenced": list(refs),
+        "items": [],
+        "refused": [],
+    }
+    seen: set[str] = set()
+    for ref in refs:
+        target = existing_target(project, target_kind, ref, user=user, slug=slug)
+        if target is None:
+            plan["refused"].append(
+                {**_item_event(str(ref), "", "", target_kind), "reason": "not found or access denied"}
+            )
+            continue
+        if str(target.id) in seen:
+            continue
+        seen.add(str(target.id))
+        current = getattr(target, "description_html", "") or ""
+        identity = {
+            "target_id": str(target.id),
+            "target_name": getattr(target, "name", "") or "",
+            "identifier": _issue_identifier(target) if target_kind != "page" else "",
+        }
+        if is_untouched(current):
+            plan["items"].append(
+                {
+                    **identity,
+                    "state": EMPTY,
+                    "reason": (
+                        "It has no description to convert. Write the empty sections with apply_template, "
+                        "then fill them with create_document_from_template."
+                    ),
+                    "before": "",
+                    "before_hash": description_hash(""),
+                    "before_text": "",
+                    "preserved": [],
+                }
+            )
+            continue
+        rows = _outline(markdown_of_html(current))
+        spans = find_section_spans(current, template.id, keys)
+        answered: dict = {}
+        to_generate: list[str] = []
+        for section in sections:
+            found = _row_named(rows, section.heading)
+            if found is not None:
+                answered[section.key] = {"heading": found["name"], "body": found["body"]}
+            elif section.key in spans:
+                answered[section.key] = {"heading": section.heading, "html": _span_html(current, spans[section.key])}
+            else:
+                to_generate.append(section.key)
+        plan["items"].append(
+            {
+                **identity,
+                "state": "ready",
+                "reason": "",
+                # Stored on the plan (a hash is checked against it, and a document
+                # that vanished still lets the card say what it said).
+                "before": current,
+                "before_hash": description_hash(current),
+                "before_text": markdown_of_html(current),
+                "headings": headings,
+                "answered": answered,
+                "generate": to_generate,
+                "preserved": preserved_content(current),
+            }
+        )
+    return plan, None
+
+
+def _conversion_generation_problem(project, user, slug: str, args: dict) -> tuple[str, str, str]:
+    """The extra document every item may draw on, resolved once: ``(text, name, error)``."""
+    return _extra_source(
+        project,
+        user=user,
+        slug=slug,
+        vault_path=str(args.get("vault_path") or "").strip(),
+        attachment_id=str(args.get("attachment_id") or "").strip(),
+    )
+
+
+def many_generation(user, slug: str, project: Project, args: dict, plan: dict) -> tuple[dict, Optional[str]]:
+    """Generate every ready item's sections, once, before anything is written.
+
+    One result per item, ``{target_id: {...}}``, each the single conversion's own
+    ``generate_document`` over that item's own text (never a shared source), plus
+    the user's chat ``notes`` and any added document, each labelled. The provider
+    is resolved once: an unconfigured model fails the whole call rather than half
+    of it. One item's model failure is that item's, not the batch's.
+    """
+    from plane.utils.ai_provider import AIProviderError, resolve_provider
+    from plane.utils.copilot_text import markdown_of_html
+    from plane.utils.template_generation import generate_document
+
+    template = ProjectTemplate.objects.filter(project=project, pk=plan["template_id"]).first()
+    if template is None:
+        return {}, "That template no longer exists in this project."
+    try:
+        provider = resolve_provider(user, task="sections")
+    except AIProviderError as exc:
+        return {}, str(exc)
+    extra_text, extra_name, error = _conversion_generation_problem(project, user, slug, args)
+    if error:
+        return {}, error
+    extra_name = extra_name or "an added document"
+    notes = str(args.get("notes") or "")
+    results: dict[str, dict] = {}
+    for item in plan.get("items") or []:
+        if item.get("state") != "ready":
+            continue
+        parts = ["From the document itself:\n" + markdown_of_html(item.get("before") or "")]
+        if extra_text.strip():
+            parts.append(f"\nFrom {extra_name}:\n{extra_text.strip()}")
+        if notes.strip():
+            parts.append(f"\n{CHAT_NOTES_LABEL}:\n{notes.strip()}")
+        source = "\n".join(parts)
+        only = set(item.get("generate") or [])
+        if not only:
+            results[str(item["target_id"])] = {
+                "sections": {},
+                "open_items": [],
+                "checks": [],
+                "source_truncated": False,
+                "source_text": source,
+            }
+            continue
+        try:
+            result = generate_document(provider, template, source, only=only, project=project, user=user)
+        except AIProviderError as exc:
+            results[str(item["target_id"])] = {
+                "sections": {},
+                "open_items": [],
+                "checks": [],
+                "source_truncated": False,
+                "source_text": source,
+                "error": str(exc),
+            }
+            continue
+        results[str(item["target_id"])] = {**result, "source_text": source}
+    return results, None
+
+
+def convert_to_template_to_many(user, slug: str, project: Project, args: dict) -> dict:
+    """Convert many existing documents into one template — one approval card.
+
+    "This does not follow our template" for eighteen items takes one approval.
+    The targets are named by ``identifiers`` or resolved from a ``scope`` (the
+    same spelling ``apply_template_to_many`` takes), the template once for the
+    whole call, and every item is converted by the single conversion's own rules:
+
+    * each item is read from its own text (``markdown_of_html`` of its own
+      description) — a shared pasted source is never the document's facts; the
+      user's chat ``notes`` are added to every item, labelled as chat facts;
+    * every section is generated before anything is written (the proposal keeps
+      the result on ``items``), so approval calls no model at all;
+    * one item's failure never aborts the others: each one is written on its own
+      and reports its own outcome (``converted``, ``converted_with_old_text``,
+      ``needs_rerun``, ``empty``, ``failed``), and an item whose description
+      changed since the card was made is refused with nothing written for it.
+
+    Generated results are returned under ``items`` (one per document) so the
+    proposal keeps them: approving must not pay for the same calls twice.
+    """
+    from plane.utils.content_validator import validate_html_content
+
+    problem = read_permission_error(project, user, slug)
+    if problem:
+        return {"error": problem}
+
+    target_kind = normalize_target_kind(args.get("target_kind"))
+    template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
+    if isinstance(template, str):
+        return {"error": template}
+    if not template.sections.exists():
+        return {"error": f"“{template.name}” has no sections to write."}
+
+    kept_items = args.get("items") if isinstance(args.get("items"), dict) else None
+    if kept_items is not None and args.get("plan") and isinstance(args.get("plan"), dict):
+        plan = args["plan"]
+    else:
+        refs, error = bulk_target_refs(user, slug, project, args)
+        if error:
+            return {"error": error}
+        plan, error = bulk_conversion_plan(user, slug, project, args, template=template, refs=refs)
+        if error:
+            return {"error": error}
+        kept_items = None
+
+    if kept_items is None:
+        kept_items, error = many_generation(user, slug, project, args, plan)
+        if error:
+            return {"error": error}
+
+    from plane.utils.copilot_text import markdown_of_html
+
+    documents: list[dict] = []
+    for item in plan["items"]:
+        target = _target_now(project, target_kind, item["target_id"], user=user, slug=slug)
+        if item.get("state") == EMPTY:
+            documents.append(
+                _bulk_item_row(
+                    template=template,
+                    target=target,
+                    target_kind=target_kind,
+                    plan=item,
+                    generated=None,
+                    status=EMPTY,
+                    reason=item.get("reason") or "",
+                )
+            )
+            continue
+        if target is None:
+            documents.append(
+                _bulk_item_row(
+                    template=template,
+                    target=target,
+                    target_kind=target_kind,
+                    plan=item,
+                    generated=None,
+                    status=FAILED,
+                    reason="not found or access denied",
+                    identifier=item.get("identifier") or item.get("target_name"),
+                )
+            )
+            continue
+        current = getattr(target, "description_html", "") or ""
+        if description_hash(current) != item["before_hash"]:
+            row = _bulk_item_row(
+                template=template,
+                target=target,
+                target_kind=target_kind,
+                plan=item,
+                generated=None,
+                status=NEEDS_RERUN,
+                reason=(
+                    "This document changed after the card was made, so converting it now would replace "
+                    "text nobody reviewed. Run convert_to_template_to_many again to see the change."
+                ),
+            )
+            # The card shows what the document says now, not the text the card
+            # was made against: the change is exactly what this item waits for.
+            row["before"] = markdown_of_html(current)
+            row["after"] = row["before"]
+            documents.append(row)
+            continue
+        kept = kept_items.get(str(target.id)) if isinstance(kept_items, dict) else None
+        generated = kept.get("sections") if isinstance(kept, dict) else None
+        if not isinstance(generated, dict):
+            # A card that was never generated (an approval without a card, or a
+            # failed generation) still converts this item: generate it now.
+            single, error = many_generation(
+                user,
+                slug,
+                project,
+                args,
+                {**plan, "items": [item]},
+            )
+            if error:
+                documents.append(
+                    _bulk_item_row(
+                        template=template,
+                        target=target,
+                        target_kind=target_kind,
+                        plan=item,
+                        generated=None,
+                        status=FAILED,
+                        reason=error,
+                    )
+                )
+                continue
+            single_result = single.get(str(target.id)) or {}
+            generated = single_result.get("sections") or {}
+        single_result = kept if isinstance(kept, dict) else {}
+        try:
+            written, analysis = _converted_document(template, target, item, generated)
+            valid, message, clean_html = validate_html_content(written)
+            if not valid:
+                raise ValueError(f"Generated document rejected: {message}")
+            clean_html = clean_html or written
+            replace_description(target, clean_html, user)
+            generation = _store_conversion_run(
+                user,
+                project,
+                template,
+                target,
+                target_kind,
+                item,
+                generated,
+                single_result.get("source_text") or "",
+            )
+        except Exception as exc:  # noqa: BLE001 - one document's failure is its own row
+            logger.exception("Bulk conversion failed for %s", getattr(target, "id", ""))
+            documents.append(
+                _bulk_item_row(
+                    template=template,
+                    target=target,
+                    target_kind=target_kind,
+                    plan=item,
+                    generated=generated,
+                    status=FAILED,
+                    reason=str(exc) or exc.__class__.__name__,
+                )
+            )
+            continue
+        target.refresh_from_db(fields=["description_html"])
+        row = _bulk_item_row(
+            template=template,
+            target=target,
+            target_kind=target_kind,
+            plan=item,
+            generated=generated,
+            status=CONVERTED,
+        )
+        _verify_converted(row, template, target.description_html)
+        row["generation_id"] = str(generation.id)
+        row["open_items"] = list(generation.open_items or [])
+        row["flags"] = list(generation.checks or [])
+        row["status"] = CONVERTED_KEEPING if row["keeps_old_text"] else CONVERTED
+        row["after"] = markdown_of_html(target.description_html)
+        documents.append(row)
+
+    for refused in plan.get("refused") or []:
+        documents.append(_refused_row(refused, target_kind))
+
+    return _many_payload(template, target_kind, documents)
+
+
+def _many_payload(template, target_kind: str, documents: list[dict]) -> dict:
+    """The result of a bulk conversion: a short batch line, then one row per document.
+
+    The rows come first — after the short keys — so a result shortened by a
+    budget still leaves the per-document outcomes readable.
+    """
+    written = [entry for entry in documents if entry.get("status") in (CONVERTED, CONVERTED_KEEPING)]
+    rerun = [entry for entry in documents if entry.get("status") == NEEDS_RERUN]
+    failed = [entry for entry in documents if entry.get("status") == FAILED]
+    empty = [entry for entry in documents if entry.get("status") == EMPTY]
+    kept = [entry for entry in documents if entry.get("keeps_old_text")]
+    sections = sum(len(entry.get("filled") or []) for entry in written)
+    label = TARGET_LABEL[target_kind]
+    total = len(documents)
+    summary = f"{len(written)} of {total} {label}{'' if total == 1 else 's'} converted"
+    notes = []
+    if sections:
+        notes.append(f"{sections} section{'s' if sections != 1 else ''} filled")
+    if kept:
+        notes.append(f"{len(kept)} keep the old text under “{PREVIOUS_DESCRIPTION_HEADING}”")
+    if rerun:
+        notes.append(f"{len(rerun)} changed since the card, refused until run again")
+    if empty:
+        notes.append(f"{len(empty)} had nothing to convert")
+    if failed:
+        notes.append(f"{len(failed)} could not be converted")
+    if notes:
+        summary += ": " + ", ".join(notes)
+    summary += "."
+    return {
+        "summary": summary,
+        "tool": "convert_to_template_to_many",
+        "template": template.name,
+        "template_kind": template.kind,
+        "kind": target_kind,
+        "count": total,
+        "converted": len([entry for entry in written if entry.get("status") == CONVERTED]),
+        "documents": documents,
+        "needs_rerun": [
+            {"identifier": entry.get("identifier") or entry.get("name"), "id": entry.get("id")} for entry in rerun
+        ],
+        "kept_old_text": [entry.get("identifier") or entry.get("name") for entry in kept],
+        "failed_documents": [
+            {"identifier": entry.get("identifier") or entry.get("name"), "reason": entry.get("reason")}
+            for entry in failed
+        ],
+    }
+
+
+def _many_plan_card(user, slug: str, project: Project, args: dict) -> dict:
+    """The card for a bulk conversion: one row per document, from the kept generation."""
+    payload = {"tool": "convert_to_template_to_many", "items": [], "count": 0, "sections": []}
+    kept = args.get("plan") if isinstance(args.get("plan"), dict) else None
+    items = args.get("items") if isinstance(args.get("items"), dict) else None
+    if kept is None or not kept.get("items"):
+        return payload
+    target_kind = normalize_target_kind(kept.get("target_kind") or args.get("target_kind"))
+    template = ProjectTemplate.objects.filter(project=project, pk=kept.get("template_id")).first()
+    if template is None:
+        return payload
+    rows = []
+    for item in kept["items"]:
+        kept_item = items.get(str(item.get("target_id"))) if isinstance(items, dict) else None
+        generated = kept_item.get("sections") if isinstance(kept_item, dict) else None
+        target = existing_target(project, target_kind, item.get("target_id"), user=user, slug=slug)
+        if item.get("state") == EMPTY:
+            rows.append(
+                _bulk_item_row(
+                    template=template,
+                    target=target,
+                    target_kind=target_kind,
+                    plan=item,
+                    generated=None,
+                    status=EMPTY,
+                    reason=item.get("reason") or "",
+                )
+            )
+            continue
+        # A generation that asked for nothing (every section is answered by the
+        # document itself) is a real generation with an empty ``sections``: only a
+        # missing entry means the item could not be generated at all.
+        if isinstance(kept_item, dict) and not kept_item.get("error"):
+            rows.append(
+                _bulk_item_row(
+                    template=template,
+                    target=target,
+                    target_kind=target_kind,
+                    plan=item,
+                    generated=generated if isinstance(generated, dict) else {},
+                    status=CONVERTED,
+                )
+            )
+            continue
+        # Nothing could be generated for this one when the card was made: the
+        # item's own call failed, and the row says so before anyone approves.
+        reason = str(kept_item.get("error") or "") if isinstance(kept_item, dict) else ""
+        failed_row = {
+            **_item_event(
+                item.get("identifier") or item.get("target_name") or "",
+                item.get("target_name") or "",
+                item.get("target_id"),
+                target_kind,
+            ),
+            "status": FAILED,
+            "reason": reason,
+            "needs_rerun": False,
+            "before": _plan_before(item),
+            "filled": [],
+            "partial": [],
+            "failed": [],
+            "skipped": list(item.get("answered") or {}),
+            "preserved": list(item.get("preserved") or []),
+            "keeps_old_text": False,
+            "old_text_replaced": False,
+            "after": "",
+        }
+        if reason:
+            failed_row["failed"] = [
+                {"key": key, "heading": heading, "error": reason}
+                for key, heading in _key_headings(template)
+                if key in set(item.get("generate") or [])
+            ] or [{"key": "", "heading": "", "error": reason}]
+        rows.append(failed_row)
+    for refused in kept.get("refused") or []:
+        rows.append(_refused_row(refused, target_kind))
+    payload.update(
+        {
+            "template": template.name,
+            "template_kind": template.kind,
+            "sections": [section.heading for section in template.sections.all()],
+            "count": len(rows),
+            "items": rows,
+            "needs_rerun": [],
+            "kept_old_text": [row.get("identifier") for row in rows if row.get("keeps_old_text")],
+        }
+    )
+    written = [row for row in rows if row.get("status") in (CONVERTED, CONVERTED_KEEPING)]
+    kept_old = [row for row in rows if row.get("keeps_old_text")]
+    failed = [row for row in rows if row.get("status") == FAILED]
+    summary = (
+        f"{len(written)} of {len(rows)} {TARGET_LABEL[target_kind]}{'' if len(rows) == 1 else 's'} will be converted"
+    )
+    if kept_old:
+        summary += f"; {len(kept_old)} keep the old text below “{PREVIOUS_DESCRIPTION_HEADING}”"
+    if failed:
+        summary += f"; {len(failed)} cannot be converted"
+    payload["summary"] = summary + ". Each item is converted from its own text."
     return payload
 
 

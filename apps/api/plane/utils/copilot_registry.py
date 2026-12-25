@@ -490,6 +490,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "apply_template_to_many",
             "fill_empty_sections",
             "convert_to_template",
+            "convert_to_template_to_many",
             "create_document_from_template",
             "regenerate_template_section",
             "edit_template_card",

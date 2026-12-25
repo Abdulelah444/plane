@@ -248,6 +248,14 @@ Rules:
      reach a minimum a section asks for; the card shows the before and after, what
      was filled/partial/failed, and whether the old text is replaced or kept under
      "Previous description". An item with no description is `apply_template`.
+     For SEVERAL items — "this does not follow our template" for a set, "redo all
+     18 Tenancy items with the Design Document template" — propose ONE
+     `convert_to_template_to_many` call naming every item (`identifiers`) or a
+     `scope`, never one `convert_to_template` per item and never a promise to
+     continue in batches; each item is converted from its own text. Say per item
+     what happened: an item that could not be converted (changed since the card,
+     nothing to convert, or a failed section) and the item keeps its old text, so
+     never claim the whole set converted when one row says otherwise.
 - After a template write, report from its `verified` object, never from `filled`:
   say how many sections are complete, and name each one that is partial or
   failed with the reason it gives. Never call a section "filled" when it still
@@ -772,6 +780,66 @@ def pin_conversion(user, slug: str, tool: str, arguments: dict, preview: dict) -
         return arguments
 
 
+def pin_many_conversion(user, slug: str, tool: str, arguments: dict, preview: dict) -> dict:
+    """Generate a bulk conversion once, while the card is made, and keep it there.
+
+    ``convert_to_template_to_many`` has to generate every section of every item
+    before anyone can judge the change, and approving must not pay for those model
+    calls again. So the plan (each item's own text, its hash and its sections) and
+    the generation (one result per item) run here, and the proposal keeps both::
+
+    * ``plan`` — every document the card is for, with the description each was
+      read from. An item edited in between is refused against its own hash.
+    * ``items`` — one generated result per document. The write reads it and only
+      generates for an item the card could not generate.
+
+    Unlike a single conversion, a per-item model failure is that item's outcome
+    (its row on the card says so), never a reason to lose the whole card.
+
+    Best-effort, like every other proposal-time computation.
+    """
+    if tool != "convert_to_template_to_many" or not isinstance(arguments, dict):
+        return arguments
+    try:
+        from plane.utils import copilot_template
+        from plane.utils.copilot_diff import preview_diff
+
+        project = _resolve_project(user, slug, arguments.get("project_id"))
+        if project is None:
+            return arguments
+        if copilot_template.read_permission_error(project, user, slug):
+            return arguments
+        existing = arguments.get("plan") if isinstance(arguments.get("plan"), dict) else None
+        if existing and isinstance(arguments.get("items"), dict):
+            # Already generated (a retried proposal, or a direct call): only the
+            # card's preview is missing, and it reads what was kept.
+            preview.update(preview_diff(user, slug, tool, arguments) or {})
+            return arguments
+        target_kind = copilot_template.normalize_target_kind(arguments.get("target_kind"))
+        template = copilot_template.resolve_for_target(
+            project, arguments.get("template_id") or arguments.get("template"), target_kind
+        )
+        if isinstance(template, str):
+            return arguments
+        refs, error = copilot_template.bulk_target_refs(user, slug, project, arguments)
+        if error or not refs:
+            return arguments
+        plan, error = copilot_template.bulk_conversion_plan(
+            user, slug, project, arguments, template=template, refs=refs
+        )
+        if error or plan is None:
+            return arguments
+        items, error = copilot_template.many_generation(user, slug, project, arguments, plan)
+        if error:
+            return arguments
+        arguments = {**arguments, "plan": plan, "items": items}
+        preview.update(preview_diff(user, slug, tool, arguments) or {})
+        return arguments
+    except Exception as e:  # noqa: BLE001 - a proposal must still be created
+        log_exception(e)
+        return arguments
+
+
 def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields=None, plan=None, origin=None):
     """Persist a pending write proposal and return the row, or ``None`` in tests.
 
@@ -811,6 +879,7 @@ def create_proposal(user, slug: str, tool: str, arguments: dict, editable_fields
         log_exception(e)
         preview = {}
     arguments = pin_conversion(user, slug, tool, arguments, preview)
+    arguments = pin_many_conversion(user, slug, tool, arguments, preview)
     try:
         scope = scope_snapshot(user, slug, arguments)
     except Exception as e:

@@ -256,6 +256,13 @@ def _timeout(_messages=None):
     raise APITimeoutError(request=httpx.Request("POST", "http://localhost:9/v1/chat/completions"))
 
 
+def _respond(content, finish_reason="stop"):
+    """The completion object the stub client returns, for a callable reply."""
+    message = type("M", (), {"content": content})()
+    choice = type("C", (), {"message": message, "finish_reason": finish_reason})()
+    return type("R", (), {"choices": [choice]})()
+
+
 @pytest.fixture
 def project(workspace, create_user):
     project = Project.objects.create(name="Templates", identifier="OWNIT", workspace=workspace)
@@ -976,3 +983,535 @@ class TestTheGeneratorNeverInvents:
         )
         assert leftover == []
         assert validate_blocks(blocks, data, {"heading": "Requests"}) == []
+
+
+# ---------------------------------------------------------------------------
+# Many items converted in one approval: convert_to_template_to_many
+# ---------------------------------------------------------------------------
+
+
+def _many(user, project, items, **extra):
+    args = {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]}
+    return execute_action(user, project.workspace.slug, "convert_to_template_to_many", {**args, **extra})
+
+
+def _approve_many(user, project, items, **extra):
+    """Propose, then approve: exactly what the panel's Approve button does."""
+    args = {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]}
+    proposal = create_proposal(user, project.workspace.slug, "convert_to_template_to_many", {**args, **extra})
+    assert proposal is not None, "the card was never made"
+    applied = execute_action(
+        user,
+        project.workspace.slug,
+        "convert_to_template_to_many",
+        resume_arguments("convert_to_template_to_many", proposal.arguments, None),
+    )
+    for item in items:
+        item.refresh_from_db()
+    return proposal, applied
+
+
+def _issue_identifier(item):
+    from plane.utils.copilot._helpers import _issue_identifier as identifier_for
+
+    return identifier_for(item)
+
+
+def _asked_headings(items, template):
+    """The template sections the model is asked for, for this fixture's items.
+
+    OLD_TEXT answers nine of the ten headings, so "Visual document section" is
+    the one section each item's conversion asks an answer for.
+    """
+    answered = {heading for _level, heading in _headings(OLD_TEXT)}
+    return [section.heading for section in template.sections.all() if section.heading not in answered]
+
+
+def _tenancy_items(project, count=3):
+    return [_issue(project, name=f"Tenancy {index}") for index in range(count)]
+
+
+@pytest.mark.contract
+class TestConvertManyInOneApproval:
+    def test_every_item_is_converted_and_each_heading_appears_once(self, project, create_user, template, monkeypatch):
+        calls = _stub_model(monkeypatch)
+        # The media version answers every heading too, but its image and mention
+        # cannot survive Markdown, so its old text must be kept — and every value
+        # in it must still be there afterwards.
+        items = [_issue(project, name=f"Tenancy {index}", description_html=OLD_TEXT_WITH_MEDIA) for index in range(3)]
+
+        proposal, applied = _approve_many(create_user, project, items)
+
+        assert "error" not in applied, applied
+        assert applied["count"] == 3
+        for item in items:
+            item.refresh_from_db()
+            assert [text for _level, text in _headings(_before_previous(item.description_html))] == [
+                heading for _key, heading, _p, _b in TEN_SECTIONS
+            ], item.name
+            # No heading from the template appears twice on the converted side.
+            top = [text for _level, text in _headings(item.description_html.split(PREVIOUS_MARKER, 1)[0])]
+            assert len(top) == len(set(top))
+            assert item.description_html.count("data-template-section=") == len(TEN_SECTIONS)
+            # The old text is kept, once, under the one heading that holds it.
+            assert item.description_html.count(PREVIOUS_MARKER) == 1
+            kept = _after_previous(item.description_html)
+            assert "Billing ran" in kept or "Billing" in kept
+            assert "A cross-tenant read fails with 404." in kept
+        # One card lists every item, with its own outcome.
+        assert [row["identifier"] for row in proposal.preview_diff["items"]] == [
+            row["identifier"] for row in applied["documents"]
+        ]
+        # Every item kept its old text (its image and mention would be lost), so
+        # every row says so — a batch never averages that away.
+        assert all(row["status"] == "converted_with_old_text" for row in applied["documents"])
+        assert all(row["keeps_old_text"] is True for row in applied["documents"])
+        # Each item got its own stored run.
+        runs = TemplateGeneration.objects.filter(project=project, deleted_at__isnull=True)
+        assert runs.count() == 3
+        # Every item's own text answers every heading, so the card needed no model
+        # call at all — and approving asks for none either.
+        assert calls.count == 0
+
+    def test_each_item_is_read_from_its_own_text_not_one_shared_source(
+        self, project, create_user, template, monkeypatch
+    ):
+        _stub_model(monkeypatch)
+        first = _issue(project, name="Tenancy A")
+        second = _issue(
+            project,
+            name="Tenancy B",
+            description_html=OLD_TEXT.replace("Ship behind a flag for one week.", "Ship on a Tuesday."),
+        )
+
+        _proposal, applied = _approve_many(create_user, project, [first, second])
+
+        assert "error" not in applied, applied
+        for item, own in ((first, "Ship behind a flag for one week."), (second, "Ship on a Tuesday.")):
+            run = TemplateGeneration.objects.get(project=project, target_issue=item, deleted_at__isnull=True)
+            assert own in run.source_text, item.name
+            assert "From the document itself:" in run.source_text
+        # The facts of one item never leak into the other's source.
+        second_run = TemplateGeneration.objects.get(project=project, target_issue=second, deleted_at__isnull=True)
+        assert "Ship behind a flag" not in second_run.source_text
+
+    def test_per_item_notes_stay_labelled_as_chat_facts(self, project, create_user, template, monkeypatch):
+        from plane.utils.copilot_template import CHAT_NOTES_LABEL
+
+        _stub_model(monkeypatch)
+        items = _tenancy_items(project, count=2)
+
+        _proposal, applied = _approve_many(create_user, project, items, notes="Both must work for archived tenants.")
+
+        assert "error" not in applied, applied
+        for item in items:
+            run = TemplateGeneration.objects.get(project=project, target_issue=item, deleted_at__isnull=True)
+            assert f"{CHAT_NOTES_LABEL}:" in run.source_text
+            assert "Both must work for archived tenants." in run.source_text
+            # The notes come after the item's own text: they never replace it.
+            assert run.source_text.index("From the document itself:") < run.source_text.index(CHAT_NOTES_LABEL)
+
+    def test_the_model_is_called_once_per_section_per_item_not_again_on_approval(
+        self, project, create_user, template, monkeypatch
+    ):
+        calls = _stub_model(monkeypatch)
+        # No heading of the template here, so every section is asked for on each
+        # item: the strongest form of "one call per section per item".
+        prose = "<p>Raw tenancy notes, in no particular shape.</p>"
+        items = [
+            _issue(project, name=f"Raw {index}", description_html=prose + f"<p>Item {index}.</p>") for index in range(2)
+        ]
+
+        proposal = create_proposal(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]},
+        )
+        at_card = calls.count
+        # One call per (item, section) pair, at least: the pin asks for every
+        # section of every item while the card is being made.
+        assert at_card >= 2 * len(TEN_SECTIONS)
+        assert len(proposal.arguments["items"]) == 2
+        from plane.utils.template_generation import MAX_RETRIES
+
+        assert at_card <= 2 * len(TEN_SECTIONS) * (MAX_RETRIES + 1)
+
+        applied = execute_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            resume_arguments("convert_to_template_to_many", proposal.arguments, None),
+        )
+
+        assert "error" not in applied, applied
+        assert calls.count == at_card
+
+    def test_one_failing_item_does_not_stop_the_others(self, project, create_user, template, monkeypatch):
+        # The "Visual document section" is the one section an item's own text does
+        # not answer, so it is the section the model is asked for. Its call comes
+        # back empty — a section that failed — for the first item only: its source
+        # says "Tenancy A", the second item's says "Tenancy B". The second item's
+        # identical call answers normally, so only the first is reported.
+        replies = dict(COMPLETE)
+        replies["Visual document section"] = lambda messages: (
+            _respond("")
+            if "The first tenant only." in messages[1]["content"]
+            else _respond(COMPLETE["Visual document section"])
+        )
+        _stub_model(monkeypatch, replies)
+        without_visual = OLD_TEXT.replace(
+            "<h2>Visual document section</h2><p>The tenancy overview is shared as a diagram.</p>", ""
+        )
+        first = _issue(
+            project,
+            name="Tenancy A",
+            description_html=without_visual + "<p>The first tenant only.</p>",
+        )
+        second = _issue(project, name="Tenancy B", description_html=without_visual)
+
+        _proposal, applied = _approve_many(create_user, project, [first, second])
+
+        assert "error" not in applied, applied
+        by_id = {row["id"]: row for row in applied["documents"]}
+        first_row = by_id[str(first.id)]
+        second_row = by_id[str(second.id)]
+        # The failing item is reported, not fatal: it keeps its old text below one
+        # "Previous description" heading, and the card names the failed section.
+        assert first_row["status"] == "converted_with_old_text"
+        assert [row["heading"] for row in first_row["failed"]] == ["Visual document section"]
+        assert first_row["old_text_kept_under"] == PREVIOUS_DESCRIPTION_HEADING
+        assert "Ship behind a flag" in _after_previous(first.description_html)
+        assert [text for _level, text in _headings(_before_previous(first.description_html))] == [
+            heading for _key, heading, _p, _b in TEN_SECTIONS
+        ]
+        # The other item's own section landed: it converted with no failed section.
+        assert second_row["status"] == "converted"
+        assert second_row["failed"] == []
+        assert [text for _level, text in _headings(second.description_html.split(PREVIOUS_MARKER, 1)[0])] == [
+            heading for _key, heading, _p, _b in TEN_SECTIONS
+        ]
+        assert "The tenancy overview is shared as a diagram." in second.description_html
+
+    def test_an_item_edited_between_the_card_and_approval_is_refused_individually(
+        self, project, create_user, template, monkeypatch
+    ):
+        _stub_model(monkeypatch)
+        edited, untouched = _tenancy_items(project, count=2)
+        args = {
+            "project_id": str(project.id),
+            "target_kind": "issue",
+            "identifiers": [str(edited.id), str(untouched.id)],
+        }
+        proposal = create_proposal(create_user, project.workspace.slug, "convert_to_template_to_many", args)
+
+        edited.description_html = OLD_TEXT + "<p>Edited by someone else.</p>"
+        edited.save(update_fields=["description_html"])
+
+        applied = execute_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            resume_arguments("convert_to_template_to_many", proposal.arguments, None),
+        )
+
+        assert "error" not in applied, applied
+        edited.refresh_from_db()
+        untouched.refresh_from_db()
+        # Nothing was written for the edited item: its own edit is still there.
+        assert edited.description_html == OLD_TEXT + "<p>Edited by someone else.</p>"
+        assert not TemplateGeneration.objects.filter(project=project, target_issue=edited).exists()
+        # The other item converted normally.
+        assert untouched.description_html.count("data-template-section=") == len(TEN_SECTIONS)
+        rows = {row["identifier"]: row for row in applied["documents"]}
+        edited_row = next(row for row_id, row in rows.items() if row["id"] == str(edited.id))
+        assert edited_row["needs_rerun"] is True
+        assert edited_row["status"] == "needs_rerun"
+        assert applied["needs_rerun"]  # the batch names what must run again
+        assert any(row["status"] == "converted" for row in applied["documents"])
+
+    def test_an_image_and_a_mention_in_one_item_are_not_lost(self, project, create_user, template, monkeypatch):
+        _stub_model(monkeypatch)
+        with_media = _issue(project, name="Tenancy media", description_html=OLD_TEXT_WITH_MEDIA)
+        plain = _issue(project, name="Tenancy plain")
+
+        _proposal, applied = _approve_many(create_user, project, [with_media, plain])
+
+        assert "error" not in applied, applied
+        assert 'src="https://cdn.example.com/tenancy.png"' in with_media.description_html
+        assert "@Priya" in with_media.description_html
+        row = next(entry for entry in applied["documents"] if entry["id"] == str(with_media.id))
+        assert {entry["kind"] for entry in row["preserved"]} == {"image", "mention"}
+        assert row["keeps_old_text"] is True
+        # The plain item did not have to keep anything.
+        plain_row = next(entry for entry in applied["documents"] if entry["id"] == str(plain.id))
+        assert plain_row["preserved"] == []
+
+    def test_a_scope_names_every_matching_item(self, project, create_user, template, monkeypatch):
+        from plane.db.models import Module, ModuleIssue
+
+        _stub_model(monkeypatch)
+        module = Module.objects.create(project=project, workspace=project.workspace, name="Tenancy")
+        items = _tenancy_items(project, count=2)
+        for item in items:
+            ModuleIssue.objects.create(project=project, workspace=project.workspace, module=module, issue=item)
+        outsider = _issue(project, name="Unrelated")
+
+        _proposal, applied = _approve_many(create_user, project, [], scope={"module_ids": [str(module.id)]})
+
+        assert "error" not in applied, applied
+        assert applied["count"] == 2
+        outsider.refresh_from_db()
+        assert outsider.description_html == OLD_TEXT
+        for item in items:
+            item.refresh_from_db()
+            assert item.description_html.count("data-template-section=") == len(TEN_SECTIONS)
+
+    def test_an_item_that_vanished_between_the_card_and_approval_is_refused_alone(
+        self, project, create_user, template, monkeypatch
+    ):
+        _stub_model(monkeypatch)
+        gone, kept = _tenancy_items(project, count=2)
+        args = {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(gone.id), str(kept.id)]}
+        proposal = create_proposal(create_user, project.workspace.slug, "convert_to_template_to_many", args)
+
+        gone.delete()
+
+        applied = execute_action(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            resume_arguments("convert_to_template_to_many", proposal.arguments, None),
+        )
+
+        assert "error" not in applied, applied
+        kept.refresh_from_db()
+        assert kept.description_html.count("data-template-section=") == len(TEN_SECTIONS)
+        row = next(entry for entry in applied["documents"] if entry["id"] == str(gone.id))
+        assert row["status"] == "failed"
+        assert "not found" in row["reason"]
+
+
+@pytest.mark.contract
+class TestTheManyCard:
+    def test_the_card_shows_a_per_item_result(self, project, create_user, template, monkeypatch):
+        _stub_model(monkeypatch)
+        # Prose with no template heading: every section is asked for on each item,
+        # so the card's per-item "filled" is meaningful.
+        prose = "<p>Raw tenancy notes, in no particular shape.</p>"
+        items = [_issue(project, name=f"Raw {index}", description_html=prose) for index in range(2)]
+
+        proposal = create_proposal(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]},
+        )
+
+        preview = proposal.preview_diff
+        assert preview["tool"] == "convert_to_template_to_many"
+        assert preview["template"] == "Design Document (typed)"
+        assert preview["sections"] == [heading for _key, heading, _p, _b in TEN_SECTIONS]
+        assert preview["count"] == 2
+        assert [row["identifier"] for row in preview["items"]] == [_issue_identifier(item) for item in items]
+        for row in preview["items"]:
+            assert row["status"] == "converted"
+            # Every section was asked for on this item, and the card names what
+            # each answer became: no section hides in the batch total.
+            assert (row["filled"], row["failed"]) != ([], [])
+            assert row["partial"] or row["failed"] or row["filled"]
+            # The before text is this item's own, and the after names the sections.
+            assert row["before"] == "Raw tenancy notes, in no particular shape."
+            after_headings = [line for line in row["after"].splitlines() if line.strip()]
+            assert "Summary" in after_headings and "Visual document section" in after_headings
+            # Kept or replaced is decided per item, and said per item.
+            assert row["keeps_old_text"] is (PREVIOUS_DESCRIPTION_HEADING in row["after"])
+        # The card's short line counts the batch, never the sections inside it.
+        assert preview["summary"].startswith("2 of 2 work items")
+
+    def test_the_card_says_which_item_keeps_its_old_text(self, project, create_user, template, monkeypatch):
+        _stub_model(monkeypatch)
+        with_media = _issue(project, name="Tenancy media", description_html=OLD_TEXT_WITH_MEDIA)
+        plain = _issue(project, name="Tenancy plain")
+
+        proposal = create_proposal(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(with_media.id), str(plain.id)]},
+        )
+
+        rows = {row["id"]: row for row in proposal.preview_diff["items"]}
+        media_row = rows[str(with_media.id)]
+        assert media_row["keeps_old_text"] is True
+        assert media_row["old_text_kept_under"] == PREVIOUS_DESCRIPTION_HEADING
+        assert {entry["kind"] for entry in media_row["preserved"]} == {"image", "mention"}
+        # The other item answers its headings too, but its own text would be
+        # replaced by the converted sections — its row says so, its neighbour's
+        # does not (the card never averages the two).
+        plain_row = rows[str(plain.id)]
+        assert plain_row["preserved"] == []
+        assert plain_row["keeps_old_text"] is False
+        assert "Previous description" in proposal.preview_diff["summary"]
+
+    def test_one_item_is_pointed_at_the_single_item_tool(self, project, create_user, template):
+        item = _issue(project)
+        problem = _proposal_problem(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id)]},
+        )
+        assert problem and "convert_to_template" in problem
+
+    def test_an_item_the_model_could_not_be_asked_for_is_named_on_the_card(
+        self, project, create_user, template, monkeypatch
+    ):
+        # The one generated section comes back empty for the first item only: the
+        # generation records that item's failure, and the card says so per item
+        # instead of hiding it in the batch.
+        replies = dict(COMPLETE)
+        replies["Visual document section"] = lambda messages: (
+            _respond("")
+            if "The model cannot answer this one." in messages[1]["content"]
+            else _respond(COMPLETE["Visual document section"])
+        )
+        _stub_model(monkeypatch, replies)
+        broken = _issue(project, name="Broken", description_html="<p>The model cannot answer this one.</p>")
+        fine = _issue(project, name="Fine")
+
+        proposal = create_proposal(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(broken.id), str(fine.id)]},
+        )
+
+        rows = {row["id"]: row for row in proposal.preview_diff["items"]}
+        broken_row = rows[str(broken.id)]
+        fine_row = rows[str(fine.id)]
+        # The card names the section the model returned nothing for on that item,
+        # and says that item keeps its old text — the other item does not.
+        assert broken_row["status"] == "converted"
+        assert [row["heading"] for row in broken_row["failed"]] == ["Visual document section"]
+        assert "Visual document section" not in broken_row["filled"]
+        assert broken_row["keeps_old_text"] is True
+        assert broken_row["old_text_kept_under"] == PREVIOUS_DESCRIPTION_HEADING
+        assert fine_row["failed"] == []
+        assert fine_row["filled"] == ["Visual document section"]
+        assert fine_row["keeps_old_text"] is False
+
+
+@pytest.mark.contract
+class TestManyUndo:
+    def test_undo_restores_the_exact_html_of_every_item(self, project, create_user, template, monkeypatch):
+        _stub_model(monkeypatch)
+        items = _tenancy_items(project)
+        originals = {item.id: item.description_html for item in items}
+        args = {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]}
+        before = capture(create_user, project.workspace.slug, "convert_to_template_to_many", args)
+
+        applied = _many(create_user, project, items)
+
+        assert "error" not in applied, applied
+        after = capture(create_user, project.workspace.slug, "convert_to_template_to_many", args)
+        plan = build_plan("convert_to_template_to_many", args, before, applied)
+        assert plan["undoable"] is True
+
+        outcome = apply_plan(create_user, project.workspace.slug, plan)
+
+        assert not outcome.get("error"), outcome
+        for item in items:
+            item.refresh_from_db()
+            assert item.description_html == originals[item.id]
+            assert (
+                not TemplateGeneration.objects.filter(project=project, target_issue=item)
+                .exclude(deleted_at__isnull=True)
+                .exists()
+            )
+        assert [document["html"] for document in after["documents"]] != [
+            document["html"] for document in before["documents"]
+        ]
+
+
+@pytest.mark.contract
+class TestManyRegistrationAndSafety:
+    def test_the_tool_is_registered_everywhere_the_template_writes_are(self):
+        assert "convert_to_template_to_many" in ALL_TOOLS
+        assert "convert_to_template_to_many" in MUTATING_TOOLS
+        assert "convert_to_template_to_many" in entity_write_tools("template")
+        from plane.app.views.ai import COPILOT_TOOL_CATALOGUE
+
+        assert COPILOT_TOOL_CATALOGUE["convert_to_template_to_many"]["kind"] == "write"
+
+    def test_the_undo_hooks_are_wired(self):
+        from plane.utils.copilot_undo import INVERSE, SNAPSHOT
+
+        assert "convert_to_template_to_many" in SNAPSHOT
+        assert "convert_to_template_to_many" in INVERSE
+
+    def test_the_prompt_points_bulk_conversions_at_the_new_tool(self):
+        from plane.utils.ai_copilot import SYSTEM_PROMPT
+
+        assert "convert_to_template_to_many" in SYSTEM_PROMPT
+
+    def test_a_user_without_edit_access_is_refused(self, project, template, monkeypatch):
+        calls = _stub_model(monkeypatch)
+        token = uuid.uuid4().hex[:8]
+        guest = User.objects.create(email=f"guest-many-{token}@example.com", username=f"guest-many-{token}")
+        ProjectMember.objects.create(workspace=project.workspace, project=project, member=guest, role=5, is_active=True)
+        items = _tenancy_items(project)
+
+        result = _many(guest, project, items)
+
+        assert "error" in result, result
+        for item in items:
+            item.refresh_from_db()
+            assert item.description_html == OLD_TEXT
+        assert calls.count == 0
+        problem = _proposal_problem(
+            guest,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {"project_id": str(project.id), "target_kind": "issue", "identifiers": [str(item.id) for item in items]},
+        )
+        assert problem
+
+    def test_a_template_of_the_wrong_kind_is_refused(self, project, create_user, template, page_template):
+        items = _tenancy_items(project)
+        result = _many(create_user, project, items, template_id=str(page_template.id))
+        assert "error" in result, result
+        assert "page template" in result["error"]
+        for item in items:
+            item.refresh_from_db()
+            assert item.description_html == OLD_TEXT
+
+    def test_an_unknown_item_is_refused_before_the_card(self, project, create_user, template):
+        items = _tenancy_items(project)
+        problem = _proposal_problem(
+            create_user,
+            project.workspace.slug,
+            "convert_to_template_to_many",
+            {
+                "project_id": str(project.id),
+                "target_kind": "issue",
+                "identifiers": [str(item.id) for item in items] + [str(uuid.uuid4())],
+            },
+        )
+        assert problem
+
+    def test_an_item_with_an_empty_description_does_not_stop_the_others(
+        self, project, create_user, template, monkeypatch
+    ):
+        _stub_model(monkeypatch)
+        empty = _issue(project, name="Empty", description_html="<p></p>")
+        fine = _issue(project, name="Fine")
+
+        _proposal, applied = _approve_many(create_user, project, [empty, fine])
+
+        assert "error" not in applied, applied
+        rows = {row["identifier"]: row for row in applied["documents"]}
+        empty_row = next(row for row_id, row in rows.items() if row["id"] == str(empty.id))
+        assert empty_row["status"] == "empty"
+        assert "apply_template" in empty_row["reason"]
+        assert fine.description_html.count("data-template-section=") == len(TEN_SECTIONS)
