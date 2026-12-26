@@ -211,6 +211,7 @@
       "could_not_respond": "O Copilot não pôde responder."
     },
     "thinking": "Pensando…",
+    "thought_for": "Pensou por {seconds, plural, one{# segundo} many{# segundos} other{# segundos}}",
     "steps": {
       "reading_target": "Leitura de",
       "reading_search": "Busca de",

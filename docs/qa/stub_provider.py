@@ -15,6 +15,7 @@ Endpoints:
 
 import argparse
 import json
+import os
 import time
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -176,12 +177,19 @@ class Handler(BaseHTTPRequestHandler):
         step = 24
         for i in range(0, max(len(content), 1), step):
             emit({"content": content[i : i + step]}, finish=None)
+            self.wfile.flush()
+            if self.chunk_delay:
+                time.sleep(self.chunk_delay)
 
         emit({}, finish="stop")
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
         self._send({"error": {"message": "not found"}}, 404)
+
+    # Seconds between answer chunks: lets a test watch a stream arrive over time
+    # from a provider that answers instantly in real life.
+    chunk_delay = 0.0
 
     def log_message(self, *args):
         pass
@@ -204,6 +212,7 @@ def main():
             Handler.script = json.load(fh)
 
     Handler.delay = args.delay
+    Handler.chunk_delay = float(os.environ.get("STUB_CHUNK_DELAY", "0") or 0)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"stub provider on http://127.0.0.1:{args.port}/v1")
     try:

@@ -190,6 +190,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "memory_enabled": True,
                 "inline_edits_enabled": True,
                 "selection_suggestions_enabled": True,
+                "reasoning_display": UserCopilotSettings.REASONING_COLLAPSED,
                 # One flat switch per inline surface, all ON for a new user.
                 **surface_payload(None),
             }
@@ -201,6 +202,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                 "memory_enabled": settings_row.memory_enabled,
                 "inline_edits_enabled": settings_row.inline_edits_enabled,
                 "selection_suggestions_enabled": settings_row.selection_suggestions_enabled,
+                "reasoning_display": settings_row.reasoning_display,
                 **surface_payload(settings_row),
             }
         return Response(payload, status=status.HTTP_200_OK)
@@ -218,6 +220,7 @@ class UserCopilotSettingsEndpoint(BaseAPIView):
                     "memory_enabled": settings_row.memory_enabled,
                     "inline_edits_enabled": settings_row.inline_edits_enabled,
                     "selection_suggestions_enabled": settings_row.selection_suggestions_enabled,
+                    "reasoning_display": settings_row.reasoning_display,
                     **surface_payload(settings_row),
                 },
                 status=status.HTTP_200_OK,
@@ -909,6 +912,9 @@ class CopilotSessionView(BaseAPIView):
 
     MAX_MESSAGES = 200
     MAX_MESSAGE_LENGTH = 8000
+    # Bounds on a turn's thinking timeline: enough for a long turn's thoughts and
+    # steps, small enough that saving a chat stays cheap.
+    MAX_THINKING_ENTRIES = 120
     TITLE_LENGTH = 120
     # Card and read-result payloads are bounded so a huge or malformed replay
     # from an old client cannot bloat the row.
@@ -1024,17 +1030,43 @@ class CopilotSessionView(BaseAPIView):
             client_id = message.get("id")
             trace_id = message.get("trace_id")
             sanitized.append(
-                (
-                    role,
-                    content[: self.MAX_MESSAGE_LENGTH],
-                    self._sanitize_cards(message.get("cards")),
-                    self._sanitize_tool_results(message.get("tool_results")),
-                    error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
-                    client_id[:255] if isinstance(client_id, str) else "",
-                    trace_id[:64] if isinstance(trace_id, str) else "",
-                )
+                {
+                    "role": role,
+                    "content": content[: self.MAX_MESSAGE_LENGTH],
+                    "cards": self._sanitize_cards(message.get("cards")),
+                    "tool_results": self._sanitize_tool_results(message.get("tool_results")),
+                    "error": error[: self.MAX_MESSAGE_LENGTH] if isinstance(error, str) else "",
+                    "client_id": client_id[:255] if isinstance(client_id, str) else "",
+                    "trace_id": trace_id[:64] if isinstance(trace_id, str) else "",
+                    # The turn's thinking timeline, display-only. The model never
+                    # reads it back: it is not part of ``content``.
+                    "thinking": self._sanitize_thinking(message.get("thinking")),
+                }
             )
         return sanitized, None
+
+    def _sanitize_thinking(self, raw) -> list[dict]:
+        """Keep a turn's thinking timeline, bounded and display-ready.
+
+        Only ``thought`` and ``step`` entries survive, with their text capped: a
+        thinking block is a caption, not a second answer, and a client cannot
+        turn it into anything the panel will render as markup.
+        """
+        if not isinstance(raw, list):
+            return []
+        entries = []
+        for item in raw[-self.MAX_THINKING_ENTRIES :]:
+            if not isinstance(item, dict):
+                continue
+            kind = item.get("kind")
+            text = item.get("text")
+            if kind not in ("thought", "step") or not isinstance(text, str) or not text.strip():
+                continue
+            entry = {"kind": kind, "text": text[:2000]}
+            if kind == "thought" and isinstance(item.get("seconds"), int):
+                entry["seconds"] = max(0, item["seconds"])
+            entries.append(entry)
+        return entries
 
     def _message_payloads(self, session) -> list[dict]:
         proposals = self._proposal_map(session)
@@ -1061,6 +1093,11 @@ class CopilotSessionView(BaseAPIView):
             tool_results = self._sanitize_tool_results(message.tool_results)
             if tool_results:
                 entry["tool_results"] = tool_results
+            # The turn's thinking timeline, so a reload shows it collapsed
+            # instead of losing what the model was working through.
+            thinking = self._sanitize_thinking(message.thinking)
+            if thinking:
+                entry["thinking"] = thinking
             # The current user's rating on this message, if any, so the panel
             # restores the pressed thumb after a reload.
             rated = feedback.get(message.client_id) if message.client_id else None
@@ -1184,27 +1221,18 @@ class CopilotSessionView(BaseAPIView):
         """Replace a session's messages and advance its concurrency version."""
         # Title from the first non-empty user message, never overwritten.
         first_user = next(
-            (content for role, content, *_ in sanitized if role == CopilotMessage.ROLE_USER and content.strip()),
+            (
+                item["content"]
+                for item in sanitized
+                if item["role"] == CopilotMessage.ROLE_USER and item["content"].strip()
+            ),
             "",
         )
         if first_user and not session.title:
             session.title = first_user[: self.TITLE_LENGTH]
         CopilotMessage.objects.filter(session=session).delete()
         CopilotMessage.objects.bulk_create(
-            [
-                CopilotMessage(
-                    session=session,
-                    role=role,
-                    content=content,
-                    sequence=index,
-                    cards=cards,
-                    tool_results=tool_results,
-                    error=error,
-                    client_id=client_id,
-                    trace_id=trace_id,
-                )
-                for index, (role, content, cards, tool_results, error, client_id, trace_id) in enumerate(sanitized)
-            ]
+            [CopilotMessage(session=session, sequence=index, **item) for index, item in enumerate(sanitized)]
         )
         session.version += 1
         session.save(update_fields=["title", "version", "updated_at"])

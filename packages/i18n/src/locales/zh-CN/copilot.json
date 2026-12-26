@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot 无法回应。"
     },
     "thinking": "思考中…",
+    "thought_for": "思考了 {seconds} 秒",
     "steps": {
       "reading_target": "已读取",
       "reading_search": "已搜索",

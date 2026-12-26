@@ -211,6 +211,7 @@
       "could_not_respond": "Copilotul nu a putut răspunde."
     },
     "thinking": "Se gândește…",
+    "thought_for": "A gândit {seconds, plural, one{# secundă} few{# secunde} other{# de secunde}}",
     "steps": {
       "reading_target": "Am citit",
       "reading_search": "Am căutat",

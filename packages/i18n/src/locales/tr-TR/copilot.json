@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot yanıt veremedi."
     },
     "thinking": "Düşünüyor…",
+    "thought_for": "{seconds, plural, one{# saniye} other{# saniye}} düşündü",
     "steps": {
       "reading_target": "Okundu",
       "reading_search": "Aranan",

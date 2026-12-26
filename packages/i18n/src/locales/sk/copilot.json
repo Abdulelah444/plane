@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot nemohol odpovedať."
     },
     "thinking": "Myslím…",
+    "thought_for": "Rozmýšľal {seconds, plural, one{# sekundu} few{# sekundy} many{# sekundy} other{# sekúnd}}",
     "steps": {
       "reading_target": "Zobrazil som",
       "reading_search": "Hľadal som",

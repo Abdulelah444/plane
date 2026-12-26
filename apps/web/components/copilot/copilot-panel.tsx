@@ -49,6 +49,7 @@ import {
 import { useAIStatus } from "@/hooks/use-ai-status";
 import { BUILD_LABEL } from "@/app/build-info";
 import { useCopilot } from "@/hooks/store/use-copilot";
+import type { TReasoningDisplay, TCopilotTurnPart } from "@/store/copilot.store";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 import { useIssues } from "@/hooks/store/use-issues";
 import { useProject } from "@/hooks/store/use-project";
@@ -96,6 +97,43 @@ function ThinkingLine(props: { startedAt: number }) {
       <span aria-hidden className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary" />
       {t("copilot.thinking")} <span className="tabular-nums">{label}</span>
     </span>
+  );
+}
+
+/**
+ * One thought of a turn: open while it streams, collapsed to "Thought for Ns"
+ * once it ends, reopenable. ``display`` is the person's preference — expanded
+ * keeps it open, hidden omits it (the timeline still keeps its steps).
+ */
+function ThoughtBlock(props: { part: TCopilotTurnPart; live: boolean; display: TReasoningDisplay }) {
+  const { t } = useTranslation();
+  const finished = !props.live && typeof props.part.seconds === "number";
+  // A person's "expanded" preference wins over the auto-collapse, and a live
+  // thought is always open so its words are read as they arrive.
+  const [open, setOpen] = useState(props.display === "expanded" || props.live);
+  useEffect(() => {
+    if (props.live) setOpen(true);
+    else if (props.display !== "expanded") setOpen(false);
+  }, [props.live, props.display]);
+  if (props.display === "hidden") return null;
+  const label = finished ? t("copilot.thought_for", { seconds: props.part.seconds ?? 0 }) : t("copilot.thinking");
+  return (
+    <div className="mb-2 flex flex-col gap-1" data-testid="copilot-thought">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-fit items-center gap-1.5 text-caption-sm-regular text-tertiary transition-colors hover:text-primary"
+      >
+        <span aria-hidden className="inline-block size-1.5 rounded-full bg-accent-primary" />
+        {label}
+      </button>
+      {open && (
+        <p className="border-l-2 border-subtle pl-2 text-caption-sm-regular whitespace-pre-wrap text-secondary">
+          {props.part.text}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -265,6 +303,10 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     summaryMessageCount,
     pendingSuggestionCount,
     setSuggestionCount,
+    // Bumped on every streamed delta; read here so the answer re-paints per
+    // token (``turns`` is observable.ref and a delta mutates in place).
+    streamTick,
+    reasoningDisplay,
   } = useCopilot();
   const contextStore = useCopilotContextStore();
   const projectStore = useProject();
@@ -334,6 +376,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     value: string;
     confirming: boolean;
   } | null>(null);
+  // Subscribes this observer to the stream itself: every delta bumps the tick
+  // and the transcript re-renders, which is what makes the answer grow live.
+  void streamTick;
   const scrollRef = useRef<HTMLDivElement>(null);
   // True while the user is at (or near) the bottom of the transcript. Scrolling
   // up clears it so streaming content stops yanking the view; scrolling back to
@@ -1455,31 +1500,43 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                           turn.role === "user" ? "bg-accent-subtle text-primary" : "bg-layer-1 text-primary"
                         )}
                       >
-                        {turn.role === "assistant" && turn.steps.length > 0 && (
-                          <ul className="mb-2 flex flex-col gap-0.5">
-                            {turn.steps.map((step) => (
-                              <li
-                                key={step.id}
-                                className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary"
-                              >
-                                <span
-                                  aria-hidden
-                                  className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                        {turn.role === "assistant" && (turn.parts ?? []).length > 0 && (
+                          <div className="mb-2 flex flex-col gap-0.5" data-testid="copilot-timeline">
+                            {(turn.parts ?? []).map((part, partIndex) =>
+                              part.kind === "thought" ? (
+                                <ThoughtBlock
+                                  key={part.id}
+                                  part={part}
+                                  // The last thought of a streaming turn is still
+                                  // arriving, so it stays open.
+                                  live={turn.state === "streaming" && partIndex === (turn.parts ?? []).length - 1}
+                                  display={reasoningDisplay}
                                 />
-                                {step.text}
-                              </li>
-                            ))}
-                          </ul>
+                              ) : (
+                                <p
+                                  key={part.id}
+                                  className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary"
+                                >
+                                  <span
+                                    aria-hidden
+                                    className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                                  />
+                                  {part.text}
+                                </p>
+                              )
+                            )}
+                          </div>
                         )}
                         {turn.role === "assistant" &&
                           turn.state === "streaming" &&
-                          turn.steps.length === 0 &&
+                          (turn.parts ?? []).length === 0 &&
                           turn.startedAt && <ThinkingLine startedAt={turn.startedAt} />}
                         {turn.role === "assistant" ? (
                           <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_td]:border [&_td]:border-subtle [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-subtle [&_th]:px-2 [&_th]:py-1 [&_th]:text-secondary [&_ul]:list-disc [&_ul]:pl-4">
                             <CopilotMarkdown
                               content={
-                                turn.content || (turn.state === "streaming" && turn.steps.length === 0 ? "…" : "")
+                                turn.content ||
+                                (turn.state === "streaming" && (turn.parts ?? []).length === 0 ? "…" : "")
                               }
                               workspaceSlug={workspaceSlug}
                               projectIdentifiers={projectIdentifiers}

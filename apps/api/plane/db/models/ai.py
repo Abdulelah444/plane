@@ -59,6 +59,22 @@ class UserAIProvider(BaseModel):
     # derives a budget from the model name, or falls back to a sensible default.
     # This is the ceiling the conversation-budgeting below protects.
     context_window = models.PositiveIntegerField(null=True, blank=True)
+    # Where this provider's live "Thinking" text comes from. Blank/``auto``
+    # detects it per turn (a native reasoning field, then inline tags in the
+    # text, then a prompt for a plain-words note); ``native`` / ``inline`` /
+    # ``fallback`` pin one, for a server whose reasoning arrives in a shape the
+    # detection misses.
+    reasoning_source = models.CharField(
+        max_length=16,
+        choices=(
+            ("auto", "Auto-detect"),
+            ("native", "Provider reasoning stream"),
+            ("inline", "Tags inside the answer"),
+            ("fallback", "Ask for a working note"),
+        ),
+        blank=True,
+        default="",
+    )
 
     class Meta:
         verbose_name = "User AI Provider"
@@ -175,6 +191,18 @@ class UserCopilotSettings(BaseModel):
     # free-text ask and the fixed "More" actions, and nothing is ever sent to
     # the model for a selection.
     selection_suggestions_enabled = models.BooleanField(default=True)
+    # How a turn's live "Thinking" block is shown: open while it streams and
+    # collapsed to "Thought for 12s" after, or hidden. A person who prefers to
+    # watch the model think can pin it expanded; the default collapses.
+    REASONING_COLLAPSED = "collapsed"
+    REASONING_EXPANDED = "expanded"
+    REASONING_HIDDEN = "hidden"
+    REASONING_CHOICES = (
+        (REASONING_COLLAPSED, "Collapse after it finishes"),
+        (REASONING_EXPANDED, "Keep expanded"),
+        (REASONING_HIDDEN, "Hidden"),
+    )
+    reasoning_display = models.CharField(max_length=16, choices=REASONING_CHOICES, default=REASONING_COLLAPSED)
 
     class Meta:
         verbose_name = "User Copilot Settings"
@@ -373,6 +401,12 @@ class CopilotMessage(BaseModel):
     # written by the background turn task. The panel never sends or renders it;
     # it exists so an exported chat shows why the answer came out as it did.
     turn_meta = models.JSONField(default=dict, blank=True)
+    # The thinking the turn's model wrote, as one timeline of thoughts and
+    # steps: ``[{"kind": "thought", "text": "…", "seconds": 12},
+    # {"kind": "step", "text": "Reading OWNIT-1"}]``. Display only — it never
+    # reaches the model, a document, or the answer — and kept so a reload shows
+    # the thinking collapsed exactly as it streamed.
+    thinking = models.JSONField(default=list, blank=True)
 
     class Meta:
         verbose_name = "Copilot Message"

@@ -144,6 +144,8 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     )
 
     text_parts: list[str] = []
+    # The turn's thinking-and-steps timeline, in arrival order.
+    timeline: list[dict] = []
     cards: list[dict] = []
     tool_results: list[dict] = []
     error = ""
@@ -163,7 +165,15 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             if cancelled():
                 append_event(redis, turn_id, {"type": "stopped"})
                 append_event(redis, turn_id, {"type": "done", "proposed": cards, "stopped": True})
-                _persist(turn, "".join(text_parts), cards, tool_results, usage=usage, turn_meta=turn_meta)
+                _persist(
+                    turn,
+                    "".join(text_parts),
+                    cards,
+                    tool_results,
+                    usage=usage,
+                    turn_meta=turn_meta,
+                    thinking=timeline,
+                )
                 _set_status(turn, CopilotTurn.STATUS_STOPPED)
                 record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
                 return
@@ -171,6 +181,14 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             append_event(redis, turn_id, event)
             if event.get("type") == "text_delta":
                 text_parts.append(event.get("text") or "")
+            elif event.get("type") == "reasoning_delta":
+                # Thinking and steps are one timeline, in the order they were
+                # said, so a reload shows thought, steps, thought, steps, answer.
+                _append_thinking(timeline, "thought", event.get("text") or "")
+            elif event.get("type") == "reasoning_done":
+                _close_thought(timeline, event.get("seconds"))
+            elif event.get("type") == "step":
+                _append_thinking(timeline, "step", event.get("text") or "")
             elif event.get("type") == "tool_call_proposed":
                 action = event.get("action")
                 if isinstance(action, dict):
@@ -204,6 +222,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             usage=usage,
             trace_id=trace_id,
             turn_meta=turn_meta,
+            thinking=timeline,
         )
         _set_status(
             turn,
@@ -229,10 +248,36 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                     error=f"The copilot stopped unexpectedly ({detail})",
                     usage=usage,
                     turn_meta=turn_meta,
+                    thinking=timeline,
                 )
                 _set_status(turn, CopilotTurn.STATUS_ERROR)
         except Exception:  # noqa: BLE001 - never mask the original failure
             pass
+
+
+def _append_thinking(timeline: list[dict], kind: str, text: str) -> None:
+    """Add text to the timeline, growing the last entry of the same kind.
+
+    A thought streams in pieces and a step repeats its line; keeping one entry
+    per uninterrupted stretch is what makes the panel show "thought, steps,
+    thought, steps" in order rather than one item per token.
+    """
+    if not text:
+        return
+    if timeline and timeline[-1]["kind"] == kind:
+        timeline[-1]["text"] += text
+        return
+    timeline.append({"kind": kind, "text": text})
+
+
+def _close_thought(timeline: list[dict], seconds) -> None:
+    """Record how long the latest thought ran, for "Thought for 12s"."""
+    if not isinstance(seconds, int):
+        return
+    for entry in reversed(timeline):
+        if entry["kind"] == "thought":
+            entry["seconds"] = seconds
+            return
 
 
 def _fail(turn, redis, message: str) -> None:
@@ -257,6 +302,7 @@ def _persist(
     usage: Optional[dict] = None,
     trace_id: str = "",
     turn_meta: Optional[dict] = None,
+    thinking: Optional[list[dict]] = None,
 ) -> None:
     """Persist the assistant message this turn produced, once per turn.
 
@@ -288,6 +334,7 @@ def _persist(
         cached_tokens=int(usage.get("cached_tokens") or 0),
         trace_id=trace_id or "",
         turn_meta=turn_meta or {},
+        thinking=thinking or [],
     )
     # Keep only the latest message reference on the turn row, and track the
     # session so a later cancel/reload can find the conversation.

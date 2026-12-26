@@ -45,6 +45,7 @@ from plane.utils.copilot import (
 from plane.utils.copilot._helpers import (
     INTENT_KEY,
     INTENT_SCHEMA_DESCRIPTION,
+    _ENTITY_PLURALS,
     _clean_step_text,
     _intent_line,
     _prime_activity_line,
@@ -88,6 +89,16 @@ from plane.utils.copilot_text import (
     serialize_tool_result,
 )
 from plane.utils.copilot_resilience import extract_usage, stream_completion
+from plane.utils.copilot_thinking import (
+    SOURCE_AUTO,
+    SOURCE_FALLBACK,
+    SOURCE_INLINE,
+    SOURCE_NATIVE,
+    InlineThinkingParser,
+    native_reasoning,
+    resolve_source,
+    strip_inline_thinking,
+)
 from plane.utils.copilot_tracing import (
     current_trace_id,
     finish_span,
@@ -535,6 +546,24 @@ def _general_activity_line(tool: str) -> Callable:
             line = f'{verb} "{words}"' if words else f"{verb} the workspace"
         elif tool == "describe":
             line = f"{verb} {target}" if target not in ("", "item") else f"{verb} an entity"
+        elif verb == "Listing" and target.startswith("the "):
+            # A scoped listing reads as a project ("Listing the OWNIT project");
+            # a search inside it keeps its own words ("Listing pages matching
+            # "Key Results""), or the line would deny the search the person
+            # is watching.
+            line = f"{verb} {target}" if " matching " in target else f"Listing the {target[4:]}"
+        elif verb == "Listing" and target.startswith(("a ", "the ")):
+            # A scope with no name and no search is a listing of its noun:
+            # "Listing pages", not "Listing a page" or "Listing the page". No
+            # scope is left to name here: a named one is already "the OWNIT
+            # project", and a search keeps its own words.
+            entity = _clean_step_text(args.get("entity")) if isinstance(args.get("entity"), str) else ""
+            spec = registry_entity(entity) if entity else None
+            # An unknown name still pluralises the way the registry does
+            # ("memories", "pages"), so no listing reads as "a <entity>".
+            key = spec.key if spec is not None else entity.lower().replace(" ", "_")
+            plural = _ENTITY_PLURALS.get(key, "") if key else ""
+            line = f"{verb} {plural}" if plural else f"{verb} {target}"
         else:
             line = f"{verb} {target}"
         if total > 1:
@@ -1919,6 +1948,68 @@ def _render_summary(summary: Optional[str]) -> Optional[dict]:
     }
 
 
+# A working note is a caption, not an essay: short by construction, and capped
+# hard so a chatty model cannot spend the turn's budget on its thinking.
+WORKING_NOTE_MAX_TOKENS = 160
+WORKING_NOTE_MAX_CHARS = 900
+WORKING_NOTE_TEMPERATURE = 0.3
+
+# The fallback working note: asked only when the provider showed no reasoning of
+# its own (no native reasoning field, no inline <thinking> block). Kept separate
+# from the system prompt on purpose — it is a question about this turn, and its
+# answer is display-only, so folding it into the cached prefix would cost every
+# provider a cache miss and risk teaching the model to narrate in answers.
+_WORKING_NOTE_PROMPT = (
+    "Before {phase}, write one short working note in plain words — two or three "
+    "sentences, no headings, no lists, no markdown: what you understood the "
+    "person asked for, what you are about to do and why, and anything you "
+    "noticed that changes the plan. Be specific to this request. This note is "
+    "shown to the person as your thinking; it is not part of your answer, so "
+    "write nothing else and do not call a tool."
+)
+
+
+def ask_working_note(client, *, model: str, conversation: list[dict], before: str):
+    """Stream one short plain-words note from the same model, piece by piece.
+
+    Called only on the ``fallback`` path. The model sees the conversation so far
+    plus one instruction; the note is *not* appended to ``conversation``, so it
+    is display-only and can never become context, an instruction, or part of a
+    saved answer. Yields the note's text as it streams, so it fills the thinking
+    block live like any other reasoning. A failure here loses a note, never a
+    turn: any error stops the note and returns.
+    """
+    written = 0
+    try:
+        stream = stream_completion(
+            client,
+            model=model,
+            messages=[*conversation, {"role": "user", "content": _WORKING_NOTE_PROMPT.format(phase=before)}],
+            max_tokens=WORKING_NOTE_MAX_TOKENS,
+            temperature=WORKING_NOTE_TEMPERATURE,
+            max_retries=0,
+        )
+        for chunk in stream:
+            if not chunk.choices:
+                continue
+            content = chunk.choices[0].delta.content
+            if not content:
+                continue
+            # A note is plain prose; if the model wraps it in working tags or
+            # markdown fences anyway, only the text is kept.
+            clean, _ = strip_inline_thinking(content)
+            clean = clean.strip()
+            if not clean:
+                continue
+            written += len(clean)
+            yield clean + " "
+            if written > WORKING_NOTE_MAX_CHARS:
+                return
+    except Exception as e:  # noqa: BLE001 - a missing note must never fail the turn
+        log_exception(e)
+        return
+
+
 def _build_system_prompt(disabled_tools: set[str]) -> str:
     """Assemble the static system prompt: instructions plus the disabled-tools list.
 
@@ -2014,6 +2105,7 @@ def propose_turn(
             summary=summary,
             cap=cap,
             origin=origin,
+            thinking_override=resolve_source(getattr(provider, "reasoning_source", "") or ""),
         )
 
 
@@ -2067,6 +2159,7 @@ def run_loop(
     max_tokens: Optional[int] = None,
     parallel_tool_calls: bool = False,
     origin=None,
+    thinking_override: str = SOURCE_AUTO,
 ) -> Generator[dict, None, None]:
     """Run one assistant turn's streaming loop, with its step titles wired in.
 
@@ -2079,8 +2172,11 @@ def run_loop(
     # ``run_loop`` is not handed the turn's provider, so the titler resolves the
     # user's own provider itself, once, on the first step that wants a title.
     titler = step_titles.StepTitler(user, _workspace_for_slug(slug))
+    # Whether the turn already showed any thinking of its own, read off the
+    # events as they pass, so the fallback note is only asked when none did.
+    showed_thinking = False
     try:
-        yield from _loop(
+        for event in _loop(
             client,
             model,
             conversation,
@@ -2094,9 +2190,37 @@ def run_loop(
             parallel_tool_calls=parallel_tool_calls,
             origin=origin,
             titler=titler,
-        )
+            thinking_override=thinking_override,
+        ):
+            if event.get("type") == "reasoning_delta":
+                showed_thinking = True
+            # ``done`` is held until after the closing note, so the panel reads
+            # thought, steps, the last thought, then the answer settling.
+            if event.get("type") == "done":
+                source = event.pop("thinking_source", SOURCE_AUTO)
+                if source == SOURCE_FALLBACK and not showed_thinking:
+                    note = ""
+                    for piece in _final_note(client, model, conversation):
+                        note += piece["text"]
+                        showed_thinking = True
+                        yield piece
+                    if note.strip():
+                        event["thinking"] = [*event.get("thinking", []), note.strip()]
+                yield event
+                continue
+            yield event
     finally:
         titler.close()
+
+
+def _final_note(client, model: str, conversation: list[dict]):
+    """The fallback's last note, right before the answer it introduces.
+
+    Asked here rather than inside the loop so it never needs another round: the
+    turn is over and the note is only ever shown, never answered.
+    """
+    for piece in ask_working_note(client, model=model, conversation=conversation, before="the answer"):
+        yield {"type": "reasoning_delta", "text": piece}
 
 
 def _loop(
@@ -2114,6 +2238,7 @@ def _loop(
     parallel_tool_calls: bool = False,
     origin=None,
     titler=None,
+    thinking_override: str = SOURCE_AUTO,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -2135,6 +2260,12 @@ def _loop(
     :func:`run_loop`; with none supplied no step is ever titled.
     """
     proposed: list[dict] = []
+    # Every working note the model wrote this turn (``fallback`` only), kept in
+    # order so the message can show them again, collapsed, after a reload.
+    thinking_notes: list[str] = []
+    # The working-note phases already asked for this turn ("work", "answer"), so
+    # each is asked at most once.
+    noted_phases: set[str] = set()
     loaded_areas = set(loaded_areas or ())
     # Token usage summed across every model round in this turn, for the daily
     # budget and the usage screen. Providers that do not report usage leave this
@@ -2146,6 +2277,23 @@ def _loop(
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
 
     for round_index in range(MAX_TOOL_ROUNDS):
+        # The turn's working notes outlive a round; whether this round has a
+        # source of its own is judged afresh, so a provider that turns its
+        # reasoning on mid-turn is still read.
+        thinking_source = thinking_override
+        # ``fallback``, before the work: the round after a tool round is about to
+        # keep working, so the model says why first, and the panel reads the
+        # note, then the steps it leads to. Asked before the request so it never
+        # needs a round of its own.
+        if round_index > 0 and thinking_override == SOURCE_FALLBACK and "work" not in noted_phases:
+            noted_phases.add("work")
+            note = ""
+            for piece in ask_working_note(client, model=model, conversation=conversation, before="the work"):
+                note += piece
+                yield {"type": "reasoning_delta", "text": piece}
+            note = note.strip()
+            if note:
+                thinking_notes.append(note)
         tools = tool_schemas(disabled_tools, context=context, loaded_areas=loaded_areas)
         # Warn the model it is running low on steps, so it wraps up instead of
         # being cut off mid-plan.
@@ -2181,6 +2329,10 @@ def _loop(
         assistant_text: list[str] = []
         # Tool call fragments arrive split across chunks; accumulate by index.
         tool_calls: dict[int, dict] = {}
+        # Where this round's thinking comes from: a native reasoning field, an
+        # inline <thinking> block in the text, or (neither) a note the model is
+        # asked to write. ``SOURCE_AUTO`` until the first chunk shows which.
+        thinking_parser = InlineThinkingParser()
 
         try:
             for chunk in stream:
@@ -2198,9 +2350,30 @@ def _loop(
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta
+                # Native reasoning (reasoning_content / reasoning / thinking) is
+                # the model's own working, streamed on its own field. It goes to
+                # the thinking block and never to the answer.
+                reasoning = native_reasoning(delta)
+                if reasoning and thinking_source in (SOURCE_AUTO, SOURCE_NATIVE):
+                    thinking_source = SOURCE_NATIVE
+                    yield {"type": "reasoning_delta", "text": reasoning}
                 if delta.content:
-                    assistant_text.append(delta.content)
-                    yield {"type": "text_delta", "text": delta.content}
+                    raw = delta.content
+                    # Inline working (<thinking>…</thinking>) is split off the text
+                    # before it can reach the answer; the tags are never shown.
+                    if thinking_source == SOURCE_FALLBACK:
+                        clean, thinking = raw, ""
+                    else:
+                        clean, thinking = thinking_parser.feed(raw)
+                        if thinking_parser.seen_tag and thinking_source == SOURCE_AUTO:
+                            thinking_source = SOURCE_INLINE
+                        if thinking and thinking_source != SOURCE_INLINE:
+                            thinking = ""
+                    if thinking:
+                        yield {"type": "reasoning_delta", "text": thinking}
+                    if clean:
+                        assistant_text.append(clean)
+                        yield {"type": "text_delta", "text": clean}
                 for call in delta.tool_calls or []:
                     slot = tool_calls.setdefault(
                         call.index,
@@ -2219,6 +2392,26 @@ def _loop(
             yield {"type": "error", "message": f"Stream interrupted: {_safe_exception_message(e)}"}
             return
 
+        # Anything the inline parser held back at the stream's end is real answer
+        # text (a half-written tag is not a tag); release it rather than drop it.
+        tail_answer, tail_thinking = thinking_parser.flush()
+        if tail_thinking and thinking_source != SOURCE_INLINE:
+            tail_thinking = ""
+        if tail_thinking:
+            yield {"type": "reasoning_delta", "text": tail_thinking}
+        if tail_answer:
+            assistant_text.append(tail_answer)
+            yield {"type": "text_delta", "text": tail_answer}
+
+        # ``fallback``: the provider showed no reasoning of its own, so ask for a
+        # short working note in plain words before the tools run and before the
+        # final answer. It is the same model, the same call stream, and the note
+        # is display-only — see below. A model that did write reasoning never
+        # gets asked, so nothing appears twice.
+        # ``auto`` reaching here means the round showed neither a reasoning field
+        # nor an inline tag: the fallback is this round's source.
+        if thinking_source == SOURCE_AUTO:
+            thinking_source = SOURCE_FALLBACK
         # The model finished this round cleanly: close its span with the round's
         # latency and the token usage this round consumed.
         finish_span(
@@ -2567,7 +2760,15 @@ def _loop(
         for action in proposed:
             yield {"type": "tool_call_proposed", "action": action}
 
-    yield {"type": "done", "proposed": proposed, "usage": usage}
+    yield {
+        "type": "done",
+        "proposed": proposed,
+        "usage": usage,
+        "thinking": thinking_notes,
+        # A round that called tools already asked for the "before the work" note
+        # itself; then the turn is done and needs no closing note.
+        "thinking_source": "" if "work" in noted_phases else thinking_source,
+    }
 
 
 def _propose_turn(
@@ -2583,6 +2784,7 @@ def _propose_turn(
     *,
     cap: int,
     origin=None,
+    thinking_override: str = SOURCE_AUTO,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
@@ -2621,6 +2823,7 @@ def _propose_turn(
             max_tokens=getattr(provider, "max_tokens", None),
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
             origin=origin,
+            thinking_override=thinking_override,
         ):
             if event.get("type") == "done" and not event.get("trace_id"):
                 yield {**event, "trace_id": current_trace_id()}

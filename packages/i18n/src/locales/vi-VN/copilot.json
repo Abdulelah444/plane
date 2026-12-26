@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot không thể phản hồi."
     },
     "thinking": "Đang suy nghĩ…",
+    "thought_for": "Đã suy nghĩ trong {seconds, plural, one{# giây} other{# giây}}",
     "steps": {
       "reading_target": "Đã đọc",
       "reading_search": "Đã tìm",

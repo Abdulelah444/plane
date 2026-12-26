@@ -647,8 +647,12 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
     renderer_classes = (ServerSentEventRenderer,)
     content_negotiation_class = AlwaysEventStream
 
-    # How long the reader keeps polling a still-running turn before giving up.
-    POLL_INTERVAL_SECONDS = 0.25
+    # How long a blocking read waits for the next event before re-checking that
+    # the turn is still running. The worker appends every event the moment it is
+    # produced, so ``XREAD BLOCK`` returns at once and the reader never sleeps
+    # between tokens; the timeout only bounds how long a dead worker can leave
+    # the viewer waiting before the row's terminal status closes the stream.
+    BLOCK_SECONDS = 5
     MAX_OPEN_SECONDS = 60 * 60 * 6  # exceed the longest possible model turn
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -657,7 +661,7 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
         if turn is None:
             return Response({"error": "Turn not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        from plane.utils.copilot_turn_stream import read_events_since, redis_client
+        from plane.utils.copilot_turn_stream import read_events_after, redis_client
 
         redis = redis_client()
         last_id = request.query_params.get("last_id") or request.headers.get("Last-Event-ID") or None
@@ -665,19 +669,40 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
         def event_stream():
             nonlocal last_id
             start = time.monotonic()
+            thinking_started = None
             while time.monotonic() - start < self.MAX_OPEN_SECONDS:
-                for entry_id, event in read_events_since(redis, str(turn.id), last_id):
+                events = read_events_after(redis, str(turn.id), last_id, block_ms=self.BLOCK_SECONDS * 1000)
+                done = False
+                for entry_id, event in events:
                     last_id = str(entry_id)
+                    if event.get("type") == "reasoning_delta" and thinking_started is None:
+                        thinking_started = time.monotonic()
                     yield f"id: {last_id}\ndata: {json.dumps(event, default=str)}\n\n"
                     if event.get("type") in ("done", "error", "stopped"):
-                        return
-                # The worker may have finished between polls; close once the row
+                        done = True
+                        break
+                # A thinking block ends when a thought itself is followed by
+                # anything else in the same read — the next thought, a step, or
+                # the answer — so the panel can collapse it to "Thought for 12s"
+                # before the steps that follow it are shown. A read that ends on
+                # the thought keeps it open: a provider that streams reasoning on
+                # its own entry sends the content a moment later.
+                last_is_thought = bool(events) and events[-1][1].get("type") == "reasoning_delta"
+                ends_thinking = bool(events) and not last_is_thought
+                if thinking_started is not None and ends_thinking:
+                    seconds = max(1, round(time.monotonic() - thinking_started))
+                    thinking_started = None
+                    yield f"data: {json.dumps({'type': 'reasoning_done', 'seconds': seconds})}\n\n"
+                # A terminal event closes the stream, whatever the thought was
+                # doing (a stopped turn's last read may end on one).
+                if done:
+                    return
+                # The worker may have stopped between reads; close once the row
                 # is terminal so the client is not left waiting for a done event
-                # that never arrives.
+                # that never arrives (a crashed worker writes no ``done``).
                 status_now = CopilotTurn.objects.filter(pk=turn.id).values_list("status", flat=True).first()
                 if status_now != CopilotTurn.STATUS_RUNNING:
                     return
-                time.sleep(self.POLL_INTERVAL_SECONDS)
 
         response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"

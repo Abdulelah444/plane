@@ -211,6 +211,7 @@
       "could_not_respond": "De Copilot kon niet antwoorden."
     },
     "thinking": "Aan het denken…",
+    "thought_for": "Gedacht: {seconds, plural, one{# seconde} other{# seconden}}",
     "steps": {
       "reading_target": "Gelezen",
       "reading_search": "Gezocht",

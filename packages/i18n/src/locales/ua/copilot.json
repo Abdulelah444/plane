@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot не зміг відповісти."
     },
     "thinking": "Думаю…",
+    "thought_for": "Думав {seconds, plural, one{# секунду} few{# секунди} many{# секунд} other{# секунди}}",
     "steps": {
       "reading_target": "Прочитано",
       "reading_search": "Пошук виконано",

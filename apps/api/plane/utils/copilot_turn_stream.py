@@ -52,6 +52,51 @@ def append_event(redis, turn_id, event: dict) -> str:
     return _decode(entry_id)
 
 
+def read_events_after(redis, turn_id, last_id=None, *, block_ms: int = 0) -> list[tuple[str, dict]]:
+    """Read a turn's stream, waiting up to ``block_ms`` for new entries.
+
+    This is the streaming reader: ``XREAD BLOCK`` returns the moment the worker
+    appends the next event instead of the caller sleeping between polls, so a
+    token reaches the browser as soon as it is written. ``block_ms=0`` behaves
+    like ``read_events_since`` (everything already there, no waiting).
+
+    ``BLOCK`` is a server-side wait — Redis gets no client traffic while the
+    reader sleeps — so it costs nothing to hold one open per connected viewer.
+    The blocking read resumes strictly after ``last_id``; the caller keeps the
+    stream's own order.
+    """
+    key = _stream_key(turn_id)
+    if not last_id:
+        # No cursor yet: take the backlog first, so a viewer that connects after
+        # the turn started still sees everything. ``XREAD`` reads from the start
+        # with ``0`` (``-`` is an ``XRANGE`` marker and Redis rejects it), and
+        # ``$`` would mean "only what arrives from now on", dropping the backlog.
+        backlog = _decode_entries(redis.xread({key: "0"}))
+        if backlog:
+            return backlog
+        if not block_ms:
+            return []
+        # Nothing written yet: wait for the first event instead of spinning.
+        return _decode_entries(redis.xread({key: "$"}, count=None, block=block_ms))
+    # ``XREAD`` is already exclusive: an entry id returns only the entries after
+    # it (the ``(`` prefix is ``XRANGE``/``XREVRANGE`` syntax and Redis rejects
+    # it here), so resuming never replays the event the client already saw.
+    return _decode_entries(redis.xread({key: last_id}, count=None, block=block_ms or None))
+
+
+def _decode_entries(batches) -> list[tuple[str, dict]]:
+    events = []
+    for _key, entries in batches or []:
+        for entry_id, fields in entries:
+            data = fields.get("data", fields.get(b"data")) if isinstance(fields, dict) else None
+            if isinstance(data, bytes):
+                data = data.decode("utf-8")
+            if data is None:
+                continue
+            events.append((_decode(entry_id), json.loads(data)))
+    return events
+
+
 def read_events_since(redis, turn_id, last_id=None) -> list[tuple[str, dict]]:
     """Read a turn's stream, optionally resuming strictly after ``last_id``.
 

@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot nemohl odpovědět."
     },
     "thinking": "Přemýšlím…",
+    "thought_for": "Přemýšlel {seconds, plural, one{# sekundu} few{# sekundy} many{# sekundy} other{# sekund}}",
     "steps": {
       "reading_target": "Zobrazil jsem",
       "reading_search": "Hledal jsem",

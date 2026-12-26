@@ -55,7 +55,14 @@ import { CopilotStore } from "./copilot.store";
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-const sessionPayload = (overrides: Partial<{ session_id: string | null; title: string; version: number }> = {}) => ({
+const sessionPayload = (
+  overrides: Partial<{
+    session_id: string | null;
+    title: string;
+    version: number;
+    messages: unknown[];
+  }> = {}
+) => ({
   session_id: "s1",
   title: "",
   version: 1,
@@ -1188,5 +1195,90 @@ describe("follow-up suggestions", () => {
     expect(
       store.turns[1].followUps?.every((suggestion) => suggestion.startsWith("translated:copilot.follow_ups."))
     ).toBe(true);
+  });
+});
+
+describe("live thinking and streaming text", () => {
+  it("bumps streamTick on every text delta so the answer re-paints per token", async () => {
+    // ``turns`` is observable.ref and a delta mutates turn.content in place, so
+    // the tick is the only thing that tells the panel to re-render. Each delta
+    // must move it, or the answer would appear in one lump when the turn ends.
+    const store = new CopilotStore();
+    const ticks: number[] = [];
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      for (const text of ["one ", "two ", "three"]) {
+        handlers.onEvent({ type: "text_delta", text });
+        ticks.push(store.streamTick);
+      }
+      handlers.onEvent({ type: "done" });
+    });
+
+    await store.send("ws", "hello");
+
+    expect(store.turns[1].content).toBe("one two three");
+    expect(ticks[1]).toBeGreaterThan(ticks[0]);
+    expect(ticks[2]).toBeGreaterThan(ticks[1]);
+  });
+
+  it("keeps thoughts and steps in one timeline, in the order they happened", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "reasoning_delta", text: "The user wants " });
+      handlers.onEvent({ type: "reasoning_delta", text: "the four items linked." });
+      handlers.onEvent({ type: "tool_result", tool: "list_projects", result: {}, id: "c1", arguments: {} });
+      handlers.onEvent({ type: "reasoning_delta", text: "Now I can answer." });
+      handlers.onEvent({ type: "text_delta", text: "All four are linked." });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "link my four tasks");
+
+    const parts = store.turns[1].parts ?? [];
+    expect(parts.map((part) => part.kind)).toEqual(["thought", "step", "thought"]);
+    // A thought streams in pieces and stays one entry.
+    expect(parts[0].text).toBe("The user wants the four items linked.");
+    expect(parts[2].text).toBe("Now I can answer.");
+    // The thinking never leaks into the saved answer.
+    expect(store.turns[1].content).toBe("All four are linked.");
+  });
+
+  it("records how long a finished thought ran", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "reasoning_delta", text: "Working it out." });
+      handlers.onEvent({ type: "reasoning_done", seconds: 12 });
+      handlers.onEvent({ type: "text_delta", text: "Done." });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+
+    expect((store.turns[1].parts ?? [])[0]).toMatchObject({ kind: "thought", seconds: 12 });
+  });
+
+  it("restores a saved turn's thinking timeline on reload", async () => {
+    mocks.getCopilotSession.mockResolvedValue(
+      sessionPayload({
+        messages: [
+          { role: "user", content: "hello" },
+          {
+            role: "assistant",
+            content: "hi",
+            thinking: [
+              { kind: "thought", text: "why", seconds: 3 },
+              { kind: "step", text: "Reading OWNIT-1" },
+            ],
+          },
+        ],
+      })
+    );
+    const store = new CopilotStore();
+
+    await store.loadSession("ws");
+
+    expect(store.turns[1].parts).toEqual([
+      { id: "loaded-part-0", kind: "thought", text: "why", seconds: 3 },
+      { id: "loaded-part-1", kind: "step", text: "Reading OWNIT-1", seconds: undefined },
+    ]);
   });
 });

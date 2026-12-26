@@ -211,6 +211,7 @@
       "could_not_respond": "The copilot could not respond."
     },
     "thinking": "Thinking…",
+    "thought_for": "Thought for {seconds, plural, one{# second} other{# seconds}}",
     "steps": {
       "reading_target": "Looked up",
       "reading_search": "Searched",

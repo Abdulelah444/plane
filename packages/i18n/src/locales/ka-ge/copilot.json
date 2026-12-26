@@ -211,6 +211,7 @@
       "could_not_respond": "კოპილოტმა პასუხი ვერ გასცა."
     },
     "thinking": "ფიქრობს…",
+    "thought_for": "ფიქრობდა {seconds, plural, one{# წამი} other{# წამი}}",
     "steps": {
       "reading_target": "წაკითხულია",
       "reading_search": "მოძებნილია",

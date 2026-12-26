@@ -238,6 +238,24 @@ export type TCopilotStep = {
 };
 
 /**
+ * One entry of a turn's thinking timeline, as the panel renders it: a `thought`
+ * (the model's own working, streaming in) or a `step` (a tool line). The answer
+ * is rendered after the parts that preceded it.
+ *
+ * `seconds` on a thought is how long that thought ran, filled in when it ends,
+ * so a finished one reads "Thought for 12s".
+ */
+export type TCopilotTurnPart = {
+  id: string;
+  kind: "thought" | "step";
+  text: string;
+  seconds?: number;
+};
+
+/** How a turn's live "Thinking" block is shown, per person. */
+export type TReasoningDisplay = "collapsed" | "expanded" | "hidden";
+
+/**
  * Per-proposal edit-form UI state, keyed by proposal id, so a batch re-render
  * (or a single pending card growing into a batch) never drops a card's open
  * form or the values the user already typed into it.
@@ -279,6 +297,12 @@ export type TCopilotTurn = TAICopilotMessage & {
   planId?: string;
   /** Compact activity lines shown while the turn works. */
   steps: TCopilotStep[];
+  /**
+   * Thought, steps, answer — in the order they happened. The panel renders this
+   * one timeline instead of separate panes, so a thought that leads into a group
+   * of steps sits right above them.
+   */
+  parts?: TCopilotTurnPart[];
   /** True when the step budget ran out before the turn finished; the panel
    * offers a Continue button to let the model keep going. */
   budgetExhausted?: boolean;
@@ -337,6 +361,21 @@ const DEFAULT_FOLLOW_UP_COPY: Record<string, (params?: Record<string, unknown>) 
   "copilot.follow_ups.shorten_the_answer": () => "Make that shorter",
 };
 
+/** A loaded message's stored thinking, as the panel's timeline parts. */
+function thinkingParts(message: unknown): TCopilotTurnPart[] {
+  const stored = (message as { thinking?: unknown })?.thinking;
+  if (!Array.isArray(stored)) return [];
+  return stored
+    .filter((entry): entry is { kind?: string; text?: string; seconds?: number } => Boolean(entry))
+    .filter((entry) => (entry.kind === "thought" || entry.kind === "step") && Boolean(entry.text))
+    .map((entry, index) => ({
+      id: `loaded-part-${index}`,
+      kind: entry.kind as "thought" | "step",
+      text: String(entry.text),
+      seconds: typeof entry.seconds === "number" ? entry.seconds : undefined,
+    }));
+}
+
 function defaultTranslator(key: string, params?: Record<string, unknown>): string {
   const format = DEFAULT_FOLLOW_UP_COPY[key];
   return format ? format(params) : key;
@@ -348,6 +387,8 @@ export interface ICopilotStore {
   /** True while an approval/rejection decision is being applied and continued. */
   isApplyingDecision: boolean;
   turns: TCopilotTurn[];
+  /** Bumped on every streamed delta, so the panel re-paints per token. */
+  streamTick: number;
   abortController: AbortController | null;
   /** Which workspace the loaded/active conversation belongs to. */
   workspaceSlug: string | null;
@@ -384,6 +425,8 @@ export interface ICopilotStore {
   dockSide: TCopilotDockSide;
   /** Whether approval cards show before/after diffs by default. Server-backed. */
   alwaysShowDiffs: boolean;
+  /** How a turn's thinking block is shown: collapsed (default), expanded, hidden. */
+  reasoningDisplay: TReasoningDisplay;
   /** Whether the selection dropdown offers inferred suggestions (server-backed, on by default). */
   selectionSuggestionsEnabled: boolean;
   /** Set whether the selection dropdown offers inferred suggestions (optimistic). */
@@ -495,6 +538,8 @@ export interface ICopilotStore {
   setMode: (mode: TCopilotWindowMode) => Promise<void>;
   /** Persist a changed dock side to the server and update the live panel. */
   setDockSide: (side: TCopilotDockSide) => Promise<void>;
+  /** Persist how the thinking block is shown (collapsed / expanded / hidden). */
+  setReasoningDisplay: (value: TReasoningDisplay) => Promise<void>;
   /** Persist whether approval cards show before/after diffs by default. */
   setAlwaysShowDiffs: (value: boolean) => Promise<void>;
   /** Collapse the panel back to the launcher, keeping the conversation. */
@@ -518,6 +563,12 @@ export class CopilotStore implements ICopilotStore {
   isStreaming = false;
   isApplyingDecision = false;
   turns: TCopilotTurn[] = [];
+  /**
+   * Bumped on every streamed delta. ``turns`` is ``observable.ref`` and a delta
+   * mutates ``turn.content`` in place, so nothing else tells an ``observer`` to
+   * re-render; the panel reads this so the answer paints as each token arrives.
+   */
+  streamTick = 0;
   abortController: AbortController | null = null;
   workspaceSlug: string | null = null;
   isLoadingSession = false;
@@ -537,6 +588,7 @@ export class CopilotStore implements ICopilotStore {
   mode: TCopilotWindowMode = "docked";
   dockSide: TCopilotDockSide = "right";
   alwaysShowDiffs = true;
+  reasoningDisplay: TReasoningDisplay = "collapsed";
   selectionSuggestionsEnabled = true;
   surfaces: TCopilotSurfaceState = readSurfaceState();
   /** The person's own switches when the settings last loaded, for the admin view. */
@@ -594,6 +646,7 @@ export class CopilotStore implements ICopilotStore {
       isStreaming: observable,
       isApplyingDecision: observable,
       turns: observable.ref,
+      streamTick: observable,
       abortController: observable.ref,
       workspaceSlug: observable,
       isLoadingSession: observable,
@@ -612,6 +665,7 @@ export class CopilotStore implements ICopilotStore {
       mode: observable,
       dockSide: observable,
       alwaysShowDiffs: observable,
+      reasoningDisplay: observable,
       selectionSuggestionsEnabled: observable,
       surfaces: observable.ref,
       surfaceOverrides: observable.ref,
@@ -789,6 +843,7 @@ export class CopilotStore implements ICopilotStore {
         this.mode = settings.mode ?? "docked";
         this.dockSide = settings.dock_side ?? "right";
         this.alwaysShowDiffs = settings.always_show_diffs ?? true;
+        this.reasoningDisplay = settings.reasoning_display ?? "collapsed";
         this.selectionSuggestionsEnabled = settings.selection_suggestions_enabled ?? true;
         this.surfaces = readSurfaceState(surfaces);
         this.surfaceOverrides = readPersonalSurfaceState(surfaces);
@@ -852,6 +907,21 @@ export class CopilotStore implements ICopilotStore {
       runInAction(() => {
         this.mode = saved.mode ?? this.mode;
         this.dockSide = saved.dock_side ?? side;
+      });
+    } catch {
+      // Keep the optimistic value.
+    }
+  };
+
+  /** Persist how the thinking block is shown (collapsed / expanded / hidden). */
+  setReasoningDisplay = async (value: TReasoningDisplay) => {
+    runInAction(() => {
+      this.reasoningDisplay = value;
+    });
+    try {
+      const saved = await copilotService.updateUserCopilotSettings({ reasoning_display: value });
+      runInAction(() => {
+        this.reasoningDisplay = saved.reasoning_display ?? value;
       });
     } catch {
       // Keep the optimistic value.
@@ -1064,6 +1134,23 @@ export class CopilotStore implements ICopilotStore {
   pushStep = (turn: TCopilotTurn, text: string) => {
     const step: TCopilotStep = { id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text };
     turn.steps = [...turn.steps, step].slice(-8);
+    runInAction(() => this.appendPart(turn, "step", text));
+  };
+
+  /** Add text to the timeline, growing the latest part when it is the same kind. */
+  private appendPart = (turn: TCopilotTurn, kind: TCopilotTurnPart["kind"], text: string) => {
+    const parts = turn.parts ?? [];
+    const last = parts[parts.length - 1];
+    if (last && last.kind === kind) {
+      last.text += text;
+      return;
+    }
+    turn.parts = [...parts, { id: `part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, kind, text }];
+  };
+
+  /** Stream a thought piece into the timeline, starting a new one after a step. */
+  private appendThought = (turn: TCopilotTurn, text: string) => {
+    this.appendPart(turn, "thought", text);
   };
 
   applyEventToNextTurn = (workspaceSlug: string, event: unknown, turnId: string) => {
@@ -1083,9 +1170,32 @@ export class CopilotStore implements ICopilotStore {
       error?: string;
       stopped?: boolean;
       undoable?: boolean;
+      /** On ``reasoning_done``: how long the thought ran, in seconds. */
+      seconds?: number;
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
+      // ``turns`` is observable.ref and this mutates in place: without the tick
+      // the answer would appear in one lump when the turn settles.
+      runInAction(() => {
+        this.streamTick += 1;
+      });
+    } else if (e.type === "reasoning_delta" && e.text) {
+      // The model's own working, streaming into the latest thought of the
+      // timeline (a new one starts after any step that interrupted it).
+      this.appendThought(turn, e.text);
+      runInAction(() => {
+        this.streamTick += 1;
+      });
+    } else if (e.type === "reasoning_done") {
+      // The thought finished: stamp its duration for "Thought for 12s", on the
+      // latest thought (the one that just ended).
+      const parts = turn.parts ?? [];
+      for (let index = parts.length - 1; index >= 0; index -= 1) {
+        if (parts[index].kind !== "thought") continue;
+        parts[index].seconds = typeof e.seconds === "number" ? e.seconds : undefined;
+        break;
+      }
     } else if (e.type === "step" && e.text) {
       // A specific activity line from the server ("Reading X, part 2 of 5").
       this.pushStep(turn, e.text);
@@ -1339,6 +1449,7 @@ export class CopilotStore implements ICopilotStore {
       actions: [],
       toolResults: [],
       steps: [],
+      parts: [],
       contextLabel: copilotScreenLabel(context),
     };
     const history = [...this.history(), { role: "user" as const, content: message }];
@@ -1359,6 +1470,7 @@ export class CopilotStore implements ICopilotStore {
       actions: [],
       toolResults: [],
       steps: [],
+      parts: [],
       startedAt: Date.now(),
     };
 
@@ -1867,6 +1979,7 @@ export class CopilotStore implements ICopilotStore {
       actions: [],
       toolResults: [],
       steps: [],
+      parts: [],
       startedAt: Date.now(),
     };
 
@@ -1993,6 +2106,9 @@ export class CopilotStore implements ICopilotStore {
         };
       }),
       steps: [],
+      // The turn's thinking, kept with the message: a reload shows the same
+      // thought-then-steps timeline, collapsed, without re-asking the model.
+      parts: thinkingParts(message),
     }));
   };
 

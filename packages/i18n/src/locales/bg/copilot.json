@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot не успя да отговори."
     },
     "thinking": "Мисля…",
+    "thought_for": "Мисли {seconds, plural, one{# секунда} other{# секунди}}",
     "steps": {
       "reading_target": "Прегледах",
       "reading_search": "Търсих",

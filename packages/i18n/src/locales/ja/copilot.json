@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot が応答できませんでした。"
     },
     "thinking": "思考中…",
+    "thought_for": "{seconds} 秒思考しました",
     "steps": {
       "reading_target": "読み取りました",
       "reading_search": "検索しました",

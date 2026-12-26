@@ -211,6 +211,7 @@
       "could_not_respond": "Il Copilot non è riuscito a rispondere."
     },
     "thinking": "Sta pensando…",
+    "thought_for": "Ha riflettuto per {seconds, plural, one{# secondo} many{# secondi} other{# secondi}}",
     "steps": {
       "reading_target": "Letto",
       "reading_search": "Ricerca",

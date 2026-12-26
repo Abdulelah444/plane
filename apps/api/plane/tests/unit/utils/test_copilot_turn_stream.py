@@ -2,100 +2,71 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""The background turn's Redis event stream: append and resume by entry id."""
+"""The turn stream reader: everything already written, then only what is new.
+
+Driven against the real Redis that the running app uses, because the two bugs
+that matter here are Redis-protocol ones a fake cannot catch: ``XREAD`` wants
+``0`` (not ``-``) to read from the start, and a blocking read must return the
+moment the worker appends rather than after a sleep.
+"""
+
+import threading
+import time
+import uuid
 
 import pytest
 
-from plane.utils.copilot_turn_stream import (
-    append_event,
-    is_cancelled,
-    read_events_since,
-    set_cancelled,
-)
+from plane.utils.copilot_turn_stream import append_event, read_events_after, redis_client
 
 
-class FakeRedis:
-    """A minimal in-memory Redis that implements exactly the stream surface.
-
-    Entry ids are zero-padded so they sort correctly as strings, matching how
-    the real client hands back ``<millis>-<seq>`` ids.
-    """
-
-    def __init__(self):
-        self._streams = {}
-        self._kv = {}
-        self._next = 0
-
-    def xadd(self, key, fields):
-        self._next += 1
-        entry_id = f"{self._next:012d}-0"
-        self._streams.setdefault(key, []).append((entry_id, dict(fields)))
-        return entry_id
-
-    def xrange(self, key, min="-", max="+", **kwargs):
-        entries = self._streams.get(key, [])
-        result = []
-        for entry_id, fields in entries:
-            if min == "-":
-                include = True
-            elif str(min).startswith("("):
-                include = entry_id > str(min)[1:]
-            else:
-                include = entry_id >= str(min)
-            if include:
-                result.append((entry_id, fields))
-        return result
-
-    def expire(self, key, ttl):
-        return True
-
-    def set(self, key, value, ex=None):
-        self._kv[key] = value
-        return True
-
-    def get(self, key):
-        return self._kv.get(key)
+@pytest.fixture()
+def turn_id():
+    """A throwaway turn id, so each test reads its own stream."""
+    return f"test-{uuid.uuid4()}"
 
 
 @pytest.mark.unit
-class TestCopilotTurnStream:
-    def test_replays_events_in_order(self):
-        redis = FakeRedis()
-        append_event(redis, "turn-1", {"type": "text_delta", "text": "a"})
-        append_event(redis, "turn-1", {"type": "text_delta", "text": "b"})
-        append_event(redis, "turn-1", {"type": "done", "proposed": []})
+class TestReadEventsAfter:
+    def test_a_fresh_viewer_reads_the_backlog(self, turn_id):
+        redis = redis_client()
+        append_event(redis, turn_id, {"type": "text_delta", "text": "one"})
+        append_event(redis, turn_id, {"type": "text_delta", "text": "two"})
 
-        events = read_events_since(redis, "turn-1")
+        events = read_events_after(redis, turn_id)
 
-        assert [e["text"] for _, e in events if e["type"] == "text_delta"] == ["a", "b"]
-        assert events[-1][1]["type"] == "done"
+        # Each read is ``(entry_id, event)``: the id is the SSE ``id:`` line.
+        assert [event["text"] for _entry_id, event in events] == ["one", "two"]
 
-    def test_resumes_strictly_after_last_event_id(self):
-        redis = FakeRedis()
-        ids = [
-            append_event(redis, "turn-1", {"type": "text_delta", "text": "a"}),
-            append_event(redis, "turn-1", {"type": "text_delta", "text": "b"}),
-            append_event(redis, "turn-1", {"type": "text_delta", "text": "c"}),
-        ]
+    def test_a_cursor_resumes_strictly_after_it(self, turn_id):
+        redis = redis_client()
+        first = append_event(redis, turn_id, {"type": "text_delta", "text": "one"})
+        append_event(redis, turn_id, {"type": "text_delta", "text": "two"})
 
-        # A reconnect from the first event id replays only what came after it.
-        events = read_events_since(redis, "turn-1", last_id=ids[0])
-        assert [e["text"] for _, e in events] == ["b", "c"]
+        events = read_events_after(redis, turn_id, first)
 
-        # From the last id there is nothing new.
-        assert read_events_since(redis, "turn-1", last_id=ids[2]) == []
+        # The event the client already saw is never replayed.
+        assert [event["text"] for _entry_id, event in events] == ["two"]
 
-    def test_a_different_turn_does_not_leak(self):
-        redis = FakeRedis()
-        append_event(redis, "turn-1", {"type": "text_delta", "text": "1"})
-        append_event(redis, "turn-2", {"type": "text_delta", "text": "2"})
+    def test_a_blocking_read_returns_as_soon_as_a_chunk_arrives(self, turn_id):
+        redis = redis_client()
+        start = append_event(redis, turn_id, {"type": "text_delta", "text": "start"})
+        result = {}
 
-        assert [e["text"] for _, e in read_events_since(redis, "turn-2")] == ["2"]
-        assert [e["text"] for _, e in read_events_since(redis, "turn-1")] == ["1"]
+        def reader():
+            began = time.monotonic()
+            result["events"] = read_events_after(redis, turn_id, start, block_ms=5000)
+            result["waited"] = time.monotonic() - began
 
-    def test_cancel_flag_survives_and_is_checked(self):
-        redis = FakeRedis()
-        assert is_cancelled(redis, "turn-1") is False
-        set_cancelled(redis, "turn-1")
-        assert is_cancelled(redis, "turn-1") is True
-        assert is_cancelled(redis, "turn-2") is False
+        thread = threading.Thread(target=reader)
+        thread.start()
+        # The reader is now parked in XREAD BLOCK; the next append wakes it.
+        time.sleep(0.3)
+        append_event(redis, turn_id, {"type": "text_delta", "text": "late"})
+        thread.join(timeout=5)
+
+        assert [event["text"] for _entry_id, event in result["events"]] == ["late"]
+        # It must not have waited out the 5s block: the append woke it.
+        assert result["waited"] < 2, result["waited"]
+
+    def test_an_empty_stream_reads_nothing_without_blocking(self, turn_id):
+        assert read_events_after(redis_client(), turn_id) == []

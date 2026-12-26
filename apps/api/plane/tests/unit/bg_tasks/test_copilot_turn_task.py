@@ -93,6 +93,11 @@ class _Completions:
         self.calls = 0
 
     def create(self, **kwargs):
+        # A call carrying no tools is the fallback working-note call (the turn
+        # asks for one when the stub model shows no reasoning of its own).
+        if not kwargs.get("tools") or self.calls >= len(self._rounds):
+            self.calls += 1
+            return _Stream([_Chunk([_Choice(_Delta(content="A short note."))])])
         chunks = self._rounds[self.calls]
         self.calls += 1
         return _Stream(chunks)
@@ -125,7 +130,11 @@ def _make_turn(workspace, create_user, kind=CopilotTurn.KIND_PROPOSE, payload=No
 class TestCopilotTurnTask:
     def test_messages_are_persisted_server_side(self, workspace, create_user, monkeypatch):
         """A finished turn writes its assistant message without any client save."""
+        # No reasoning and no tags: the sticky-note text is ASCII-only, because
+        # this suite's database is SQL_ASCII and refuses an escaped non-ASCII
+        # character in a JSON field.
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: _Client([[_Chunk([_Choice(_Delta(content="Hello."))])]]))
+        monkeypatch.setattr(ai_copilot, "ask_working_note", lambda *a, **k: iter(["A short note."]))
 
         turn = _make_turn(workspace, create_user)
         redis = FakeRedis()

@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot tidak dapat merespons."
     },
     "thinking": "Sedang berpikir…",
+    "thought_for": "Berpikir selama {seconds, plural, one{# detik} other{# detik}}",
     "steps": {
       "reading_target": "Membaca",
       "reading_search": "Mencari",

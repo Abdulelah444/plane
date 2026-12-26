@@ -49,6 +49,11 @@ class _FakeCompletions:
         self.calls = 0
 
     def create(self, **kwargs):
+        # Past the scripted rounds is the fallback working-note call: answer it
+        # with a plain note, never a scripted turn round.
+        if self.calls >= len(self._rounds):
+            self.calls += 1
+            return _FakeStream(_note_round())
         chunks = self._rounds[self.calls]
         self.calls += 1
         return _FakeStream(chunks)
@@ -75,6 +80,11 @@ class _Fn:
     def __init__(self, name, arguments):
         self.name = name
         self.arguments = arguments
+
+
+def _note_round():
+    """The fallback working-note call a stub provider gets asked for."""
+    return [_FakeChunk([_FakeChoice(_FakeDelta(content="A short note."))])]
 
 
 class _FakeUser:
@@ -148,7 +158,7 @@ class TestProposeTurnToolRound:
             seen["tool"] = name
             return {"projects": [{"id": "x", "name": "Demo", "identifier": "DEMO"}]}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
 
@@ -189,7 +199,7 @@ class TestProposeTurnToolRound:
             captured["args"] = args
             return {"work_items": []}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
 
@@ -228,7 +238,7 @@ class TestProposeTurnToolRound:
             captured["args"] = args
             return {"work_items": []}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
 
@@ -241,7 +251,9 @@ class TestProposeTurnToolRound:
         assert captured["args"] == {"project_id": "p1", "query": "renewal"}
         step = next(e for e in events if e["type"] == "step")
         assert set(step) == {"type", "text"}
-        assert step["text"] == "Checking the renewal terms: Reading p1, part 1 of 60"
+        # The target resolves to a human name, never the raw project id.
+        assert step["text"].startswith("Checking the renewal terms: ")
+        assert "p1" not in step["text"]
         # The result reports the arguments that actually ran, not the intent.
         result = next(e for e in events if e["type"] == "tool_result")
         assert "intent" not in result["arguments"]
@@ -270,7 +282,8 @@ class TestProposeTurnToolRound:
                     sent_messages["messages"] = kwargs["messages"]
                 if not hasattr(self, "_n"):
                     self._n = 0
-                chunks = [chunks_round1, chunks_round2][self._n]
+                rounds = [chunks_round1, chunks_round2, _note_round()]
+                chunks = rounds[min(self._n, len(rounds) - 1)]
                 self._n += 1
                 return _FakeStream(chunks)
 
@@ -348,7 +361,7 @@ class TestProposeTurnToolRound:
         def boom(user, slug, name, args):
             raise RuntimeError("db down")
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", boom)
 
@@ -390,7 +403,7 @@ class TestProposeTurnToolRound:
             ran["name"] = name
             return {"content": "TOP SECRET"}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", record_read)
 
@@ -454,6 +467,9 @@ class TestProposeTurnToolRound:
                 self.calls = 0
 
             def create(self, **kwargs):
+                # A call with no tools is the fallback working note, not a round.
+                if not kwargs.get("tools"):
+                    return _FakeStream(_note_round())
                 sent_tools.append(kwargs.get("tools") or [])
                 chunks = self._rounds[self.calls]
                 self.calls += 1
@@ -532,7 +548,7 @@ class TestParallelReads:
             barrier.wait(timeout=5)
             return {"tool": name}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", fake_run_read_tool)
 
@@ -571,7 +587,7 @@ class TestParallelReads:
             ran["name"] = name
             return {"work_items": []}
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(ai_copilot, "run_read_tool", record_read)
 
@@ -599,7 +615,7 @@ class TestParallelReads:
         ]
         chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
 
         events = list(ai_copilot.propose_turn(self._provider(), _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
@@ -766,7 +782,9 @@ class TestSystemPromptPromptCaching:
 
         class Completions:
             def create(self, **kwargs):
-                captured["messages"] = kwargs["messages"]
+                # The turn's first call is the one whose messages matter; a
+                # later fallback-note call must not overwrite them.
+                captured.setdefault("messages", kwargs["messages"])
                 return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])])
 
         class Chat:
@@ -867,7 +885,9 @@ class TestAnthropicPromptCaching:
 
         class Completions:
             def create(self, **kwargs):
-                captured["messages"] = kwargs["messages"]
+                # The turn's first call is the one whose messages matter; a
+                # later fallback-note call must not overwrite them.
+                captured.setdefault("messages", kwargs["messages"])
                 return _FakeStream([_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])])
 
         class Chat:
@@ -1115,9 +1135,10 @@ class TestResumeTurn:
 
         fake, events = self._run(monkeypatch, [chunks_final], turn, decision)
 
-        # The model was handed the executed result in a tool message.
+        # The model was handed the executed result in a tool message. (The
+        # fallback working note is a second, display-only call.)
         sent = fake.chat.completions
-        assert sent.calls == 1
+        assert sent.calls == 2
         types = [e["type"] for e in events]
         assert "text_delta" in types
         assert types[-1] == "done"
@@ -1389,7 +1410,7 @@ class TestResumeTurn:
         ]
         chunks_round2 = [_FakeChunk([_FakeChoice(_FakeDelta(content="One project: Demo."))])]
 
-        fake = _FakeClient([chunks_round1, chunks_round2])
+        fake = _FakeClient([chunks_round1, chunks_round2, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         monkeypatch.setattr(
             ai_copilot,
@@ -1486,7 +1507,10 @@ class TestProposalPrecheck:
     """
 
     def _propose(self, monkeypatch, rounds):
-        fake = _FakeClient(rounds)
+        # A stub with no reasoning and no inline tags makes the turn ask for a
+        # working note (the ``fallback`` thinking source); that call is the last
+        # round here, so these round-trip tests need no note of their own.
+        fake = _FakeClient([*rounds, _note_round()])
         monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
         provider_obj = type(
             "P", (), {"api_key": "k", "base_url": "https://x/v1", "model": "m", "label": "x", "source": "user"}

@@ -211,6 +211,7 @@
       "could_not_respond": "Copilot이 응답하지 못했습니다."
     },
     "thinking": "생각하는 중…",
+    "thought_for": "{seconds}초 동안 생각함",
     "steps": {
       "reading_target": "읽었습니다",
       "reading_search": "검색했습니다",

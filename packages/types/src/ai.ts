@@ -692,6 +692,9 @@ export type TUserCopilotSettings = {
   /** Whether the selection dropdown offers suggestions inferred from the selection
    * and its document (defaults true). Off leaves the free-text ask and "More". */
   selection_suggestions_enabled?: boolean;
+  /** How a turn's live "Thinking" block is shown: collapsed once it ends
+   * (default), kept expanded, or hidden. */
+  reasoning_display?: "collapsed" | "expanded" | "hidden";
   /** Whether this workspace's admins allow app-native answers: work-item cards and
    * charts rendered from tool results instead of plain text (defaults true). */
   rich_results_workspace_enabled?: boolean;

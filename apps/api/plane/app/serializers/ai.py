@@ -66,6 +66,8 @@ class UserAIProviderSerializer(BaseSerializer):
             "result_cap",
             "max_tokens",
             "context_window",
+            # Where this provider's thinking comes from; blank/``auto`` detects.
+            "reasoning_source",
             "task_overrides",
             "is_default",
             "api_key",
@@ -183,6 +185,9 @@ class UserCopilotSettingsSerializer(BaseSerializer):
             "memory_enabled",
             "inline_edits_enabled",
             "selection_suggestions_enabled",
+            # How the live "Thinking" block is shown: collapsed (default),
+            # expanded, or hidden. Per person, like the rest of this row.
+            "reasoning_display",
             # "My agents": the personal switches card 52 adds. Per person, so
             # they live with the other Copilot preferences.
             "agents_enabled",

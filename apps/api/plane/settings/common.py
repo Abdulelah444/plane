@@ -133,7 +133,11 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "crum.CurrentRequestUserMiddleware",
-    "django.middleware.gzip.GZipMiddleware",
+    # Gzip compresses a response body, which means holding it until it is done:
+    # an event stream would arrive in one lump instead of token by token. This
+    # middleware skips a response that is already ``text/event-stream`` (nobody
+    # asks for gzip on SSE), so the copilot's stream is never buffered.
+    "plane.middleware.gzip.GZipExceptEventStreamMiddleware",
     "plane.middleware.request_body_size.RequestBodySizeLimitMiddleware",
     "plane.middleware.logger.APITokenLogMiddleware",
     "plane.middleware.logger.RequestLoggerMiddleware",
