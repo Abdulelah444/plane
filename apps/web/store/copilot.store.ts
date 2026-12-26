@@ -19,9 +19,9 @@ import type {
   TAICopilotSessionPayload,
   TAICopilotSessionSummary,
   TAICopilotToolResult,
+  TAICopilotStreamEvent,
   TCopilotAttachment,
   TCopilotDockSide,
-  TCopilotPlan,
   TCopilotSessionAttachment,
   TCopilotVisual,
   TCopilotVisualFence,
@@ -38,7 +38,7 @@ import {
   type TPlaceOutcome,
   type TPlaceVisualArgs,
 } from "@/components/copilot/copilot-visual-place";
-import { clientStep } from "@/store/copilot-tool-labels";
+import { clientStep, lookupLabel } from "@/store/copilot-tool-labels";
 import { placeStore, visualKey } from "@/store/place.store";
 
 const copilotService = new AICopilotService();
@@ -251,13 +251,16 @@ export type TCopilotTurnPart = {
   id: string;
   kind: "thought" | "step";
   text: string;
+  /** The turn's sequence number: the panel renders by this, never regrouping. */
+  seq?: string;
   seconds?: number;
   /** A step standing in for a call until the server sends its own line. */
   placeholder?: boolean;
   /** The tool call this step names, so its result attaches to this line. */
   callId?: string;
-  /** What that call was asked to do, and what it returned — shown on click. */
+  /** The tool that ran: set so the panel can hide an internal one. */
   tool?: string;
+  /** What that call was asked to do, and what it returned — shown on click. */
   arguments?: Record<string, unknown>;
   result?: Record<string, unknown>;
 };
@@ -1151,8 +1154,8 @@ export class CopilotStore implements ICopilotStore {
   });
 
   /** Compact activity lines shown while a turn works; no blank chat. */
-  pushStep = (turn: TCopilotTurn, text: string) => {
-    runInAction(() => this.appendPart(turn, "step", text));
+  pushStep = (turn: TCopilotTurn, text: string, seq?: string) => {
+    runInAction(() => this.appendPart(turn, "step", text, seq));
   };
 
   /**
@@ -1164,6 +1167,9 @@ export class CopilotStore implements ICopilotStore {
     turn: TCopilotTurn,
     kind: TCopilotTurnPart["kind"],
     text: string,
+    // The turn's sequence number, when the server assigned one to the event that
+    // produced this part. Client-initiated steps (proposing a card) have none.
+    seq: string | undefined = undefined,
     // ``true``: a placeholder; a string: a placeholder filed under that tool
     // call's id, so the server's line for the call finds it.
     placeholder: boolean | string = false
@@ -1180,6 +1186,7 @@ export class CopilotStore implements ICopilotStore {
       id: typeof placeholder === "string" ? `step-call-${placeholder}` : `part-${Date.now()}-${(partCounter += 1)}`,
       kind,
       text,
+      seq,
       placeholder: placeholder !== false,
       callId: typeof placeholder === "string" ? placeholder : undefined,
     };
@@ -1233,32 +1240,14 @@ export class CopilotStore implements ICopilotStore {
   };
 
   /** Stream a thought piece into the timeline, starting a new one after a step. */
-  private appendThought = (turn: TCopilotTurn, text: string) => {
-    this.appendPart(turn, "thought", text);
+  private appendThought = (turn: TCopilotTurn, text: string, seq?: string) => {
+    this.appendPart(turn, "thought", text, seq);
   };
 
   applyEventToNextTurn = (workspaceSlug: string, event: unknown, turnId: string) => {
     const turn = this.findTurn(turnId);
     if (!turn) return;
-    const e = event as {
-      type: string;
-      text?: string;
-      action?: TAICopilotAction;
-      plan?: TCopilotPlan;
-      tool?: string;
-      result?: Record<string, unknown>;
-      id?: string;
-      arguments?: Record<string, unknown>;
-      message?: string;
-      status?: "applied" | "failed";
-      error?: string;
-      stopped?: boolean;
-      undoable?: boolean;
-      /** On ``reasoning_done``: how long the thought ran, in seconds. */
-      seconds?: number;
-      /** On ``step``: the tool call the line describes. */
-      call_id?: string;
-    };
+    const e = event as TAICopilotStreamEvent;
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
       // ``turns`` is observable.ref and this mutates in place: without the tick
@@ -1269,7 +1258,7 @@ export class CopilotStore implements ICopilotStore {
     } else if (e.type === "reasoning_delta" && e.text) {
       // The model's own working, streaming into the latest thought of the
       // timeline (a new one starts after any step that interrupted it).
-      this.appendThought(turn, e.text);
+      this.appendThought(turn, e.text, e.seq);
       runInAction(() => {
         this.streamTick += 1;
       });
@@ -1283,14 +1272,19 @@ export class CopilotStore implements ICopilotStore {
         break;
       }
     } else if (e.type === "step" && e.text) {
+      // Plumbing a person must not narrate — the tool is being loaded, not
+      // doing their work. It stays out of the timeline; the admin debug view
+      // (built from the stored timeline) still lists it.
+      if (e.internal) return;
       // A specific activity line from the server. It carries the tool call's
       // id, so it replaces that call's generic placeholder rather than adding
       // a second line for it, and keeps the id so the call's result can land on
       // this same line when it arrives.
-      const upgraded = this.upgradeStep(turn, e.call_id ?? e.id, e.text);
-      if (!upgraded) this.pushStep(turn, e.text);
+      const upgraded = this.upgradeStep(turn, e.call_id, e.text);
+      if (!upgraded) this.pushStep(turn, e.text, e.seq);
       const line = upgraded ? this.stepForCall(turn, e.call_id) : this.lastStep(turn);
-      if (line && typeof (e.call_id ?? e.id) === "string") line.callId = e.call_id ?? e.id;
+      if (line && e.call_id) line.callId = e.call_id;
+      if (line && e.tool) line.tool = e.tool;
     } else if (e.type === "tool_call_proposed" && e.action) {
       turn.actions.push({
         ...e.action,
@@ -1299,7 +1293,7 @@ export class CopilotStore implements ICopilotStore {
       });
       // The step is the user's language, not a fixed English sentence; the
       // server streams a specific line per call right after it.
-      this.pushStep(turn, clientStep(this.stepText, "proposing_a_change"));
+      this.pushStep(turn, clientStep(this.stepText, "proposing_a_change"), e.seq);
     } else if (e.type === "plan_proposed" && e.plan) {
       // A grouped job: each step becomes a card, and the plan id is recorded so
       // the decision can carry ``plan_id`` and the server runs the steps in order.
@@ -1311,7 +1305,7 @@ export class CopilotStore implements ICopilotStore {
           proposed_at: step.proposed_at ?? new Date().toISOString(),
         });
       }
-      this.pushStep(turn, clientStep(this.stepText, "proposing_a_plan", { count: e.plan.steps.length }));
+      this.pushStep(turn, clientStep(this.stepText, "proposing_a_plan", { count: e.plan.steps.length }), e.seq);
     } else if (e.type === "tool_result") {
       turn.toolResults.push({
         id: e.id ?? `${e.tool}-${Date.now()}`,
@@ -1319,13 +1313,11 @@ export class CopilotStore implements ICopilotStore {
         result: e.result ?? {},
         arguments: e.arguments ?? {},
       });
-      // A result still settles to a readable line when the server sent no
-      // specific one for it (an older transcript, a write that was refused).
-      // It is filed under the call's id, so the server's specific line for the
-      // same call replaces it instead of adding a second line.
-      // The call's own line gets its data, so the step opens to show what was
-      // asked and what came back. Only when no line names this call (an older
-      // transcript, a refused write) does it settle to a plain lookup line.
+      // A result settles on the line that names its call, so a step opens to
+      // show what was asked and what came back. Only when no line names this
+      // call (an older transcript, a refused write) does it stand on its own —
+      // and then it is built from the tool's plain action and target, never a
+      // generic placeholder.
       runInAction(() => {
         const line = this.stepForCall(turn, e.id);
         if (line) {
@@ -1334,7 +1326,7 @@ export class CopilotStore implements ICopilotStore {
           line.result = e.result ?? {};
           return;
         }
-        this.appendPart(turn, "step", clientStep(this.stepText, "looking_something_up"), e.id ?? true);
+        this.appendPart(turn, "step", lookupLabel(this.translate, { tool: e.tool, arguments: e.arguments }), e.seq);
         const added = this.lastStep(turn);
         if (added) {
           added.tool = e.tool;

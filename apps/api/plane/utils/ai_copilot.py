@@ -611,7 +611,28 @@ def _with_intent(line: str, args, *, titler=None, tool: str = "") -> str:
             return titled
         if not (isinstance(args, dict) and INTENT_KEY in args):
             return line
-        return _intent_line(args.get(INTENT_KEY), line) or line
+        return _dedup_intent(str(args.get(INTENT_KEY)), line)
+    except Exception:  # noqa: BLE001 - a label must never raise
+        return line
+
+
+def _dedup_intent(intent: str, line: str) -> str:
+    """``"<intent>: <target>"``, or just the target when the two say the same.
+
+    Models often set the intent to the very phrase the label already produces
+    ("Listing the projects" over "Listing projects"), which reads once as
+    "Listing the projects: Listing projects". When one contains the other the
+    intent adds nothing, so the assembled label stands alone; the intent is
+    kept only when it adds a reason the label does not state.
+    """
+    try:
+        left = " ".join(intent.lower().split())
+        right = " ".join(line.lower().split())
+        if not left or not right:
+            return _intent_line(intent, line)
+        if left in right or right in left:
+            return line
+        return _intent_line(intent, line)
     except Exception:  # noqa: BLE001 - a label must never raise
         return line
 
@@ -2611,6 +2632,9 @@ def _loop(
                         # The call this line names, so the panel replaces that
                         # call's generic placeholder instead of showing both.
                         "call_id": item["call"].get("id"),
+                        # The tool that ran, so the panel can hide an internal
+                        # one (``load_tools``) instead of narrating the plumbing.
+                        "tool": item["call"]["name"],
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
@@ -2637,6 +2661,7 @@ def _loop(
                         titler=titler,
                     ),
                     "call_id": item["call"].get("id"),
+                    "tool": item["call"]["name"],
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()

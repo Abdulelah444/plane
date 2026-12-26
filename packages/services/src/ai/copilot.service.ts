@@ -1117,6 +1117,9 @@ export class AICopilotService extends APIService {
           if (!data) continue;
           try {
             const event = JSON.parse(data) as TAICopilotStreamEvent;
+            // The Redis stream entry id is the turn's sequence number: the
+            // client renders parts in this order, never regrouping by kind.
+            event.seq = id;
             handlers.onEvent(event);
             if (event.type === "done" || event.type === "error" || event.type === "stopped") terminal = true;
           } catch {

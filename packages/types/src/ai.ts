@@ -596,8 +596,22 @@ export type TSelectionSuggestionStreamEvent =
   | { type: "done"; usage?: Record<string, number> | null; items?: TSelectionSuggestion[] }
   | { type: "error"; message: string; code?: string };
 
-export type TAICopilotStreamEvent =
+/**
+ * One event of a background copilot turn's SSE stream.
+ *
+ * ``seq`` is the turn's sequence number — the Redis stream entry id the server
+ * assigns as each event is written. The panel renders parts by it, so order
+ * never regroups by type. ``internal`` marks a step the user should not see
+ * (loading tools and other plumbing); the server sets it, the client hides it
+ * from the timeline and keeps it for the admin debug view.
+ */
+export type TAICopilotStreamEvent = {
+  seq?: string;
+} & (
   | { type: "text_delta"; text: string }
+  | { type: "reasoning_delta"; text: string }
+  | { type: "reasoning_done"; seconds?: number }
+  | { type: "step"; text: string; call_id?: string; tool?: string; internal?: boolean }
   | {
       type: "tool_result";
       tool: string;
@@ -607,10 +621,12 @@ export type TAICopilotStreamEvent =
     }
   | { type: "tool_call_proposed"; action: TAICopilotAction }
   | { type: "plan_proposed"; plan: TCopilotPlan }
+  | { type: "budget_exhausted"; message?: string }
   | TAICopilotCardStatusEvent
   | { type: "error"; message: string }
   | { type: "stopped" }
-  | { type: "done"; proposed: TAICopilotAction[]; stopped?: boolean };
+  | { type: "done"; proposed: TAICopilotAction[]; stopped?: boolean }
+);
 
 /** A read-tool lookup the copilot performed, surfaced for transparency. */
 export type TAICopilotToolResult = {
