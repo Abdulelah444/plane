@@ -1,0 +1,26 @@
+{
+  "Count slowly": {
+    "heading": "Never matches a template section",
+    "match": "Count slowly",
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "inline_thinking": "The person wants the numbers 1 to 12 in words, a number on each line. I will count them slowly and stop after twelve so the answer is exactly what was asked.",
+          "content": "1. one\n2. two\n3. three\n4. four\n5. five\n6. six\n7. seven\n8. eight\n9. nine\n10. ten\n11. eleven\n12. twelve"
+        }
+      }
+    ]
+  },
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "inline_thinking": "A short greeting is all this needs.",
+          "content": "Hello. What would you like to do?"
+        }
+      }
+    ]
+  }
+}

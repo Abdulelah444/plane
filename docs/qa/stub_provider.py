@@ -67,11 +67,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path.endswith("/chat/completions"):
             messages = req.get("messages") or []
-            last_user = ""
-            for m in reversed(messages):
-                if m.get("role") == "user":
-                    last_user = m.get("content") or ""
-                    break
+            # The user's words, newest first: the copilot puts its own context
+            # after them, so a script's key is matched against each in turn.
+            user_texts = [
+                m.get("content") or "" for m in reversed(messages) if m.get("role") == "user"
+            ]
+            last_user = user_texts[0] if user_texts else ""
             # Section generation names the section on its own line
             # ("Section: What it is"), so match the script key against THAT line
             # only. Matching the whole conversation picks up headings and column
@@ -99,15 +100,21 @@ class Handler(BaseHTTPRequestHandler):
                         ):
                             chosen = key
                             break
-            # A script key may also name a line of the last user message — the editor's
-            # selection suggestions say "The text is code.", so a script can answer per
-            # selection kind with one key that is not another key's substring.
+            # A script key may also name a line of a user message — the editor's
+            # selection suggestions say "The text is code.", so a script can answer
+            # per selection kind with one key that is not another key's substring.
+            # Several keys can match one message, so the longest match wins.
             if chosen is None and last_user:
-                for key, entry in self.script.items():
-                    if key == "default" or not isinstance(entry, dict) or "match" not in entry:
-                        continue
-                    if re.search(r"(?<!\w)" + re.escape(str(entry["match"])) + r"(?!\w)", last_user):
-                        chosen = key
+                for text in user_texts:
+                    hit = None
+                    for key, entry in self.script.items():
+                        if key == "default" or not isinstance(entry, dict) or "match" not in entry:
+                            continue
+                        if re.search(r"(?<!\w)" + re.escape(str(entry["match"])) + r"(?!\w)", text):
+                            if hit is None or len(str(entry["match"])) > len(str(hit[0]["match"])):
+                                hit = (entry, key)
+                    if hit:
+                        chosen = hit[1]
                         break
             body = self.script.get(chosen) or self.script.get("default") or self.script
             # Support messages as str (older test idiom) or dict.
