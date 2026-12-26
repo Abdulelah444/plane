@@ -250,7 +250,7 @@ class TestProposeTurnToolRound:
         # The tool never receives a key it did not declare.
         assert captured["args"] == {"project_id": "p1", "query": "renewal"}
         step = next(e for e in events if e["type"] == "step")
-        assert set(step) == {"type", "text", "call_id"}
+        assert set(step) == {"type", "text", "call_id", "tool"}
         # The id lets the panel replace this call's placeholder, not add a line.
         assert step["call_id"] == "call_1"
         # One call is one part: the round budget is not a page count.

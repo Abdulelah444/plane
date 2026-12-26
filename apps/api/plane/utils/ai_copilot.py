@@ -611,12 +611,12 @@ def _with_intent(line: str, args, *, titler=None, tool: str = "") -> str:
             return titled
         if not (isinstance(args, dict) and INTENT_KEY in args):
             return line
-        return _dedup_intent(str(args.get(INTENT_KEY)), line)
+        return _dedup_intent(args.get(INTENT_KEY), line)
     except Exception:  # noqa: BLE001 - a label must never raise
         return line
 
 
-def _dedup_intent(intent: str, line: str) -> str:
+def _dedup_intent(intent, line: str) -> str:
     """``"<intent>: <target>"``, or just the target when the two say the same.
 
     Models often set the intent to the very phrase the label already produces
@@ -624,9 +624,13 @@ def _dedup_intent(intent: str, line: str) -> str:
     "Listing the projects: Listing projects". Two spellings say the same thing
     when one contains the other, or when they differ only by the connective
     articles (a/an/the). The intent is kept only when it adds a reason the
-    label does not state.
+    label does not state. A non-text intent (or ``None``) is not the label's
+    equal, so it falls through to the usual "intent: target" join — which in
+    turn sanitises it to empty and leaves the label alone.
     """
     try:
+        if not isinstance(intent, str):
+            return _intent_line(intent, line)
         left = " ".join(intent.lower().split())
         right = " ".join(line.lower().split())
         if not left or not right:
