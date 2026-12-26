@@ -23,6 +23,9 @@ Three sources, in the order the panel expects them:
     for a short plain-words working note before each group of tool calls and
     before the final answer, and that note streams into the same block. It costs
     no extra model call; it is the model's own words, just asked for directly.
+    Last resort only: a model in ``auto``/``inline`` mode is told up front to
+    write ``<thinking>`` (see :data:`INLINE_THINKING_INSTRUCTION`), and the note
+    is asked solely when a round ignored it and produced no thinking at all.
 
 The mode is detected, not configured: the first chunk that carries a native
 reasoning field, or the first inline tag in the text, picks it for the turn. A
@@ -88,6 +91,30 @@ def resolve_source(override: str = SOURCE_AUTO) -> str:
     """
     override = (override or "").strip().lower()
     return override if override in SOURCE_CHOICES else SOURCE_AUTO
+
+
+# Asked of a model whose provider has no reasoning channel: write the working
+# inside the tags, which :class:`InlineThinkingParser` strips into the thinking
+# block live, so the thought still streams word by word in the same round. It is
+# a system-prompt line, so it must not read as something to answer.
+INLINE_THINKING_INSTRUCTION = (
+    "Begin every reply — before any tool call and before anything the user reads — "
+    "with one <thinking>…</thinking> block containing your working in plain words: "
+    "what the user wants, what you are about to do and why. Write nothing but that "
+    "working inside the tags; the user sees it as your thinking, not as your answer."
+)
+
+
+def wants_inline_thinking(source: str, seen_native: bool = False, wrote_thinking: bool = False) -> bool:
+    """Whether this round's prompt should ask the model to think in tags.
+
+    Only ``auto``/``inline`` providers (the ones with no reasoning field of
+    their own) that showed no reasoning yet. Once native reasoning has been
+    seen, or the model already wrote a tag, the earlier instruction still stands
+    (the text already contains the tags it was asked for) and asking again would
+    only repeat it, so it is left out.
+    """
+    return source in (SOURCE_AUTO, SOURCE_INLINE) and not seen_native and not wrote_thinking
 
 
 class InlineThinkingParser:

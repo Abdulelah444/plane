@@ -127,6 +127,17 @@ class Handler(BaseHTTPRequestHandler):
         choice = resp[0] if resp else {"message": {"content": ""}}
         message = choice.get("message") or {}
         content = message.get("content") or ""
+        # Optional inline working, written the way a model told to use tags does:
+        # ``<thinking>`` first, then the answer. A JSON key cannot be ordered, so
+        # the script says which piece goes first: "before" (the default) streams
+        # the thinking, then the content; "after" puts the answer first.
+        inline_thinking = message.get("inline_thinking") or ""
+        if inline_thinking:
+            if message.get("inline_thinking_after"):
+                parts = [content, f"<thinking>{inline_thinking}</thinking>"]
+            else:
+                parts = [f"<thinking>{inline_thinking}</thinking>", content]
+            content = "".join(parts)
         tool_calls = message.get("tool_calls") or []
 
         stream_enabled = bool(req.get("stream"))

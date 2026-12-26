@@ -280,3 +280,165 @@ class TestWireShape:
         # turn's own ``trace_id``).
         assert set(events[-1]) == {"type", "proposed", "usage", "thinking", "trace_id"}
         assert json.dumps(events, default=str)  # serialisable for the Redis stream
+
+
+class _Scripted(_Completions):
+    """Answers each model call from a function of the request.
+
+    The inline mode asks for thinking up front, so a stub has to answer *as*
+    the model would: write tags when told to, plain text when it ignores them.
+    """
+
+    def __init__(self, answer):
+        super().__init__([])
+        self._answer = answer
+
+    def create(self, **kwargs):
+        self.sent.append(kwargs)
+        return _Stream(self._answer(kwargs))
+
+
+def _asked_inline(request) -> bool:
+    """Whether the request's trailing message carries the inline instruction."""
+    return "Begin every reply" in (request["messages"][-1].get("content") or "")
+
+
+def _run_scripted(monkeypatch, answer, reasoning_source=""):
+    client = _Client([])
+    client.chat.completions = _Scripted(answer)
+    monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: client)
+    events = list(
+        ai_copilot.propose_turn(_provider(reasoning_source), _User(), "ws", [{"role": "user", "content": "hi"}])
+    )
+    return client, events
+
+
+def _obeys(request):
+    """A model that writes <thinking>, streamed in six-character pieces."""
+    if not _asked_inline(request):
+        return [_Chunk([_Choice(_Delta(content="Plain, no working."))])]
+    text = "<thinking>The user wants a greeting; answer plainly.</thinking>Hello!"
+    return [_Chunk([_Choice(_Delta(content=text[i : i + 6]))]) for i in range(0, len(text), 6)]
+
+
+def _ignores(request):
+    """A model that writes no tags and nothing on a reasoning channel."""
+    return [_Chunk([_Choice(_Delta(content="Here you go."))])]
+
+
+def _native(request):
+    return [
+        _Chunk([_Choice(_Delta(reasoning="Considered the greeting."))]),
+        _Chunk([_Choice(_Delta(content="Hi!"))]),
+    ]
+
+
+@pytest.mark.unit
+class TestInlineInstruction:
+    def test_auto_without_native_asks_for_thinking_tags(self, monkeypatch):
+        client, events = _run_scripted(monkeypatch, _obeys)
+
+        assert _asked_inline(client.chat.completions.sent[0])
+        # The thought streams as its own block; the tags never reach the answer.
+        assert _text(events, "reasoning_delta") == "The user wants a greeting; answer plainly."
+        assert _text(events) == "Hello!"
+        assert "<thinking>" not in _text(events) and "</thinking>" not in _text(events)
+
+    def test_a_pinned_inline_source_asks_too(self, monkeypatch):
+        client, _ = _run_scripted(monkeypatch, _obeys, reasoning_source=SOURCE_INLINE)
+        assert _asked_inline(client.chat.completions.sent[0])
+
+    @pytest.mark.parametrize("size", [1, 2, 3, 4, 7, 12])
+    def test_tags_split_at_every_chunk_size_never_reach_the_answer(self, monkeypatch, size):
+        text = "<thinking>plan, then do it</thinking>Done in two steps."
+
+        def answer(request):
+            return [_Chunk([_Choice(_Delta(content=text[i : i + size]))]) for i in range(0, len(text), size)]
+
+        _, events = _run_scripted(monkeypatch, answer)
+        assert _text(events) == "Done in two steps."
+        assert _text(events, "reasoning_delta") == "plan, then do it"
+        assert "<" not in _text(events) and ">" not in _text(events)
+
+    def test_a_native_reasoning_model_gets_no_note(self, monkeypatch):
+        # An ``auto`` provider cannot be known native until it streams, so the
+        # instruction rides along; what matters is that the native reasoning is
+        # shown as-is and no note is ever asked on top of it.
+        client, events = _run_scripted(monkeypatch, _native)
+        assert len(client.chat.completions.sent) == 1
+        assert _text(events, "reasoning_delta") == "Considered the greeting."
+        assert _text(events) == "Hi!"
+        assert events[-1]["thinking"] == []
+
+    def test_a_pinned_native_source_is_not_asked(self, monkeypatch):
+        client, _ = _run_scripted(monkeypatch, _native, reasoning_source=SOURCE_NATIVE)
+        assert not _asked_inline(client.chat.completions.sent[0])
+
+    def test_a_model_that_ignores_the_instruction_still_gets_the_note(self, monkeypatch):
+        def answer(request):
+            if "working note" in (request["messages"][-1].get("content") or ""):
+                return [_Chunk([_Choice(_Delta(content="They said hi; reply briefly."))])]
+            return _ignores(request)
+
+        client, events = _run_scripted(monkeypatch, answer)
+        # Asked for tags, then asked once for a note as the last resort.
+        assert _asked_inline(client.chat.completions.sent[0])
+        assert "working note" in client.chat.completions.sent[-1]["messages"][-1]["content"]
+        assert _text(events) == "Here you go."
+        assert "They said hi; reply briefly." in _text(events, "reasoning_delta")
+        assert events[-1]["thinking"] == ["They said hi; reply briefly."]
+
+    def test_a_model_that_obeys_gets_no_note(self, monkeypatch):
+        client, events = _run_scripted(monkeypatch, _obeys)
+        assert len(client.chat.completions.sent) == 1
+        assert events[-1]["thinking"] == []
+
+    def test_a_quiet_tool_round_does_not_get_a_note_before_the_next_round(self, monkeypatch):
+        # Round 1 calls a read and writes no thinking. In this mode the note is
+        # the turn's last resort, asked once when the turn ends — never a model
+        # call of its own before the next round, which would eat a scripted round.
+        def answer(request):
+            if len(request["messages"]) <= 2:
+                return [_Chunk([_Choice(_Delta(tool_calls=[_ToolCall(0, "c1", "describe", {"entity": "project"})]))])]
+            return [_Chunk([_Choice(_Delta(content="<thinking>Looked it up.</thinking>Done."))])]
+
+        client, events = _run_scripted(monkeypatch, answer)
+        assert len(client.chat.completions.sent) == 2
+        assert _text(events) == "Done."
+        assert _text(events, "reasoning_delta") == "Looked it up."
+
+
+@pytest.mark.unit
+class TestInlineInstructionScope:
+    def test_the_turn_replies_do_not_carry_the_instruction(self, monkeypatch):
+        # Round 1 writes tags and calls a read, so a second round asks again.
+        # Each request's own conversation (system prompt aside) must not repeat
+        # the instruction: it belongs to the trailing message of that request.
+        def answer(request):
+            if len(request["messages"]) <= 2:
+                return [
+                    _Chunk([_Choice(_Delta(content="<thinking>One lookup first.</thinking>"))]),
+                    _Chunk([_Choice(_Delta(tool_calls=[_ToolCall(0, "c1", "describe", {"entity": "project"})]))]),
+                ]
+            return [_Chunk([_Choice(_Delta(content="<thinking>Now I know.</thinking>Done."))])]
+
+        client, events = _run_scripted(monkeypatch, answer)
+        assert len(client.chat.completions.sent) == 2
+        for request in client.chat.completions.sent:
+            originals = request["messages"][:-1]
+            assert all("Begin every reply" not in str(m.get("content") or "") for m in originals)
+        assert _text(events) == "Done."
+        assert _text(events, "reasoning_delta") == "One lookup first.Now I know."
+
+
+class _Function:
+    def __init__(self, name, arguments):
+        self.name = name
+        self.arguments = arguments
+
+
+class _ToolCall:
+    def __init__(self, index, id, name, arguments):
+        self.index = index
+        self.id = id
+        self.function = _Function(name, json.dumps(arguments))

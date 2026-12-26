@@ -90,6 +90,7 @@ from plane.utils.copilot_text import (
 )
 from plane.utils.copilot_resilience import extract_usage, stream_completion
 from plane.utils.copilot_thinking import (
+    INLINE_THINKING_INSTRUCTION,
     SOURCE_AUTO,
     SOURCE_FALLBACK,
     SOURCE_INLINE,
@@ -98,6 +99,7 @@ from plane.utils.copilot_thinking import (
     native_reasoning,
     resolve_source,
     strip_inline_thinking,
+    wants_inline_thinking,
 )
 from plane.utils.copilot_tracing import (
     current_trace_id,
@@ -1958,8 +1960,8 @@ WORKING_NOTE_MAX_TOKENS = 160
 WORKING_NOTE_MAX_CHARS = 900
 WORKING_NOTE_TEMPERATURE = 0.3
 
-# The fallback working note: asked only when the provider showed no reasoning of
-# its own (no native reasoning field, no inline <thinking> block). Kept separate
+# The fallback working note: the last resort, asked only when a turn that was
+# told to write inline ``<thinking>`` produced no thinking at all. Kept separate
 # from the system prompt on purpose — it is a question about this turn, and its
 # answer is display-only, so folding it into the cached prefix would cost every
 # provider a cache miss and risk teaching the model to narrate in answers.
@@ -1967,9 +1969,10 @@ _WORKING_NOTE_PROMPT = (
     "Before {phase}, write one short working note in plain words — two or three "
     "sentences, no headings, no lists, no markdown: what you understood the "
     "person asked for, what you are about to do and why, and anything you "
-    "noticed that changes the plan. Be specific to this request. This note is "
-    "shown to the person as your thinking; it is not part of your answer, so "
-    "write nothing else and do not call a tool."
+    "noticed that changes the plan. Be specific to this request. Put it inside "
+    "<thinking>…</thinking> tags and write nothing else: it is shown to the "
+    "person as your thinking, it is not part of your answer, and you must not "
+    "call a tool."
 )
 
 
@@ -2021,6 +2024,8 @@ def _build_system_prompt(disabled_tools: set[str]) -> str:
     injected separately as a user-role message (``_build_context_message``) so a
     title or file name can never act as a system instruction. The prompt is
     identical across turns with different context, so the provider can cache it.
+    The inline-thinking instruction is not part of it for the same reason: it is
+    added per request (see ``_loop``), so the cached prefix stays stable.
     """
     system = SYSTEM_PROMPT
     if disabled_tools:
@@ -2164,6 +2169,7 @@ def run_loop(
     parallel_tool_calls: bool = False,
     origin=None,
     thinking_override: str = SOURCE_AUTO,
+    provider=None,
 ) -> Generator[dict, None, None]:
     """Run one assistant turn's streaming loop, with its step titles wired in.
 
@@ -2171,6 +2177,8 @@ def run_loop(
     owns the turn's :class:`~plane.utils.copilot.step_titles.StepTitler` (off
     unless the workspace switched model-written step titles on) and closes it
     however the loop ends, then hands everything else to :func:`_loop`.
+    ``provider`` (optional) says how the provider resolves its reasoning, which
+    decides whether a turn without thinking gets the last-resort note.
     """
     # Model-written step titles: off unless the workspace switched them on.
     # ``run_loop`` is not handed the turn's provider, so the titler resolves the
@@ -2179,6 +2187,8 @@ def run_loop(
     # Whether the turn already showed any thinking of its own, read off the
     # events as they pass, so the fallback note is only asked when none did.
     showed_thinking = False
+    # Inline mode, last resort: the turn may have written <thinking> rounds ago.
+    turn_used_tags = False
     try:
         for event in _loop(
             client,
@@ -2195,14 +2205,30 @@ def run_loop(
             origin=origin,
             titler=titler,
             thinking_override=thinking_override,
+            provider=provider,
         ):
             if event.get("type") == "reasoning_delta":
                 showed_thinking = True
+            if event.get("type") == "done":
+                if event.pop("used_tags", False):
+                    turn_used_tags = True
             # ``done`` is held until after the closing note, so the panel reads
             # thought, steps, the last thought, then the answer settling.
             if event.get("type") == "done":
-                source = event.pop("thinking_source", SOURCE_AUTO)
-                if source == SOURCE_FALLBACK and not showed_thinking:
+                # ``run_loop`` is also called directly, with no provider to ask
+                # how it resolves its reasoning: there the note path is unchanged.
+                if provider is not None:
+                    source = resolve_source(getattr(provider, "reasoning_source", "") or "")
+                else:
+                    source = thinking_override
+                # In ``auto``/``inline`` mode the model was told up front to
+                # write <thinking>; only a turn that ignored it gets the note.
+                if source in (SOURCE_AUTO, SOURCE_INLINE) and (turn_used_tags or showed_thinking):
+                    yield event
+                    continue
+                # Anything else with no thinking at all (no provider to ask, a
+                # pinned fallback, a native model that sent nothing) gets it.
+                if not showed_thinking:
                     note = ""
                     for piece in _final_note(client, model, conversation):
                         note += piece["text"]
@@ -2243,6 +2269,7 @@ def _loop(
     origin=None,
     titler=None,
     thinking_override: str = SOURCE_AUTO,
+    provider=None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -2279,16 +2306,28 @@ def _loop(
     # document reuses its name instead of looking it up again (see _read_signature).
     turn_reads: set = set()
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
+    # Whether any earlier round had native reasoning or wrote an inline tag, so
+    # the inline instruction is only asked once, and only where it applies.
+    saw_native = False
+    wrote_tags = False
 
     for round_index in range(MAX_TOOL_ROUNDS):
         # The turn's working notes outlive a round; whether this round has a
         # source of its own is judged afresh, so a provider that turns its
         # reasoning on mid-turn is still read.
         thinking_source = thinking_override
+        # Inline mode, first resort: a provider with no reasoning channel is told
+        # once to write its working inside <thinking> tags, so the thought streams
+        # word by word in the same round. It goes on the last message of this
+        # request only — never into the conversation, which the next turn replays
+        # and which a note-call copy would otherwise carry.
+        ask_inline = wants_inline_thinking(thinking_source, saw_native, wrote_tags)
         # ``fallback``, before the work: the round after a tool round is about to
         # keep working, so the model says why first, and the panel reads the
         # note, then the steps it leads to. Asked before the request so it never
-        # needs a round of its own.
+        # needs a round of its own. The pinned override only: ``auto``/``inline``
+        # rounds that wrote no thinking stay quiet here, and get the turn's one
+        # last-resort note at the end.
         if round_index > 0 and thinking_override == SOURCE_FALLBACK and "work" not in noted_phases:
             noted_phases.add("work")
             note = ""
@@ -2314,11 +2353,20 @@ def _loop(
         model_span = start_model_span(model, round_index, len(tools))
         model_started = time.monotonic()
         round_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+        # A copy, so the turn's conversation stays what the user sent; only this
+        # request's trailing message carries the inline instruction.
+        request_messages = conversation
+        if ask_inline and conversation:
+            last = conversation[-1]
+            request_messages = [
+                *conversation[:-1],
+                {**last, "content": f"{last.get('content') or ''}\n\n{INLINE_THINKING_INSTRUCTION}"},
+            ]
         try:
             stream = stream_completion(
                 client,
                 model=model,
-                messages=conversation,
+                messages=request_messages,
                 tools=tools,
                 max_tokens=max_tokens,
                 parallel_tool_calls=parallel_tool_calls,
@@ -2360,6 +2408,7 @@ def _loop(
                 reasoning = native_reasoning(delta)
                 if reasoning and thinking_source in (SOURCE_AUTO, SOURCE_NATIVE):
                     thinking_source = SOURCE_NATIVE
+                    saw_native = True
                     yield {"type": "reasoning_delta", "text": reasoning}
                 if delta.content:
                     raw = delta.content
@@ -2373,6 +2422,8 @@ def _loop(
                             thinking_source = SOURCE_INLINE
                         if thinking and thinking_source != SOURCE_INLINE:
                             thinking = ""
+                    if thinking_parser.seen_tag:
+                        wrote_tags = True
                     if thinking:
                         yield {"type": "reasoning_delta", "text": thinking}
                     if clean:
@@ -2410,11 +2461,15 @@ def _loop(
         # ``fallback``: the provider showed no reasoning of its own, so ask for a
         # short working note in plain words before the tools run and before the
         # final answer. It is the same model, the same call stream, and the note
-        # is display-only — see below. A model that did write reasoning never
-        # gets asked, so nothing appears twice.
+        # A model that did write reasoning never gets asked, so nothing appears
+        # twice.
         # ``auto`` reaching here means the round showed neither a reasoning field
-        # nor an inline tag: the fallback is this round's source.
-        if thinking_source == SOURCE_AUTO:
+        # nor an inline tag. In inline mode it simply ends as a round without
+        # thinking: the note is the turn's last resort, asked by ``run_loop``.
+        # ``thinking_source`` must not be read by the round that follows: it ends
+        # ``auto`` here, and a note gate keyed on it would fire an extra model
+        # call mid-turn (which is why that gate reads the pinned override).
+        if thinking_source == SOURCE_AUTO and not ask_inline:
             thinking_source = SOURCE_FALLBACK
         # The model finished this round cleanly: close its span with the round's
         # latency and the token usage this round consumed.
@@ -2773,9 +2828,9 @@ def _loop(
         "proposed": proposed,
         "usage": usage,
         "thinking": thinking_notes,
-        # A round that called tools already asked for the "before the work" note
-        # itself; then the turn is done and needs no closing note.
-        "thinking_source": "" if "work" in noted_phases else thinking_source,
+        # Whether the model wrote inline tags this turn, so ``run_loop`` knows a
+        # model that obeyed needs no closing note.
+        "used_tags": wrote_tags,
     }
 
 
@@ -2832,6 +2887,7 @@ def _propose_turn(
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
             origin=origin,
             thinking_override=thinking_override,
+            provider=provider,
         ):
             if event.get("type") == "done" and not event.get("trace_id"):
                 yield {**event, "trace_id": current_trace_id()}
@@ -3032,6 +3088,7 @@ def _resume_turn(
             loaded_areas=loaded_areas,
             max_tokens=getattr(provider, "max_tokens", None),
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
+            provider=provider,
         ):
             if event.get("type") == "done" and not event.get("trace_id"):
                 yield {**event, "trace_id": current_trace_id()}
