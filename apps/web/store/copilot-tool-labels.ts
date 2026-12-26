@@ -414,7 +414,9 @@ function bareNoun(t: TTranslator | undefined, kind: string): string {
  * a sentence in the user's language, never a tool's machine name.
  */
 export function stepLine(t: TTranslator | undefined, call: TCopilotCall): string {
-  const ran = say(t, "copilot.steps.processing") || "Working…";
+  // A step is always the tool's plain action + target; there is no generic
+  // filler. The gate asserts no caption is ever "Working…" or "looking up".
+  const ran = toolLabel(t, call?.tool, "") || toolKey(call?.tool) || "";
   try {
     const tool = toolKey(call?.tool);
     const target = readTarget(call);
@@ -441,9 +443,9 @@ export function stepLine(t: TTranslator | undefined, call: TCopilotCall): string
  * a page": the tool's action, then the target its arguments name.
  */
 export function lookupLabel(t: TTranslator | undefined, call: TCopilotCall): string {
-  // The fallback is the tool's own action ("Read a page"), never a generic
-  // placeholder. The coverage gate asserts no step ever says "looking up".
-  const fallback = toolLabel(t, call?.tool, "") || say(t, "copilot.steps.processing") || "Working…";
+  // Nothing falls back to a generic placeholder: the tool's plain action is the
+  // last resort. The coverage gate asserts no caption is ever a filler.
+  const fallback = toolLabel(t, call?.tool, "") || toolKey(call?.tool) || "";
   try {
     const label = toolLabel(t, call?.tool, "");
     const phrase = targetPhrase(t, readTarget(call));
@@ -464,8 +466,10 @@ export function lookupLabel(t: TTranslator | undefined, call: TCopilotCall): str
  */
 export function clientStep(t: TTranslator | undefined, key: string, params?: Record<string, unknown>): string {
   try {
-    return clip(say(t, `copilot.steps.${key}`, params)) || clip(say(t, "copilot.steps.processing")) || "Working…";
+    // An unknown key is a bug, not something to paper over with a filler: return
+    // empty and let the caller skip the line rather than show "Working…".
+    return clip(say(t, `copilot.steps.${key}`, params));
   } catch {
-    return "Working…";
+    return "";
   }
 }

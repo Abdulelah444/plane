@@ -224,6 +224,12 @@ export type TAICopilotSessionMessage = TAICopilotMessage & {
   cards?: unknown[];
   tool_results?: unknown[];
   trace_id?: string;
+  /** The turn's thinking timeline, display-only, collapsed on reload. */
+  thinking?: unknown[];
+  /** The server-stamped timing, so a reload shows the same "Worked for Ns". */
+  started_at?: string;
+  finished_at?: string;
+  duration_seconds?: number;
   feedback?: TAICopilotMessageFeedback;
   /**
    * The fenced visuals an assistant answer shows (`{kind, index, caption?}`), in

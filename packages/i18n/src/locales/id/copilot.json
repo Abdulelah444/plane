@@ -70,7 +70,8 @@
       "export_chat": "Ekspor obrolan sebagai Markdown",
       "export_chat_named": "Ekspor obrolan {title} sebagai Markdown",
       "chat_copied": "Disalin",
-      "chat_downloaded": "Diunduh"
+      "chat_downloaded": "Diunduh",
+      "internal_steps": "Langkah internal"
     },
     "message_actions": {
       "copy": "Salin jawaban",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Mengusulkan perubahan",
       "proposing_a_plan": "Mengusulkan rencana {count} langkah",
-      "looking_something_up": "Mencari sesuatu",
       "applying_decision": "Menerapkan keputusan Anda…",
       "processing": "Bekerja…",
       "verb_creating": "Membuat",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts} pemikiran, {steps} langkah",
     "step_group": "{count} langkah",
     "show_timeline": "Tampilkan linimasa",
-    "hide_timeline": "Sembunyikan linimasa"
+    "hide_timeline": "Sembunyikan linimasa",
+    "group_with_verb": "{verb} {count} item"
   }
 }

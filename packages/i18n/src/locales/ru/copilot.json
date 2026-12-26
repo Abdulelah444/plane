@@ -70,7 +70,8 @@
       "export_chat": "Экспортировать чат в Markdown",
       "export_chat_named": "Экспортировать чат {title} в Markdown",
       "chat_copied": "Скопировано",
-      "chat_downloaded": "Загружено"
+      "chat_downloaded": "Загружено",
+      "internal_steps": "Внутренние шаги"
     },
     "message_actions": {
       "copy": "Копировать ответ",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Предлагаю изменение",
       "proposing_a_plan": "Предлагаю план из {count, plural, one{# шага} few{# шагов} many{# шагов}}",
-      "looking_something_up": "Ищу информацию",
       "applying_decision": "Применяю ваше решение…",
       "processing": "Работаю…",
       "verb_creating": "Создаю",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# мысль} few{# мысли} many{# мыслей} other{# мысли}}, {steps, plural, one{# шаг} few{# шага} many{# шагов} other{# шага}}",
     "step_group": "{count, plural, one{# шаг} few{# шага} many{# шагов} other{# шага}}",
     "show_timeline": "Показать хронологию",
-    "hide_timeline": "Скрыть хронологию"
+    "hide_timeline": "Скрыть хронологию",
+    "group_with_verb": "{verb} {count, plural, one{# элемент} few{# элемента} many{# элементов} other{# элемента}}"
   }
 }

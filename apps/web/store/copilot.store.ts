@@ -253,6 +253,8 @@ export type TCopilotTurnPart = {
   text: string;
   /** The turn's sequence number: the panel renders by this, never regrouping. */
   seq?: string;
+  /** A plumbing step (loading tools): hidden from the timeline, shown in debug. */
+  internal?: boolean;
   seconds?: number;
   /** A step standing in for a call until the server sends its own line. */
   placeholder?: boolean;
@@ -323,6 +325,12 @@ export type TCopilotTurn = TAICopilotMessage & {
   stopped?: boolean;
   /** When the turn started streaming, for the elapsed-time "Thinking…" line. */
   startedAt?: number;
+  /** The server-stamped end time (epoch ms), so a reload shows the real duration. */
+  finishedAt?: number;
+  /** The server's own turn duration in seconds (0 while still streaming). */
+  durationSeconds?: number;
+  /** The applied event ids, so a resume-after-drop never replays a duplicate. */
+  seenSeqs?: Set<string>;
   /** The W3C trace id of the turn's trace (empty when tracing is off), kept so
    * the transcript can link back to Langfuse. */
   traceId?: string;
@@ -389,8 +397,8 @@ function thinkingParts(message: unknown): TCopilotTurnPart[] {
         ): entry is { kind?: string; text?: string; seconds?: number; internal?: boolean } & Record<string, unknown> =>
           Boolean(entry)
       )
-      // Plumbing stays out of the visible timeline (it lives only for the debug view).
-      .filter((entry) => !entry.internal)
+      // Plumbing is kept (with ``internal``) so the admin debug view can list it,
+      // but the visible timeline omits it in ``timelineBlocks``.
       .filter((entry) => (entry.kind === "thought" || entry.kind === "step") && Boolean(entry.text))
       .map((entry, index) => ({
         id: `loaded-part-${index}`,
@@ -399,12 +407,17 @@ function thinkingParts(message: unknown): TCopilotTurnPart[] {
         // The sequence number is stored so a reload renders the same order.
         seq: typeof entry.seq === "string" ? entry.seq : undefined,
         seconds: typeof entry.seconds === "number" ? entry.seconds : undefined,
+        internal: entry.internal === true,
         // A step the server kept with its call and result opens after a reload too.
         callId: typeof entry.call_id === "string" ? entry.call_id : undefined,
         tool: typeof entry.tool === "string" ? entry.tool : undefined,
         arguments: (entry.arguments as Record<string, unknown> | undefined) ?? undefined,
         result: (entry.result as Record<string, unknown> | undefined) ?? undefined,
       }))
+      // A stored timeline is trusted to be in order, but sort by seq so a message
+      // written by an older worker (or by hand) still renders correctly.
+      // oxlint-disable-next-line unicorn/no-array-sort -- a fresh array; toSorted needs es2023
+      .sort((a, b) => (a.seq ?? "\uffff").localeCompare(b.seq ?? "\uffff"))
   );
 }
 
@@ -1164,6 +1177,8 @@ export class CopilotStore implements ICopilotStore {
 
   /** Compact activity lines shown while a turn works; no blank chat. */
   pushStep = (turn: TCopilotTurn, text: string, seq?: string) => {
+    // An empty caption (an unknown client-step key) is a bug, not a filler line.
+    if (!text.trim()) return;
     runInAction(() => this.appendPart(turn, "step", text, seq));
   };
 
@@ -1199,7 +1214,11 @@ export class CopilotStore implements ICopilotStore {
       placeholder: placeholder !== false,
       callId: typeof placeholder === "string" ? placeholder : undefined,
     };
-    turn.parts = [...parts, part];
+    // A resume replays events from ``last_id``; keep parts ordered by sequence so
+    // a dropped connection that re-delivers an earlier event cannot reorder the
+    // timeline. Parts without a seq (client-initiated steps) sort last.
+    // oxlint-disable-next-line unicorn/no-array-sort -- fresh array; toSorted needs es2023
+    turn.parts = [...parts, part].sort((a, b) => (a.seq ?? "\uffff").localeCompare(b.seq ?? "\uffff"));
     if (kind === "step") this.mirrorSteps(turn);
     return part;
   };
@@ -1257,6 +1276,15 @@ export class CopilotStore implements ICopilotStore {
     const turn = this.findTurn(turnId);
     if (!turn) return;
     const e = event as TAICopilotStreamEvent;
+    // A resume after a dropped connection replays events from ``last_id``; the
+    // same event can arrive twice (a stale cursor) and two events can arrive
+    // out of order. Dedup on the exact stream entry id (``seenSeqs``) and let
+    // ``appendPart`` sort by seq, so the timeline is identical either way.
+    if (e.seq) {
+      if (!turn.seenSeqs) turn.seenSeqs = new Set<string>();
+      if (turn.seenSeqs.has(e.seq)) return;
+      turn.seenSeqs.add(e.seq);
+    }
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
       // ``turns`` is observable.ref and this mutates in place: without the tick
@@ -1339,14 +1367,10 @@ export class CopilotStore implements ICopilotStore {
         // under the call id so the server's specific line for the same call
         // replaces it rather than adding a second (this is the placeholder the
         // removed "looking something up" used to be). Its caption is the tool's
-        // plain action and target, built like any step.
-        this.appendPart(
-          turn,
-          "step",
-          lookupLabel(this.translate, { tool: e.tool, arguments: e.arguments }),
-          e.seq,
-          e.id ?? true
-        );
+        // plain action and target; an empty caption (unknown tool) is skipped.
+        const caption = lookupLabel(this.translate, { tool: e.tool, arguments: e.arguments });
+        if (!caption.trim()) return;
+        this.appendPart(turn, "step", caption, e.seq, e.id ?? true);
         const added = this.lastStep(turn);
         if (added) {
           added.tool = e.tool;
@@ -2200,6 +2224,12 @@ export class CopilotStore implements ICopilotStore {
       error: typeof message.error === "string" ? message.error : undefined,
       traceId: typeof message.trace_id === "string" ? message.trace_id : undefined,
       feedback: message.feedback,
+      // The server-stamped timing; ``startedAt`` stays the client wall-clock used
+      // live, but a reload draws "Worked for Ns" from the stored duration so it
+      // reads the same as when the turn finished.
+      startedAt: typeof message.started_at === "string" ? Math.round(Date.parse(message.started_at)) : undefined,
+      finishedAt: typeof message.finished_at === "string" ? Math.round(Date.parse(message.finished_at)) : undefined,
+      durationSeconds: typeof message.duration_seconds === "number" ? message.duration_seconds : undefined,
       // Which fences are drawn as visuals: the server's record, so a reload draws
       // exactly what the stream did.
       visuals: Array.isArray(message.visuals) ? message.visuals : undefined,

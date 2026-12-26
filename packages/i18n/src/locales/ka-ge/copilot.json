@@ -70,7 +70,8 @@
       "export_chat": "ჩატის ექსპორტი Markdown-ად",
       "export_chat_named": "ჩატის {title} ექსპორტი Markdown-ად",
       "chat_copied": "დაკოპირებულია",
-      "chat_downloaded": "ჩამოტვირთულია"
+      "chat_downloaded": "ჩამოტვირთულია",
+      "internal_steps": "შიდა ნაბიჯები"
     },
     "message_actions": {
       "copy": "პასუხის კოპირება",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "იწინადადება ცვლილება",
       "proposing_a_plan": "იწინადადება {count}-ნაბიჯიანი გეგმა",
-      "looking_something_up": "ინფორმაციის ძიება",
       "applying_decision": "თქვენი გადაწყვეტილება გამოიყენება…",
       "processing": "მუშავდება…",
       "verb_creating": "იქმნება:",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# აზრი} other{# აზრი}}, {steps, plural, one{# ნაბიჯი} other{# ნაბიჯი}}",
     "step_group": "{count, plural, one{# ნაბიჯი} other{# ნაბიჯი}}",
     "show_timeline": "დროის ხაზის ჩვენება",
-    "hide_timeline": "დროის ხაზის დამალვა"
+    "hide_timeline": "დროის ხაზის დამალვა",
+    "group_with_verb": "{verb} {count, plural, one{# ელემენტი} other{# ელემენტი}}"
   }
 }

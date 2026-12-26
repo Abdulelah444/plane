@@ -70,7 +70,8 @@
       "export_chat": "채팅을 Markdown으로 내보내기",
       "export_chat_named": "채팅 {title}을(를) Markdown으로 내보내기",
       "chat_copied": "복사됨",
-      "chat_downloaded": "다운로드됨"
+      "chat_downloaded": "다운로드됨",
+      "internal_steps": "내부 단계"
     },
     "message_actions": {
       "copy": "답변 복사",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "변경을 제안하는 중입니다",
       "proposing_a_plan": "{count}단계 계획을 제안하는 중입니다",
-      "looking_something_up": "정보를 찾는 중입니다",
       "applying_decision": "결정을 적용하는 중입니다…",
       "processing": "작업 중…",
       "verb_creating": "생성 중:",
@@ -856,6 +856,7 @@
     "work_summary": "생각 {thoughts}개, 단계 {steps}개",
     "step_group": "{count}개의 단계",
     "show_timeline": "타임라인 표시",
-    "hide_timeline": "타임라인 숨기기"
+    "hide_timeline": "타임라인 숨기기",
+    "group_with_verb": "{verb} {count}개"
   }
 }

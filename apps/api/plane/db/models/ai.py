@@ -407,6 +407,14 @@ class CopilotMessage(BaseModel):
     # reaches the model, a document, or the answer — and kept so a reload shows
     # the thinking collapsed exactly as it streamed.
     thinking = models.JSONField(default=list, blank=True)
+    # The turn's elapsed time, stamped by the worker when it finishes, so a
+    # reload renders the same "Worked for Ns" as the live run did. ``0`` while
+    # the turn is still streaming (or for turns persisted before this field).
+    duration_seconds = models.PositiveIntegerField(default=0)
+    # The server's own start and finish wall-clock, kept for the debug view and
+    # so a future client can render exact timestamps instead of a duration.
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Copilot Message"

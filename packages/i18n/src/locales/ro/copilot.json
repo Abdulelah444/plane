@@ -70,7 +70,8 @@
       "export_chat": "Exportă conversația ca Markdown",
       "export_chat_named": "Exportă conversația {title} ca Markdown",
       "chat_copied": "Copiat",
-      "chat_downloaded": "Descărcat"
+      "chat_downloaded": "Descărcat",
+      "internal_steps": "Pași interni"
     },
     "message_actions": {
       "copy": "Copiază răspunsul",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Propun o modificare",
       "proposing_a_plan": "Propun un plan cu {count, plural, one{# pas} few{# pași} other{# de pași}}",
-      "looking_something_up": "Caut o informație",
       "applying_decision": "Aplic decizia dumneavoastră…",
       "processing": "Lucrez…",
       "verb_creating": "Creez",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# gând} few{# gânduri} other{# de gânduri}}, {steps, plural, one{# pas} few{# pași} other{# de pași}}",
     "step_group": "{count, plural, one{# pas} few{# pași} other{# de pași}}",
     "show_timeline": "Afișează cronologia",
-    "hide_timeline": "Ascunde cronologia"
+    "hide_timeline": "Ascunde cronologia",
+    "group_with_verb": "{verb} {count, plural, one{# lucru} few{# lucruri} other{# de lucruri}}"
   }
 }

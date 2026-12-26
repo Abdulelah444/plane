@@ -1112,6 +1112,14 @@ class CopilotSessionView(BaseAPIView):
             # reload exactly as it did while streaming. Nothing is stored twice.
             if message.role == CopilotMessage.ROLE_ASSISTANT and "```" in message.content:
                 entry["visuals"] = visual_fences(message.content)
+            # The turn's server-stamped timing, so a reload renders the same
+            # "Worked for Ns" as the live run (not a re-computed wall-clock).
+            if message.started_at:
+                entry["started_at"] = message.started_at.isoformat()
+            if message.finished_at:
+                entry["finished_at"] = message.finished_at.isoformat()
+            if message.duration_seconds:
+                entry["duration_seconds"] = message.duration_seconds
             messages.append(entry)
         return messages
 

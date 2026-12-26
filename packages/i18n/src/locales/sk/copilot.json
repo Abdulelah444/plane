@@ -70,7 +70,8 @@
       "export_chat": "Exportovať chat ako Markdown",
       "export_chat_named": "Exportovať chat {title} ako Markdown",
       "chat_copied": "Skopírované",
-      "chat_downloaded": "Stiahnuté"
+      "chat_downloaded": "Stiahnuté",
+      "internal_steps": "Interné kroky"
     },
     "message_actions": {
       "copy": "Kopírovať odpoveď",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Navrhujem zmenu",
       "proposing_a_plan": "Navrhujem plán s {count, plural, one{# krokom} few{# krokmi} other{# krokmi}}",
-      "looking_something_up": "Niečo vyhľadávam",
       "applying_decision": "Vykonávam vaše rozhodnutie…",
       "processing": "Pracujem…",
       "verb_creating": "Vytváram",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# myšlienka} few{# myšlienky} many{# myšlienky} other{# myšlienok}}, {steps, plural, one{# krok} few{# kroky} many{# kroky} other{# krokov}}",
     "step_group": "{count, plural, one{# krok} few{# kroky} many{# kroky} other{# krokov}}",
     "show_timeline": "Zobraziť časovú os",
-    "hide_timeline": "Skryť časovú os"
+    "hide_timeline": "Skryť časovú os",
+    "group_with_verb": "{verb} {count, plural, one{# položka} few{# položky} many{# položky} other{# položiek}}"
   }
 }

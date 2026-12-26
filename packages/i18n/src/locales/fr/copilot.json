@@ -70,7 +70,8 @@
       "export_chat": "Exporter le chat en Markdown",
       "export_chat_named": "Exporter le chat {title} en Markdown",
       "chat_copied": "Copié",
-      "chat_downloaded": "Téléchargé"
+      "chat_downloaded": "Téléchargé",
+      "internal_steps": "Étapes internes"
     },
     "message_actions": {
       "copy": "Copier la réponse",
@@ -221,7 +222,6 @@
       "lookup_line": "{action} : {target}",
       "proposing_a_change": "Proposition d’une modification",
       "proposing_a_plan": "Proposition d’un plan de {count, plural, one{# étape} other{# étapes}}",
-      "looking_something_up": "Recherche d’une information",
       "applying_decision": "Application de votre décision…",
       "processing": "En cours…",
       "verb_creating": "Création de",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# pensée} many{# pensées} other{# pensées}}, {steps, plural, one{# étape} many{# étapes} other{# étapes}}",
     "step_group": "{count, plural, one{# étape} many{# étapes} other{# étapes}}",
     "show_timeline": "Afficher la chronologie",
-    "hide_timeline": "Masquer la chronologie"
+    "hide_timeline": "Masquer la chronologie",
+    "group_with_verb": "{verb} {count, plural, one{# chose} many{# choses} other{# choses}}"
   }
 }

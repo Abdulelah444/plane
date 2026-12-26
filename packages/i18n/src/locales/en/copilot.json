@@ -70,7 +70,8 @@
       "export_chat": "Export chat as Markdown",
       "export_chat_named": "Export chat {title} as Markdown",
       "chat_copied": "Copied",
-      "chat_downloaded": "Downloaded"
+      "chat_downloaded": "Downloaded",
+      "internal_steps": "Internal steps"
     },
     "message_actions": {
       "copy": "Copy answer",
@@ -215,6 +216,7 @@
     "worked_for": "Worked for {seconds, plural, one{# second} other{# seconds}}",
     "work_summary": "{thoughts, plural, one{# thought} other{# thoughts}}, {steps, plural, one{# step} other{# steps}}",
     "step_group": "{count, plural, one{# step} other{# steps}}",
+    "group_with_verb": "{verb} {count, plural, one{# thing} other{# things}}",
     "show_timeline": "Show timeline",
     "hide_timeline": "Hide timeline",
     "steps": {
@@ -226,7 +228,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Proposing a change",
       "proposing_a_plan": "Proposing a plan of {count, plural, one{# step} other{# steps}}",
-      "looking_something_up": "Looking something up",
       "applying_decision": "Applying your decision…",
       "processing": "Working…",
       "verb_creating": "Creating",

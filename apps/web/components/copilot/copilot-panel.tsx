@@ -115,6 +115,8 @@ type TCopilotTimelineBlock = {
 function timelineBlocks(parts: TCopilotTurnPart[]): TCopilotTimelineBlock[] {
   const blocks: TCopilotTimelineBlock[] = [];
   for (const part of parts) {
+    // Plumbing steps are for the debug view, never the visible timeline.
+    if (part.internal) continue;
     const last = blocks[blocks.length - 1];
     if (last && last.kind === part.kind && part.kind === "step") {
       last.parts.push(part);
@@ -123,6 +125,29 @@ function timelineBlocks(parts: TCopilotTurnPart[]): TCopilotTimelineBlock[] {
     blocks.push({ id: part.id, kind: part.kind, parts: [part] });
   }
   return blocks;
+}
+
+/**
+ * The collapsed label for a run of steps: a shared verb and a count ("Listed 3
+ * things"), or the short list when there are only a couple of distinct targets
+ * ("Listing projects, modules"). Never the first step's caption alone, which
+ * would misread a group of three different reads as just one.
+ */
+function stepGroupLabel(t: TTranslator, parts: TCopilotTurnPart[]): string {
+  // The leading verb of each caption is its action ("Listing", "Reading").
+  const verbs = [...new Set(parts.map((part) => (part.text.trim().split(/\s+/)[0] || "").toLowerCase()))].filter(
+    Boolean
+  );
+  if (parts.length === 1) return parts[0].text;
+  // Two distinct targets are short enough to name; more fold into a count.
+  if (parts.length <= 2 && verbs.length > 1) {
+    return parts.map((part) => part.text.trim()).join(", ");
+  }
+  const verb = verbs.length === 1 ? verbs[0].replace(/^./, (c) => c.toUpperCase()) : "";
+  const count = parts.length;
+  return verb && verbs.length === 1
+    ? t("copilot.group_with_verb", { verb, count })
+    : t("copilot.step_group", { count });
 }
 
 /**
@@ -138,7 +163,7 @@ function timelineBlocks(parts: TCopilotTurnPart[]): TCopilotTimelineBlock[] {
  * "Worked for Ns" summary above the answer. ``display`` is the per-user default.
  */
 function CopilotTimeline(props: {
-  turn: { state: string; parts?: TCopilotTurnPart[]; startedAt?: number };
+  turn: { state: string; parts?: TCopilotTurnPart[]; startedAt?: number; durationSeconds?: number };
   display: TReasoningDisplay;
 }) {
   const { t } = useTranslation();
@@ -178,7 +203,11 @@ function CopilotTimeline(props: {
   if (parts.length === 0 || props.display === "hidden") return null;
 
   // Settled work shows how long it took; a streaming turn has no finished time.
-  const elapsed = props.turn.startedAt ? Math.max(1, Math.round((Date.now() - props.turn.startedAt) / 1000)) : 1;
+  // The server's stored duration wins on a reload (so it reads the same as when
+  // the turn finished); while streaming it is the client's live wall-clock.
+  const elapsed =
+    props.turn.durationSeconds ||
+    (props.turn.startedAt ? Math.max(1, Math.round((Date.now() - props.turn.startedAt) / 1000)) : 1);
   const summaryLabel = `${t("copilot.worked_for", { seconds: elapsed })} — ${t("copilot.work_summary", {
     thoughts,
     steps,
@@ -245,13 +274,11 @@ function CopilotTimeline(props: {
                 </li>
               );
             }
-            // A run of steps: one compact row when collapsed, one row per step open.
-            const groupLabel =
-              block.parts.length > 1
-                ? `${block.parts[0].text}`.length > 0
-                  ? `${block.parts[0].text} · ${block.parts.length}`
-                  : `${block.parts.length}`
-                : block.parts[0].text;
+            // A run of steps: one compact row when collapsed, one row per step open. The
+            // collapsed label names the whole group — a shared verb and a count — not
+            // just its first step (a group of "Listing projects, modules, pages"
+            // reads "Listed 3 things", never "Listing projects · 3").
+            const groupLabel = stepGroupLabel(t, block.parts);
             return (
               <li key={block.id} data-testid="copilot-step">
                 <button
@@ -262,9 +289,11 @@ function CopilotTimeline(props: {
                 >
                   <span aria-hidden className="mt-0.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary" />
                   <span>
-                    {open && block.parts.length > 1
-                      ? t("copilot.step_group", { count: block.parts.length })
-                      : groupLabel}
+                    {block.parts.length > 1
+                      ? open
+                        ? t("copilot.step_group", { count: block.parts.length })
+                        : groupLabel
+                      : block.parts[0].text}
                   </span>
                 </button>
                 {open &&
@@ -1666,6 +1695,24 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         {turn.role === "assistant" && (turn.parts ?? []).length > 0 && (
                           <CopilotTimeline turn={turn} display={reasoningDisplay} />
                         )}
+                        {isCopilotAdmin &&
+                          turn.role === "assistant" &&
+                          (turn.parts ?? []).some((part) => part.internal) && (
+                            <details className="mb-2 rounded-md border border-subtle bg-layer-1 px-2 py-1.5">
+                              <summary className="cursor-pointer text-caption-xs-regular text-tertiary">
+                                {t("copilot.panel.internal_steps")}
+                              </summary>
+                              <pre
+                                className="mt-1 overflow-x-auto text-caption-xs-regular break-all whitespace-pre-wrap text-tertiary"
+                                data-testid="copilot-internal-steps"
+                              >
+                                {(turn.parts ?? [])
+                                  .filter((part) => part.internal)
+                                  .map((part) => part.text)
+                                  .join("\n")}
+                              </pre>
+                            </details>
+                          )}
                         {turn.role === "assistant" &&
                           turn.state === "streaming" &&
                           (turn.parts ?? []).length === 0 &&

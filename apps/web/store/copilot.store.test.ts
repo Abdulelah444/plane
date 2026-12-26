@@ -1276,9 +1276,11 @@ describe("live thinking and streaming text", () => {
 
     await store.loadSession("ws");
 
-    expect(store.turns[1].parts).toEqual([
-      { id: "loaded-part-0", kind: "thought", text: "why", seconds: 3 },
-      { id: "loaded-part-1", kind: "step", text: "Reading OWNIT-1", seconds: undefined },
+    expect(
+      store.turns[1].parts?.map((p) => ({ kind: p.kind, text: p.text, seconds: p.seconds, internal: p.internal }))
+    ).toEqual([
+      { kind: "thought", text: "why", seconds: 3, internal: false },
+      { kind: "step", text: "Reading OWNIT-1", seconds: undefined, internal: false },
     ]);
   });
 
@@ -1325,6 +1327,32 @@ describe("live thinking and streaming text", () => {
     expect(parts[0].callId).toBe("c1");
     expect(parts[0].tool).toBe("vault_read_file");
     expect(parts[0].result).toEqual({ name: "Ownit", content: "hello" });
+  });
+
+  it("renders one timeline whether events arrive out of order, or twice", async () => {
+    // A resume after a dropped connection replays events from ``last_id``; a
+    // stale cursor can re-deliver an event (duplicate) or two ids arrive out of
+    // order. The timeline must be identical either way: deduped and ordered by seq.
+    const ordered = [
+      { seq: "1", type: "step", text: "Listing projects", call_id: "c1" },
+      { seq: "2", type: "step", text: "Listing modules", call_id: "c2" },
+      { seq: "3", type: "step", text: "Listing pages", call_id: "c3" },
+    ];
+    const run = async () => {
+      const s = new CopilotStore();
+      mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+        // Delivered out of order and with a duplicate of the first.
+        for (const ev of [ordered[2], ordered[0], ordered[1], ordered[0]]) handlers.onEvent(ev);
+        handlers.onEvent({ type: "done" });
+      });
+      await s.send("ws", "walk me through it");
+      return (s.turns[1].parts ?? []).map((p) => p.text);
+    };
+
+    const afterDrop = await run();
+    // Dedup + sort by seq yield three distinct lines in order — no fourth from
+    // the replayed first event, and no reordering.
+    expect(afterDrop).toEqual(["Listing projects", "Listing modules", "Listing pages"]);
   });
 
   it("replaces a call's generic placeholder with the server's line for it, once", async () => {

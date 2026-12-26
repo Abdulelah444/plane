@@ -70,7 +70,8 @@
       "export_chat": "将对话导出为 Markdown",
       "export_chat_named": "将对话 {title} 导出为 Markdown",
       "chat_copied": "已复制",
-      "chat_downloaded": "已下载"
+      "chat_downloaded": "已下载",
+      "internal_steps": "内部步骤"
     },
     "message_actions": {
       "copy": "复制回答",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}：{target}",
       "proposing_a_change": "正在提议更改",
       "proposing_a_plan": "正在提议包含 {count} 个步骤的计划",
-      "looking_something_up": "正在查找信息",
       "applying_decision": "正在应用您的决定…",
       "processing": "处理中…",
       "verb_creating": "正在创建",
@@ -856,6 +856,7 @@
     "work_summary": "想法 {thoughts} 个，步骤 {steps} 个",
     "step_group": "{count} 个步骤",
     "show_timeline": "显示时间线",
-    "hide_timeline": "隐藏时间线"
+    "hide_timeline": "隐藏时间线",
+    "group_with_verb": "{verb} {count} 项"
   }
 }

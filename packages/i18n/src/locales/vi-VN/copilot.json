@@ -70,7 +70,8 @@
       "export_chat": "Xuất cuộc trò chuyện dưới dạng Markdown",
       "export_chat_named": "Xuất cuộc trò chuyện {title} dưới dạng Markdown",
       "chat_copied": "Đã sao chép",
-      "chat_downloaded": "Đã tải xuống"
+      "chat_downloaded": "Đã tải xuống",
+      "internal_steps": "Các bước nội bộ"
     },
     "message_actions": {
       "copy": "Sao chép câu trả lời",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Đang đề xuất thay đổi",
       "proposing_a_plan": "Đang đề xuất kế hoạch gồm {count} bước",
-      "looking_something_up": "Đang tra cứu thông tin",
       "applying_decision": "Đang áp dụng quyết định của bạn…",
       "processing": "Đang xử lý…",
       "verb_creating": "Đang tạo",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts} suy nghĩ, {steps} bước",
     "step_group": "{count} bước",
     "show_timeline": "Hiển thị dòng thời gian",
-    "hide_timeline": "Ẩn dòng thời gian"
+    "hide_timeline": "Ẩn dòng thời gian",
+    "group_with_verb": "{verb} {count} mục"
   }
 }

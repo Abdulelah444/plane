@@ -70,7 +70,8 @@
       "export_chat": "Експортувати чат як Markdown",
       "export_chat_named": "Експортувати чат {title} як Markdown",
       "chat_copied": "Скопійовано",
-      "chat_downloaded": "Завантажено"
+      "chat_downloaded": "Завантажено",
+      "internal_steps": "Внутрішні кроки"
     },
     "message_actions": {
       "copy": "Копіювати відповідь",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Пропоную зміну",
       "proposing_a_plan": "Пропоную план із {count, plural, one{# кроку} few{# кроків} many{# кроків}}",
-      "looking_something_up": "Шукаю інформацію",
       "applying_decision": "Застосовую ваше рішення…",
       "processing": "Працюю…",
       "verb_creating": "Створюю",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# думка} few{# думки} many{# думок} other{# думки}}, {steps, plural, one{# крок} few{# кроки} many{# кроків} other{# кроки}}",
     "step_group": "{count, plural, one{# крок} few{# кроки} many{# кроків} other{# кроки}}",
     "show_timeline": "Показати хронологію",
-    "hide_timeline": "Сховати хронологію"
+    "hide_timeline": "Сховати хронологію",
+    "group_with_verb": "{verb} {count, plural, one{# елемент} few{# елементи} many{# елементів} other{# елементи}}"
   }
 }

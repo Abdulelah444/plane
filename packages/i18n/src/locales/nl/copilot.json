@@ -70,7 +70,8 @@
       "export_chat": "Chat exporteren als Markdown",
       "export_chat_named": "Chat {title} exporteren als Markdown",
       "chat_copied": "Gekopieerd",
-      "chat_downloaded": "Gedownload"
+      "chat_downloaded": "Gedownload",
+      "internal_steps": "Interne stappen"
     },
     "message_actions": {
       "copy": "Antwoord kopiëren",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Wijziging wordt voorgesteld",
       "proposing_a_plan": "Plan van {count, plural, one{# stap} other{# stappen}} wordt voorgesteld",
-      "looking_something_up": "Iets wordt opgezocht",
       "applying_decision": "Je beslissing wordt toegepast…",
       "processing": "Bezig…",
       "verb_creating": "Aanmaken van",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# gedachte} other{# gedachten}}, {steps, plural, one{# stap} other{# stappen}}",
     "step_group": "{count, plural, one{# stap} other{# stappen}}",
     "show_timeline": "Tijdlijn tonen",
-    "hide_timeline": "Tijdlijn verbergen"
+    "hide_timeline": "Tijdlijn verbergen",
+    "group_with_verb": "{verb} {count, plural, one{# ding} other{# dingen}}"
   }
 }

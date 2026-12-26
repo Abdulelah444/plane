@@ -70,7 +70,8 @@
       "export_chat": "チャットを Markdown でエクスポート",
       "export_chat_named": "チャット「{title}」を Markdown でエクスポート",
       "chat_copied": "コピーしました",
-      "chat_downloaded": "ダウンロードしました"
+      "chat_downloaded": "ダウンロードしました",
+      "internal_steps": "内部ステップ"
     },
     "message_actions": {
       "copy": "回答をコピー",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "変更を提案しています",
       "proposing_a_plan": "{count} ステップのプランを提案しています",
-      "looking_something_up": "情報を調べています",
       "applying_decision": "決定を適用しています…",
       "processing": "処理中…",
       "verb_creating": "作成中:",
@@ -856,6 +856,7 @@
     "work_summary": "思考 {thoughts} 件、ステップ {steps} 件",
     "step_group": "{count} 件のステップ",
     "show_timeline": "タイムラインを表示",
-    "hide_timeline": "タイムラインを隠す"
+    "hide_timeline": "タイムラインを隠す",
+    "group_with_verb": "{verb} {count} 件"
   }
 }

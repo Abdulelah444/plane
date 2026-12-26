@@ -18,6 +18,7 @@ from typing import Optional
 
 from celery import shared_task
 from django.db import close_old_connections
+from django.utils import timezone
 
 from plane.db.models import CopilotMessage, CopilotTurn
 from plane.utils import ai_copilot
@@ -146,6 +147,9 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     text_parts: list[str] = []
     # The turn's thinking-and-steps timeline, in arrival order.
     timeline: list[dict] = []
+    # The server's own wall-clock for the turn, so a reload renders the same
+    # duration as the live run (the client's ``startedAt`` is its own clock).
+    turn_started_at = timezone.now()
     cards: list[dict] = []
     tool_results: list[dict] = []
     error = ""
@@ -173,6 +177,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                     usage=usage,
                     turn_meta=turn_meta,
                     thinking=timeline,
+                    started_at=turn_started_at,
                 )
                 _set_status(turn, CopilotTurn.STATUS_STOPPED)
                 record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
@@ -264,6 +269,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                     usage=usage,
                     turn_meta=turn_meta,
                     thinking=timeline,
+                    started_at=turn_started_at,
                 )
                 _set_status(turn, CopilotTurn.STATUS_ERROR)
         except Exception:  # noqa: BLE001 - never mask the original failure
@@ -343,6 +349,7 @@ def _persist(
     trace_id: str = "",
     turn_meta: Optional[dict] = None,
     thinking: Optional[list[dict]] = None,
+    started_at=None,
 ) -> None:
     """Persist the assistant message this turn produced, once per turn.
 
@@ -360,6 +367,8 @@ def _persist(
     if session is None:
         return
     usage = usage or {}
+    finished_at = timezone.now()
+    duration = int((finished_at - started_at).total_seconds()) if started_at is not None else 0
     sequence = CopilotMessage.objects.filter(session=session).count()
     message = CopilotMessage.objects.create(
         session=session,
@@ -375,6 +384,9 @@ def _persist(
         trace_id=trace_id or "",
         turn_meta=turn_meta or {},
         thinking=thinking or [],
+        started_at=started_at,
+        finished_at=finished_at if started_at is not None else None,
+        duration_seconds=int(duration) if duration > 0 else 0,
     )
     # Keep only the latest message reference on the turn row, and track the
     # session so a later cancel/reload can find the conversation.

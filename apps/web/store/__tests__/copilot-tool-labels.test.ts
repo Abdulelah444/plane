@@ -105,8 +105,9 @@ describe("copilot tool labels", () => {
     expect(stepLine(t, { tool: "move_work_items", arguments: {} })).toBe("Looked up work item");
     expect(stepLine(t, { tool: "frobnicate_widgets" })).toBe("Looked up work item");
     expect(stepLine(t, { tool: "move_work_items" })).toBe("Looked up work item");
-    expect(stepLine(t, { tool: "" })).toBe("Working…");
-    expect(stepLine(t, undefined as never)).toBe("Working…");
+    // No tool at all is a bug, not a filler: the line is empty so the caller skips it.
+    expect(stepLine(t, { tool: "" })).toBe("");
+    expect(stepLine(t, undefined as never)).toBe("");
   });
 
   it("keeps one line, ≤100 characters, no raw UUID and no underscore", () => {
@@ -142,15 +143,14 @@ describe("copilot tool labels", () => {
     expect(clientStep(t, "proposing_a_change")).toBe("Proposing a change");
     expect(clientStep(t, "proposing_a_plan", { count: 3 })).toBe("Proposing a plan of 3 steps");
     expect(clientStep(t, "applying_decision")).toBe("Applying your decision…");
-    // A key the locale does not know still reads as a neutral line, never the
-    // banned generic "looking something up".
-    expect(clientStep(t, "no_such_step")).toBe("Working…");
+    // An unknown key is a bug: no filler, the caller skips the empty line.
+    expect(clientStep(t, "no_such_step")).toBe("");
   });
 
-  it("never emits the banned generic caption", () => {
-    // The coverage gate: an unresolved caption falls back to the tool's plain
-    // action and target, never "Looking something up".
-    const banned = /looking something up/i;
+  it("never emits a filler caption (no 'looking up', no 'Working…')", () => {
+    // The coverage gate: an unresolved caption is the tool's plain action and
+    // target — never a generic placeholder of any spelling.
+    const banned = /looking something up|working…/i;
     for (const call of [
       { tool: "move_work_items", arguments: { work_item_ids: ["a", "b"] } },
       { tool: "read_page", arguments: {} },
@@ -158,6 +158,7 @@ describe("copilot tool labels", () => {
       { tool: undefined, arguments: undefined },
     ]) {
       expect(lookupLabel(t, call)).not.toMatch(banned);
+      expect(stepLine(t, call)).not.toMatch(banned);
     }
     expect(clientStep(t, "no_such_step")).not.toMatch(banned);
     expect(clientStep(t, "proposing_a_change")).not.toMatch(banned);
@@ -189,7 +190,7 @@ describe("copilot tool labels", () => {
     expect(stepLine(throwing, { tool: "read_page" })).toBe("read page");
     // A translator that always fails still leaves the tool's own words.
     expect(lookupLabel(throwing, { tool: "read_page" })).toBe("read page: item");
-    expect(clientStep(throwing, "proposing_a_change")).toBe("Working…");
+    expect(clientStep(throwing, "proposing_a_change")).toBe("");
   });
 
   it("gives every step_tools line a verb and a bare noun, in every locale", () => {

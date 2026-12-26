@@ -91,6 +91,27 @@ test.describe("copilot timeline", () => {
       // 5. "Thinking…" is gone from the finished tree.
       await expect(panel).not.toContainText("Thinking…");
 
+      // 6. Reload: the summary line reads the same (stored duration), and opening
+      //    it shows the same blocks in the same order.
+      const before = await summary.innerText();
+      await page.goto(WORKSPACE_URL, { waitUntil: "domcontentloaded" });
+      await page.getByTestId("copilot-launcher").click();
+      const reloadedPanel = page.getByTestId("copilot-panel");
+      await reloadedPanel.waitFor();
+      const reloadedSummary = reloadedPanel.locator('[data-testid="copilot-timeline"] > button').first();
+      await expect(reloadedSummary).toBeVisible();
+      await expect(reloadedSummary).toHaveText(before.trim());
+      await reloadedSummary.click();
+      const reloadedKinds = await page.evaluate(() => {
+        const tl = document.querySelector('[data-testid="copilot-timeline"]');
+        return tl
+          ? Array.from(tl.querySelectorAll("li")).map((li) =>
+              li.getAttribute("data-testid") === "copilot-thought" ? "thought" : "step"
+            )
+          : [];
+      });
+      expect(reloadedKinds).toEqual(kinds);
+
       await context.close();
     }
   });

@@ -70,7 +70,8 @@
       "export_chat": "Eksportuj czat jako Markdown",
       "export_chat_named": "Eksportuj czat {title} jako Markdown",
       "chat_copied": "Skopiowano",
-      "chat_downloaded": "Pobrano"
+      "chat_downloaded": "Pobrano",
+      "internal_steps": "Kroki wewnętrzne"
     },
     "message_actions": {
       "copy": "Kopiuj odpowiedź",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Proponuję zmianę",
       "proposing_a_plan": "Proponuję plan z {count, plural, one{# krokiem} few{# krokami} many{# krokami}}",
-      "looking_something_up": "Sprawdzam coś",
       "applying_decision": "Stosuję Twoją decyzję…",
       "processing": "Pracuję…",
       "verb_creating": "Tworzę",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# myśl} few{# myśli} many{# myśli} other{# myśli}}, {steps, plural, one{# krok} few{# kroki} many{# kroków} other{# kroku}}",
     "step_group": "{count, plural, one{# krok} few{# kroki} many{# kroków} other{# kroku}}",
     "show_timeline": "Pokaż oś czasu",
-    "hide_timeline": "Ukryj oś czasu"
+    "hide_timeline": "Ukryj oś czasu",
+    "group_with_verb": "{verb} {count, plural, one{# rzecz} few{# rzeczy} many{# rzeczy} other{# rzeczy}}"
   }
 }

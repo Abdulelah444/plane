@@ -70,7 +70,8 @@
       "export_chat": "Sohbeti Markdown olarak dışa aktar",
       "export_chat_named": "{title} sohbetini Markdown olarak dışa aktar",
       "chat_copied": "Kopyalandı",
-      "chat_downloaded": "İndirildi"
+      "chat_downloaded": "İndirildi",
+      "internal_steps": "Dahili adımlar"
     },
     "message_actions": {
       "copy": "Yanıtı kopyala",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Bir değişiklik öneriliyor",
       "proposing_a_plan": "{count, plural, one{# adımlık} other{# adımlık}} bir plan öneriliyor",
-      "looking_something_up": "Bir bilgi aranıyor",
       "applying_decision": "Kararınız uygulanıyor…",
       "processing": "Çalışıyor…",
       "verb_creating": "Oluşturuluyor:",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# düşünce} other{# düşünce}}, {steps, plural, one{# adım} other{# adım}}",
     "step_group": "{count, plural, one{# adım} other{# adım}}",
     "show_timeline": "Zaman çizelgesini göster",
-    "hide_timeline": "Zaman çizelgesini gizle"
+    "hide_timeline": "Zaman çizelgesini gizle",
+    "group_with_verb": "{verb} {count, plural, one{# öğe} other{# öğe}}"
   }
 }

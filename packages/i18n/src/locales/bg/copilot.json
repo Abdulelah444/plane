@@ -70,7 +70,8 @@
       "export_chat": "Експортиране на чата като Markdown",
       "export_chat_named": "Експортиране на чата {title} като Markdown",
       "chat_copied": "Копирано",
-      "chat_downloaded": "Изтеглено"
+      "chat_downloaded": "Изтеглено",
+      "internal_steps": "Вътрешни стъпки"
     },
     "message_actions": {
       "copy": "Копиране на отговора",
@@ -221,7 +222,6 @@
       "lookup_line": "{action}: {target}",
       "proposing_a_change": "Предлагам промяна",
       "proposing_a_plan": "Предлагам план от {count, plural, one{# стъпка} other{# стъпки}}",
-      "looking_something_up": "Търся нещо",
       "applying_decision": "Прилагам решението ви…",
       "processing": "Работя…",
       "verb_creating": "Създавам",
@@ -856,6 +856,7 @@
     "work_summary": "{thoughts, plural, one{# мисъл} other{# мисли}}, {steps, plural, one{# стъпка} other{# стъпки}}",
     "step_group": "{count, plural, one{# стъпка} other{# стъпки}}",
     "show_timeline": "Показване на хронологията",
-    "hide_timeline": "Скриване на хронологията"
+    "hide_timeline": "Скриване на хронологията",
+    "group_with_verb": "{verb} {count, plural, one{# нещо} other{# неща}}"
   }
 }
