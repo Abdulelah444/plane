@@ -402,6 +402,8 @@ class TestUserCopilotSettingsEndpoint:
             "memory_enabled": True,
             "inline_edits_enabled": True,
             "selection_suggestions_enabled": True,
+            # The live "Thinking" block collapses once it ends by default.
+            "reasoning_display": "collapsed",
             **SURFACE_DEFAULTS,
         }
         # A read must not create a row.
@@ -421,6 +423,8 @@ class TestUserCopilotSettingsEndpoint:
             "memory_enabled": True,
             "inline_edits_enabled": True,
             "selection_suggestions_enabled": True,
+            # The live "Thinking" block collapses once it ends by default.
+            "reasoning_display": "collapsed",
             **SURFACE_DEFAULTS,
         }
         assert UserCopilotSettings.objects.get(user=create_user).mode == "floating"
@@ -440,6 +444,8 @@ class TestUserCopilotSettingsEndpoint:
             "memory_enabled": True,
             "inline_edits_enabled": True,
             "selection_suggestions_enabled": True,
+            # The live "Thinking" block collapses once it ends by default.
+            "reasoning_display": "collapsed",
             **SURFACE_DEFAULTS,
         }
 
@@ -469,6 +475,8 @@ class TestUserCopilotSettingsEndpoint:
             "memory_enabled": True,
             "inline_edits_enabled": True,
             "selection_suggestions_enabled": True,
+            # The live "Thinking" block collapses once it ends by default.
+            "reasoning_display": "collapsed",
             **SURFACE_DEFAULTS,
         }
 
