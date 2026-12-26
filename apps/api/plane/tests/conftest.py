@@ -5,6 +5,7 @@
 import pytest
 from rest_framework.test import APIClient
 from pytest_django.fixtures import django_db_setup
+from django.core.exceptions import ImproperlyConfigured
 
 from uuid import uuid4
 
@@ -13,6 +14,32 @@ from plane.tests.conftest_external import mock_celery, mock_redis  # noqa: F401
 
 from plane.db.models import User, Workspace, WorkspaceMember
 from plane.db.models.api import APIToken
+
+
+def pytest_configure(config):  # noqa: ARG001
+    """Refuse to run the suite against a SQL_ASCII database.
+
+    A SQL_ASCII cluster cannot store the emoji and other Unicode that contract
+    tests write, so ~17 tests would fail with ``UntranslatableCharacter``. It is
+    a one-command fix (see apps/api/tests/RUNNING_TESTS.md), so fail up front
+    instead of surfacing a confusing pile of encoding errors mid-suite.
+    """
+    try:
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW server_encoding")
+            encoding = cursor.fetchone()[0]
+        if encoding and str(encoding).upper() == "SQL_ASCII":
+            raise ImproperlyConfigured(
+                "The test database is SQL_ASCII and cannot store Unicode. Recreate it "
+                "as UTF-8 before running tests (see apps/api/tests/RUNNING_TESTS.md): "
+                "DROP DATABASE plane; CREATE DATABASE plane ENCODING 'UTF8' TEMPLATE template0;"
+            )
+    except ImproperlyConfigured:
+        raise
+    except Exception:  # noqa: BLE001 - no connection yet, or DB down; let pytest report it
+        pass
 
 
 @pytest.fixture(scope="session")

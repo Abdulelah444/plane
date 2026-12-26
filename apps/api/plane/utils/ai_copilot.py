@@ -611,7 +611,7 @@ def _with_intent(line: str, args, *, titler=None, tool: str = "") -> str:
             return titled
         if not (isinstance(args, dict) and INTENT_KEY in args):
             return line
-        return _dedup_intent(args.get(INTENT_KEY), line)
+        return _dedup_intent(args.get(INTENT_KEY), line) or line
     except Exception:  # noqa: BLE001 - a label must never raise
         return line
 
