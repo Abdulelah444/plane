@@ -48,6 +48,8 @@ export const DOCKED_DEFAULT_WIDTH = 420;
 export const DOCKED_MIN_WIDTH = 280;
 export const DOCKED_MAX_WIDTH = 720;
 const DOCKED_WIDTH_KEY = "plane:copilot:docked-width";
+/** Keeps timeline part ids unique when two land in the same millisecond. */
+let partCounter = 0;
 /** Per-workspace store of the last turn's context, so a Retry after a reload
  * replays into the same screen context instead of an empty one. */
 const CONTEXT_KEY = (workspaceSlug: string) => `plane:copilot:context:${workspaceSlug}`;
@@ -250,6 +252,8 @@ export type TCopilotTurnPart = {
   kind: "thought" | "step";
   text: string;
   seconds?: number;
+  /** A step standing in for a call until the server sends its own line. */
+  placeholder?: boolean;
 };
 
 /** How a turn's live "Thinking" block is shown, per person. */
@@ -360,6 +364,9 @@ const DEFAULT_FOLLOW_UP_COPY: Record<string, (params?: Record<string, unknown>) 
   "copilot.follow_ups.turn_into_items": () => "Turn that into work items",
   "copilot.follow_ups.shorten_the_answer": () => "Make that shorter",
 };
+
+/** A step standing in for a tool call until the server sends its own line. */
+const isPlaceholderStep = (part: TCopilotTurnPart) => part.kind === "step" && Boolean(part.placeholder);
 
 /** A loaded message's stored thinking, as the panel's timeline parts. */
 function thinkingParts(message: unknown): TCopilotTurnPart[] {
@@ -1132,20 +1139,68 @@ export class CopilotStore implements ICopilotStore {
 
   /** Compact activity lines shown while a turn works; no blank chat. */
   pushStep = (turn: TCopilotTurn, text: string) => {
-    const step: TCopilotStep = { id: `step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text };
-    turn.steps = [...turn.steps, step].slice(-8);
     runInAction(() => this.appendPart(turn, "step", text));
   };
 
-  /** Add text to the timeline, growing the latest part when it is the same kind. */
-  private appendPart = (turn: TCopilotTurn, kind: TCopilotTurnPart["kind"], text: string) => {
+  /**
+   * Add text to the timeline. Only a thought grows (the model streams it in
+   * pieces); every step is its own line, so two steps never read as one run-on
+   * sentence.
+   */
+  private appendPart = (
+    turn: TCopilotTurn,
+    kind: TCopilotTurnPart["kind"],
+    text: string,
+    // ``true``: a placeholder; a string: a placeholder filed under that tool
+    // call's id, so the server's line for the call finds it.
+    placeholder: boolean | string = false
+  ): TCopilotTurnPart => {
     const parts = turn.parts ?? [];
     const last = parts[parts.length - 1];
-    if (last && last.kind === kind) {
+    if (kind === "thought" && last && last.kind === "thought") {
       last.text += text;
-      return;
+      return last;
     }
-    turn.parts = [...parts, { id: `part-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, kind, text }];
+    const part: TCopilotTurnPart = {
+      // Two steps can arrive in the same millisecond: the counter keeps ids
+      // unique, so nothing ever replaces the wrong line.
+      id: typeof placeholder === "string" ? `step-call-${placeholder}` : `part-${Date.now()}-${(partCounter += 1)}`,
+      kind,
+      text,
+      placeholder: placeholder !== false,
+    };
+    turn.parts = [...parts, part];
+    if (kind === "step") this.mirrorSteps(turn);
+    return part;
+  };
+
+  /** ``steps``: the timeline's step parts, recent only, for readers of a turn. */
+  private mirrorSteps = (turn: TCopilotTurn) => {
+    turn.steps = (turn.parts ?? []).filter((entry) => entry.kind === "step").slice(-8);
+  };
+
+  /**
+   * The server's specific line for a tool call (``callId`` is the call's id).
+   * It takes over the generic placeholder the client pushed for that call; with
+   * no id from the server, the most recent placeholder still standing. Returns
+   * false (nothing to replace) and the line is then added as a new step.
+   */
+  private upgradeStep = (turn: TCopilotTurn, callId: string | undefined, text: string): boolean => {
+    const parts = turn.parts ?? [];
+    // A replaced line stops being a placeholder, so it is never matched twice.
+    const part = callId
+      ? parts.find((candidate) => candidate.id === `step-call-${callId}` && isPlaceholderStep(candidate))
+      : parts.reduce<TCopilotTurnPart | undefined>(
+          (found, candidate) => (isPlaceholderStep(candidate) ? candidate : found),
+          undefined
+        );
+    if (!part) return false;
+    runInAction(() => {
+      part.text = text;
+      part.placeholder = false;
+      this.mirrorSteps(turn);
+    });
+    return true;
   };
 
   /** Stream a thought piece into the timeline, starting a new one after a step. */
@@ -1172,6 +1227,8 @@ export class CopilotStore implements ICopilotStore {
       undoable?: boolean;
       /** On ``reasoning_done``: how long the thought ran, in seconds. */
       seconds?: number;
+      /** On ``step``: the tool call the line describes. */
+      call_id?: string;
     };
     if (e.type === "text_delta" && e.text) {
       turn.content += e.text;
@@ -1197,8 +1254,10 @@ export class CopilotStore implements ICopilotStore {
         break;
       }
     } else if (e.type === "step" && e.text) {
-      // A specific activity line from the server ("Reading X, part 2 of 5").
-      this.pushStep(turn, e.text);
+      // A specific activity line from the server. It carries the tool call's
+      // id, so it replaces that call's generic placeholder rather than adding
+      // a second line for it.
+      if (!this.upgradeStep(turn, e.call_id ?? e.id, e.text)) this.pushStep(turn, e.text);
     } else if (e.type === "tool_call_proposed" && e.action) {
       turn.actions.push({
         ...e.action,
@@ -1229,7 +1288,9 @@ export class CopilotStore implements ICopilotStore {
       });
       // A result still settles to a readable line when the server sent no
       // specific one for it (an older transcript, a write that was refused).
-      this.pushStep(turn, clientStep(this.stepText, "looking_something_up"));
+      // It is filed under the call's id, so the server's specific line for the
+      // same call replaces it instead of adding a second line.
+      runInAction(() => this.appendPart(turn, "step", clientStep(this.stepText, "looking_something_up"), e.id ?? true));
     } else if (e.type === "budget_exhausted") {
       // The step budget ran out; mark the turn so the panel can offer Continue.
       turn.budgetExhausted = true;

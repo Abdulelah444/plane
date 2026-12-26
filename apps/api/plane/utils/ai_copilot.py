@@ -631,6 +631,10 @@ def _activity_line(
 ) -> str:
     """A specific activity line for a read tool, e.g. "Reading X, part 2 of 5".
 
+    ``index``/``total`` page one read through several calls. One call is one
+    part (``1`` of ``1``), so the turn loop never passes its round budget here:
+    that made every line read "part 1 of 60".
+
     ``workspace`` is the slug an id in ``args`` is resolved against; without it
     the line infers one from the arguments, and an id that cannot be named is
     shown as a plain noun. ``fresh`` opens a new name scope; a paged read
@@ -2544,11 +2548,14 @@ def _loop(
                         "text": _activity_line(
                             item["call"]["name"],
                             _intent_args(item["args"], item.get("intent")),
-                            round_index + 1,
-                            MAX_TOOL_ROUNDS,
+                            1,
+                            1,
                             workspace=slug,
                             titler=titler,
                         ),
+                        # The call this line names, so the panel replaces that
+                        # call's generic placeholder instead of showing both.
+                        "call_id": item["call"].get("id"),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
@@ -2569,11 +2576,12 @@ def _loop(
                     "text": _activity_line(
                         item["call"]["name"],
                         _intent_args(item["args"], item.get("intent")),
-                        round_index + 1,
-                        MAX_TOOL_ROUNDS,
+                        1,
+                        1,
                         workspace=slug,
                         titler=titler,
                     ),
+                    "call_id": item["call"].get("id"),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()

@@ -1501,31 +1501,34 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         )}
                       >
                         {turn.role === "assistant" && (turn.parts ?? []).length > 0 && (
-                          <div className="mb-2 flex flex-col gap-0.5" data-testid="copilot-timeline">
+                          <ul className="mb-2 flex flex-col gap-0.5" data-testid="copilot-timeline">
                             {(turn.parts ?? []).map((part, partIndex) =>
                               part.kind === "thought" ? (
-                                <ThoughtBlock
-                                  key={part.id}
-                                  part={part}
-                                  // The last thought of a streaming turn is still
-                                  // arriving, so it stays open.
-                                  live={turn.state === "streaming" && partIndex === (turn.parts ?? []).length - 1}
-                                  display={reasoningDisplay}
-                                />
+                                <li key={part.id}>
+                                  <ThoughtBlock
+                                    part={part}
+                                    // The last thought of a streaming turn is still
+                                    // arriving, so it stays open.
+                                    live={turn.state === "streaming" && partIndex === (turn.parts ?? []).length - 1}
+                                    display={reasoningDisplay}
+                                  />
+                                </li>
                               ) : (
-                                <p
+                                // One step, one line: consecutive steps never read
+                                // as one run-on sentence.
+                                <li
                                   key={part.id}
-                                  className="flex items-center gap-1.5 text-caption-sm-regular text-tertiary"
+                                  className="flex items-start gap-1.5 text-caption-sm-regular text-tertiary"
                                 >
                                   <span
                                     aria-hidden
-                                    className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary"
+                                    className="mt-1.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary"
                                   />
-                                  {part.text}
-                                </p>
+                                  <span>{part.text}</span>
+                                </li>
                               )
                             )}
-                          </div>
+                          </ul>
                         )}
                         {turn.role === "assistant" &&
                           turn.state === "streaming" &&

@@ -1281,4 +1281,90 @@ describe("live thinking and streaming text", () => {
       { id: "loaded-part-1", kind: "step", text: "Reading OWNIT-1", seconds: undefined },
     ]);
   });
+
+  it("keeps consecutive steps as separate parts, never one glued line", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "step", text: 'Searching work items for "L1/M1 Tenancy"', call_id: "c1" });
+      handlers.onEvent({ type: "step", text: "Reading the module “Tenancy”", call_id: "c2" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "find the tenancy module");
+
+    const parts = store.turns[1].parts ?? [];
+    expect(parts.map((part) => part.text)).toEqual([
+      'Searching work items for "L1/M1 Tenancy"',
+      "Reading the module “Tenancy”",
+    ]);
+  });
+
+  it("replaces a call's generic placeholder with the server's line for it, once", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "tool_result", tool: "search_work_items", result: {}, id: "c1", arguments: {} });
+      handlers.onEvent({ type: "step", text: 'Searching work items for "L1/M1 Tenancy"', call_id: "c1" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "find the tenancy module");
+
+    const parts = store.turns[1].parts ?? [];
+    expect(parts).toHaveLength(1);
+    expect(parts[0].text).toBe('Searching work items for "L1/M1 Tenancy"');
+    // The turn's step list agrees while it works ("done" clears it); anything
+    // else reading ``steps`` therefore shows one line, never two.
+    expect(store.turns[1].steps).toEqual([]);
+  });
+
+  it("replaces the most recent placeholder when the server sends no call id", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "tool_result", tool: "get_work_item", result: {}, id: "c1", arguments: {} });
+      handlers.onEvent({ type: "step", text: "Reading OWNIT-12" });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "show OWNIT-12");
+
+    expect((store.turns[1].parts ?? []).map((part) => part.text)).toEqual(["Reading OWNIT-12"]);
+  });
+
+  it("keeps a result's own line when the server sends no step for it", async () => {
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "tool_result", tool: "get_work_item", result: {}, id: "c1", arguments: {} });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "show OWNIT-12");
+
+    const parts = store.turns[1].parts ?? [];
+    expect(parts).toHaveLength(1);
+    expect(parts[0].kind).toBe("step");
+    expect(parts[0].text).not.toBe("");
+  });
+
+  it("saved/reloaded timeline keeps separate steps", async () => {
+    mocks.getCopilotSession.mockResolvedValue(
+      sessionPayload({
+        messages: [
+          { role: "user", content: "hello" },
+          {
+            role: "assistant",
+            content: "hi",
+            thinking: [
+              { kind: "step", text: "Reading OWNIT-1" },
+              { kind: "step", text: "Reading OWNIT-2" },
+            ],
+          },
+        ],
+      })
+    );
+    const store = new CopilotStore();
+
+    await store.loadSession("ws");
+
+    expect((store.turns[1].parts ?? []).map((part) => part.text)).toEqual(["Reading OWNIT-1", "Reading OWNIT-2"]);
+  });
 });
