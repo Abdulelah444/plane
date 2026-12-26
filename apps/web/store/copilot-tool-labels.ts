@@ -441,7 +441,9 @@ export function stepLine(t: TTranslator | undefined, call: TCopilotCall): string
  * a page": the tool's action, then the target its arguments name.
  */
 export function lookupLabel(t: TTranslator | undefined, call: TCopilotCall): string {
-  const fallback = say(t, "copilot.steps.looking_something_up") || "Looking something up";
+  // The fallback is the tool's own action ("Read a page"), never a generic
+  // placeholder. The coverage gate asserts no step ever says "looking up".
+  const fallback = toolLabel(t, call?.tool, "") || say(t, "copilot.steps.processing") || "Working…";
   try {
     const label = toolLabel(t, call?.tool, "");
     const phrase = targetPhrase(t, readTarget(call));
@@ -462,9 +464,7 @@ export function lookupLabel(t: TTranslator | undefined, call: TCopilotCall): str
  */
 export function clientStep(t: TTranslator | undefined, key: string, params?: Record<string, unknown>): string {
   try {
-    return (
-      clip(say(t, `copilot.steps.${key}`, params)) || clip(say(t, "copilot.steps.looking_something_up")) || "Working…"
-    );
+    return clip(say(t, `copilot.steps.${key}`, params)) || clip(say(t, "copilot.steps.processing")) || "Working…";
   } catch {
     return "Working…";
   }

@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Поработал {seconds, plural, one{# секунду} few{# секунды} many{# секунд} other{# секунды}}",
+    "work_summary": "{thoughts, plural, one{# мысль} few{# мысли} many{# мыслей} other{# мысли}}, {steps, plural, one{# шаг} few{# шага} many{# шагов} other{# шага}}",
+    "step_group": "{count, plural, one{# шаг} few{# шага} many{# шагов} other{# шага}}",
+    "show_timeline": "Показать хронологию",
+    "hide_timeline": "Скрыть хронологию"
   }
 }

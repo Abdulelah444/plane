@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "{seconds}초 동안 작업함",
+    "work_summary": "생각 {thoughts}개, 단계 {steps}개",
+    "step_group": "{count}개의 단계",
+    "show_timeline": "타임라인 표시",
+    "hide_timeline": "타임라인 숨기기"
   }
 }

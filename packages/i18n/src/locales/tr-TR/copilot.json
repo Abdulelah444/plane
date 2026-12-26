@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "{seconds, plural, one{# saniye} other{# saniye}} çalıştı",
+    "work_summary": "{thoughts, plural, one{# düşünce} other{# düşünce}}, {steps, plural, one{# adım} other{# adım}}",
+    "step_group": "{count, plural, one{# adım} other{# adım}}",
+    "show_timeline": "Zaman çizelgesini göster",
+    "hide_timeline": "Zaman çizelgesini gizle"
   }
 }

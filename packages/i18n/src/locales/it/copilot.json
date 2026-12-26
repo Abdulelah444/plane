@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Ha lavorato per {seconds, plural, one{# secondo} many{# secondi} other{# secondi}}",
+    "work_summary": "{thoughts, plural, one{# pensiero} many{# pensieri} other{# pensieri}}, {steps, plural, one{# passaggio} many{# passaggi} other{# passaggi}}",
+    "step_group": "{count, plural, one{# passaggio} many{# passaggi} other{# passaggi}}",
+    "show_timeline": "Mostra cronologia",
+    "hide_timeline": "Nascondi cronologia"
   }
 }

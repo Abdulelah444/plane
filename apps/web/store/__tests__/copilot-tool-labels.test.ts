@@ -142,8 +142,25 @@ describe("copilot tool labels", () => {
     expect(clientStep(t, "proposing_a_change")).toBe("Proposing a change");
     expect(clientStep(t, "proposing_a_plan", { count: 3 })).toBe("Proposing a plan of 3 steps");
     expect(clientStep(t, "applying_decision")).toBe("Applying your decision…");
-    // A key the locale does not know still reads as a sentence.
-    expect(clientStep(t, "no_such_step")).toBe("Looking something up");
+    // A key the locale does not know still reads as a neutral line, never the
+    // banned generic "looking something up".
+    expect(clientStep(t, "no_such_step")).toBe("Working…");
+  });
+
+  it("never emits the banned generic caption", () => {
+    // The coverage gate: an unresolved caption falls back to the tool's plain
+    // action and target, never "Looking something up".
+    const banned = /looking something up/i;
+    for (const call of [
+      { tool: "move_work_items", arguments: { work_item_ids: ["a", "b"] } },
+      { tool: "read_page", arguments: {} },
+      { tool: "frobnicate_widgets" },
+      { tool: undefined, arguments: undefined },
+    ]) {
+      expect(lookupLabel(t, call)).not.toMatch(banned);
+    }
+    expect(clientStep(t, "no_such_step")).not.toMatch(banned);
+    expect(clientStep(t, "proposing_a_change")).not.toMatch(banned);
   });
 
   it("reads the target kind from the call's arguments", () => {

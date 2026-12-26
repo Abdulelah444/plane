@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "已用时 {seconds} 秒",
+    "work_summary": "想法 {thoughts} 个，步骤 {steps} 个",
+    "step_group": "{count} 个步骤",
+    "show_timeline": "显示时间线",
+    "hide_timeline": "隐藏时间线"
   }
 }

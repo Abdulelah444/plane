@@ -381,22 +381,31 @@ const isPlaceholderStep = (part: TCopilotTurnPart) => part.kind === "step" && Bo
 function thinkingParts(message: unknown): TCopilotTurnPart[] {
   const stored = (message as { thinking?: unknown })?.thinking;
   if (!Array.isArray(stored)) return [];
-  return stored
-    .filter((entry): entry is { kind?: string; text?: string; seconds?: number } & Record<string, unknown> =>
-      Boolean(entry)
-    )
-    .filter((entry) => (entry.kind === "thought" || entry.kind === "step") && Boolean(entry.text))
-    .map((entry, index) => ({
-      id: `loaded-part-${index}`,
-      kind: entry.kind as "thought" | "step",
-      text: String(entry.text),
-      seconds: typeof entry.seconds === "number" ? entry.seconds : undefined,
-      // A step the server kept with its call and result opens after a reload too.
-      callId: typeof entry.call_id === "string" ? entry.call_id : undefined,
-      tool: typeof entry.tool === "string" ? entry.tool : undefined,
-      arguments: (entry.arguments as Record<string, unknown> | undefined) ?? undefined,
-      result: (entry.result as Record<string, unknown> | undefined) ?? undefined,
-    }));
+  return (
+    stored
+      .filter(
+        (
+          entry
+        ): entry is { kind?: string; text?: string; seconds?: number; internal?: boolean } & Record<string, unknown> =>
+          Boolean(entry)
+      )
+      // Plumbing stays out of the visible timeline (it lives only for the debug view).
+      .filter((entry) => !entry.internal)
+      .filter((entry) => (entry.kind === "thought" || entry.kind === "step") && Boolean(entry.text))
+      .map((entry, index) => ({
+        id: `loaded-part-${index}`,
+        kind: entry.kind as "thought" | "step",
+        text: String(entry.text),
+        // The sequence number is stored so a reload renders the same order.
+        seq: typeof entry.seq === "string" ? entry.seq : undefined,
+        seconds: typeof entry.seconds === "number" ? entry.seconds : undefined,
+        // A step the server kept with its call and result opens after a reload too.
+        callId: typeof entry.call_id === "string" ? entry.call_id : undefined,
+        tool: typeof entry.tool === "string" ? entry.tool : undefined,
+        arguments: (entry.arguments as Record<string, unknown> | undefined) ?? undefined,
+        result: (entry.result as Record<string, unknown> | undefined) ?? undefined,
+      }))
+  );
 }
 
 function defaultTranslator(key: string, params?: Record<string, unknown>): string {
@@ -1326,7 +1335,18 @@ export class CopilotStore implements ICopilotStore {
           line.result = e.result ?? {};
           return;
         }
-        this.appendPart(turn, "step", lookupLabel(this.translate, { tool: e.tool, arguments: e.arguments }), e.seq);
+        // No line names this call yet, so a fallback line stands in — filed
+        // under the call id so the server's specific line for the same call
+        // replaces it rather than adding a second (this is the placeholder the
+        // removed "looking something up" used to be). Its caption is the tool's
+        // plain action and target, built like any step.
+        this.appendPart(
+          turn,
+          "step",
+          lookupLabel(this.translate, { tool: e.tool, arguments: e.arguments }),
+          e.seq,
+          e.id ?? true
+        );
         const added = this.lastStep(turn);
         if (added) {
           added.tool = e.tool;

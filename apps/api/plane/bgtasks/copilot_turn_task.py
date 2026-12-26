@@ -178,17 +178,27 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
                 return
 
-            append_event(redis, turn_id, event)
+            seq = append_event(redis, turn_id, event)
             if event.get("type") == "text_delta":
                 text_parts.append(event.get("text") or "")
             elif event.get("type") == "reasoning_delta":
                 # Thinking and steps are one timeline, in the order they were
                 # said, so a reload shows thought, steps, thought, steps, answer.
-                _append_thinking(timeline, "thought", event.get("text") or "")
+                _append_thinking(timeline, "thought", event.get("text") or "", seq=seq)
             elif event.get("type") == "reasoning_done":
                 _close_thought(timeline, event.get("seconds"))
             elif event.get("type") == "step":
-                _append_thinking(timeline, "step", event.get("text") or "", call_id=event.get("call_id"))
+                # A plumbing step (loading tools) still reaches the store, but the
+                # visible timeline omits it; the admin debug view reads it from
+                # here. It is kept in order with its sequence number.
+                _append_thinking(
+                    timeline,
+                    "step",
+                    event.get("text") or "",
+                    call_id=event.get("call_id"),
+                    seq=seq,
+                    internal=event.get("internal"),
+                )
             elif event.get("type") == "tool_call_proposed":
                 action = event.get("action")
                 if isinstance(action, dict):
@@ -272,13 +282,18 @@ def _attach_result(timeline: list[dict], call_id, tool, arguments, result) -> No
             return
 
 
-def _append_thinking(timeline: list[dict], kind: str, text: str, call_id=None) -> None:
+def _append_thinking(timeline: list[dict], kind: str, text: str, call_id=None, seq=None, internal=False) -> None:
     """Add text to the timeline, in the order it was said.
 
     A thought streams in pieces, so consecutive thought pieces grow one entry —
     that is what makes the panel read "thought, steps, thought, steps". A step
     is always its own entry: two reads are two lines, and each keeps the tool
     call it names so its result can be filed onto the same entry.
+
+    ``seq`` is the Redis stream entry id this entry was written under — the
+    turn's sequence number, stored so a reload renders the same order. An
+    ``internal`` step is plumbing (loading tools); the client omits it from the
+    visible timeline but a debug view can still read it here.
     """
     if not text:
         return
@@ -288,6 +303,10 @@ def _append_thinking(timeline: list[dict], kind: str, text: str, call_id=None) -
     entry = {"kind": kind, "text": text}
     if call_id:
         entry["call_id"] = call_id
+    if seq:
+        entry["seq"] = seq
+    if internal:
+        entry["internal"] = True
     timeline.append(entry)
 
 

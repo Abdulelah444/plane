@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "A lucrat {seconds, plural, one{# secundă} few{# secunde} other{# de secunde}}",
+    "work_summary": "{thoughts, plural, one{# gând} few{# gânduri} other{# de gânduri}}, {steps, plural, one{# pas} few{# pași} other{# de pași}}",
+    "step_group": "{count, plural, one{# pas} few{# pași} other{# de pași}}",
+    "show_timeline": "Afișează cronologia",
+    "hide_timeline": "Ascunde cronologia"
   }
 }

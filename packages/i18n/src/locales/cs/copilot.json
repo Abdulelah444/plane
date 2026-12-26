@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Pracoval {seconds, plural, one{# sekundu} few{# sekundy} many{# sekundy} other{# sekund}}",
+    "work_summary": "{thoughts, plural, one{# myšlenka} few{# myšlenky} many{# myšlenky} other{# myšlenek}}, {steps, plural, one{# krok} few{# kroky} many{# kroky} other{# kroků}}",
+    "step_group": "{count, plural, one{# krok} few{# kroky} many{# kroky} other{# kroků}}",
+    "show_timeline": "Zobrazit časovou osu",
+    "hide_timeline": "Skrýt časovou osu"
   }
 }

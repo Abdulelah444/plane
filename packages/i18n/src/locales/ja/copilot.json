@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "{seconds} 秒間作業しました",
+    "work_summary": "思考 {thoughts} 件、ステップ {steps} 件",
+    "step_group": "{count} 件のステップ",
+    "show_timeline": "タイムラインを表示",
+    "hide_timeline": "タイムラインを隠す"
   }
 }

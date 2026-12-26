@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Pracował przez {seconds, plural, one{# sekundę} few{# sekundy} many{# sekund} other{# sekundy}}",
+    "work_summary": "{thoughts, plural, one{# myśl} few{# myśli} many{# myśli} other{# myśli}}, {steps, plural, one{# krok} few{# kroki} many{# kroków} other{# kroku}}",
+    "step_group": "{count, plural, one{# krok} few{# kroki} many{# kroków} other{# kroku}}",
+    "show_timeline": "Pokaż oś czasu",
+    "hide_timeline": "Ukryj oś czasu"
   }
 }

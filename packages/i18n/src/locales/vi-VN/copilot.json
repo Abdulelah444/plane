@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Đã làm việc trong {seconds, plural, one{# giây} other{# giây}}",
+    "work_summary": "{thoughts} suy nghĩ, {steps} bước",
+    "step_group": "{count} bước",
+    "show_timeline": "Hiển thị dòng thời gian",
+    "hide_timeline": "Ẩn dòng thời gian"
   }
 }

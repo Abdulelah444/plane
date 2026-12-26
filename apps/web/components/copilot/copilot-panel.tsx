@@ -101,37 +101,175 @@ function ThinkingLine(props: { startedAt: number }) {
 }
 
 /**
- * One thought of a turn: open while it streams, collapsed to "Thought for Ns"
- * once it ends, reopenable. ``display`` is the person's preference — expanded
- * keeps it open, hidden omits it (the timeline still keeps its steps).
+ * One block of a turn's timeline: either a contiguous run of steps or one
+ * thought. The panel groups consecutive parts of the same kind so thinking reads
+ * as one streamed paragraph and a burst of reads collapses to "Read 6 things".
  */
-function ThoughtBlock(props: { part: TCopilotTurnPart; live: boolean; display: TReasoningDisplay }) {
+type TCopilotTimelineBlock = {
+  id: string;
+  kind: "thought" | "step";
+  parts: TCopilotTurnPart[];
+};
+
+/** Collapse consecutive parts into blocks: a thought run and step runs. */
+function timelineBlocks(parts: TCopilotTurnPart[]): TCopilotTimelineBlock[] {
+  const blocks: TCopilotTimelineBlock[] = [];
+  for (const part of parts) {
+    const last = blocks[blocks.length - 1];
+    if (last && last.kind === part.kind && part.kind === "step") {
+      last.parts.push(part);
+      continue;
+    }
+    blocks.push({ id: part.id, kind: part.kind, parts: [part] });
+  }
+  return blocks;
+}
+
+/**
+ * The turn's work, as one ordered timeline: thought, steps, thought, steps —
+ * never regrouped by kind. Three visual forms:
+ *
+ *  - a thought is muted, smaller, with a thin left rule and a "thinking" mark;
+ *  - a step is one compact row (an icon, the caption, a state mark);
+ *  - the answer (rendered by the caller, not here) is the only full prose.
+ *
+ * While a turn streams the current block stays expanded and earlier ones
+ * collapse to one line; once it settles the whole section collapses into one
+ * "Worked for Ns" summary above the answer. ``display`` is the per-user default.
+ */
+function CopilotTimeline(props: {
+  turn: { state: string; parts?: TCopilotTurnPart[]; startedAt?: number };
+  display: TReasoningDisplay;
+}) {
   const { t } = useTranslation();
-  const finished = !props.live && typeof props.part.seconds === "number";
-  // A person's "expanded" preference wins over the auto-collapse, and a live
-  // thought is always open so its words are read as they arrive.
-  const [open, setOpen] = useState(props.display === "expanded" || props.live);
+  const parts = props.turn.parts ?? [];
+  const running = props.turn.state === "streaming";
+
+  // One block per contiguous stretch; a fresh thought after steps is its own.
+  const blocks = timelineBlocks(parts);
+  const thoughts = blocks.filter((block) => block.kind === "thought").length;
+  const steps = blocks.reduce((n, block) => n + (block.kind === "step" ? block.parts.length : 0), 0);
+
+  // The whole work collapses once the turn settles; while it runs only the
+  // already-finished blocks collapse, leaving the current one open.
+  const [workOpen, setWorkOpen] = useState(props.display === "expanded" || running);
   useEffect(() => {
-    if (props.live) setOpen(true);
-    else if (props.display !== "expanded") setOpen(false);
-  }, [props.live, props.display]);
-  if (props.display === "hidden") return null;
-  const label = finished ? t("copilot.thought_for", { seconds: props.part.seconds ?? 0 }) : t("copilot.thinking");
+    if (running) setWorkOpen(true);
+  }, [running, props.display]);
+
+  // Per-block open state, so a step group opens independently of the whole.
+  const [openBlocks, setOpenBlocks] = useState<Record<string, boolean>>(() => {
+    const o: Record<string, boolean> = {};
+    blocks.forEach((block, index) => {
+      o[block.id] = props.display === "expanded" || (running && index === blocks.length - 1);
+    });
+    return o;
+  });
+
+  if (parts.length === 0 || props.display === "hidden") return null;
+
+  // Settled work shows how long it took; a streaming turn has no finished time.
+  const elapsed = props.turn.startedAt ? Math.max(1, Math.round((Date.now() - props.turn.startedAt) / 1000)) : 1;
+  const summaryLabel = `${t("copilot.worked_for", { seconds: elapsed })} — ${t("copilot.work_summary", {
+    thoughts,
+    steps,
+  })}`;
+
+  const toggleBlock = (id: string) => setOpenBlocks((o) => ({ ...o, [id]: !o[id] }));
+
   return (
-    <div className="mb-2 flex flex-col gap-1" data-testid="copilot-thought">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        className="flex w-fit items-center gap-1.5 text-caption-sm-regular text-tertiary transition-colors hover:text-primary"
-      >
-        <span aria-hidden className="inline-block size-1.5 rounded-full bg-accent-primary" />
-        {label}
-      </button>
-      {open && (
-        <p className="border-l-2 border-subtle pl-2 text-caption-sm-regular whitespace-pre-wrap text-secondary">
-          {props.part.text}
-        </p>
+    <div className="mb-2 flex flex-col gap-1" data-testid="copilot-timeline">
+      {/* The settled summary line: everything collapses to one row above the answer. */}
+      {!running && (
+        <button
+          type="button"
+          onClick={() => setWorkOpen((v) => !v)}
+          aria-expanded={workOpen}
+          aria-label={workOpen ? t("copilot.hide_timeline") : t("copilot.show_timeline")}
+          className="flex w-fit items-center gap-1.5 text-caption-sm-regular text-tertiary transition-colors hover:text-primary"
+        >
+          <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-accent-primary" />
+          {summaryLabel}
+        </button>
+      )}
+      {workOpen && (
+        <ol className="flex flex-col gap-0.5">
+          {blocks.map((block, blockIndex) => {
+            const isLive = running && blockIndex === blocks.length - 1;
+            const open = isLive || openBlocks[block.id];
+            if (block.kind === "thought") {
+              const part = block.parts[0];
+              const finished = !isLive && typeof part.seconds === "number";
+              const label = finished ? t("copilot.thought_for", { seconds: part.seconds ?? 0 }) : t("copilot.thinking");
+              return (
+                <li key={block.id} data-testid="copilot-thought">
+                  <button
+                    type="button"
+                    onClick={() => toggleBlock(block.id)}
+                    aria-expanded={open}
+                    className="flex w-fit items-center gap-1.5 text-caption-sm-regular text-tertiary transition-colors hover:text-primary"
+                  >
+                    <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-accent-primary" />
+                    {label}
+                  </button>
+                  {open && (
+                    <p className="border-l-2 border-subtle pl-2 text-caption-sm-regular whitespace-pre-wrap text-secondary motion-safe:transition-all">
+                      {part.text}
+                    </p>
+                  )}
+                </li>
+              );
+            }
+            // A run of steps: one compact row when collapsed, one row per step open.
+            const groupLabel =
+              block.parts.length > 1
+                ? `${block.parts[0].text}`.length > 0
+                  ? `${block.parts[0].text} · ${block.parts.length}`
+                  : `${block.parts.length}`
+                : block.parts[0].text;
+            return (
+              <li key={block.id} data-testid="copilot-step">
+                <button
+                  type="button"
+                  onClick={() => toggleBlock(block.id)}
+                  aria-expanded={open}
+                  className="flex w-fit items-center gap-1.5 text-caption-sm-regular text-tertiary transition-colors hover:text-primary"
+                >
+                  <span aria-hidden className="mt-0.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary" />
+                  <span>
+                    {open && block.parts.length > 1
+                      ? t("copilot.step_group", { count: block.parts.length })
+                      : groupLabel}
+                  </span>
+                </button>
+                {open &&
+                  block.parts.map((part) => (
+                    <div
+                      key={part.id}
+                      className="ml-3.5 flex items-start gap-1.5 text-caption-sm-regular text-tertiary"
+                    >
+                      <span
+                        aria-hidden
+                        className="mt-1.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary"
+                      />
+                      {part.result ? (
+                        <details className="min-w-0" data-testid="copilot-step-detail">
+                          <summary className="cursor-pointer">{part.text}</summary>
+                          <div className="mt-1 flex flex-col gap-1 border-l-2 border-subtle pl-2">
+                            <p className="text-caption-xs-regular text-secondary">
+                              {summarizeResult(t, part.tool ?? "", part.result)}
+                            </p>
+                          </div>
+                        </details>
+                      ) : (
+                        <span>{part.text}</span>
+                      )}
+                    </div>
+                  ))}
+              </li>
+            );
+          })}
+        </ol>
       )}
     </div>
   );
@@ -1501,57 +1639,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         )}
                       >
                         {turn.role === "assistant" && (turn.parts ?? []).length > 0 && (
-                          <ul className="mb-2 flex flex-col gap-0.5" data-testid="copilot-timeline">
-                            {(turn.parts ?? []).map((part, partIndex) =>
-                              part.kind === "thought" ? (
-                                <li key={part.id}>
-                                  <ThoughtBlock
-                                    part={part}
-                                    // The last thought of a streaming turn is still
-                                    // arriving, so it stays open.
-                                    live={turn.state === "streaming" && partIndex === (turn.parts ?? []).length - 1}
-                                    display={reasoningDisplay}
-                                  />
-                                </li>
-                              ) : (
-                                // One step, one line: consecutive steps never read
-                                // as one run-on sentence. A step that ran a tool
-                                // opens to show the call and what it returned.
-                                <li
-                                  key={part.id}
-                                  className="flex items-start gap-1.5 text-caption-sm-regular text-tertiary"
-                                >
-                                  <span
-                                    aria-hidden
-                                    className="mt-1.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary"
-                                  />
-                                  {part.result ? (
-                                    <details className="min-w-0" data-testid="copilot-step-detail">
-                                      <summary className="cursor-pointer">{part.text}</summary>
-                                      <div className="mt-1 flex flex-col gap-1 border-l-2 border-subtle pl-2">
-                                        <p className="text-caption-xs-regular text-secondary">
-                                          {summarizeResult(t, part.tool ?? "", part.result)}
-                                        </p>
-                                        <pre className="max-h-64 overflow-auto rounded-md bg-layer-2 p-2 text-caption-xs-regular text-tertiary">
-                                          {JSON.stringify(
-                                            { tool: part.tool, arguments: part.arguments, result: part.result },
-                                            null,
-                                            2
-                                          )}
-                                        </pre>
-                                      </div>
-                                    </details>
-                                  ) : (
-                                    <span>{part.text}</span>
-                                  )}
-                                </li>
-                              )
-                            )}
-                          </ul>
+                          <CopilotTimeline turn={turn} display={reasoningDisplay} />
                         )}
                         {turn.role === "assistant" &&
                           turn.state === "streaming" &&
                           (turn.parts ?? []).length === 0 &&
+                          turn.content.trim().length === 0 &&
                           turn.startedAt && <ThinkingLine startedAt={turn.startedAt} />}
                         {turn.role === "assistant" ? (
                           <div className="prose-sm max-w-none [&_code]:rounded [&_code]:bg-layer-2 [&_code]:px-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_td]:border [&_td]:border-subtle [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-subtle [&_th]:px-2 [&_th]:py-1 [&_th]:text-secondary [&_ul]:list-disc [&_ul]:pl-4">

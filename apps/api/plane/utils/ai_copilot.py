@@ -621,9 +621,10 @@ def _dedup_intent(intent: str, line: str) -> str:
 
     Models often set the intent to the very phrase the label already produces
     ("Listing the projects" over "Listing projects"), which reads once as
-    "Listing the projects: Listing projects". When one contains the other the
-    intent adds nothing, so the assembled label stands alone; the intent is
-    kept only when it adds a reason the label does not state.
+    "Listing the projects: Listing projects". Two spellings say the same thing
+    when one contains the other, or when they differ only by the connective
+    articles (a/an/the). The intent is kept only when it adds a reason the
+    label does not state.
     """
     try:
         left = " ".join(intent.lower().split())
@@ -631,6 +632,13 @@ def _dedup_intent(intent: str, line: str) -> str:
         if not left or not right:
             return _intent_line(intent, line)
         if left in right or right in left:
+            return line
+        # "Listing the projects" vs "Listing projects": same once the articles
+        # go. Strip them and compare the remaining words, in order.
+        def strip_articles(s: str) -> str:
+            return " ".join(w for w in s.split() if w not in ("a", "an", "the"))
+
+        if strip_articles(left) == strip_articles(right):
             return line
         return _intent_line(intent, line)
     except Exception:  # noqa: BLE001 - a label must never raise
@@ -2635,6 +2643,7 @@ def _loop(
                         # The tool that ran, so the panel can hide an internal
                         # one (``load_tools``) instead of narrating the plumbing.
                         "tool": item["call"]["name"],
+                        **({"internal": True} if item["call"]["name"] == "load_tools" else {}),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
@@ -2662,6 +2671,7 @@ def _loop(
                     ),
                     "call_id": item["call"].get("id"),
                     "tool": item["call"]["name"],
+                    **({"internal": True} if item["call"]["name"] == "load_tools" else {}),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()

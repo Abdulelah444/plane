@@ -851,6 +851,11 @@
       "kind_check": "Check",
       "kind_do": "Do",
       "suggestion_off": "AI suggestions on selected text are switched off for you."
-    }
+    },
+    "worked_for": "Gearbeitet: {seconds, plural, one{# Sekunde} other{# Sekunden}}",
+    "work_summary": "{thoughts, plural, one{# Gedanke} other{# Gedanken}}, {steps, plural, one{# Schritt} other{# Schritte}}",
+    "step_group": "{count, plural, one{# Schritt} other{# Schritte}}",
+    "show_timeline": "Zeitleiste anzeigen",
+    "hide_timeline": "Zeitleiste ausblenden"
   }
 }

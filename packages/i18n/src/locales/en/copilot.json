@@ -212,6 +212,11 @@
     },
     "thinking": "Thinking…",
     "thought_for": "Thought for {seconds, plural, one{# second} other{# seconds}}",
+    "worked_for": "Worked for {seconds, plural, one{# second} other{# seconds}}",
+    "work_summary": "{thoughts, plural, one{# thought} other{# thoughts}}, {steps, plural, one{# step} other{# steps}}",
+    "step_group": "{count, plural, one{# step} other{# steps}}",
+    "show_timeline": "Show timeline",
+    "hide_timeline": "Hide timeline",
     "steps": {
       "reading_target": "Looked up",
       "reading_search": "Searched",
