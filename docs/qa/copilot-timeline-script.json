@@ -1,0 +1,49 @@
+{
+  "timeline": {
+    "heading": "Never matches a template section",
+    "match": "Walk me through",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "inline_thinking": "I'll find the project and see how it is organised.",
+              "tool_calls": [
+                { "index": 0, "id": "c1", "name": "list", "arguments": "{\"entity\": \"project\"}" },
+                { "index": 1, "id": "c2", "name": "list", "arguments": "{\"entity\": \"module\"}" },
+                { "index": 2, "id": "c3", "name": "list", "arguments": "{\"entity\": \"page\"}" }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "inline_thinking": "The modules look layered. I'll read the vault to see how it is described.",
+              "tool_calls": [
+                { "index": 0, "id": "c4", "name": "list", "arguments": "{\"entity\": \"view\"}" },
+                { "index": 1, "id": "c5", "name": "list", "arguments": "{\"entity\": \"cycle\"}" }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "inline_thinking": "I have enough to summarise the project.",
+              "content": "Ownit is at the planning stage: 26 modules are decided, but nothing is built yet."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "default": { "choices": [{ "message": { "role": "assistant", "content": "ok" } }] }
+}

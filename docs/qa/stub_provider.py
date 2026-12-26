@@ -148,16 +148,15 @@ class Handler(BaseHTTPRequestHandler):
         message = choice.get("message") or {}
         content = message.get("content") or ""
         # Optional inline working, written the way a model told to use tags does:
-        # ``<thinking>`` first, then the answer. A JSON key cannot be ordered, so
-        # the script says which piece goes first: "before" (the default) streams
-        # the thinking, then the content; "after" puts the answer first.
+        # ``<thinking>`` first, then the answer. "before" (the default) streams
+        # the thinking then the answer; "after" puts the answer first. The two
+        # are split so the thinking can stream before the round's tool calls —
+        # a model thinks before it acts.
         inline_thinking = message.get("inline_thinking") or ""
-        if inline_thinking:
-            if message.get("inline_thinking_after"):
-                parts = [content, f"<thinking>{inline_thinking}</thinking>"]
-            else:
-                parts = [f"<thinking>{inline_thinking}</thinking>", content]
-            content = "".join(parts)
+        thinking_text = f"<thinking>{inline_thinking}</thinking>" if inline_thinking else ""
+        answer_text = content
+        if inline_thinking and message.get("inline_thinking_after"):
+            answer_text, thinking_text = thinking_text, answer_text
         tool_calls = message.get("tool_calls") or []
 
         stream_enabled = bool(req.get("stream"))
@@ -185,6 +184,17 @@ class Handler(BaseHTTPRequestHandler):
             }
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
 
+        def stream_text(text: str) -> None:
+            # One small run at a time so the client sees deltas.
+            for i in range(0, max(len(text), 1), 24):
+                emit({"content": text[i : i + 24]}, finish=None)
+                self.wfile.flush()
+                if self.chunk_delay:
+                    time.sleep(self.chunk_delay)
+
+        # A model thinks before it acts: the thinking streams, then its tool
+        # calls, then the answer.
+        stream_text(thinking_text)
         for tool_call in tool_calls:
             emit(
                 {
@@ -203,20 +213,11 @@ class Handler(BaseHTTPRequestHandler):
                 },
                 finish=None,
             )
-
-        # Stream content one small run at a time so the client sees deltas.
-        step = 24
-        for i in range(0, max(len(content), 1), step):
-            emit({"content": content[i : i + step]}, finish=None)
-            self.wfile.flush()
-            if self.chunk_delay:
-                time.sleep(self.chunk_delay)
+        stream_text(answer_text)
 
         emit({}, finish="stop")
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
-
-        self._send({"error": {"message": "not found"}}, 404)
 
     # Seconds between answer chunks: lets a test watch a stream arrive over time
     # from a provider that answers instantly in real life.

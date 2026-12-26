@@ -154,7 +154,16 @@ function CopilotTimeline(props: {
   // already-finished blocks collapse, leaving the current one open.
   const [workOpen, setWorkOpen] = useState(props.display === "expanded" || running);
   useEffect(() => {
+    // While the turn runs the whole section stays open (the live block is always
+    // shown via ``isLive`` in the render); once it settles, fold the section to
+    // the summary line and close every block, unless the person asked for it
+    // always expanded.
     if (running) setWorkOpen(true);
+    else if (props.display !== "expanded") {
+      setWorkOpen(false);
+      setOpenBlocks({});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, props.display]);
 
   // Per-block open state, so a step group opens independently of the whole.
@@ -193,7 +202,23 @@ function CopilotTimeline(props: {
         </button>
       )}
       {workOpen && (
-        <ol className="flex flex-col gap-0.5">
+        <ol
+          className="flex flex-col gap-0.5"
+          role="list"
+          onKeyDown={(event) => {
+            // Arrow keys move between timeline blocks; Enter/Space already toggle
+            // a focused native button.
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>("li > button[aria-expanded]")
+            );
+            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            if (index < 0) return;
+            const next = event.key === "ArrowDown" ? Math.min(index + 1, buttons.length - 1) : Math.max(index - 1, 0);
+            buttons[next]?.focus();
+            event.preventDefault();
+          }}
+        >
           {blocks.map((block, blockIndex) => {
             const isLive = running && blockIndex === blocks.length - 1;
             const open = isLive || openBlocks[block.id];

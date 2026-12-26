@@ -71,9 +71,8 @@ async function openFreshChat(browser: Browser): Promise<{ context: BrowserContex
 }
 
 /** The answer text and each step line of the newest assistant turn. */
-const answer = (page: Page) => page.locator('[data-testid="copilot-panel"] .prose-sm').last();
-const steps = (page: Page) =>
-  page.locator('[data-testid="copilot-timeline"] > li:not(:has([data-testid="copilot-thought"]))');
+const answer = (page: Page) => page.locator(".prose-sm").last();
+const steps = (page: Page) => page.locator('[data-testid="copilot-timeline"] li[data-testid="copilot-step"]');
 
 /** The lengths a sampled text reached, in order: one per frame that grew it. */
 function growth(frames: { len: number; thought: number }[], key: "len" | "thought"): number[] {
@@ -188,7 +187,11 @@ test.describe("copilot real streaming", () => {
     expect(answerText).not.toMatch(/<\/?(thinking|thought|reasoning)>/i);
     expect(answerText.trim().length).toBeGreaterThan(0);
 
-    // 5. It settled to "Thought for …", collapsed, and reopens on click.
+    // 5. Once settled, the work collapses to a summary line, and opening it shows
+    //    the thought collapsed to "Thought for Ns", reopenable on click.
+    const summary = page.locator('[data-testid="copilot-timeline"] > button').first();
+    await expect(summary).toContainText(/worked for/i);
+    await summary.click();
     const thought = page.locator('[data-testid="copilot-thought"]').last();
     await expect(thought.locator("button")).toContainText(/thought for/i);
     await expect(thought.locator("p")).toHaveCount(0);
