@@ -102,11 +102,13 @@ class TestCopilotTurnEndpoints:
         seen_last_id = {}
         monkeypatch.setattr("plane.utils.copilot_turn_stream.redis_client", lambda: object())
 
-        def fake_read(redis, turn_id, last_id=None):
+        # The view reads with the blocking reader (it wakes on each new entry
+        # rather than polling), so that is the seam to stand in for here.
+        def fake_read(redis, turn_id, last_id=None, **_kwargs):
             seen_last_id["last_id"] = last_id
             return [("5-0", {"type": "text_delta", "text": "hi"}), ("6-0", {"type": "done", "proposed": []})]
 
-        monkeypatch.setattr("plane.utils.copilot_turn_stream.read_events_since", fake_read)
+        monkeypatch.setattr("plane.utils.copilot_turn_stream.read_events_after", fake_read)
 
         response = session_client.get(
             reverse("copilot-turn-events", kwargs={"slug": workspace.slug, "turn_id": turn.id}),
