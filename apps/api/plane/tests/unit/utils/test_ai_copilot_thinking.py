@@ -21,6 +21,7 @@ import pytest
 
 from plane.utils import ai_copilot
 from plane.utils.copilot_thinking import (
+    INLINE_THINKING_INSTRUCTION,
     SOURCE_FALLBACK,
     SOURCE_INLINE,
     SOURCE_NATIVE,
@@ -300,7 +301,7 @@ class _Scripted(_Completions):
 
 def _asked_inline(request) -> bool:
     """Whether the request's trailing message carries the inline instruction."""
-    return "Begin every reply" in (request["messages"][-1].get("content") or "")
+    return INLINE_THINKING_INSTRUCTION in (request["messages"][-1].get("content") or "")
 
 
 def _run_scripted(monkeypatch, answer, reasoning_source=""):

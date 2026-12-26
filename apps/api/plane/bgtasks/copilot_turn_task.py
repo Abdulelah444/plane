@@ -188,7 +188,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             elif event.get("type") == "reasoning_done":
                 _close_thought(timeline, event.get("seconds"))
             elif event.get("type") == "step":
-                _append_thinking(timeline, "step", event.get("text") or "")
+                _append_thinking(timeline, "step", event.get("text") or "", call_id=event.get("call_id"))
             elif event.get("type") == "tool_call_proposed":
                 action = event.get("action")
                 if isinstance(action, dict):
@@ -201,6 +201,11 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                         "arguments": event.get("arguments") or {},
                         "result": event.get("result") or {},
                     }
+                )
+                # File the result onto the step that names this call, so a
+                # reloaded chat shows each step with what it actually returned.
+                _attach_result(
+                    timeline, event.get("id"), event.get("tool"), event.get("arguments"), event.get("result")
                 )
             elif event.get("type") == "error":
                 error = event.get("message") or "The copilot stopped unexpectedly."
@@ -255,19 +260,35 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             pass
 
 
-def _append_thinking(timeline: list[dict], kind: str, text: str) -> None:
-    """Add text to the timeline, growing the last entry of the same kind.
+def _attach_result(timeline: list[dict], call_id, tool, arguments, result) -> None:
+    """Give the step naming ``call_id`` its tool, arguments and result."""
+    if not call_id:
+        return
+    for entry in reversed(timeline):
+        if entry.get("kind") == "step" and entry.get("call_id") == call_id:
+            entry["tool"] = tool
+            entry["arguments"] = arguments or {}
+            entry["result"] = result or {}
+            return
 
-    A thought streams in pieces and a step repeats its line; keeping one entry
-    per uninterrupted stretch is what makes the panel show "thought, steps,
-    thought, steps" in order rather than one item per token.
+
+def _append_thinking(timeline: list[dict], kind: str, text: str, call_id=None) -> None:
+    """Add text to the timeline, in the order it was said.
+
+    A thought streams in pieces, so consecutive thought pieces grow one entry —
+    that is what makes the panel read "thought, steps, thought, steps". A step
+    is always its own entry: two reads are two lines, and each keeps the tool
+    call it names so its result can be filed onto the same entry.
     """
     if not text:
         return
-    if timeline and timeline[-1]["kind"] == kind:
+    if kind == "thought" and timeline and timeline[-1]["kind"] == kind:
         timeline[-1]["text"] += text
         return
-    timeline.append({"kind": kind, "text": text})
+    entry = {"kind": kind, "text": text}
+    if call_id:
+        entry["call_id"] = call_id
+    timeline.append(entry)
 
 
 def _close_thought(timeline: list[dict], seconds) -> None:

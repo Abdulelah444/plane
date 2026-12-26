@@ -98,10 +98,10 @@ def resolve_source(override: str = SOURCE_AUTO) -> str:
 # block live, so the thought still streams word by word in the same round. It is
 # a system-prompt line, so it must not read as something to answer.
 INLINE_THINKING_INSTRUCTION = (
-    "Begin every reply — before any tool call and before anything the user reads — "
-    "with one <thinking>…</thinking> block containing your working in plain words: "
-    "what the user wants, what you are about to do and why. Write nothing but that "
-    "working inside the tags; the user sees it as your thinking, not as your answer."
+    "Thinking: write your working inside <thinking>…</thinking> tags, never as the answer. "
+    "Put one short block before each tool call and before your final answer, one or two "
+    "sentences in plain English — what you are about to do and what you expect to learn — "
+    "not a recap of the request. The user sees it as your thinking, not as your answer."
 )
 
 

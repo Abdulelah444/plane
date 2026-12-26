@@ -254,6 +254,12 @@ export type TCopilotTurnPart = {
   seconds?: number;
   /** A step standing in for a call until the server sends its own line. */
   placeholder?: boolean;
+  /** The tool call this step names, so its result attaches to this line. */
+  callId?: string;
+  /** What that call was asked to do, and what it returned — shown on click. */
+  tool?: string;
+  arguments?: Record<string, unknown>;
+  result?: Record<string, unknown>;
 };
 
 /** How a turn's live "Thinking" block is shown, per person. */
@@ -373,13 +379,20 @@ function thinkingParts(message: unknown): TCopilotTurnPart[] {
   const stored = (message as { thinking?: unknown })?.thinking;
   if (!Array.isArray(stored)) return [];
   return stored
-    .filter((entry): entry is { kind?: string; text?: string; seconds?: number } => Boolean(entry))
+    .filter((entry): entry is { kind?: string; text?: string; seconds?: number } & Record<string, unknown> =>
+      Boolean(entry)
+    )
     .filter((entry) => (entry.kind === "thought" || entry.kind === "step") && Boolean(entry.text))
     .map((entry, index) => ({
       id: `loaded-part-${index}`,
       kind: entry.kind as "thought" | "step",
       text: String(entry.text),
       seconds: typeof entry.seconds === "number" ? entry.seconds : undefined,
+      // A step the server kept with its call and result opens after a reload too.
+      callId: typeof entry.call_id === "string" ? entry.call_id : undefined,
+      tool: typeof entry.tool === "string" ? entry.tool : undefined,
+      arguments: (entry.arguments as Record<string, unknown> | undefined) ?? undefined,
+      result: (entry.result as Record<string, unknown> | undefined) ?? undefined,
     }));
 }
 
@@ -1168,6 +1181,7 @@ export class CopilotStore implements ICopilotStore {
       kind,
       text,
       placeholder: placeholder !== false,
+      callId: typeof placeholder === "string" ? placeholder : undefined,
     };
     turn.parts = [...parts, part];
     if (kind === "step") this.mirrorSteps(turn);
@@ -1201,6 +1215,21 @@ export class CopilotStore implements ICopilotStore {
       this.mirrorSteps(turn);
     });
     return true;
+  };
+
+  /** The step naming a tool call, so its line can own the call and its result. */
+  private stepForCall = (turn: TCopilotTurn, callId: string | undefined): TCopilotTurnPart | undefined => {
+    if (typeof callId !== "string" || !callId) return undefined;
+    return (turn.parts ?? []).find((part) => part.kind === "step" && part.callId === callId);
+  };
+
+  /** The line just added by ``pushStep``, so its caller can give it the call. */
+  private lastStep = (turn: TCopilotTurn): TCopilotTurnPart | undefined => {
+    const parts = turn.parts ?? [];
+    for (let index = parts.length - 1; index >= 0; index -= 1) {
+      if (parts[index].kind === "step") return parts[index];
+    }
+    return undefined;
   };
 
   /** Stream a thought piece into the timeline, starting a new one after a step. */
@@ -1256,8 +1285,12 @@ export class CopilotStore implements ICopilotStore {
     } else if (e.type === "step" && e.text) {
       // A specific activity line from the server. It carries the tool call's
       // id, so it replaces that call's generic placeholder rather than adding
-      // a second line for it.
-      if (!this.upgradeStep(turn, e.call_id ?? e.id, e.text)) this.pushStep(turn, e.text);
+      // a second line for it, and keeps the id so the call's result can land on
+      // this same line when it arrives.
+      const upgraded = this.upgradeStep(turn, e.call_id ?? e.id, e.text);
+      if (!upgraded) this.pushStep(turn, e.text);
+      const line = upgraded ? this.stepForCall(turn, e.call_id) : this.lastStep(turn);
+      if (line && typeof (e.call_id ?? e.id) === "string") line.callId = e.call_id ?? e.id;
     } else if (e.type === "tool_call_proposed" && e.action) {
       turn.actions.push({
         ...e.action,
@@ -1290,7 +1323,25 @@ export class CopilotStore implements ICopilotStore {
       // specific one for it (an older transcript, a write that was refused).
       // It is filed under the call's id, so the server's specific line for the
       // same call replaces it instead of adding a second line.
-      runInAction(() => this.appendPart(turn, "step", clientStep(this.stepText, "looking_something_up"), e.id ?? true));
+      // The call's own line gets its data, so the step opens to show what was
+      // asked and what came back. Only when no line names this call (an older
+      // transcript, a refused write) does it settle to a plain lookup line.
+      runInAction(() => {
+        const line = this.stepForCall(turn, e.id);
+        if (line) {
+          line.tool = e.tool ?? line.tool;
+          line.arguments = e.arguments ?? line.arguments;
+          line.result = e.result ?? {};
+          return;
+        }
+        this.appendPart(turn, "step", clientStep(this.stepText, "looking_something_up"), e.id ?? true);
+        const added = this.lastStep(turn);
+        if (added) {
+          added.tool = e.tool;
+          added.arguments = e.arguments;
+          added.result = e.result ?? {};
+        }
+      });
     } else if (e.type === "budget_exhausted") {
       // The step budget ran out; mark the turn so the panel can offer Continue.
       turn.budgetExhausted = true;

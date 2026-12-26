@@ -1299,6 +1299,34 @@ describe("live thinking and streaming text", () => {
     ]);
   });
 
+  it("files a result onto the line that names its call, in the real order (line first)", async () => {
+    // The server sends the specific line before the read runs and the result
+    // after it, so the result must land on that line rather than add a second,
+    // generic "Looking something up" beneath it.
+    mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "step", text: 'Reading vault file "Ownit"', call_id: "c1" });
+      handlers.onEvent({
+        type: "tool_result",
+        tool: "vault_read_file",
+        result: { name: "Ownit", content: "hello" },
+        id: "c1",
+        arguments: { path_id: "p1" },
+      });
+      handlers.onEvent({ type: "done" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "read the Ownit file");
+
+    const parts = store.turns[1].parts ?? [];
+    expect(parts).toHaveLength(1);
+    expect(parts[0].text).toBe('Reading vault file "Ownit"');
+    // The line keeps what it ran, so the panel can open it.
+    expect(parts[0].callId).toBe("c1");
+    expect(parts[0].tool).toBe("vault_read_file");
+    expect(parts[0].result).toEqual({ name: "Ownit", content: "hello" });
+  });
+
   it("replaces a call's generic placeholder with the server's line for it, once", async () => {
     mocks.streamCopilotTurnEvents.mockImplementationOnce(async (_slug, _turnId, handlers) => {
       handlers.onEvent({ type: "tool_result", tool: "search_work_items", result: {}, id: "c1", arguments: {} });

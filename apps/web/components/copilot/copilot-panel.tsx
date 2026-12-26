@@ -1515,7 +1515,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                                 </li>
                               ) : (
                                 // One step, one line: consecutive steps never read
-                                // as one run-on sentence.
+                                // as one run-on sentence. A step that ran a tool
+                                // opens to show the call and what it returned.
                                 <li
                                   key={part.id}
                                   className="flex items-start gap-1.5 text-caption-sm-regular text-tertiary"
@@ -1524,7 +1525,25 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                                     aria-hidden
                                     className="mt-1.5 inline-block size-1.5 shrink-0 rounded-full bg-accent-primary"
                                   />
-                                  <span>{part.text}</span>
+                                  {part.result ? (
+                                    <details className="min-w-0" data-testid="copilot-step-detail">
+                                      <summary className="cursor-pointer">{part.text}</summary>
+                                      <div className="mt-1 flex flex-col gap-1 border-l-2 border-subtle pl-2">
+                                        <p className="text-caption-xs-regular text-secondary">
+                                          {summarizeResult(t, part.tool ?? "", part.result)}
+                                        </p>
+                                        <pre className="max-h-64 overflow-auto rounded-md bg-layer-2 p-2 text-caption-xs-regular text-tertiary">
+                                          {JSON.stringify(
+                                            { tool: part.tool, arguments: part.arguments, result: part.result },
+                                            null,
+                                            2
+                                          )}
+                                        </pre>
+                                      </div>
+                                    </details>
+                                  ) : (
+                                    <span>{part.text}</span>
+                                  )}
                                 </li>
                               )
                             )}

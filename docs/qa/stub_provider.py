@@ -119,6 +119,19 @@ class Handler(BaseHTTPRequestHandler):
             body = self.script.get(chosen) or self.script.get("default") or self.script
             # Support messages as str (older test idiom) or dict.
             resp = body.get("choices") or [{"message": {"content": body}} if isinstance(body, str) else body]
+            # A scripted turn that calls a read gets a second request. ``rounds``
+            # answers by how many times this conversation has asked already, so
+            # the stub can hand out tool calls once and then answer, the way a
+            # real model finishes a turn instead of looping until the budget.
+            rounds = body.get("rounds")
+            if isinstance(rounds, list) and rounds:
+                # The round is the number of read rounds already answered: each
+                # one adds an assistant message and its tool results. Counting
+                # requests would break on the usage-only call and on a per-request
+                # instruction, so the conversation's shape is the cursor.
+                count = sum(1 for m in messages if m.get("role") == "assistant")
+                step = rounds[min(count, len(rounds) - 1)]
+                resp = (step.get("choices") or [step]) if isinstance(step, dict) else [{"message": {"content": step}}]
             return self._send_chat(req, resp)
 
         self._send({"error": {"message": "not found"}}, 404)

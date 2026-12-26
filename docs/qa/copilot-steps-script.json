@@ -1,0 +1,52 @@
+{
+  "reads": {
+    "heading": "Never matches a template section",
+    "match": "List the projects",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_stub_projects",
+                  "name": "list",
+                  "arguments": "{\"entity\": \"project\"}"
+                },
+                {
+                  "index": 1,
+                  "id": "call_stub_workspace",
+                  "name": "list",
+                  "arguments": "{\"entity\": \"module\"}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "inline_thinking": "Both reads came back, so I can answer now.",
+              "content": "There is one project in this workspace."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "ok"
+        }
+      }
+    ]
+  }
+}
