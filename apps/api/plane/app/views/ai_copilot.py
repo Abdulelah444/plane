@@ -3,11 +3,9 @@
 # See the LICENSE file for details.
 
 import json
-import time
 from typing import Optional
 
 from django.db import transaction
-from django.http import StreamingHttpResponse
 from rest_framework import status
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -38,6 +36,7 @@ from plane.utils.ai_sections import SectionGenerationError, generate_sections, m
 from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
 from plane.utils.exception_logger import log_exception
 from plane.utils.source_extraction import MAX_UPLOAD_BYTES, ExtractionError, extract_text
+from plane.utils.sse_stream import is_asgi, sse_response
 
 from .base import BaseAPIView
 from .template_generation import AlwaysEventStream, ServerSentEventRenderer
@@ -393,10 +392,7 @@ class CopilotInlineEditEndpoint(BaseAPIView):
                     + "\n\n"
                 )
 
-        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
-        response["Cache-Control"] = "no-cache"
-        response["X-Accel-Buffering"] = "no"
-        return response
+        return sse_response(event_stream(), asgi=is_asgi(request))
 
 
 def _suggestion_context(payload) -> dict:
@@ -533,10 +529,7 @@ class CopilotSelectionSuggestionsEndpoint(BaseAPIView):
                     + "\n\n"
                 )
 
-        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
-        response["Cache-Control"] = "no-cache"
-        response["X-Accel-Buffering"] = "no"
-        return response
+        return sse_response(event_stream(), asgi=is_asgi(request))
 
 
 class CopilotSelectionPicksEndpoint(BaseAPIView):
@@ -652,7 +645,7 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
     # produced, so ``XREAD BLOCK`` returns at once and the reader never sleeps
     # between tokens; the timeout only bounds how long a dead worker can leave
     # the viewer waiting before the row's terminal status closes the stream.
-    BLOCK_SECONDS = 5
+    BLOCK_SECONDS = 1
     MAX_OPEN_SECONDS = 60 * 60 * 6  # exceed the longest possible model turn
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER], level="WORKSPACE")
@@ -661,53 +654,55 @@ class CopilotTurnEventsEndpoint(BaseAPIView):
         if turn is None:
             return Response({"error": "Turn not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        from plane.utils.copilot_turn_reader import TurnEventReader, terminal
         from plane.utils.copilot_turn_stream import read_events_after, redis_client
 
-        redis = redis_client()
         last_id = request.query_params.get("last_id") or request.headers.get("Last-Event-ID") or None
+        reader = TurnEventReader(turn.id, last_id, max_open_seconds=self.MAX_OPEN_SECONDS)
 
         def event_stream():
-            nonlocal last_id
-            start = time.monotonic()
-            thinking_started = None
-            while time.monotonic() - start < self.MAX_OPEN_SECONDS:
-                events = read_events_after(redis, str(turn.id), last_id, block_ms=self.BLOCK_SECONDS * 1000)
-                done = False
-                for entry_id, event in events:
-                    last_id = str(entry_id)
-                    if event.get("type") == "reasoning_delta" and thinking_started is None:
-                        thinking_started = time.monotonic()
-                    yield f"id: {last_id}\ndata: {json.dumps(event, default=str)}\n\n"
-                    if event.get("type") in ("done", "error", "stopped"):
-                        done = True
-                        break
-                # A thinking block ends when a thought itself is followed by
-                # anything else in the same read — the next thought, a step, or
-                # the answer — so the panel can collapse it to "Thought for 12s"
-                # before the steps that follow it are shown. A read that ends on
-                # the thought keeps it open: a provider that streams reasoning on
-                # its own entry sends the content a moment later.
-                last_is_thought = bool(events) and events[-1][1].get("type") == "reasoning_delta"
-                ends_thinking = bool(events) and not last_is_thought
-                if thinking_started is not None and ends_thinking:
-                    seconds = max(1, round(time.monotonic() - thinking_started))
-                    thinking_started = None
-                    yield f"data: {json.dumps({'type': 'reasoning_done', 'seconds': seconds})}\n\n"
-                # A terminal event closes the stream, whatever the thought was
-                # doing (a stopped turn's last read may end on one).
-                if done:
+            redis = redis_client()
+            while reader.next_block_ms(self.BLOCK_SECONDS * 1000):
+                events = read_events_after(redis, str(turn.id), reader.last_id, block_ms=reader.block_ms)
+                yield from reader.read(events)
+                if reader.closed:
                     return
-                # The worker may have stopped between reads; close once the row
-                # is terminal so the client is not left waiting for a done event
-                # that never arrives (a crashed worker writes no ``done``).
-                status_now = CopilotTurn.objects.filter(pk=turn.id).values_list("status", flat=True).first()
-                if status_now != CopilotTurn.STATUS_RUNNING:
-                    return
+                # The worker appends every event the moment it has one, so a read
+                # that waited its whole block saw nothing: the worker may have
+                # died (it writes no ``done``), and a terminal row says so.
+                if not events and terminal(turn.id):
+                    break
+            yield from reader.end_thinking()
 
-        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
-        response["Cache-Control"] = "no-cache"
-        response["X-Accel-Buffering"] = "no"
-        return response
+        if is_asgi(request):
+            return sse_response(self._async_event_stream(turn, reader), asgi=True)
+        return sse_response(event_stream(), asgi=False)
+
+    async def _async_event_stream(self, turn, reader):
+        """The same stream as ``event_stream``, awaited on the event loop.
+
+        A worker serves every request in one loop: a sync ``XREAD BLOCK`` there
+        would freeze the worker for each block, so the read and the terminal-row
+        check are awaited instead. The stream (and its Redis client) opens on the
+        first chunk, so a refused request is still a plain error response.
+        """
+        from plane.utils.copilot_turn_async import read_events_after, redis_client
+        from plane.utils.copilot_turn_reader import terminal_async
+
+        redis = redis_client()
+        try:
+            while reader.next_block_ms(self.BLOCK_SECONDS * 1000):
+                events = await read_events_after(redis, str(turn.id), reader.last_id, block_ms=reader.block_ms)
+                frames = reader.read(events)
+                if frames:
+                    yield "".join(frames)
+                if reader.closed:
+                    return
+                if not events and await terminal_async(turn.id):
+                    break
+            yield "".join(reader.end_thinking())
+        finally:
+            await redis.aclose()
 
 
 class CopilotTurnCancelEndpoint(BaseAPIView):
@@ -968,10 +963,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                     + "\n\n"
                 )
 
-        response = StreamingHttpResponse(event_stream(), content_type="text/event-stream")
-        response["Cache-Control"] = "no-cache"
-        response["X-Accel-Buffering"] = "no"
-        return response
+        return sse_response(event_stream(), asgi=is_asgi(request))
 
 
 class CopilotProposalCreateEndpoint(BaseAPIView):
