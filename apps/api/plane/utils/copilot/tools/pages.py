@@ -416,6 +416,28 @@ def _run_read_page(user, slug, args):
     )
 
 
+def _queue_page_comment_notifications(
+    page, project_id, comment, thread_id, actor, comment_html, old_comment_html, is_edit
+):
+    """Queue the page comment mention/reply notification task (never inline)."""
+    from django.conf import settings
+
+    from plane.bgtasks.page_notification_task import page_comment_notifications
+
+    origin = getattr(settings, "APP_BASE_URL", None) or getattr(settings, "WEB_URL", None)
+    page_comment_notifications.delay(
+        page_id=str(page.id),
+        project_id=str(project_id) if project_id else None,
+        comment_id=str(comment.id),
+        thread_id=str(thread_id) if thread_id else None,
+        actor_id=str(actor.id),
+        comment_html=comment_html,
+        old_comment_html=old_comment_html,
+        is_edit=is_edit,
+        origin=origin,
+    )
+
+
 def _execute_add_page_comment(user, slug, args, project, project_id):
     from plane.utils.content_validator import validate_html_content
 
@@ -451,6 +473,7 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
         )
     finally:
         set_current_user(None)
+    _queue_page_comment_notifications(page, project_id, comment, thread_id, user, clean_html, None, is_edit=False)
     return {
         "id": str(comment.id),
         "page_id": str(page.id),
@@ -503,6 +526,7 @@ def _execute_edit_page_comment(user, slug, args, project, project_id):
 
     from bs4 import BeautifulSoup
 
+    old_comment_html = comment.comment_html
     set_current_user(user)
     try:
         comment.comment_html = clean_html
@@ -512,6 +536,9 @@ def _execute_edit_page_comment(user, slug, args, project, project_id):
         comment.save()
     finally:
         set_current_user(None)
+    _queue_page_comment_notifications(
+        page, project_id, comment, comment.thread_id, user, clean_html, old_comment_html, is_edit=True
+    )
     return {"id": str(comment.id), "page_id": str(page.id), "edited": True}
 
 

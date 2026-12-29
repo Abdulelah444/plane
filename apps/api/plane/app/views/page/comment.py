@@ -17,9 +17,11 @@ from rest_framework.response import Response
 # Module imports
 from plane.app.permissions import ROLE, ProjectPagePermission
 from plane.app.serializers import PageCommentSerializer
+from plane.bgtasks.page_notification_task import page_comment_notifications
 from plane.db.models import Page, PageComment, ProjectMember
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
+from plane.utils.host import base_host
 
 # Local imports
 from ..base import BaseAPIView, BaseViewSet
@@ -204,6 +206,19 @@ class PageCommentViewSet(BaseViewSet):
                     comment.resolved_at = resolved_sibling.resolved_at
                     comment.resolved_by = resolved_sibling.resolved_by
                     comment.save(update_fields=["resolved_at", "resolved_by", "comment_stripped"])
+
+        # Mentions and replies are told in the background, never in the request.
+        page_comment_notifications.delay(
+            page_id=str(page.id),
+            project_id=str(project_id),
+            comment_id=str(comment.id),
+            thread_id=str(thread_id) if thread_id else None,
+            actor_id=str(request.user.id),
+            comment_html=comment.comment_html,
+            old_comment_html=None,
+            is_edit=False,
+            origin=base_host(request=request, is_app=True),
+        )
 
         return Response(PageCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 

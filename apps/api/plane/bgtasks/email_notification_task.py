@@ -17,7 +17,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 
 # Module imports
-from plane.db.models import EmailNotificationLog, Issue, User
+from plane.db.models import EmailNotificationLog, Issue, Page, User
 from plane.license.utils.instance_value import get_email_configuration
 from plane.settings.redis import redis_instance
 from plane.utils.email import generate_plain_text_from_html
@@ -61,21 +61,21 @@ def stack_email_notification():
         receiver_notifications = [
             notification for notification in email_notifications if str(notification.get("receiver_id")) == receiver_id
         ]
-        # create payload for all issues
+        # create payload for all entities (issue or page)
         payload = {}
-        # log ids per issue, so each email only marks its own logs as sent
+        # log ids per entity, so each email only marks its own logs as sent
         email_notification_ids = {}
         for receiver_notification in receiver_notifications:
-            issue_id = receiver_notification.get("entity_identifier")
-            payload.setdefault(issue_id, {}).setdefault(str(receiver_notification.get("triggered_by_id")), []).append(
+            entity_id = receiver_notification.get("entity_identifier")
+            payload.setdefault(entity_id, {}).setdefault(str(receiver_notification.get("triggered_by_id")), []).append(
                 receiver_notification.get("data")
             )
             # append processed notifications
             processed_notifications.append(receiver_notification.get("id"))
-            email_notification_ids.setdefault(issue_id, []).append(receiver_notification.get("id"))
+            email_notification_ids.setdefault(entity_id, []).append(receiver_notification.get("id"))
 
-        for issue_id, notification_data in payload.items():
-            emails_to_send.append((issue_id, notification_data, receiver_id, email_notification_ids[issue_id]))
+        for entity_id, notification_data in payload.items():
+            emails_to_send.append((entity_id, notification_data, receiver_id, email_notification_ids[entity_id]))
 
     # Mark the logs processed before dispatching, so this update never races the
     # send tasks' `sent_at` updates on the same rows
@@ -156,6 +156,105 @@ def process_html_content(content):
     return processed_content_list
 
 
+def is_page_payload(notification_data):
+    """True when a grouped email payload was produced by a page event."""
+    for changes in notification_data.values():
+        for change in changes:
+            if isinstance(change, dict) and change.get("page"):
+                return True
+    return False
+
+
+def send_page_email_notification(
+    page_id, notification_data, receiver_id, email_notification_ids, base_api, email_config
+):
+    """Send one page notification email for a receiver.
+
+    The caller holds the redis lock and passes the email configuration; this
+    marks the log rows sent on success and renders ``emails/notifications/page-updates.html``.
+    """
+    try:
+        receiver = User.objects.get(pk=receiver_id)
+        page = Page.objects.get(pk=page_id)
+
+        actors = []
+        snippet = ""
+        kind = "page_notification"
+        for actor_id, changes in notification_data.items():
+            try:
+                actor = User.objects.get(pk=actor_id)
+            except User.DoesNotExist:
+                continue
+            actors.append(actor)
+            for change in changes:
+                if not isinstance(change, dict):
+                    continue
+                snippet = snippet or change.get("snippet") or ""
+                kind = change.get("type") or kind
+
+        actor = actors[0] if actors else None
+        project_id = None
+        for changes in notification_data.values():
+            for change in changes:
+                if isinstance(change, dict) and change.get("page"):
+                    project_id = change.get("page", {}).get("project_id")
+                    break
+
+        template_url = (
+            f"{base_api}/{page.workspace.slug}/projects/{project_id}/pages/{page.id}/"
+            if project_id
+            else f"{base_api}/{page.workspace.slug}/"
+        )
+        context = {
+            "page": {
+                "id": str(page.id),
+                "name": page.name,
+                "url": template_url,
+            },
+            "receiver": {"email": receiver.email},
+            "workspace": str(page.workspace.slug),
+            "actor": {
+                "first_name": actor.first_name if actor else "",
+                "last_name": actor.last_name if actor else "",
+                "avatar_url": f"{base_api}{actor.avatar_url}" if actor else "",
+            },
+            "kind": kind,
+            "snippet": snippet,
+            "user_preference": f"{base_api}/{page.workspace.slug}/settings/account/notifications/",
+            "entity_type": "page",
+            "page_url": template_url,
+        }
+        subject = remove_unwanted_characters(f"{page.name}")
+        html_content = render_to_string("emails/notifications/page-updates.html", context)
+        text_content = generate_plain_text_from_html(html_content)
+
+        connection = get_connection(
+            host=email_config["host"],
+            port=email_config["port"],
+            username=email_config["username"],
+            password=email_config["password"],
+            use_tls=email_config["use_tls"],
+            use_ssl=email_config["use_ssl"],
+        )
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=text_content,
+            from_email=email_config["from_email"],
+            to=[receiver.email],
+            connection=connection,
+        )
+        msg.attach_alternative(html_content, "text/html")
+        msg.send()
+        logging.getLogger("plane.worker").info("Email Sent Successfully")
+        EmailNotificationLog.objects.filter(pk__in=email_notification_ids).update(sent_at=timezone.now())
+        return
+    except (Page.DoesNotExist, User.DoesNotExist):
+        return
+    except Exception as e:
+        log_exception(e)
+        return
+
+
 @shared_task
 def send_email_notification(issue_id, notification_data, receiver_id, email_notification_ids):
     # Convert UUIDs to a sorted, concatenated string
@@ -174,8 +273,6 @@ def send_email_notification(issue_id, notification_data, receiver_id, email_noti
             if not base_api:
                 return
 
-            data = create_payload(notification_data=notification_data)
-
             # Get email configurations
             (
                 EMAIL_HOST,
@@ -186,6 +283,30 @@ def send_email_notification(issue_id, notification_data, receiver_id, email_noti
                 EMAIL_USE_SSL,
                 EMAIL_FROM,
             ) = get_email_configuration()
+
+            # Pages share the same sender, lock and preference handling; the
+            # payload carries the page details instead of issue_activity.
+            if is_page_payload(notification_data):
+                send_page_email_notification(
+                    page_id=issue_id,
+                    notification_data=notification_data,
+                    receiver_id=receiver_id,
+                    email_notification_ids=email_notification_ids,
+                    base_api=base_api,
+                    email_config={
+                        "host": EMAIL_HOST,
+                        "port": int(EMAIL_PORT),
+                        "username": EMAIL_HOST_USER,
+                        "password": EMAIL_HOST_PASSWORD,
+                        "use_tls": EMAIL_USE_TLS == "1",
+                        "use_ssl": EMAIL_USE_SSL == "1",
+                        "from_email": EMAIL_FROM,
+                    },
+                )
+                release_lock(lock_id=lock_id)
+                return
+
+            data = create_payload(notification_data=notification_data)
 
             receiver = User.objects.get(pk=receiver_id)
             issue = Issue.objects.get(pk=issue_id)
