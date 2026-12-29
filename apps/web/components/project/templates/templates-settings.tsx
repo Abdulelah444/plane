@@ -86,7 +86,14 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
       prev
         ? {
             ...prev,
-            sections: prev.sections.map((section, i) => (i === index ? { ...section, ...patch } : section)),
+            sections: prev.sections.map((section, i) => {
+              if (i !== index) return section;
+              const next = { ...section, ...patch };
+              // A new section gets its stable key as soon as it has a heading, so
+              // refs to it resolve while editing rather than only after save.
+              if (!next.key && next.heading.trim()) next.key = slugify(next.heading);
+              return next;
+            }),
           }
         : prev
     );
@@ -220,12 +227,17 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
     });
   };
 
-  /** Section options offered as `ref` targets: every other section by key. */
+  /** Section options offered as `ref` targets: every other section by key, with
+   * the column keys a ref can point at (``section.column``). */
   const sectionOptions = (index: number) =>
     (editing?.sections ?? [])
       .map((section, i) => ({ index: i, section }))
       .filter(({ index: i, section }) => i !== index && section.heading.trim())
-      .map(({ section }) => ({ key: section.key || slugify(section.heading), heading: section.heading }));
+      .map(({ section }) => ({
+        key: section.key || slugify(section.heading),
+        heading: section.heading,
+        columns: refColumns(section),
+      }));
 
   /** Every section with a heading, for the rule editor's two ends (a rule may
    * point at its own section, so the current one must be offered too). */
@@ -233,6 +245,20 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
     (editing?.sections ?? [])
       .filter((section) => section.heading.trim())
       .map((section) => ({ key: section.key || slugify(section.heading), heading: section.heading }));
+
+  /** The column keys a section's table/card blocks declare, for ref targets. */
+  const refColumns = (section: TProjectTemplateSection): string[] => {
+    const columns: string[] = [];
+    for (const block of (section.blocks ?? []) as TFormatBlock[]) {
+      for (const column of block.columns ?? []) {
+        if (column.key && !columns.includes(column.key)) columns.push(column.key);
+      }
+      for (const field of block.fields ?? []) {
+        if (field.key && !columns.includes(field.key)) columns.push(field.key);
+      }
+    }
+    return columns;
+  };
 
   if (isLoading) return <div className="py-6 text-body-sm-regular text-tertiary">Loading templates…</div>;
 

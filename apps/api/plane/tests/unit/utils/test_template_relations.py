@@ -78,3 +78,30 @@ class TestRelationsFromRows:
 
         assert "Accounts" in html
         assert "Tenancy" in html
+
+    def test_without_a_source_block_every_table_above_is_read(self):
+        # The starter's shape: a "needs" table and a "gives" table, then the
+        # diagram. With no source_block, both tables feed the diagram.
+        blocks = [
+            {"type": "table", "columns": [{"key": "from"}, {"key": "what"}]},
+            {"type": "table", "columns": [{"key": "to"}, {"key": "what"}]},
+            {
+                "type": "relations",
+                "needs_column": "from",
+                "gives_column": "to",
+                "what_column": "what",
+                "self": "Tenancy",
+            },
+        ]
+        data = {
+            "0": {"rows": [{"from": "Accounts", "what": "names"}]},
+            "1": {"rows": [{"to": "Billing", "what": "invoices"}]},
+        }
+        out = tg._attach_relations(blocks, data)
+
+        relations = out["2"]
+        labels = [node["label"] for node in relations["nodes"]]
+        assert "Accounts" in labels
+        assert "Billing" in labels
+        assert ("Accounts", "Tenancy") in {(edge["from"], edge["to"]) for edge in relations["edges"]}
+        assert ("Tenancy", "Billing") in {(edge["from"], edge["to"]) for edge in relations["edges"]}

@@ -122,3 +122,24 @@ describe("TemplateBlockBuilder checklist", () => {
     expect(screen.getByPlaceholderText("Every listed test is green.")).toBeTruthy();
   });
 });
+
+describe("TemplateBlockBuilder title and table fields", () => {
+  it("always shows the block title box", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={[{ type: "prose" }]} />);
+
+    await user.click(screen.getByRole("button", { name: /Prose/, expanded: false }));
+    expect(screen.getByPlaceholderText("Integration tests")).toBeTruthy();
+  });
+
+  it("offers columns for a table card field", async () => {
+    const user = userEvent.setup();
+    render(<Harness initial={[{ type: "cards", fields: [{ key: "f", label: "F", kind: "table" }] }]} />);
+
+    await user.click(screen.getByRole("button", { name: /Cards · 1 field/, expanded: false }));
+    // The table field shows its own column editor.
+    expect(screen.getByText("Columns")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Add column" }));
+    expect(screen.getAllByPlaceholderText("Column label").length).toBeGreaterThan(0);
+  });
+});

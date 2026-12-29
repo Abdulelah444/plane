@@ -23,8 +23,8 @@ import {
 type Props = {
   blocks: TFormatBlock[];
   onChange: (blocks: TFormatBlock[]) => void;
-  /** Section keys + headings, offered as targets for `ref` fields. */
-  sectionOptions: { key: string; heading: string }[];
+  /** Section keys + headings + column keys, offered as targets for `ref` fields. */
+  sectionOptions: { key: string; heading: string; columns: string[] }[];
 };
 
 const smallInput =
@@ -116,7 +116,7 @@ const renderFixedItems = (block: TFormatBlock, onChange: (items: string[]) => vo
 /** One table column (label, key, optional ref to another section). */
 function ColumnRow(props: {
   column: TBlockColumn;
-  sectionOptions: { key: string; heading: string }[];
+  sectionOptions: { key: string; heading: string; columns: string[] }[];
   onChange: (patch: Partial<TBlockColumn>) => void;
   onRemove: () => void;
 }) {
@@ -154,9 +154,13 @@ function ColumnRow(props: {
         >
           <option value="">No reference</option>
           {sectionOptions.map((option) => (
-            <option key={option.key} value={option.key}>
-              from “{option.heading}”
-            </option>
+            <optgroup key={option.key} label={`from “${option.heading}”`}>
+              {option.columns.map((columnKey) => (
+                <option key={`${option.key}.${columnKey}`} value={`${option.key}.${columnKey}`}>
+                  {columnKey}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
@@ -167,7 +171,7 @@ function ColumnRow(props: {
 /** One card field (label, key, kind, optional ref). */
 function FieldRow(props: {
   field: TBlockField;
-  sectionOptions: { key: string; heading: string }[];
+  sectionOptions: { key: string; heading: string; columns: string[] }[];
   onChange: (patch: Partial<TBlockField>) => void;
   onRemove: () => void;
 }) {
@@ -215,12 +219,61 @@ function FieldRow(props: {
         >
           <option value="">No reference</option>
           {sectionOptions.map((option) => (
-            <option key={option.key} value={option.key}>
-              from “{option.heading}”
-            </option>
+            <optgroup key={option.key} label={`from “${option.heading}”`}>
+              {option.columns.map((columnKey) => (
+                <option key={`${option.key}.${columnKey}`} value={`${option.key}.${columnKey}`}>
+                  {columnKey}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
+      {field.kind === "table" && (
+        <div className="flex flex-col gap-1">
+          <span className="text-caption-sm-regular text-secondary">Columns</span>
+          {(field.columns || []).map((column, columnIndex) => (
+            // oxlint-disable-next-line react/no-array-index-key -- the key is editable, so a data key would rebuild the row (and drop focus) on every keystroke
+            <div key={columnIndex} className="flex items-center gap-1">
+              <input
+                className={smallInput}
+                value={column.label}
+                placeholder="Column label"
+                onChange={(e) =>
+                  onChange({ columns: patchAt(field.columns || [], columnIndex, { label: e.target.value }) })
+                }
+              />
+              <input
+                className={smallInput}
+                value={column.key}
+                placeholder="key"
+                onChange={(e) =>
+                  onChange({ columns: patchAt(field.columns || [], columnIndex, { key: e.target.value }) })
+                }
+              />
+              <button
+                type="button"
+                className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:text-danger-primary"
+                onClick={() => onChange({ columns: (field.columns || []).filter((_, i) => i !== columnIndex) })}
+                aria-label="Remove column"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <Button
+            variant="secondary"
+            size="sm"
+            stretch="auto"
+            label="Add column"
+            onClick={() =>
+              onChange({
+                columns: [...(field.columns || []), { key: nextKey(field.columns || [], "column"), label: "" }],
+              })
+            }
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -326,17 +379,15 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
 
             {isOpen && (
               <div className="flex flex-col gap-2 border-t border-subtle p-2">
-                {block.title !== undefined && (
-                  <label className="flex flex-col gap-1">
-                    <span className="text-caption-sm-regular text-secondary">Block title (optional)</span>
-                    <input
-                      className={smallInput}
-                      value={block.title ?? ""}
-                      onChange={(e) => patch(index, { ...block, title: e.target.value })}
-                      placeholder="Integration tests"
-                    />
-                  </label>
-                )}
+                <label className="flex flex-col gap-1">
+                  <span className="text-caption-sm-regular text-secondary">Block title (optional)</span>
+                  <input
+                    className={smallInput}
+                    value={block.title ?? ""}
+                    onChange={(e) => patch(index, { ...block, title: e.target.value })}
+                    placeholder="Integration tests"
+                  />
+                </label>
 
                 {block.type === "prose" && (
                   <div className="flex flex-col gap-2 sm:flex-row">
@@ -568,6 +619,18 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                       onChange={(e) => patch(index, { ...block, enabled: e.target.checked })}
                     />
                     Let the model write HTML for this block (off by default; shown sandboxed)
+                  </label>
+                )}
+
+                {(block.type === "html" || block.type === "mermaid" || block.type === "chart") && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-caption-sm-regular text-secondary">What it should show</span>
+                    <textarea
+                      className="min-h-16 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+                      placeholder="A diagram of how a request flows through the modules."
+                      value={block.prompt ?? ""}
+                      onChange={(e) => patch(index, { ...block, prompt: e.target.value })}
+                    />
                   </label>
                 )}
 

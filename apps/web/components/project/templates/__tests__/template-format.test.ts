@@ -306,6 +306,8 @@ describe("new block types", () => {
       "open_items",
       "checks",
       "html",
+      "mermaid",
+      "chart",
     ]) {
       expect(types).toContain(kind);
     }
@@ -326,6 +328,22 @@ describe("new block types", () => {
   it("describes collected blocks as built by code", () => {
     expect(describeBlock(defaultBlock("open_items", 0))).toContain("collected by code");
     expect(describeBlock(defaultBlock("checks", 0))).toContain("collected by code");
+  });
+
+  it("imports a mermaid and a chart block", () => {
+    const result = parseTemplateFile(
+      JSON.stringify({
+        name: "Visual",
+        sections: [
+          { heading: "A", blocks: [{ type: "mermaid", prompt: "a flow" }] },
+          { heading: "B", blocks: [{ type: "chart", prompt: "a bar chart" }] },
+        ],
+      })
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.template.sections[0].blocks?.[0].type).toBe("mermaid");
+    expect(result.template.sections[1].blocks?.[0].type).toBe("chart");
   });
 });
 

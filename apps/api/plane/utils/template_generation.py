@@ -627,13 +627,15 @@ def _attach_relations(blocks: list[dict], data: dict, self_name: str = "") -> di
 
     The table names other modules; this turns those names into nodes and the
     direction of each row into an edge. The model never draws the diagram.
+
+    ``source_block`` names one sibling table; when it is unset, every table
+    *above* the relations block is read, so a section with a "needs" table and a
+    "gives" table draws both (the starter's shape).
     """
     out = dict(data)
     for index, block in enumerate(blocks):
         if not isinstance(block, dict) or block.get("type") != "relations":
             continue
-        source_key = str(block.get("source_block", 0))
-        source_payload = out.get(source_key)
         needs_field = block.get("needs_column", "from")
         gives_field = block.get("gives_column", "to")
         what_field = block.get("what_column", "what")
@@ -648,33 +650,42 @@ def _attach_relations(blocks: list[dict], data: dict, self_name: str = "") -> di
                 seen.add(label)
                 nodes.append({"id": label, "label": label})
 
-        rows = source_payload.get("rows") if isinstance(source_payload, dict) else None
-        for row in rows or []:
-            if not isinstance(row, dict):
-                continue
-            # A row that names the module we need from is an incoming edge.
-            need_from = row.get(needs_field)
-            # A module cannot need something from itself: that would draw a loop.
-            if isinstance(need_from, str) and need_from.strip() and need_from.strip() != self_label:
-                add_node(need_from.strip())
-                edges.append(
-                    {
-                        "from": need_from.strip(),
-                        "to": self_label,
-                        "label": str(row.get(what_field) or "needs"),
-                    }
-                )
-            # A row that names the module we give to is an outgoing edge.
-            give_to = row.get(gives_field)
-            if isinstance(give_to, str) and give_to.strip() and give_to.strip() != self_label:
-                add_node(give_to.strip())
-                edges.append(
-                    {
-                        "from": self_label,
-                        "to": give_to.strip(),
-                        "label": str(row.get(what_field) or "gives"),
-                    }
-                )
+        def read_rows(source_payload) -> None:
+            rows = source_payload.get("rows") if isinstance(source_payload, dict) else None
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                # A row that names the module we need from is an incoming edge.
+                need_from = row.get(needs_field)
+                # A module cannot need something from itself: that would draw a loop.
+                if isinstance(need_from, str) and need_from.strip() and need_from.strip() != self_label:
+                    add_node(need_from.strip())
+                    edges.append(
+                        {
+                            "from": need_from.strip(),
+                            "to": self_label,
+                            "label": str(row.get(what_field) or "needs"),
+                        }
+                    )
+                # A row that names the module we give to is an outgoing edge.
+                give_to = row.get(gives_field)
+                if isinstance(give_to, str) and give_to.strip() and give_to.strip() != self_label:
+                    add_node(give_to.strip())
+                    edges.append(
+                        {
+                            "from": self_label,
+                            "to": give_to.strip(),
+                            "label": str(row.get(what_field) or "gives"),
+                        }
+                    )
+
+        if isinstance(block.get("source_block"), int):
+            read_rows(out.get(str(block["source_block"])))
+        else:
+            # No table named: read every table above this block.
+            for above in range(index):
+                if isinstance(blocks[above], dict) and blocks[above].get("type") == "table":
+                    read_rows(out.get(str(above)))
 
         out[str(index)] = {"kind": "relations", "nodes": nodes, "edges": edges}
     return out
@@ -686,6 +697,10 @@ def _attach_coverage(blocks: list[dict], data: dict) -> dict:
     A coverage block declares ``from_column`` (the column whose values are rows)
     and ``to_column`` (the column whose values are columns); the pairs come from
     rows that carry both, which is exactly how a Test row names a request.
+
+    ``source_block`` names one sibling table; when it is unset, the first table
+    *above* the coverage block that declares both columns is read, so "the table
+    above" works without the author numbering blocks by hand.
     """
     from plane.utils.template_coverage import build_coverage
 
@@ -693,10 +708,35 @@ def _attach_coverage(blocks: list[dict], data: dict) -> dict:
     for index, block in enumerate(blocks):
         if not isinstance(block, dict) or block.get("type") != "coverage":
             continue
-        source_key = str(block.get("source_block", 0))
-        source_payload = out.get(source_key)
         rows_field = block.get("from_column")
         columns_field = block.get("to_column")
+
+        def source_payloads():
+            if isinstance(block.get("source_block"), int):
+                yield out.get(str(block["source_block"]))
+                return
+            for above in range(index):
+                if isinstance(blocks[above], dict) and blocks[above].get("type") == "table":
+                    yield out.get(str(above))
+
+        source_payload = None
+        for candidate in source_payloads():
+            if not isinstance(candidate, dict):
+                continue
+            if not rows_field or not columns_field:
+                source_payload = candidate
+                break
+            # Prefer a table that actually carries both columns.
+            has_both = any(
+                isinstance(row, dict) and rows_field in row and columns_field in row
+                for row in (candidate.get("rows") or [])
+            )
+            if has_both:
+                source_payload = candidate
+                break
+            if source_payload is None:
+                source_payload = candidate
+
         if not isinstance(source_payload, dict) or not rows_field or not columns_field:
             out[str(index)] = {
                 "kind": "coverage",

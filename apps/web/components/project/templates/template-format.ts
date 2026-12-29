@@ -24,7 +24,9 @@ export type TBlockType =
   | "relations"
   | "open_items"
   | "checks"
-  | "html";
+  | "html"
+  | "mermaid"
+  | "chart";
 
 export const BLOCK_TYPES: { type: TBlockType; label: string; description: string }[] = [
   { type: "prose", label: "Prose", description: "Paragraphs." },
@@ -37,6 +39,8 @@ export const BLOCK_TYPES: { type: TBlockType; label: string; description: string
   { type: "open_items", label: "Open questions", description: "Built by code from every open marker." },
   { type: "checks", label: "Checks", description: "The template's checks, with links to problems." },
   { type: "html", label: "HTML", description: "Sandboxed HTML. Off unless you enable it." },
+  { type: "mermaid", label: "Diagram", description: "A Mermaid diagram the model draws." },
+  { type: "chart", label: "Chart", description: "A chart the model draws from the source." },
 ];
 
 export type TBlockColumn = {
@@ -51,6 +55,8 @@ export type TBlockField = {
   label: string;
   kind: "text" | "list" | "table";
   ref?: string;
+  /** A table field's own columns. */
+  columns?: TBlockColumn[];
 };
 
 export type TFormatBlock = {
@@ -84,6 +90,8 @@ export type TFormatBlock = {
   self?: string;
   /** html */
   enabled?: boolean;
+  /** html / mermaid / chart: what the visual must show, in the author's words. */
+  prompt?: string;
   /** a table that becomes a task list ("create work items from rows") */
   role?: "tasks";
 };
@@ -148,6 +156,9 @@ export const defaultBlock = (type: TBlockType, _index: number): TFormatBlock => 
     case "html":
       // Off unless the template turns it on.
       return { type, enabled: false };
+    case "mermaid":
+    case "chart":
+      return { type };
     default:
       return { type: "prose" };
   }
@@ -185,6 +196,10 @@ export const describeBlock = (block: TFormatBlock): string => {
       return "Checks · collected by code";
     case "html":
       return block.enabled ? "HTML · enabled" : "HTML · off";
+    case "mermaid":
+      return "Diagram · Mermaid";
+    case "chart":
+      return "Chart";
     default:
       return String(block.type);
   }
