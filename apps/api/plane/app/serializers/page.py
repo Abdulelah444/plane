@@ -222,6 +222,7 @@ class PageCommentSerializer(BaseSerializer):
             "comment_html",
             "comment_stripped",
             "anchors",
+            "anchor_kind",
             "thread_id",
             "resolved_at",
             "resolved_by",
@@ -233,6 +234,7 @@ class PageCommentSerializer(BaseSerializer):
             "page",
             "actor",
             "comment_stripped",
+            "anchor_kind",
             "thread_id",
             "resolved_at",
             "resolved_by",
@@ -240,17 +242,29 @@ class PageCommentSerializer(BaseSerializer):
             "updated_at",
         ]
 
+    @staticmethod
+    def _kind(obj):
+        # Legacy general threads have no anchor_kind and no quote/context; a
+        # range anchored row predates anchor_kind and is still a range.
+        if obj.anchor_kind in ("range", "spot"):
+            return obj.anchor_kind
+        if obj.quoted_text:
+            return "range"
+        return None
+
     def get_anchors(self, obj):
         # The first anchor is the flat row (the single-anchor fast path); any
         # further anchors live in the `extra_anchors` JSON list. A comment on an
         # unanchored (general discussion) thread carries a thread_id but no
         # quoted range, so it has no anchor to report.
         anchors = []
-        if obj.thread_id and obj.quoted_text:
+        kind = self._kind(obj)
+        if obj.thread_id and kind is not None:
             anchors.append(
                 {
+                    "kind": kind,
                     "thread_id": obj.thread_id,
-                    "quoted_text": obj.quoted_text,
+                    "quoted_text": obj.quoted_text or "",
                     "prefix": obj.anchor_prefix,
                     "suffix": obj.anchor_suffix,
                     "resolved_at": obj.resolved_at,
@@ -262,6 +276,7 @@ class PageCommentSerializer(BaseSerializer):
                 continue
             anchors.append(
                 {
+                    "kind": extra.get("kind") or "range",
                     "thread_id": extra.get("thread_id"),
                     "quoted_text": extra.get("quoted_text", ""),
                     "prefix": extra.get("prefix", ""),

@@ -226,3 +226,72 @@ class TestResolveMarkUpdate:
         result = resolve_mark_update(self.STORED, {"description_html": None})
         assert result.is_error
         assert result.error_field == "description_html"
+
+
+@pytest.mark.unit
+class TestSpotPlacement:
+    """A spot is a zero-width ``<comment-spot>`` at the caret between prefix/suffix."""
+
+    BODY = "<p>The release train ships every Friday at noon and rolls out to canary first.</p>"
+
+    def _spot(self, thread_id="s-1", prefix="ships every ", suffix=" and rolls"):
+        return {"thread_id": thread_id, "kind": "spot", "prefix": prefix, "suffix": suffix}
+
+    def test_parse_spot_target_has_no_quote(self):
+        (target,) = parse_mark_targets([self._spot()])
+
+        assert target.kind == "spot"
+        assert target.quoted_text == ""
+        assert target.prefix == "ships every "
+        assert target.suffix == " and rolls"
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            [{"thread_id": "s", "kind": "spot"}],
+            [{"thread_id": "s", "kind": "spot", "prefix": " ", "suffix": ""}],
+            [{"thread_id": "s", "kind": "spot", "prefix": "x", "quoted_text": "not empty"}],
+            [{"thread_id": "s", "kind": "bogus", "quoted_text": "x"}],
+        ],
+    )
+    def test_rejects_bad_spot_targets(self, payload):
+        with pytest.raises(MarkTargetError):
+            parse_mark_targets(payload)
+
+    def test_spot_marker_lands_between_prefix_and_suffix(self):
+        result = resolve_mark_update(self.BODY, {"marks": [self._spot()]})
+
+        assert not result.is_error
+        assert result.placed == ["s-1"]
+        assert result.unplaced == []
+        assert (
+            '<comment-spot data-comment-thread-id="s-1"></comment-spot>'
+            in result.html
+        )
+        assert "ships every <comment-spot" in result.html
+        assert "</comment-spot>Friday at noon and rolls" in result.html
+
+    def test_repeated_spot_request_is_idempotent(self):
+        once = resolve_mark_update(self.BODY, {"marks": [self._spot()]}).html
+        twice = resolve_mark_update(once, {"marks": [self._spot()]}).html
+
+        assert twice == once
+        assert twice.count('data-comment-thread-id="s-1"') == 1
+
+    def test_spot_without_matching_context_falls_back_to_end(self):
+        result = resolve_mark_update(self.BODY, {"marks": [self._spot(prefix="nowhere", suffix="either")]})
+
+        assert not result.is_error
+        assert result.placed == ["s-1"]
+        assert result.html.endswith('<comment-spot data-comment-thread-id="s-1"></comment-spot></p>')
+
+    def test_spot_context_is_picked_when_text_repeats(self):
+        html = "<p>alpha one two alpha one three</p>"
+        result = resolve_mark_update(html, {"marks": [self._spot(prefix="alpha one ", suffix="three")]})
+
+        assert "two alpha one <comment-spot" in result.html
+        assert "</comment-spot>three" in result.html
+
+    def test_comment_spot_survives_normalize_without_marks(self):
+        marked = resolve_mark_update(self.BODY, {"marks": [self._spot()]}).html
+        assert normalize_without_comment_marks(marked) == normalize_without_comment_marks(self.BODY)

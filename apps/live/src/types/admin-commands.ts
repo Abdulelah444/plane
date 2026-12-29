@@ -100,6 +100,8 @@ export interface PageCommentMarkCommandData {
   command: AdminCommand.PAGE_COMMENT_MARK;
   docId: string;
   thread_id: string;
+  /** "range" wraps quoted_text in a <mark>; "spot" places a <comment-spot> */
+  kind?: "range" | "spot";
   quoted_text: string;
   prefix?: string;
   suffix?: string;

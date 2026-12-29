@@ -56,11 +56,12 @@ def _page_locked_response(page):
 class PageCommentViewSet(BaseViewSet):
     """Comments on a page, plus their threads.
 
-    A page comment is an ordinary comment body; when it is anchored it also
-    names the ``thread_id`` written into the page body as a comment mark, and
-    the quoted text it refers to. Threads group comments that share a
-    ``thread_id``; resolve/reopen is thread-level and is written to every
-    comment in the thread, the same rule work item anchors use.
+    A page comment is one thing: an ordinary comment body anchored to the page
+    body, either to a quoted range (``anchor_kind="range"``) or to a caret spot
+    (``anchor_kind="spot"``), naming the ``thread_id`` written into the body as
+    a comment mark. Threads group comments that share a ``thread_id``;
+    resolve/reopen is thread-level and is written to every comment in the
+    thread, the same rule work item anchors use.
     """
 
     serializer_class = PageCommentSerializer
@@ -110,8 +111,8 @@ class PageCommentViewSet(BaseViewSet):
         if locked is not None:
             return locked
 
-        # A page comment may quote several ranges; accept a list, and the legacy
-        # single `anchor` shape as a one-entry list.
+        # A page comment may quote several ranges or carry spot anchors; accept a
+        # list, and the legacy single `anchor` shape as a one-entry list.
         anchor_payloads = request.data.get("anchors")
         if anchor_payloads is None and request.data.get("anchor") is not None:
             anchor_payloads = [request.data.get("anchor")]
@@ -119,11 +120,12 @@ class PageCommentViewSet(BaseViewSet):
             anchor_payloads = []
         if not isinstance(anchor_payloads, list):
             return Response(
-                {"anchors": ["Expected a list of {thread_id, quoted_text} objects."]},
+                {"anchors": ["Expected a list of {thread_id, quoted_text} or {kind: 'spot'} objects."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         targets = []
+        seen_threads = set()
         for payload in anchor_payloads:
             if not isinstance(payload, dict):
                 return Response(
@@ -134,38 +136,72 @@ class PageCommentViewSet(BaseViewSet):
                 (target,) = parse_mark_targets([payload])
             except MarkTargetError as error:
                 return Response({"anchors": [str(error)]}, status=status.HTTP_400_BAD_REQUEST)
+            if target.kind == "spot" and target.thread_id in seen_threads:
+                return Response(
+                    {"anchors": ["marks[].thread_id is repeated."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            seen_threads.add(target.thread_id)
+            if target.kind == "spot":
+                existing = PageComment.objects.filter(
+                    page_id=page.id, thread_id=target.thread_id, deleted_at__isnull=True
+                )
+                # A spot thread id is scoped to the page it belongs to: a thread
+                # that exists on another page (but not on this one) must not be
+                # silently re-created here as a new spot.
+                elsewhere = PageComment.objects.filter(
+                    thread_id=target.thread_id, deleted_at__isnull=True
+                ).exclude(page_id=page.id)
+                if elsewhere.exists() and not existing.exists():
+                    return Response(
+                        {"anchors": [f"Thread {target.thread_id} belongs to another page."]},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if existing.exclude(anchor_kind="spot").exists():
+                    return Response(
+                        {"anchors": [f"Thread {target.thread_id} is not a spot thread on this page."]},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                # A reply to an existing spot thread reuses its anchor (the
+                # marker placement below is idempotent, so no second marker is
+                # ever written for the same thread).
             targets.append(target)
 
         # The first anchor lives in the flat fields (single-anchor fast path);
         # any further anchors go in `extra_anchors`.
         first = targets[0] if targets else None
-        thread_id = first.thread_id if first else None
-        if first is None:
-            # No anchor: either a reply to an existing general-discussion thread
-            # (`{"thread_id": ...}`, no quoted text), or a new discussion thread
-            # the server numbers itself.
+        thread_id = None
+        if first is not None:
+            thread_id = first.thread_id
+        else:
+            # No anchor payload: a reply to an existing anchored/spot/general
+            # thread (`{"thread_id": ...}` with no anchor), or a legacy
+            # unanchored thread the server numbers itself (still accepted so
+            # existing callers keep working; new callers anchor to a range/spot).
             requested_thread_id = request.data.get("thread_id")
             if requested_thread_id:
                 thread_id = str(requested_thread_id)
                 thread_comments = list(
                     PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
                 )
-                if not thread_comments or any(c.quoted_text or c.extra_anchors for c in thread_comments):
+                if not thread_comments or any(
+                    c.quoted_text or c.anchor_kind == "range" or c.extra_anchors
+                    for c in thread_comments
+                ):
                     return Response(
                         {"thread_id": ["No unanchored thread with this id on this page."]},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             else:
-                # A general discussion thread gets a server-generated id; the
-                # client could not know a uuid it did not send, so it never writes
-                # a highlight for it.
                 thread_id = str(uuid.uuid4())
 
+        anchor_kind = first.kind if first else None
         quoted_text = first.quoted_text if first else None
         prefix = first.prefix if first else ""
         suffix = first.suffix if first else ""
         extra_anchors = [
             {
+                "kind": target.kind,
                 "thread_id": target.thread_id,
                 "quoted_text": target.quoted_text,
                 "prefix": target.prefix,
@@ -189,6 +225,7 @@ class PageCommentViewSet(BaseViewSet):
                 created_by=request.user,
                 updated_by=request.user,
                 thread_id=thread_id,
+                anchor_kind=anchor_kind,
                 quoted_text=quoted_text or "",
                 anchor_prefix=prefix or "",
                 anchor_suffix=suffix or "",
@@ -206,6 +243,51 @@ class PageCommentViewSet(BaseViewSet):
                     comment.resolved_at = resolved_sibling.resolved_at
                     comment.resolved_by = resolved_sibling.resolved_by
                     comment.save(update_fields=["resolved_at", "resolved_by", "comment_stripped"])
+                # A reply to an anchored (range/spot) thread reuses its anchor
+                # when the caller sent no new anchor of its own.
+                if first is None:
+                    root = (
+                        PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
+                        .exclude(pk=comment.pk)
+                        .order_by("created_at")
+                        .first()
+                    )
+                    root_kind = None
+                    if root is not None:
+                        root_kind = root.anchor_kind or ("range" if root.quoted_text else None)
+                    if root is not None and root_kind in ("range", "spot"):
+                        comment.anchor_kind = root_kind
+                        comment.quoted_text = root.quoted_text or ""
+                        comment.anchor_prefix = root.anchor_prefix
+                        comment.anchor_suffix = root.anchor_suffix
+                        comment.save(
+                            update_fields=[
+                                "anchor_kind",
+                                "quoted_text",
+                                "anchor_prefix",
+                                "anchor_suffix",
+                                "comment_stripped",
+                            ]
+                        )
+
+        # Place the anchor's marker in the stored body so the thread is visible
+        # even before the collaborative client writes it: a range wraps the
+        # quoted text in <mark>, a spot drops a zero-width <comment-spot> at
+        # the gap between prefix and suffix. This is idempotent, and a reply
+        # to an existing thread reuses the root's anchor (no second marker).
+        for target in targets:
+            mark = {
+                "thread_id": target.thread_id,
+                "kind": target.kind,
+                "quoted_text": target.quoted_text,
+                "prefix": target.prefix,
+                "suffix": target.suffix,
+            }
+            result = resolve_mark_update(page.description_html, {"marks": [mark]})
+            if not result.is_error and result.html is not None and result.html != page.description_html:
+                page.description_html = result.html
+                page.description_stripped = stripped_text(result.html) or None
+                page.save(update_fields=["description_html", "description_stripped", "updated_at"])
 
         # Mentions and replies are told in the background, never in the request.
         page_comment_notifications.delay(

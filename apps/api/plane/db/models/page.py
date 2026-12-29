@@ -78,16 +78,19 @@ class Page(BaseModel):
 
 
 class PageComment(BaseModel):
-    """A comment on a page, optionally anchored to a quoted range of its body.
+    """A comment on a page, anchored to a quoted range or a caret spot of its body.
 
     Pages are collaborative: the body lives in a Yjs document the live server
     owns, so a comment is stored on its own row rather than inside the binary.
-    An anchored comment carries the quoted text and its surrounding context
-    inline (pages have no anchor table of their own) and its ``thread_id`` is
-    the id written into the body's ``<mark data-comment-thread-id>`` wrapper,
-    which lets the highlight follow edits other people make. The id is free-form
-    on purpose: page threads live inside the document and never need to be a
-    database key.
+    A comment is anchored to either a quoted range (``anchor_kind="range"``,
+    with ``quoted_text`` and its surrounding context) or a caret spot
+    (``anchor_kind="spot"``, no ``quoted_text``, ``anchor_prefix`` and
+    ``anchor_suffix`` give the bounded context around the caret). The
+    ``thread_id`` is the id written into the body's ``<mark>`` (range) or
+    ``<comment-spot>`` (spot) wrapper, which lets the anchor follow edits other
+    people make. ``anchor_kind`` is NULL for a legacy general-discussion thread.
+    The id is free-form on purpose: page threads live inside the document and
+    never need to be a database key.
     """
 
     page = models.ForeignKey("db.Page", on_delete=models.CASCADE, related_name="page_comments")
@@ -95,6 +98,9 @@ class PageComment(BaseModel):
     comment_html = models.TextField(blank=True)
     comment_stripped = models.TextField(blank=True, null=True)
     thread_id = models.TextField(null=True, blank=True, db_index=True)
+    # What the anchor points at: a quoted range, a zero-width spot (the caret
+    # position, no selection), or NULL for a legacy general-discussion thread.
+    anchor_kind = models.CharField(max_length=16, null=True, blank=True)
     quoted_text = models.TextField(blank=True, default="")
     anchor_prefix = models.TextField(blank=True, default="")
     anchor_suffix = models.TextField(blank=True, default="")

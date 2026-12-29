@@ -400,6 +400,8 @@ def _run_list_page_comments(user, slug, args):
             "author": comment.actor.email if comment.actor else None,
             "text": comment.comment_stripped or "",
             "thread_id": comment.thread_id or None,
+            "anchor_kind": comment.anchor_kind
+            or ("range" if comment.quoted_text else None),
             "quoted_text": comment.quoted_text or "",
             "created_at": comment.created_at.isoformat(),
         }
@@ -508,8 +510,9 @@ def _create_page_thread_reply(user, slug, args, project, project_id, thread_id, 
     if not matching:
         return {"error": "Thread not found"}
     root = matching[0]
-    anchored = bool((root.quoted_text or "").strip())
-    quoted_text = root.quoted_text if anchored else ""
+    kind = getattr(root, "anchor_kind", None) or ("range" if (root.quoted_text or "").strip() else None)
+    anchored = kind in ("range", "spot")
+    quoted_text = root.quoted_text if kind == "range" else ""
     prefix = root.anchor_prefix if anchored else ""
     suffix = root.anchor_suffix if anchored else ""
 
@@ -520,6 +523,7 @@ def _create_page_thread_reply(user, slug, args, project, project_id, thread_id, 
             actor=user,
             comment_html=clean_html,
             thread_id=thread_id,
+            anchor_kind=kind,
             quoted_text=quoted_text,
             anchor_prefix=prefix,
             anchor_suffix=suffix,
@@ -585,6 +589,7 @@ def _sync_page_mark_with_live(page, thread_id, quoted_text, prefix="", suffix=""
             "quoted_text": quoted_text or "",
             "prefix": prefix or "",
             "suffix": suffix or "",
+            "kind": "spot" if not quoted_text else "range",
             "originServer": "api",
             "timestamp": _timezone.now().isoformat(),
         }
@@ -593,9 +598,11 @@ def _sync_page_mark_with_live(page, thread_id, quoted_text, prefix="", suffix=""
         pass
 
 
-def _mark_page_body(page, thread_id, quoted_text, prefix, suffix):
-    """Place the thread's ``<mark>`` in the page HTML mirror (``resolve_mark_update``).
+def _mark_page_body(page, thread_id, quoted_text, prefix, suffix, kind="range"):
+    """Place the thread's mark in the page HTML mirror (``resolve_mark_update``).
 
+    ``kind`` is "range" (wrap ``quoted_text`` in ``<mark>``) or "spot" (place a
+    zero-width ``<comment-spot>`` at the caret between prefix and suffix).
     ``(placed, error)``. Returns the same errors the PageCommentMarkEndpoint
     would answer with.
     """
@@ -604,6 +611,7 @@ def _mark_page_body(page, thread_id, quoted_text, prefix, suffix):
 
     mark = {
         "thread_id": thread_id,
+        "kind": kind,
         "quoted_text": quoted_text,
         "prefix": prefix or "",
         "suffix": suffix or "",
@@ -653,27 +661,47 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
     quoted_text = (args.get("quoted_text") or "").strip()
     prefix = args.get("prefix") or ""
     suffix = args.get("suffix") or ""
+    spot = args.get("spot") is True or args.get("kind") == "spot"
     requested_thread_id = str(args.get("thread_id") or "").strip() or None
     placed = None
     mark_target = None
+    kind = None
 
     if quoted_text:
-        # An anchored comment: make a thread id when none was given (the way
-        # the editor generates one) and place the highlight mark in the body.
+        # An anchored range comment: make a thread id when none was given (the
+        # way the editor generates one) and place the highlight mark.
         thread_id = requested_thread_id or str(uuid4())
-        mark_target, error = _mark_page_body(page, thread_id, quoted_text, prefix, suffix)
+        mark_target, error = _mark_page_body(page, thread_id, quoted_text, prefix, suffix, "range")
         if error:
             return {"error": error}
         placed = bool(mark_target)
+        kind = "range"
         _sync_page_mark_with_live(page, thread_id, quoted_text, prefix, suffix)
+    elif spot or (args.get("anchor") or {}).get("kind") == "spot":
+        # A spot comment: the caller supplied the caret context (prefix/suffix);
+        # the server never invents a selection. A spot needs at least one side
+        # of context to locate the gap.
+        anchor = args.get("anchor") if isinstance(args.get("anchor"), dict) else {}
+        prefix = prefix or anchor.get("prefix") or ""
+        suffix = suffix or anchor.get("suffix") or ""
+        if not prefix.strip() and not suffix.strip():
+            return {"error": "A spot comment needs a prefix or a suffix."}
+        thread_id = requested_thread_id or str(uuid4())
+        mark_target, error = _mark_page_body(page, thread_id, "", prefix, suffix, "spot")
+        if error:
+            return {"error": error}
+        placed = bool(mark_target)
+        kind = "spot"
+        _sync_page_mark_with_live(page, thread_id, "", prefix, suffix)
     else:
-        # A general (unanchored) discussion thread (task 4). The server numbers
-        # a new thread; replying into an existing general thread is allowed
-        # only when it really is a general thread on this page, as in the app.
+        # Legacy unanchored discussion thread: kept reading (replying into an
+        # existing one is allowed), while new comments are anchored to a range
+        # or a spot. A fresh comment with no anchor is still accepted (matching
+        # the app) so callers that rely on a general thread keep working.
         thread_id = requested_thread_id or str(uuid4())
         if requested_thread_id:
             existing = list(PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True))
-            if not existing or any(c.quoted_text or c.extra_anchors for c in existing):
+            if not existing or any(c.quoted_text or c.extra_anchors or c.anchor_kind for c in existing):
                 return {"error": "No unanchored thread with this id on this page."}
 
     set_current_user(user)
@@ -683,9 +711,10 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
             actor=user,
             comment_html=clean_html,
             thread_id=thread_id,
+            anchor_kind=kind,
             quoted_text=quoted_text,
-            anchor_prefix=prefix if quoted_text else "",
-            anchor_suffix=suffix if quoted_text else "",
+            anchor_prefix=prefix if kind else "",
+            anchor_suffix=suffix if kind else "",
         )
         resolved_sibling = (
             PageComment.objects.filter(page_id=page.id, thread_id=thread_id, resolved_at__isnull=False)
@@ -704,7 +733,8 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
         "page_id": str(page.id),
         "thread_id": thread_id,
         "comment": "added",
-        "anchored": bool(quoted_text),
+        "anchored": bool(quoted_text or kind == "spot"),
+        "anchor_kind": kind,
     }
     if placed is not None:
         result["placed"] = placed
@@ -1426,9 +1456,13 @@ TOOLS = [
             "function": {
                 "name": "add_page_comment",
                 "description": (
-                    "Add a comment to a page. Pass quoted_text to anchor it to a quoted range (the "
-                    "highlight mark is placed in the page body like the page comment box does); omit "
-                    "quoted_text to start a general (unanchored) discussion thread. Pass mention_user_ids "
+                    "Add a comment to a page, anchored to the page body (a page comment is one thing: "
+                    "a quoted range or a spot at the caret). Pass quoted_text to anchor to a quoted range "
+                    "(the highlight is placed in the page body like the page comment box does), or pass "
+                    "prefix and/or suffix with kind='spot' to comment at a spot between them (no quote). "
+                    "The copilot has no editor caret: never invent a selection — the caller must supply "
+                    "the range text or the surrounding context for a spot. There is no general "
+                    "(unanchored) thread; legacy ones can be read but not created. Pass mention_user_ids "
                     "or mentions to tag people: active project members are notified. Requires approval."
                 ),
                 "parameters": {
@@ -1438,9 +1472,14 @@ TOOLS = [
                         "page_id": {"type": "string"},
                         "comment_html": {"type": "string", "description": "The comment body as HTML"},
                         "thread_id": {"type": "string", "description": "Optional: reply into an existing thread"},
+                        "kind": {
+                            "type": "string",
+                            "enum": ["range", "spot"],
+                            "description": "'range' (default) or 'spot' with prefix/suffix context",
+                        },
                         "quoted_text": {"type": "string", "description": "Optional: the exact text to anchor to"},
-                        "prefix": {"type": "string", "description": "Optional text just before the quote"},
-                        "suffix": {"type": "string", "description": "Optional text just after the quote"},
+                        "prefix": {"type": "string", "description": "Optional text just before the quote or spot"},
+                        "suffix": {"type": "string", "description": "Optional text just after the quote or spot"},
                         **MENTION_PROPERTIES,
                     },
                     "required": ["project_id", "page_id", "comment_html"],

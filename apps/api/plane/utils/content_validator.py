@@ -86,6 +86,8 @@ CUSTOM_TAGS = {
     "section",
     # anchored comment mark: wraps quoted description text with its thread id.
     "mark",
+    # comment spot: a zero-width inline marker at the caret position (no quote).
+    "comment-spot",
 }
 ALLOWED_TAGS = nh3.ALLOWED_TAGS | CUSTOM_TAGS
 
@@ -187,6 +189,7 @@ ATTRIBUTES = {
     # Comment marks are only ever anchored by a thread id. Plain <mark> tags are
     # allowed by the tag list, but no other attributes are needed.
     "mark": {"data-comment-thread-id"},
+    "comment-spot": {"data-comment-thread-id"},
     "th": {
         "colspan",
         "rowspan",

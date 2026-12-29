@@ -212,7 +212,7 @@ def _page_for_threads(user, slug, project_id, args):
 
 
 def _page_thread_entries(page):
-    """Every page thread group: ``{thread_id: {comments, quoted_text, anchors, resolved}}``.
+    """Every page thread group: ``{thread_id: {comments, quoted_text, anchored, spot, resolved}}``.
 
     A thread groups every comment sharing ``thread_id`` — the flat primary
     anchor/general thread, or one of the comment's ``extra_anchors``. Grouping
@@ -228,10 +228,12 @@ def _page_thread_entries(page):
     )
     for comment in comments:
         anchors = []
-        if comment.thread_id and comment.quoted_text:
+        first_kind = getattr(comment, "anchor_kind", None)
+        if comment.thread_id and (comment.quoted_text or first_kind == "spot"):
             anchors.append(
                 {
                     "thread_id": comment.thread_id,
+                    "kind": first_kind or "range",
                     "quoted_text": comment.quoted_text,
                     "resolved_at": comment.resolved_at,
                 }
@@ -241,15 +243,17 @@ def _page_thread_entries(page):
                 anchors.append(
                     {
                         "thread_id": extra.get("thread_id"),
+                        "kind": extra.get("kind") or "range",
                         "quoted_text": extra.get("quoted_text") or "",
                         "resolved_at": extra.get("resolved_at"),
                     }
                 )
         if comment.thread_id and not anchors:
-            # A general discussion comment: its own thread id, no quote.
+            # A legacy general discussion comment: its own thread id, no anchor.
             anchors.append(
                 {
                     "thread_id": comment.thread_id,
+                    "kind": None,
                     "quoted_text": "",
                     "resolved_at": comment.resolved_at,
                 }
@@ -258,13 +262,17 @@ def _page_thread_entries(page):
             thread_id = str(anchor["thread_id"])
             group = groups.setdefault(
                 thread_id,
-                {"comments": [], "quoted_text": "", "anchored": False, "resolved": False},
+                {"comments": [], "quoted_text": "", "anchored": False, "spot": False, "resolved": False},
             )
             if comment not in group["comments"]:
                 group["comments"].append(comment)
-            if anchor["quoted_text"] and not group["anchored"]:
+            kind = anchor.get("kind")
+            if kind in ("range", "spot") or anchor.get("quoted_text"):
                 group["anchored"] = True
-                group["quoted_text"] = anchor["quoted_text"]
+                if kind == "spot":
+                    group["spot"] = True
+                elif anchor.get("quoted_text") and not group["quoted_text"]:
+                    group["quoted_text"] = anchor["quoted_text"]
             if anchor.get("resolved_at") or comment.resolved_at:
                 group["resolved"] = True
     return groups
@@ -281,8 +289,9 @@ def _page_thread_summary(thread_id, group):
             authors.append(name)
     return {
         "thread_id": thread_id,
-        "quoted_text": group["quoted_text"] if group["anchored"] else None,
+        "quoted_text": group["quoted_text"] if group["anchored"] and not group["spot"] else None,
         "anchored": group["anchored"],
+        "spot": group["spot"],
         "resolved": group["resolved"],
         "comment_count": len(comments),
         "participants": authors,
@@ -838,9 +847,11 @@ TOOLS = [
                 "description": (
                     "Add a reply to an existing comment thread on a work item or a page. Pass "
                     "target_kind 'work_item' with `identifier`, or 'page' with `page_id`. A work item "
-                    "thread's quote is reused; a page thread may be anchored to quoted text or a "
-                    "general discussion thread. Pass mention_user_ids or mentions to tag people: "
-                    "active project members are notified. Requires approval."
+                    "thread's quote is reused; a page thread's range or spot anchor is reused (a spot "
+                    "reply reuses the spot's prefix/suffix context; legacy unanchored threads still "
+                    "accept replies). The copilot has no editor caret and never invents a selection. "
+                    "Pass mention_user_ids or mentions to tag people: active project members are "
+                    "notified. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
