@@ -36,7 +36,8 @@ else
     . ./apps/api/.env
     set +a
   fi
-  (cd apps/api && uv run pytest)
+  # --ds: apps/api/.env may point DJANGO_SETTINGS_MODULE at local settings, which would win over pytest.ini.
+  (cd apps/api && uv run pytest --ds=plane.settings.test)
 fi
 
 echo "==> all checks passed"
