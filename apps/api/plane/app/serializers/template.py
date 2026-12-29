@@ -150,6 +150,8 @@ class ProjectTemplateSerializer(BaseSerializer):
         return value
 
     def create(self, validated_data):
+        from django.db import transaction
+
         sections = validated_data.pop("sections", [])
         project = self.context.get("project")
         template = ProjectTemplate(project=project, workspace=project.workspace, **validated_data)
@@ -157,11 +159,16 @@ class ProjectTemplateSerializer(BaseSerializer):
             ProjectTemplate.objects.filter(
                 project=project, kind=template.kind, is_default=True
             ).update(is_default=False)
-        template.save()
-        self._recreate_sections(template, sections)
+        # One write: a failure while recreating sections must not leave a
+        # template with no sections (or a half-built one).
+        with transaction.atomic():
+            template.save()
+            self._recreate_sections(template, sections)
         return template
 
     def update(self, instance, validated_data):
+        from django.db import transaction
+
         sections = validated_data.pop("sections", None)
         if validated_data.get("is_default"):
             ProjectTemplate.objects.filter(
@@ -169,9 +176,10 @@ class ProjectTemplateSerializer(BaseSerializer):
             ).exclude(pk=instance.pk).update(is_default=False)
         for field, value in validated_data.items():
             setattr(instance, field, value)
-        instance.save()
-        if sections is not None:
-            self._recreate_sections(instance, sections)
+        with transaction.atomic():
+            instance.save()
+            if sections is not None:
+                self._recreate_sections(instance, sections)
         return instance
 
     def _recreate_sections(self, template, sections):

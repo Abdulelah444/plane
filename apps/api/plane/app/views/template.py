@@ -8,7 +8,7 @@ from rest_framework.response import Response
 
 from plane.app.permissions import ROLE, allow_permission
 from plane.app.serializers import ProjectTemplateSerializer
-from plane.db.models import Project, ProjectTemplate, ProjectTemplateSection
+from plane.db.models import Project, ProjectTemplate
 
 from .base import BaseAPIView
 
@@ -90,6 +90,8 @@ class ProjectTemplateDuplicateEndpoint(BaseAPIView):
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
     def post(self, request, slug, project_id, template_id):
+        from plane.utils.copilot_template_admin import duplicate_template
+
         project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
         template = (
             ProjectTemplate.objects.filter(pk=template_id, project=project, deleted_at__isnull=True)
@@ -101,20 +103,14 @@ class ProjectTemplateDuplicateEndpoint(BaseAPIView):
         if not template:
             return Response({"error": "Template not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        copy = ProjectTemplate.objects.create(
-            project=project,
-            workspace=project.workspace,
-            name=f"{template.name} (copy)",
-            icon=template.icon,
-            kind=template.kind,
-            is_default=False,
-            sort_order=65535,
-        )
-        for section in template.sections.all():
-            ProjectTemplateSection.objects.create(
-                template=copy, heading=section.heading, prompt=section.prompt, order=section.order
-            )
-        return Response(ProjectTemplateSerializer(copy).data, status=status.HTTP_201_CREATED)
+        # The shared copier copies every section field (key, blocks, source,
+        # collector, rules, placeholder) and the template's description and
+        # rules, and picks a free name so a second copy never collides.
+        copy = duplicate_template(template, request.user)
+        if "error" in copy:
+            return Response({"error": copy["error"]}, status=status.HTTP_400_BAD_REQUEST)
+        copied = ProjectTemplate.objects.get(pk=copy["id"])
+        return Response(ProjectTemplateSerializer(copied).data, status=status.HTTP_201_CREATED)
 
 
 

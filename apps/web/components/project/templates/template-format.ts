@@ -529,3 +529,30 @@ export const templateToFile = (template: {
 
 /** A filename-safe slug for the download. */
 export const templateFileName = (name: string): string => `${slugify(name) || "template"}.json`;
+
+/**
+ * A readable message from a server error body, whatever shape it came in.
+ *
+ * The API returns ``{"error": "..."}`` for a plain failure and a field-keyed
+ * object (``{"name": ["..."]}``, ``{"sections": [...]}``) for validation, so a
+ * screen that only reads ``error`` shows nothing useful. This flattens both.
+ */
+export const errorMessage = (caught: unknown, fallback: string): string => {
+  if (typeof caught !== "object" || caught === null) return fallback;
+  const body = caught as Record<string, unknown>;
+  if (typeof body.error === "string" && body.error) return body.error;
+  const parts: string[] = [];
+  for (const value of Object.values(body)) {
+    if (typeof value === "string" && value) parts.push(value);
+    else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === "string" && item) parts.push(item);
+        else if (typeof item === "object" && item !== null) {
+          const nested = errorMessage(item, "");
+          if (nested) parts.push(nested);
+        }
+      }
+    }
+  }
+  return parts.join(" ") || fallback;
+};

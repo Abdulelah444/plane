@@ -20,7 +20,7 @@ import { setToast } from "@plane/blocks/toast";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplateKind } from "@plane/types";
 // local imports
-import { parseTemplateFile, type TProjectTemplateFileSection } from "./template-format";
+import { errorMessage, parseTemplateFile, type TProjectTemplateFileSection } from "./template-format";
 import moduleDesignDocument from "./starters/module-design-document.json";
 
 const templateService = new TemplateService();
@@ -84,6 +84,7 @@ export const StarterTemplates = observer(function StarterTemplates(props: Props)
           source: section.source ?? "generated",
           collector: section.collector ?? "",
           coverage: section.coverage ?? [],
+          rules: section.rules ?? [],
           order,
         })),
       });
@@ -94,10 +95,7 @@ export const StarterTemplates = observer(function StarterTemplates(props: Props)
       setToast({
         type: "error",
         title: "Could not add the template",
-        message:
-          typeof caught === "object" && caught && "error" in caught
-            ? String((caught as { error: unknown }).error)
-            : "The server rejected the template.",
+        message: errorMessage(caught, "The server rejected the template."),
       });
     } finally {
       setBusy(null);

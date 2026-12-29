@@ -22,6 +22,7 @@ import { TemplateService } from "@plane/services";
 import type { TProjectTemplate } from "@plane/types";
 // local imports
 import {
+  errorMessage,
   parseTemplateFile,
   templateFileName,
   templateToFile,
@@ -86,6 +87,7 @@ export const TemplateImportExport = observer(function TemplateImportExport(props
           source: section.source ?? "generated",
           collector: section.collector ?? "",
           coverage: section.coverage ?? [],
+          rules: section.rules ?? [],
           order,
         })),
       });
@@ -98,10 +100,7 @@ export const TemplateImportExport = observer(function TemplateImportExport(props
         {
           line: null,
           path: "",
-          message:
-            typeof caught === "object" && caught && "error" in caught
-              ? String((caught as { error: unknown }).error)
-              : "The server rejected the template.",
+          message: errorMessage(caught, "The server rejected the template."),
         },
       ]);
     } finally {

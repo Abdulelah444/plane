@@ -11,6 +11,7 @@ import {
   assignSectionKeys,
   defaultBlock,
   describeBlock,
+  errorMessage,
   parseTemplateFile,
   slugify,
   templateFileName,
@@ -271,6 +272,23 @@ describe("templateToFile", () => {
 
   it("names the download after the template", () => {
     expect(templateFileName("Module design document")).toBe("module-design-document.json");
+  });
+});
+
+describe("errorMessage", () => {
+  it("reads a plain error body", () => {
+    expect(errorMessage({ error: "A template named X already exists." }, "fallback")).toBe(
+      "A template named X already exists."
+    );
+  });
+
+  it("flattens a field-keyed validation body", () => {
+    expect(errorMessage({ name: ["A template name is required"] }, "fallback")).toBe("A template name is required");
+  });
+
+  it("falls back when the body is not an object", () => {
+    expect(errorMessage("boom", "fallback")).toBe("fallback");
+    expect(errorMessage(null, "fallback")).toBe("fallback");
   });
 });
 

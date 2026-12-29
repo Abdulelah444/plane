@@ -111,6 +111,59 @@ class TestProjectTemplateEndpoint:
         assert len(response.data["sections"]) == 2
 
     @pytest.mark.django_db
+    def test_duplicate_copies_blocks_rules_and_description(
+        self, session_client, create_user, workspace, template_project
+    ):
+        session_client.force_authenticate(user=create_user)
+        payload = {
+            "name": "Design",
+            "kind": "task",
+            "description": "The ten-part plan.",
+            "rules": "Never invent a decision.",
+            "sections": [
+                {
+                    "key": "what",
+                    "heading": "What it is",
+                    "prompt": "Three lines.",
+                    "blocks": [{"type": "table", "columns": [{"key": "job", "label": "Job"}]}],
+                    "rules": [{"id": "r1", "kind": "has_at_least_one", "from": "what", "to": "what"}],
+                }
+            ],
+        }
+        created = session_client.post(_url(workspace, template_project), payload, format="json").data
+
+        url = reverse(
+            "project-template-duplicate",
+            kwargs={"slug": workspace.slug, "project_id": str(template_project.id), "template_id": created["id"]},
+        )
+        response = session_client.post(url, {}, format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED
+        copy = ProjectTemplate.objects.get(pk=response.data["id"])
+        assert copy.description == "The ten-part plan."
+        assert copy.rules == "Never invent a decision."
+        section = copy.sections.get(key="what")
+        assert section.blocks == [{"type": "table", "columns": [{"key": "job", "label": "Job"}]}]
+        assert section.rules == [{"id": "r1", "kind": "has_at_least_one", "from": "what", "to": "what"}]
+
+    @pytest.mark.django_db
+    def test_duplicate_twice_gets_a_free_name(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+        created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json").data
+
+        url = reverse(
+            "project-template-duplicate",
+            kwargs={"slug": workspace.slug, "project_id": str(template_project.id), "template_id": created["id"]},
+        )
+        first = session_client.post(url, {}, format="json")
+        second = session_client.post(url, {}, format="json")
+
+        assert first.status_code == status.HTTP_201_CREATED
+        assert second.status_code == status.HTTP_201_CREATED
+        assert first.data["name"] == "Bug report (copy)"
+        assert second.data["name"] == "Bug report (copy 2)"
+
+    @pytest.mark.django_db
     def test_delete_soft(self, session_client, create_user, workspace, template_project):
         session_client.force_authenticate(user=create_user)
         created = session_client.post(_url(workspace, template_project), TEMPLATE_PAYLOAD, format="json").data

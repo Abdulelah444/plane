@@ -21,7 +21,7 @@ import type {
 // local imports
 import { TemplateBlockBuilder } from "./template-block-builder";
 import { TemplateRuleEditor } from "./template-rule-editor";
-import { assignSectionKeys, slugify, type TFormatBlock, type TTemplateRule } from "./template-format";
+import { assignSectionKeys, errorMessage, slugify, type TFormatBlock, type TTemplateRule } from "./template-format";
 import { StarterTemplates } from "./starter-templates";
 import { TemplateImportExport, exportTemplate } from "./template-import-export";
 // hooks
@@ -113,6 +113,15 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
       setError("A template name is required.");
       return;
     }
+    // A section with content but no heading would be silently dropped below;
+    // refuse it instead so the author's tables and prompts are never lost.
+    const headingless = editing.sections.find(
+      (section) => !section.heading.trim() && (section.prompt.trim() || (section.blocks ?? []).length > 0)
+    );
+    if (headingless) {
+      setError("A section has content but no heading. Give it a heading, or remove it.");
+      return;
+    }
     const clean = editing.sections.filter((section) => section.heading.trim());
     if (clean.length === 0) {
       setError("Add at least one section with a heading.");
@@ -149,11 +158,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
       void mutate();
       setToast({ type: "success", title: "Saved", message: "Template saved." });
     } catch (caught) {
-      setError(
-        typeof caught === "object" && caught && "error" in caught
-          ? String((caught as { error: unknown }).error)
-          : "Could not save the template."
-      );
+      setError(errorMessage(caught, "Could not save the template."));
     } finally {
       setIsSaving(false);
     }
@@ -161,21 +166,46 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
 
   const handleDelete = async (template: TProjectTemplate) => {
     if (!window.confirm(`Delete “${template.name}”?`)) return;
-    await templateService.destroy(workspaceSlug, projectId, template.id);
-    void mutate();
+    try {
+      await templateService.destroy(workspaceSlug, projectId, template.id);
+      void mutate();
+    } catch (caught) {
+      setToast({
+        type: "error",
+        title: "Could not delete",
+        message: errorMessage(caught, "The template was not deleted."),
+      });
+    }
   };
 
   const handleDuplicate = async (template: TProjectTemplate) => {
-    await templateService.duplicate(workspaceSlug, projectId, template.id);
-    void mutate();
+    try {
+      await templateService.duplicate(workspaceSlug, projectId, template.id);
+      void mutate();
+    } catch (caught) {
+      setToast({
+        type: "error",
+        title: "Could not duplicate",
+        message: errorMessage(caught, "The template was not duplicated."),
+      });
+    }
   };
 
   const handleSetDefault = async (template: TProjectTemplate) => {
-    await templateService.update(workspaceSlug, projectId, template.id, { is_default: true });
-    void mutate();
+    try {
+      await templateService.update(workspaceSlug, projectId, template.id, { is_default: true });
+      void mutate();
+    } catch (caught) {
+      setToast({
+        type: "error",
+        title: "Could not set default",
+        message: errorMessage(caught, "The default was not changed."),
+      });
+    }
   };
 
   const startEdit = (template: TProjectTemplate) => {
+    if (editing && !window.confirm("Discard the changes you are editing?")) return;
     setEditingId(template.id);
     setEditing({
       name: template.name,
@@ -228,6 +258,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
               stretch="auto"
               label="New template"
               onClick={() => {
+                if (editing && !window.confirm("Discard the changes you are editing?")) return;
                 setEditingId(null);
                 setEditing(emptyTemplate());
               }}
@@ -417,8 +448,10 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
               stretch="auto"
               label="Cancel"
               onClick={() => {
-                setEditing(null);
-                setEditingId(null);
+                if (window.confirm("Discard the changes you are editing?")) {
+                  setEditing(null);
+                  setEditingId(null);
+                }
               }}
             />
           </div>
