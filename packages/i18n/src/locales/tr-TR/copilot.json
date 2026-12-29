@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Tepki veriliyor: yorum",
       "remove_work_item_comment_reaction": "Tepki veriliyor: yorum",
       "resolve_thread": "Güncelleniyor: yorum dizisi",
+      "reply_to_thread": "Yorum dizisine yanıt veriliyor",
       "add_work_items_to_cycle": "Ekleniyor: iş öğeleri",
       "remove_work_items_from_cycle": "Kaldırılıyor: iş öğeleri",
       "archive_cycle": "Arşivleniyor: döngü",

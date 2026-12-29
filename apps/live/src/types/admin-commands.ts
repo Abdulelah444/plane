@@ -65,6 +65,7 @@ export enum AdminCommand {
   FORCE_CLOSE = "force_close",
   HEALTH_CHECK = "health_check",
   RESTART_DOCUMENT = "restart_document",
+  PAGE_COMMENT_MARK = "page_comment_mark",
 }
 
 /**
@@ -89,9 +90,27 @@ export interface HealthCheckCommandData {
 }
 
 /**
+ * Page comment mark command data structure
+ *
+ * The API (which has no collaboration socket) asks the live server to place a
+ * comment's highlight mark in the shared document, the same way a client's
+ * `page_comment_mark` stateless message does.
+ */
+export interface PageCommentMarkCommandData {
+  command: AdminCommand.PAGE_COMMENT_MARK;
+  docId: string;
+  thread_id: string;
+  quoted_text: string;
+  prefix?: string;
+  suffix?: string;
+  originServer: string;
+  timestamp?: string;
+}
+
+/**
  * Union type for all admin commands
  */
-export type AdminCommandData = ForceCloseCommandData | HealthCheckCommandData;
+export type AdminCommandData = ForceCloseCommandData | HealthCheckCommandData | PageCommentMarkCommandData;
 
 /**
  * Client force close message structure (sent to clients via sendStateless)
@@ -121,6 +140,13 @@ export function isForceCloseCommand(data: AdminCommandData): data is ForceCloseC
  */
 export function isHealthCheckCommand(data: AdminCommandData): data is HealthCheckCommandData {
   return data.command === AdminCommand.HEALTH_CHECK;
+}
+
+/**
+ * Type guard to check if data is a PageCommentMarkCommandData
+ */
+export function isPageCommentMarkCommand(data: AdminCommandData): data is PageCommentMarkCommandData {
+  return data.command === AdminCommand.PAGE_COMMENT_MARK;
 }
 
 /**

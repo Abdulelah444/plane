@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Реагирую на комментарий",
       "remove_work_item_comment_reaction": "Реагирую на комментарий",
       "resolve_thread": "Обновляю обсуждение",
+      "reply_to_thread": "Отвечаю в обсуждении",
       "add_work_items_to_cycle": "Добавляю рабочие элементы",
       "remove_work_items_from_cycle": "Убираю рабочие элементы",
       "archive_cycle": "Архивирую цикл",

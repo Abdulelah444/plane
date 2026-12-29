@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "正在回应 评论",
       "remove_work_item_comment_reaction": "正在回应 评论",
       "resolve_thread": "正在更新 评论串",
+      "reply_to_thread": "正在回复评论串",
       "add_work_items_to_cycle": "正在添加 工作项",
       "remove_work_items_from_cycle": "正在移除 工作项",
       "archive_cycle": "正在归档 周期",

@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Mereaksi komentar",
       "remove_work_item_comment_reaction": "Mereaksi komentar",
       "resolve_thread": "Memperbarui utas komentar",
+      "reply_to_thread": "Membalas utas komentar",
       "add_work_items_to_cycle": "Menambahkan item kerja",
       "remove_work_items_from_cycle": "Melepas item kerja",
       "archive_cycle": "Mengarsipkan siklus",

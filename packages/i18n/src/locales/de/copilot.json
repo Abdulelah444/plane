@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Reagiere auf Kommentar",
       "remove_work_item_comment_reaction": "Reagiere auf Kommentar",
       "resolve_thread": "Aktualisiere Kommentar-Thread",
+      "reply_to_thread": "Antworte im Kommentar-Thread",
       "add_work_items_to_cycle": "Füge hinzu Arbeitselemente",
       "remove_work_items_from_cycle": "Entferne Arbeitselemente",
       "archive_cycle": "Archive Zyklus",

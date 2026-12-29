@@ -399,6 +399,7 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "add_work_item_comment",
             "add_anchored_comment",
             "resolve_thread",
+            "reply_to_thread",
             "edit_work_item_comment",
             "delete_work_item_comment",
             # Attaching a file to a comment is a work-item comment write, so a

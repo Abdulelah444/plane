@@ -257,6 +257,8 @@ def _snap_issue_keyed(user, slug, args, project, project_id):
 def _snap_resolve_thread(user, slug, args, project, project_id):
     from plane.db.models import IssueCommentAnchor
 
+    if str(args.get("target_kind") or "").strip().lower() == "page":
+        return _snap_page_comment_thread(user, slug, args, project, project_id)
     issue = _resolve_issue(user, slug, project_id, args.get("identifier", ""))
     if issue is None:
         return {}
@@ -1023,6 +1025,8 @@ def _inv_delete_comment(args, before, result):
 
 
 def _inv_resolve_thread(args, before, result):
+    if str(args.get("target_kind") or "").strip().lower() == "page":
+        return _inv_restore_page_comment_thread(args, before, result)
     if not before.get("issue_id") or not before.get("thread_id"):
         return _not_undoable("The thread state could not be undone.")
     return _plan(
@@ -1878,6 +1882,12 @@ def _inv_delete_page_comment(args, before, result):
     if result.get("error") or not result.get("id"):
         return _not_undoable("The page comment was not added.")
     return _plan([{"op": "delete_page_comment", "id": str(result["id"])}], "Delete the page comment")
+
+
+def _inv_reply_to_thread(args, before, result):
+    if str(args.get("target_kind") or "").strip().lower() == "page":
+        return _inv_delete_page_comment(args, before, result)
+    return _inv_delete_comment(args, before, result)
 
 
 def _inv_restore_comment_body(args, before, result):
@@ -3015,6 +3025,7 @@ SNAPSHOT: dict[str, Callable] = {
     "insert_visual": _snap_insert_visual,
     "insert_html_block": _snap_insert_visual,
     "resolve_thread": _snap_resolve_thread,
+    "reply_to_thread": _snap_create,
     "create_module": _snap_create,
     "create_modules": _snap_create,
     "update_module": _snap_module_update,
@@ -3128,6 +3139,7 @@ INVERSE: dict[str, Callable] = {
     "insert_visual": _inv_restore_visual,
     "insert_html_block": _inv_restore_visual,
     "resolve_thread": _inv_resolve_thread,
+    "reply_to_thread": _inv_reply_to_thread,
     "create_module": _inv_create_module,
     "create_modules": _inv_create_modules,
     "update_module": _inv_restore_modules,

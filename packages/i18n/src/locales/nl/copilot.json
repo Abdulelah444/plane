@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Reageren op de opmerking",
       "remove_work_item_comment_reaction": "Reageren op de opmerking",
       "resolve_thread": "Bijwerken van het opmerkingendraadje",
+      "reply_to_thread": "Antwoorden in het opmerkingendraadje",
       "add_work_items_to_cycle": "Toevoegen van werkitems",
       "remove_work_items_from_cycle": "Verwijderen van werkitems",
       "archive_cycle": "Archiveren van de cyclus",

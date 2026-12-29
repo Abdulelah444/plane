@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Reaguję na komentarz",
       "remove_work_item_comment_reaction": "Reaguję na komentarz",
       "resolve_thread": "Aktualizuję wątek komentarzy",
+      "reply_to_thread": "Odpowiadam w wątku komentarzy",
       "add_work_items_to_cycle": "Dodaję elementy pracy",
       "remove_work_items_from_cycle": "Usuwam elementy pracy",
       "archive_cycle": "Archiwizuję cykl",

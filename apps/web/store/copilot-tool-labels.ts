@@ -101,6 +101,7 @@ const TOOL_TARGET_KINDS: Record<string, string> = {
   list_webhooks: "webhook",
   list_webhook_deliveries: "webhook",
   list_threads: "thread",
+  reply_to_thread: "thread",
   list_cycles: "cycle",
   get_cycle_progress: "cycle",
   list_modules: "module",

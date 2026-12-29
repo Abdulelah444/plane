@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "リアクション中: コメント",
       "remove_work_item_comment_reaction": "リアクション中: コメント",
       "resolve_thread": "更新中: コメントスレッド",
+      "reply_to_thread": "スレッドに返信中",
       "add_work_items_to_cycle": "追加中: 作業項目",
       "remove_work_items_from_cycle": "削除中: 作業項目",
       "archive_cycle": "アーカイブ中: サイクル",

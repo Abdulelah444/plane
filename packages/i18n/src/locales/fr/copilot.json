@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "Réaction sur le commentaire",
       "remove_work_item_comment_reaction": "Réaction sur le commentaire",
       "resolve_thread": "Mise à jour de le fil de commentaires",
+      "reply_to_thread": "Réponse dans le fil de commentaires",
       "add_work_items_to_cycle": "Ajout de éléments de travail",
       "remove_work_items_from_cycle": "Retrait de éléments de travail",
       "archive_cycle": "Archivage de le cycle",

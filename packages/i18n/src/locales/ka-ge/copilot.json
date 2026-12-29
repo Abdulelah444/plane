@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "რეაქცია ემატება: კომენტარი",
       "remove_work_item_comment_reaction": "რეაქცია ემატება: კომენტარი",
       "resolve_thread": "განახლდება: კომენტარების ნაკადი",
+      "reply_to_thread": "პასუხი: კომენტარების ნაკადი",
       "add_work_items_to_cycle": "ემატება: სამუშაო ერთეულები",
       "remove_work_items_from_cycle": "იხსნება: სამუშაო ერთეულები",
       "archive_cycle": "არქივდება: ციკლი",

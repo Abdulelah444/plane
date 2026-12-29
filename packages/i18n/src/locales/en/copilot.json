@@ -376,6 +376,7 @@
       "add_work_item_comment_reaction": "Reacting to comment",
       "remove_work_item_comment_reaction": "Reacting to comment",
       "resolve_thread": "Updating comment thread",
+      "reply_to_thread": "Replying to thread",
       "add_work_items_to_cycle": "Adding work items",
       "remove_work_items_from_cycle": "Removing work items",
       "archive_cycle": "Archiving cycle",

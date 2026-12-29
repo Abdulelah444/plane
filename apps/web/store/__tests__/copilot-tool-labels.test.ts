@@ -81,6 +81,12 @@ describe("copilot tool labels", () => {
     }
   });
 
+  it("names the reply-to-thread tool and lists threads in the target kind", () => {
+    expect(toolLabel(t, "reply_to_thread")).toBe("Replying to thread");
+    expect(stepLine(t, { tool: "reply_to_thread", arguments: {} })).not.toContain("_");
+    expect(lookupLabel(t, { tool: "reply_to_thread", arguments: {} })).toBe("Replying to thread: comment thread");
+  });
+
   it("never raises and never leaves a placeholder for any tool value", () => {
     for (const tool of [undefined, null, 42, "", "  ", "a", "x".repeat(300)]) {
       const label = toolLabel(t, tool as never);

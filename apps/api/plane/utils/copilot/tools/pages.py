@@ -21,6 +21,13 @@ from plane.utils.copilot._helpers import (
     _resolve_project,
     _section_name,
 )
+from plane.utils.copilot.mentions import (
+    MENTION_PROPERTIES,
+    append_mentions,
+    mentions_clause,
+    resolve_mentions,
+    validate_mentions,
+)
 from plane.utils.copilot_registry import (
     page_queryset,
 )
@@ -31,8 +38,14 @@ from plane.utils.copilot_text import (
 )
 from django.db.models import Q
 from crum import set_current_user
+from uuid import uuid4
 
 MAX_PAGE_COMMENTS = 50
+
+
+def _validate_page_mentions(user, slug, args):
+    return validate_mentions(user, slug, args)
+
 
 def _execute_create_page(user, slug, args, project, project_id):
     from plane.utils.content_validator import validate_html_content
@@ -62,6 +75,40 @@ def _execute_create_page(user, slug, args, project, project_id):
     return {"id": str(page.id), "name": page.name}
 
 
+def _queue_page_transaction(page, old_html, new_html, user):
+    """Queue the app's page-mention notification task (never inline)."""
+    from django.conf import settings
+
+    from plane.bgtasks.page_transaction_task import page_transaction
+
+    origin = getattr(settings, "APP_BASE_URL", None) or getattr(settings, "WEB_URL", None)
+    page_transaction.delay(
+        new_description_html=new_html or "<p></p>",
+        old_description_html=old_html,
+        page_id=str(page.id),
+        actor_id=str(user.id),
+        origin=origin,
+    )
+
+
+def _page_body_with_mentions(user, slug, project_id, args, html):
+    """``(html, error)``: sanitised page body with the mention chips appended."""
+    from plane.utils.content_validator import validate_html_content
+
+    mention_ids, error = resolve_mentions(slug, project_id, args)
+    if error:
+        return None, error
+    if not mention_ids:
+        return html, None
+    with_chips = append_mentions(html, mention_ids)
+    is_valid, message, clean = validate_html_content(with_chips)
+    if not is_valid:
+        return None, f"Page body rejected: {message}"
+    if "<mention-component" not in (clean or ""):
+        return None, "The mention could not be kept in the page body"
+    return clean or with_chips, None
+
+
 def _execute_update_page(user, slug, args, project, project_id):
     from plane.utils.content_validator import validate_html_content
 
@@ -80,11 +127,16 @@ def _execute_update_page(user, slug, args, project, project_id):
         is_valid, message, clean_html = validate_html_content(args["description_html"])
         if not is_valid:
             return {"error": f"Page body rejected: {message}"}
-        changes["description_html"] = clean_html or args["description_html"]
+        body = clean_html or args["description_html"]
+        body, error = _page_body_with_mentions(user, slug, project_id, args, body)
+        if error:
+            return {"error": error}
+        changes["description_html"] = body
 
     if not changes:
         return {"error": "Nothing to update"}
 
+    old_html = page.description_html
     set_current_user(user)
     try:
         for field, value in changes.items():
@@ -92,6 +144,8 @@ def _execute_update_page(user, slug, args, project, project_id):
         page.save()
     finally:
         set_current_user(None)
+    if "description_html" in changes:
+        _queue_page_transaction(page, old_html, changes["description_html"], user)
     return {"id": str(page.id), "name": page.name, "updated": True}
 
 
@@ -119,17 +173,22 @@ def _execute_append_page_section(user, slug, args, project, project_id):
     else:
         return {"error": "Pass `markdown` or `html` for the section body"}
 
+    old_html = page.description_html
     combined = f"{page.description_html or '<p></p>'}{body_html}"
-    is_valid, message, clean_html = validate_html_content(combined)
+    body, error = _page_body_with_mentions(user, slug, project_id, args, combined)
+    if error:
+        return {"error": error}
+    is_valid, message, clean_html = validate_html_content(body)
     if not is_valid:
         return {"error": f"Page body rejected: {message}"}
 
     set_current_user(user)
     try:
-        page.description_html = clean_html or combined
+        page.description_html = clean_html or body
         page.save()
     finally:
         set_current_user(None)
+    _queue_page_transaction(page, old_html, page.description_html, user)
     return {"id": str(page.id), "heading": heading, "appended": True}
 
 
@@ -232,7 +291,6 @@ def _execute_delete_page(user, slug, args, project, project_id):
 
 
 def _execute_restore_page_version(user, slug, args, project, project_id):
-
     page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
     if page is None:
         return {"error": "Page not found or access denied"}
@@ -253,13 +311,13 @@ def _execute_restore_page_version(user, slug, args, project, project_id):
         set_current_user(None)
     return {"id": str(page.id), "version": str(version.id), "restored": True}
 
+
 # ------------------------------------------------------------------
 # Stickies, quick links and drafts
 # ------------------------------------------------------------------
 
 
 def _run_search_pages(user, slug, args):
-
     project = _resolve_project(user, slug, args.get("project_id"))
     if project is None:
         return {"error": "Project not found or access denied"}
@@ -287,21 +345,16 @@ def _run_search_pages(user, slug, args):
     pages = queryset[:MAX_CONTEXT_ITEMS]
     truncated = total > MAX_CONTEXT_ITEMS
     result = {
-        "pages": [
-            {"id": str(page.id), "name": page.name, "updated_at": page.updated_at.isoformat()} for page in pages
-        ],
+        "pages": [{"id": str(page.id), "name": page.name, "updated_at": page.updated_at.isoformat()} for page in pages],
         "count": total,
         "truncated": truncated,
     }
     if truncated:
-        result["hint"] = (
-            "Narrow the search with a `query`, or list pages with the `list` tool to page through them."
-        )
+        result["hint"] = "Narrow the search with a `query`, or list pages with the `list` tool to page through them."
     return result
 
 
 def _run_list_page_versions(user, slug, args):
-
     page = _resolve_page(user, slug, args.get("project_id"), args.get("page_id") or "")
     if page is None:
         return {"error": "Page not found or access denied"}
@@ -335,8 +388,10 @@ def _run_list_page_comments(user, slug, args):
     page = _resolve_page(user, slug, args.get("project_id"), args.get("page_id") or "")
     if page is None:
         return {"error": "Page not found or access denied"}
-    queryset = PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True).select_related("actor").order_by(
-        "created_at"
+    queryset = (
+        PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True)
+        .select_related("actor")
+        .order_by("created_at")
     )
 
     def row(comment):
@@ -438,6 +493,134 @@ def _queue_page_comment_notifications(
     )
 
 
+def _create_page_thread_reply(user, slug, args, project, project_id, thread_id, clean_html):
+    """Reply into an existing page thread (anchored or general), like the app."""
+    page = _resolve_page(user, slug, project_id, args.get("page_id") or "")
+    if page is None:
+        return {"error": "Page not found or access denied"}
+    if not _can_edit_page(page, user):
+        return {"error": "Only the owner can comment on a private page"}
+    if page.is_locked:
+        return {"error": "Page is locked"}
+
+    comments = list(PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True).order_by("created_at"))
+    matching = [c for c in comments if c.thread_id == thread_id]
+    if not matching:
+        return {"error": "Thread not found"}
+    root = matching[0]
+    anchored = bool((root.quoted_text or "").strip())
+    quoted_text = root.quoted_text if anchored else ""
+    prefix = root.anchor_prefix if anchored else ""
+    suffix = root.anchor_suffix if anchored else ""
+
+    set_current_user(user)
+    try:
+        comment = PageComment.objects.create(
+            page=page,
+            actor=user,
+            comment_html=clean_html,
+            thread_id=thread_id,
+            quoted_text=quoted_text,
+            anchor_prefix=prefix,
+            anchor_suffix=suffix,
+        )
+        resolved_sibling = next((c for c in matching if c.resolved_at is not None), None)
+        if resolved_sibling is not None:
+            comment.resolved_at = resolved_sibling.resolved_at
+            comment.resolved_by = resolved_sibling.resolved_by
+            comment.save(update_fields=["resolved_at", "resolved_by", "updated_at"])
+    finally:
+        set_current_user(None)
+
+    _queue_page_comment_notifications(page, project_id, comment, thread_id, user, clean_html, None, is_edit=False)
+    return {
+        "id": str(comment.id),
+        "page_id": str(page.id),
+        "thread_id": thread_id,
+        "comment": "added",
+    }
+
+
+def _sync_page_mark_with_live(page, thread_id, quoted_text, prefix="", suffix=""):
+    """Keep a page mark in step with the collaborative body after an API write.
+
+    A page body is a Yjs document the live server owns: ``description_binary``
+    (and the HTML mirror the live server rewrites on save) is the source of
+    truth. Two steps keep a mark placed by the API visible and durable:
+
+    * the HTML mirror with the mark is converted to a fresh binary through the
+      live server's /convert-document endpoint, so a document loaded later
+      starts from a body that already carries the mark;
+    * an admin command tells any live server that has the document open to
+      place the mark in its shared document, so the editor shows the highlight
+      immediately and its next save keeps it.
+
+    Both are best effort: without a live server the HTML mirror still carries
+    the mark and the next live save rebuilds the body from it.
+    """
+    import base64
+    import json
+
+    from django.utils import timezone as _timezone
+
+    try:
+        from plane.bgtasks.copy_s3_object import sync_with_external_service
+
+        converted = sync_with_external_service("PAGE", page.description_html)
+        if converted and converted.get("description_binary"):
+            page.description_binary = base64.b64decode(converted["description_binary"])
+            if converted.get("description_json") is not None:
+                page.description_json = converted["description_json"]
+            page.save(update_fields=["description_binary", "description_json", "updated_at"])
+    except Exception:  # noqa: BLE001 - a missing live server must not fail the comment
+        pass
+
+    try:
+        from plane.settings.redis import redis_instance
+
+        payload = {
+            "command": "page_comment_mark",
+            "docId": str(page.id),
+            "thread_id": str(thread_id),
+            "quoted_text": quoted_text or "",
+            "prefix": prefix or "",
+            "suffix": suffix or "",
+            "originServer": "api",
+            "timestamp": _timezone.now().isoformat(),
+        }
+        redis_instance().publish("hocuspocus:admin", json.dumps(payload))
+    except Exception:  # noqa: BLE001 - the HTML mirror still carries the mark
+        pass
+
+
+def _mark_page_body(page, thread_id, quoted_text, prefix, suffix):
+    """Place the thread's ``<mark>`` in the page HTML mirror (``resolve_mark_update``).
+
+    ``(placed, error)``. Returns the same errors the PageCommentMarkEndpoint
+    would answer with.
+    """
+    from plane.utils.comment_mark_update import resolve_mark_update
+    from plane.utils.comment_marks import MarkTargetError, parse_mark_targets
+
+    mark = {
+        "thread_id": thread_id,
+        "quoted_text": quoted_text,
+        "prefix": prefix or "",
+        "suffix": suffix or "",
+    }
+    try:
+        parse_mark_targets([mark])
+    except MarkTargetError as error:
+        return None, str(error)
+    result = resolve_mark_update(page.description_html, {"marks": [mark]})
+    if result.is_error:
+        return None, result.error_message or "Could not place the comment"
+    if result.html is not None and result.html != page.description_html:
+        page.description_html = result.html
+        page.save(update_fields=["description_html", "description_stripped", "updated_at"])
+    return bool(result.placed) and str(thread_id) in result.placed, None
+
+
 def _execute_add_page_comment(user, slug, args, project, project_id):
     from plane.utils.content_validator import validate_html_content
 
@@ -455,10 +638,43 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
     if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
         return {"error": "The comment is empty"}
 
-    thread_id = str(args.get("thread_id") or "").strip() or None
-    quoted_text = args.get("quoted_text") or ""
+    mention_ids, error = resolve_mentions(slug, project_id, args)
+    if error:
+        return {"error": error}
+    if mention_ids:
+        with_chips = append_mentions(clean_html, mention_ids)
+        is_valid, message, sanitised = validate_html_content(with_chips)
+        if not is_valid:
+            return {"error": f"Comment rejected: {message}"}
+        if "<mention-component" not in (sanitised or ""):
+            return {"error": "The mention could not be kept in the comment"}
+        clean_html = sanitised or with_chips
+
+    quoted_text = (args.get("quoted_text") or "").strip()
     prefix = args.get("prefix") or ""
     suffix = args.get("suffix") or ""
+    requested_thread_id = str(args.get("thread_id") or "").strip() or None
+    placed = None
+    mark_target = None
+
+    if quoted_text:
+        # An anchored comment: make a thread id when none was given (the way
+        # the editor generates one) and place the highlight mark in the body.
+        thread_id = requested_thread_id or str(uuid4())
+        mark_target, error = _mark_page_body(page, thread_id, quoted_text, prefix, suffix)
+        if error:
+            return {"error": error}
+        placed = bool(mark_target)
+        _sync_page_mark_with_live(page, thread_id, quoted_text, prefix, suffix)
+    else:
+        # A general (unanchored) discussion thread (task 4). The server numbers
+        # a new thread; replying into an existing general thread is allowed
+        # only when it really is a general thread on this page, as in the app.
+        thread_id = requested_thread_id or str(uuid4())
+        if requested_thread_id:
+            existing = list(PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True))
+            if not existing or any(c.quoted_text or c.extra_anchors for c in existing):
+                return {"error": "No unanchored thread with this id on this page."}
 
     set_current_user(user)
     try:
@@ -468,18 +684,31 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
             comment_html=clean_html,
             thread_id=thread_id,
             quoted_text=quoted_text,
-            anchor_prefix=prefix,
-            anchor_suffix=suffix,
+            anchor_prefix=prefix if quoted_text else "",
+            anchor_suffix=suffix if quoted_text else "",
         )
+        resolved_sibling = (
+            PageComment.objects.filter(page_id=page.id, thread_id=thread_id, resolved_at__isnull=False)
+            .order_by("resolved_at")
+            .first()
+        )
+        if resolved_sibling is not None:
+            comment.resolved_at = resolved_sibling.resolved_at
+            comment.resolved_by = resolved_sibling.resolved_by
+            comment.save(update_fields=["resolved_at", "resolved_by", "updated_at"])
     finally:
         set_current_user(None)
     _queue_page_comment_notifications(page, project_id, comment, thread_id, user, clean_html, None, is_edit=False)
-    return {
+    result = {
         "id": str(comment.id),
         "page_id": str(page.id),
         "thread_id": thread_id,
         "comment": "added",
+        "anchored": bool(quoted_text),
     }
+    if placed is not None:
+        result["placed"] = placed
+    return result
 
 
 def _page_comment(user, slug, project_id, page_id, comment_id):
@@ -496,11 +725,7 @@ def _can_modify_page_comment(user, slug, project_id, page, comment):
 
     Exactly the rule ``PageCommentViewSet.destroy`` applies in the app.
     """
-    return (
-        comment.actor_id == user.id
-        or page.owned_by_id == user.id
-        or _is_project_admin(user, slug, project_id)
-    )
+    return comment.actor_id == user.id or page.owned_by_id == user.id or _is_project_admin(user, slug, project_id)
 
 
 def _execute_edit_page_comment(user, slug, args, project, project_id):
@@ -523,6 +748,18 @@ def _execute_edit_page_comment(user, slug, args, project, project_id):
         return {"error": f"Comment rejected: {message}"}
     if not (clean_html or "").strip() or clean_html in ("<p></p>", ""):
         return {"error": "The comment is empty"}
+
+    mention_ids, error = resolve_mentions(slug, project_id, args)
+    if error:
+        return {"error": error}
+    if mention_ids:
+        with_chips = append_mentions(clean_html, mention_ids)
+        is_valid, message, sanitised = validate_html_content(with_chips)
+        if not is_valid:
+            return {"error": f"Comment rejected: {message}"}
+        if "<mention-component" not in (sanitised or ""):
+            return {"error": "The mention could not be kept in the comment"}
+        clean_html = sanitised or with_chips
 
     from bs4 import BeautifulSoup
 
@@ -588,8 +825,7 @@ def _execute_set_page_comment_resolved(user, slug, args, project, project_id):
         for comment in comments
         if comment.thread_id == thread_id
         or any(
-            isinstance(extra, dict) and extra.get("thread_id") == thread_id
-            for extra in (comment.extra_anchors or [])
+            isinstance(extra, dict) and extra.get("thread_id") == thread_id for extra in (comment.extra_anchors or [])
         )
     ]
     if not matching:
@@ -722,7 +958,7 @@ def _describe_list_page_comments(user, slug, args):
 
 
 def _describe_edit_page_comment(user, slug, args):
-    return f"Edit a comment on page {args.get('page_id', '')}"
+    return f"Edit a comment on page {args.get('page_id', '')}" + mentions_clause(user, slug, args)
 
 
 def _describe_delete_page_comment(user, slug, args):
@@ -741,7 +977,9 @@ def _describe_attach_file_to_page(user, slug, args):
 
 
 def _describe_add_page_comment(user, slug, args):
-    return f"Comment on page {args.get('page_id', '')}"
+    quote = (args.get("quoted_text") or "").strip()
+    preview = f" anchored to “{quote[:40]}{'…' if len(quote) > 40 else ''}”" if quote else ""
+    return f"Comment on page {args.get('page_id', '')}{preview}" + mentions_clause(user, slug, args)
 
 
 def _activity_list_page_comments(args, index, total):
@@ -753,11 +991,11 @@ def _describe_create_page(user, slug, args):
 
 
 def _describe_update_page(user, slug, args):
-    return f"Update page {args.get('page_id', '')}"
+    return f"Update page {args.get('page_id', '')}" + mentions_clause(user, slug, args)
 
 
 def _describe_append_page_section(user, slug, args):
-    return f"Append section “{args.get('heading', '')}” to page"
+    return f"Append section “{args.get('heading', '')}” to page" + mentions_clause(user, slug, args)
 
 
 def _describe_duplicate_page(user, slug, args):
@@ -825,9 +1063,9 @@ def _prime_read_page(user, slug, args):
 
 TOOLS = [
     Tool(
-        name='create_page',
+        name="create_page",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -846,20 +1084,22 @@ TOOLS = [
                     "required": ["project_id", "name"],
                 },
             },
-            },
+        },
         execute=_execute_create_page,
         describe=_describe_create_page,
     ),
     Tool(
-        name='update_page',
+        name="update_page",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
                 "name": "update_page",
                 "description": (
-                    "Propose changing a page: rename it, or replace its body with new HTML. Requires approval."
+                    "Propose changing a page: rename it, or replace its body with new HTML. Pass "
+                    "mention_user_ids or mentions to tag people in the page body: active project members "
+                    "are notified. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -868,25 +1108,28 @@ TOOLS = [
                         "page_id": {"type": "string"},
                         "name": {"type": "string"},
                         "description_html": {"type": "string"},
+                        **MENTION_PROPERTIES,
                     },
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         execute=_execute_update_page,
         describe=_describe_update_page,
+        validate=_validate_page_mentions,
     ),
     Tool(
-        name='append_page_section',
+        name="append_page_section",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
                 "name": "append_page_section",
                 "description": (
                     "Append a section to a page: a heading followed by Markdown or HTML body, added to "
-                    "the end of the page's current content. Requires approval."
+                    "the end of the page's current content. Pass mention_user_ids or mentions to tag "
+                    "people: active project members are notified. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -896,23 +1139,25 @@ TOOLS = [
                         "heading": {"type": "string"},
                         "markdown": {"type": "string", "description": "Section body as Markdown"},
                         "html": {"type": "string", "description": "Section body as HTML, instead of markdown"},
+                        **MENTION_PROPERTIES,
                     },
                     "required": ["project_id", "page_id", "heading"],
                 },
             },
-            },
+        },
         execute=_execute_append_page_section,
         describe=_describe_append_page_section,
+        validate=_validate_page_mentions,
     ),
     Tool(
-        name='duplicate_page',
+        name="duplicate_page",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
                 "name": "duplicate_page",
-                "description": "Propose duplicating a page (creates a copy named \"… (Copy)\"). Requires approval.",
+                "description": 'Propose duplicating a page (creates a copy named "… (Copy)"). Requires approval.',
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -922,21 +1167,20 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         execute=_execute_duplicate_page,
         describe=_describe_duplicate_page,
     ),
     Tool(
-        name='set_page_lock',
+        name="set_page_lock",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
                 "name": "set_page_lock",
                 "description": (
-                    "Propose locking or unlocking a page. A locked page cannot be edited. "
-                    "Requires approval."
+                    "Propose locking or unlocking a page. A locked page cannot be edited. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -948,14 +1192,14 @@ TOOLS = [
                     "required": ["project_id", "page_id", "locked"],
                 },
             },
-            },
+        },
         execute=_execute_set_page_lock,
         describe=_describe_set_page_lock,
     ),
     Tool(
-        name='set_page_access',
+        name="set_page_access",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -974,14 +1218,14 @@ TOOLS = [
                     "required": ["project_id", "page_id", "access"],
                 },
             },
-            },
+        },
         execute=_execute_set_page_access,
         describe=_describe_set_page_access,
     ),
     Tool(
-        name='archive_page',
+        name="archive_page",
         tier="destructive",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -998,14 +1242,14 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         execute=_execute_archive_page,
         describe=_describe_archive_page,
     ),
     Tool(
-        name='delete_page',
+        name="delete_page",
         tier="destructive",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1023,14 +1267,14 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         execute=_execute_delete_page,
         describe=_describe_delete_page,
     ),
     Tool(
-        name='restore_page_version',
+        name="restore_page_version",
         tier="destructive",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1049,14 +1293,14 @@ TOOLS = [
                     "required": ["project_id", "page_id", "version_id"],
                 },
             },
-            },
+        },
         execute=_execute_restore_page_version,
         describe=_describe_restore_page_version,
     ),
     Tool(
-        name='read_page',
+        name="read_page",
         tier="read",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1089,16 +1333,16 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         run=_run_read_page,
         describe=_describe_read_page,
         activity_line=_activity_read_page,
         prime=_prime_read_page,
     ),
     Tool(
-        name='search_pages',
+        name="search_pages",
         tier="read",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1113,15 +1357,15 @@ TOOLS = [
                     "required": ["project_id"],
                 },
             },
-            },
+        },
         run=_run_search_pages,
         describe=_describe_search_pages,
         activity_line=_activity_search_pages,
     ),
     Tool(
-        name='list_page_versions',
+        name="list_page_versions",
         tier="read",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1141,15 +1385,15 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         run=_run_list_page_versions,
         describe=_describe_list_page_versions,
         activity_line=_activity_list_page_versions,
     ),
     Tool(
-        name='list_page_comments',
+        name="list_page_comments",
         tier="read",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1168,22 +1412,24 @@ TOOLS = [
                     "required": ["project_id", "page_id"],
                 },
             },
-            },
+        },
         run=_run_list_page_comments,
         describe=_describe_list_page_comments,
         activity_line=_activity_list_page_comments,
     ),
     Tool(
-        name='add_page_comment',
+        name="add_page_comment",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
                 "name": "add_page_comment",
                 "description": (
-                    "Add a comment to a page. Optionally anchor it to a quoted range by passing "
-                    "thread_id and quoted_text. Requires approval."
+                    "Add a comment to a page. Pass quoted_text to anchor it to a quoted range (the "
+                    "highlight mark is placed in the page body like the page comment box does); omit "
+                    "quoted_text to start a general (unanchored) discussion thread. Pass mention_user_ids "
+                    "or mentions to tag people: active project members are notified. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1195,18 +1441,20 @@ TOOLS = [
                         "quoted_text": {"type": "string", "description": "Optional: the exact text to anchor to"},
                         "prefix": {"type": "string", "description": "Optional text just before the quote"},
                         "suffix": {"type": "string", "description": "Optional text just after the quote"},
+                        **MENTION_PROPERTIES,
                     },
                     "required": ["project_id", "page_id", "comment_html"],
                 },
             },
-            },
+        },
         execute=_execute_add_page_comment,
         describe=_describe_add_page_comment,
+        validate=_validate_page_mentions,
     ),
     Tool(
-        name='edit_page_comment',
+        name="edit_page_comment",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1214,7 +1462,8 @@ TOOLS = [
                 "description": (
                     "Edit the body of a page comment. Only the comment's author, the page's owner or a "
                     "project admin can edit it, and not while the page is locked. Pass the comment's id "
-                    "from list_page_comments. Requires approval."
+                    "from list_page_comments. Pass mention_user_ids or mentions to tag people in the "
+                    "edited body: active project members are notified. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1223,18 +1472,20 @@ TOOLS = [
                         "page_id": {"type": "string", "description": "The page id (UUID)"},
                         "comment_id": {"type": "string", "description": "The page comment UUID"},
                         "comment_html": {"type": "string", "description": "The new comment body as HTML"},
+                        **MENTION_PROPERTIES,
                     },
                     "required": ["project_id", "page_id", "comment_id", "comment_html"],
                 },
             },
-            },
+        },
         execute=_execute_edit_page_comment,
         describe=_describe_edit_page_comment,
+        validate=_validate_page_mentions,
     ),
     Tool(
-        name='delete_page_comment',
+        name="delete_page_comment",
         tier="destructive",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1254,14 +1505,14 @@ TOOLS = [
                     "required": ["project_id", "page_id", "comment_id"],
                 },
             },
-            },
+        },
         execute=_execute_delete_page_comment,
         describe=_describe_delete_page_comment,
     ),
     Tool(
-        name='set_page_comment_resolved',
+        name="set_page_comment_resolved",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1284,14 +1535,14 @@ TOOLS = [
                     "required": ["project_id", "page_id", "thread_id"],
                 },
             },
-            },
+        },
         execute=_execute_set_page_comment_resolved,
         describe=_describe_set_page_comment_resolved,
     ),
     Tool(
-        name='attach_file_to_page',
+        name="attach_file_to_page",
         tier="mutating",
-        area='pages',
+        area="pages",
         schema={
             "type": "function",
             "function": {
@@ -1333,7 +1584,7 @@ TOOLS = [
                     "required": ["project_id", "page_id", "source"],
                 },
             },
-            },
+        },
         execute=_execute_attach_file_to_page,
         describe=_describe_attach_file_to_page,
         editable_fields=frozenset(("section",)),

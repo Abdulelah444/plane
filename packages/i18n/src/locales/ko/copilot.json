@@ -370,6 +370,7 @@
       "add_work_item_comment_reaction": "반응 중: 댓글",
       "remove_work_item_comment_reaction": "반응 중: 댓글",
       "resolve_thread": "업데이트 중: 댓글 스레드",
+      "reply_to_thread": "스레드에 답글 작성 중",
       "add_work_items_to_cycle": "추가 중: 작업 항목",
       "remove_work_items_from_cycle": "제거 중: 작업 항목",
       "archive_cycle": "보관 중: 사이클",
