@@ -9,6 +9,55 @@
         "points_done": "{completed} sur {scope, plural, one {# point} many {# de points} other {# points}} terminés",
         "empty": "Ajoutez des éléments de travail au module pour suivre la progression."
       }
+    },
+    "tabs": {
+      "label": "Onglets du module",
+      "work_items": "Éléments de travail",
+      "page": "Page"
+    },
+    "page": {
+      "empty": {
+        "title": "Ce module n'a pas encore de page",
+        "description": "Rédigez le brief, les décisions et les notes du module sur une page. Commencez à vide ou à partir d'un modèle de page.",
+        "create": "Créer une page",
+        "creating": "Création",
+        "create_from_template": "Créer à partir d'un modèle",
+        "link_existing": "Lier une page existante",
+        "templates_title": "Créer une page à partir d'un modèle",
+        "no_templates": "Aucun modèle de page pour l'instant. Créez-en un dans Paramètres du projet → Modèles.",
+        "default": "Par défaut",
+        "no_sections": "Aucune section"
+      },
+      "link_dialog": {
+        "title": "Lier une page existante",
+        "search_placeholder": "Rechercher dans les pages du projet",
+        "empty": "Ce projet n'a encore aucune page",
+        "no_results": "Aucune page correspondante",
+        "linking": "Liaison"
+      },
+      "no_access": {
+        "title": "Vous n'avez pas accès à la page de ce module",
+        "description": "La page liée est privée. Demandez au propriétaire de la page ou à un administrateur du projet de la partager, ou dissociez-la pour en attacher une autre."
+      },
+      "actions": {
+        "unlink": "Dissocier la page",
+        "unlink_confirm_title": "Dissocier la page ?",
+        "unlink_confirm_description": "La page reste dans le projet ; le module cesse simplement de l'afficher.",
+        "unlink_confirm": "Dissocier",
+        "unlinking": "Dissociation",
+        "unlink_success_title": "Page dissociée",
+        "unlink_success_message": "La page reste disponible dans les pages du projet.",
+        "unlink_error_title": "Erreur !",
+        "unlink_error_message": "La page n'a pas pu être dissociée. Veuillez réessayer."
+      },
+      "toasts": {
+        "created_title": "Page créée",
+        "created_message": "La page du module est prête.",
+        "create_error_title": "Erreur !",
+        "create_error_message": "La page n'a pas pu être créée. Veuillez réessayer.",
+        "link_error_title": "Erreur !",
+        "link_error_message": "La page n'a pas pu être liée. Veuillez réessayer."
+      }
     }
   }
 }

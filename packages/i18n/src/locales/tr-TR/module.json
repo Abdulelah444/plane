@@ -9,6 +9,55 @@
         "points_done": "{scope, plural, one {# puandan} other {# puandan}} {completed} puan tamamlandı",
         "empty": "İlerlemeyi takip etmek için modüle iş öğeleri ekleyin."
       }
+    },
+    "tabs": {
+      "label": "Modül sekmeleri",
+      "work_items": "İş Öğeleri",
+      "page": "Sayfa"
+    },
+    "page": {
+      "empty": {
+        "title": "Bu modülün henüz bir sayfası yok",
+        "description": "Modülün özetini, kararlarını ve notlarını bir sayfada yazın. Boş bir sayfa veya sayfa şablonuyla başlayın.",
+        "create": "Sayfa oluştur",
+        "creating": "Oluşturuluyor",
+        "create_from_template": "Şablondan oluştur",
+        "link_existing": "Mevcut sayfayı bağla",
+        "templates_title": "Şablondan sayfa oluştur",
+        "no_templates": "Henüz sayfa şablonu yok. Proje ayarları → Şablonlar bölümünde bir tane oluşturun.",
+        "default": "Varsayılan",
+        "no_sections": "Bölüm yok"
+      },
+      "link_dialog": {
+        "title": "Mevcut sayfayı bağla",
+        "search_placeholder": "Proje sayfalarında ara",
+        "empty": "Bu projede henüz sayfa yok",
+        "no_results": "Eşleşen sayfa yok",
+        "linking": "Bağlanıyor"
+      },
+      "no_access": {
+        "title": "Bu modülün sayfasına erişiminiz yok",
+        "description": "Bağlı sayfa gizli. Sayfa sahibinden veya proje yöneticisinden paylaşmasını isteyin ya da başka bir sayfa eklemek için bağlantıyı kaldırın."
+      },
+      "actions": {
+        "unlink": "Sayfa bağlantısını kaldır",
+        "unlink_confirm_title": "Sayfa bağlantısı kaldırılsın mı?",
+        "unlink_confirm_description": "Sayfa projede kalır; modül onu göstermeyi bırakır.",
+        "unlink_confirm": "Bağlantıyı kaldır",
+        "unlinking": "Bağlantı kaldırılıyor",
+        "unlink_success_title": "Sayfa bağlantısı kaldırıldı",
+        "unlink_success_message": "Sayfa hâlâ proje sayfalarında kullanılabilir.",
+        "unlink_error_title": "Hata!",
+        "unlink_error_message": "Sayfa bağlantısı kaldırılamadı. Lütfen tekrar deneyin."
+      },
+      "toasts": {
+        "created_title": "Sayfa oluşturuldu",
+        "created_message": "Modül sayfası hazır.",
+        "create_error_title": "Hata!",
+        "create_error_message": "Sayfa oluşturulamadı. Lütfen tekrar deneyin.",
+        "link_error_title": "Hata!",
+        "link_error_message": "Sayfa bağlanamadı. Lütfen tekrar deneyin."
+      }
     }
   }
 }

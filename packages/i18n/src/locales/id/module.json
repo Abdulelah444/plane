@@ -9,6 +9,55 @@
         "points_done": "{completed} dari {scope, plural, one {# poin} other {# poin}} selesai",
         "empty": "Tambahkan item kerja ke modul untuk melacak progres."
       }
+    },
+    "tabs": {
+      "label": "Tab modul",
+      "work_items": "Item kerja",
+      "page": "Halaman"
+    },
+    "page": {
+      "empty": {
+        "title": "Modul ini belum memiliki halaman",
+        "description": "Tulis ringkasan, keputusan, dan catatan modul di halaman. Mulai dari kosong atau dari template halaman.",
+        "create": "Buat halaman",
+        "creating": "Membuat",
+        "create_from_template": "Buat dari template",
+        "link_existing": "Tautkan halaman yang ada",
+        "templates_title": "Buat halaman dari template",
+        "no_templates": "Belum ada template halaman. Buat satu di Pengaturan proyek → Template.",
+        "default": "Default",
+        "no_sections": "Tidak ada bagian"
+      },
+      "link_dialog": {
+        "title": "Tautkan halaman yang ada",
+        "search_placeholder": "Cari halaman proyek",
+        "empty": "Belum ada halaman di proyek ini",
+        "no_results": "Tidak ada halaman yang cocok",
+        "linking": "Menautkan"
+      },
+      "no_access": {
+        "title": "Anda tidak memiliki akses ke halaman modul ini",
+        "description": "Halaman yang ditautkan bersifat pribadi. Minta pemilik halaman atau admin proyek untuk membagikannya, atau lepaskan tautannya untuk melampirkan halaman lain."
+      },
+      "actions": {
+        "unlink": "Lepaskan tautan halaman",
+        "unlink_confirm_title": "Lepaskan tautan halaman?",
+        "unlink_confirm_description": "Halaman tetap ada di proyek; modul hanya berhenti menampilkannya.",
+        "unlink_confirm": "Lepaskan tautan",
+        "unlinking": "Melepaskan tautan",
+        "unlink_success_title": "Tautan halaman dilepas",
+        "unlink_success_message": "Halaman masih tersedia di halaman proyek.",
+        "unlink_error_title": "Kesalahan!",
+        "unlink_error_message": "Tautan halaman tidak dapat dilepas. Silakan coba lagi."
+      },
+      "toasts": {
+        "created_title": "Halaman dibuat",
+        "created_message": "Halaman modul sudah siap.",
+        "create_error_title": "Kesalahan!",
+        "create_error_message": "Halaman tidak dapat dibuat. Silakan coba lagi.",
+        "link_error_title": "Kesalahan!",
+        "link_error_message": "Halaman tidak dapat ditautkan. Silakan coba lagi."
+      }
     }
   }
 }

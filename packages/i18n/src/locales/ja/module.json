@@ -9,6 +9,55 @@
         "points_done": "{scope, plural, one {# ポイント} other {# ポイント}}中 {completed} ポイント完了",
         "empty": "進捗を追跡するには、モジュールに作業項目を追加してください。"
       }
+    },
+    "tabs": {
+      "label": "モジュールのタブ",
+      "work_items": "作業項目",
+      "page": "ページ"
+    },
+    "page": {
+      "empty": {
+        "title": "このモジュールにはまだページがありません",
+        "description": "モジュールの概要、決定事項、メモをページに書きましょう。空白のページまたはページテンプレートから始められます。",
+        "create": "ページを作成",
+        "creating": "作成中",
+        "create_from_template": "テンプレートから作成",
+        "link_existing": "既存のページをリンク",
+        "templates_title": "テンプレートからページを作成",
+        "no_templates": "ページテンプレートはまだありません。プロジェクト設定 → テンプレート で作成してください。",
+        "default": "デフォルト",
+        "no_sections": "セクションなし"
+      },
+      "link_dialog": {
+        "title": "既存のページをリンク",
+        "search_placeholder": "プロジェクトのページを検索",
+        "empty": "このプロジェクトにはまだページがありません",
+        "no_results": "一致するページがありません",
+        "linking": "リンク中"
+      },
+      "no_access": {
+        "title": "このモジュールのページにアクセスできません",
+        "description": "リンクされたページは非公開です。ページの所有者またはプロジェクト管理者に共有を依頼するか、リンクを解除して別のページを添付してください。"
+      },
+      "actions": {
+        "unlink": "ページのリンクを解除",
+        "unlink_confirm_title": "ページのリンクを解除しますか？",
+        "unlink_confirm_description": "ページはプロジェクトに残り、モジュールから表示されなくなるだけです。",
+        "unlink_confirm": "リンクを解除",
+        "unlinking": "リンクを解除中",
+        "unlink_success_title": "ページのリンクを解除しました",
+        "unlink_success_message": "ページはプロジェクトのページで引き続き利用できます。",
+        "unlink_error_title": "エラー！",
+        "unlink_error_message": "ページのリンクを解除できませんでした。もう一度お試しください。"
+      },
+      "toasts": {
+        "created_title": "ページを作成しました",
+        "created_message": "モジュールのページができました。",
+        "create_error_title": "エラー！",
+        "create_error_message": "ページを作成できませんでした。もう一度お試しください。",
+        "link_error_title": "エラー！",
+        "link_error_message": "ページをリンクできませんでした。もう一度お試しください。"
+      }
     }
   }
 }

@@ -9,6 +9,55 @@
         "points_done": "{completed} of {scope, plural, one {# point} other {# points}} done",
         "empty": "Add work items to the module to track progress."
       }
+    },
+    "tabs": {
+      "label": "Module tabs",
+      "work_items": "Work items",
+      "page": "Page"
+    },
+    "page": {
+      "empty": {
+        "title": "This module has no page yet",
+        "description": "Write the module's brief, decisions and notes on a page. Start blank or from a page template.",
+        "create": "Create page",
+        "creating": "Creating",
+        "create_from_template": "Create from template",
+        "link_existing": "Link existing page",
+        "templates_title": "Create page from template",
+        "no_templates": "No page templates yet. Create one in Project settings → Templates.",
+        "default": "Default",
+        "no_sections": "No sections"
+      },
+      "link_dialog": {
+        "title": "Link existing page",
+        "search_placeholder": "Search project pages",
+        "empty": "No pages in this project yet",
+        "no_results": "No matching pages",
+        "linking": "Linking"
+      },
+      "no_access": {
+        "title": "You don't have access to this module's page",
+        "description": "The linked page is private. Ask a page owner or a project admin to share it, or unlink it to attach another page."
+      },
+      "actions": {
+        "unlink": "Unlink page",
+        "unlink_confirm_title": "Unlink page?",
+        "unlink_confirm_description": "The page stays in the project; the module just stops showing it.",
+        "unlink_confirm": "Unlink",
+        "unlinking": "Unlinking",
+        "unlink_success_title": "Page unlinked",
+        "unlink_success_message": "The page is still available in the project pages.",
+        "unlink_error_title": "Error!",
+        "unlink_error_message": "The page could not be unlinked. Please try again."
+      },
+      "toasts": {
+        "created_title": "Page created",
+        "created_message": "The module's page is ready.",
+        "create_error_title": "Error!",
+        "create_error_message": "The page could not be created. Please try again.",
+        "link_error_title": "Error!",
+        "link_error_message": "The page could not be linked. Please try again."
+      }
     }
   }
 }

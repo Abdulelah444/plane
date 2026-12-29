@@ -9,6 +9,55 @@
         "points_done": "{completed} von {scope, plural, one {# Punkt} other {# Punkten}} erledigt",
         "empty": "Fügen Sie dem Modul Arbeitselemente hinzu, um den Fortschritt zu verfolgen."
       }
+    },
+    "tabs": {
+      "label": "Modul-Tabs",
+      "work_items": "Arbeitselemente",
+      "page": "Seite"
+    },
+    "page": {
+      "empty": {
+        "title": "Dieses Modul hat noch keine Seite",
+        "description": "Halten Sie Briefing, Entscheidungen und Notizen zum Modul auf einer Seite fest. Beginnen Sie leer oder mit einer Seitenvorlage.",
+        "create": "Seite erstellen",
+        "creating": "Wird erstellt",
+        "create_from_template": "Aus Vorlage erstellen",
+        "link_existing": "Vorhandene Seite verknüpfen",
+        "templates_title": "Seite aus Vorlage erstellen",
+        "no_templates": "Noch keine Seitenvorlagen. Erstellen Sie eine unter Projekteinstellungen → Vorlagen.",
+        "default": "Standard",
+        "no_sections": "Keine Abschnitte"
+      },
+      "link_dialog": {
+        "title": "Vorhandene Seite verknüpfen",
+        "search_placeholder": "Projektseiten suchen",
+        "empty": "In diesem Projekt gibt es noch keine Seiten",
+        "no_results": "Keine passenden Seiten",
+        "linking": "Wird verknüpft"
+      },
+      "no_access": {
+        "title": "Sie haben keinen Zugriff auf die Seite dieses Moduls",
+        "description": "Die verknüpfte Seite ist privat. Bitten Sie den Seiteninhaber oder einen Projekt-Admin um Freigabe oder lösen Sie die Verknüpfung, um eine andere Seite anzuhängen."
+      },
+      "actions": {
+        "unlink": "Seite verknüpfung aufheben",
+        "unlink_confirm_title": "Verknüpfung aufheben?",
+        "unlink_confirm_description": "Die Seite bleibt im Projekt; das Modul zeigt sie nur nicht mehr an.",
+        "unlink_confirm": "Verknüpfung aufheben",
+        "unlinking": "Verknüpfung wird aufgehoben",
+        "unlink_success_title": "Seitenverknüpfung aufgehoben",
+        "unlink_success_message": "Die Seite ist weiterhin in den Projektseiten verfügbar.",
+        "unlink_error_title": "Fehler!",
+        "unlink_error_message": "Die Verknüpfung konnte nicht aufgehoben werden. Bitte erneut versuchen."
+      },
+      "toasts": {
+        "created_title": "Seite erstellt",
+        "created_message": "Die Seite des Moduls ist bereit.",
+        "create_error_title": "Fehler!",
+        "create_error_message": "Die Seite konnte nicht erstellt werden. Bitte erneut versuchen.",
+        "link_error_title": "Fehler!",
+        "link_error_message": "Die Seite konnte nicht verknüpft werden. Bitte erneut versuchen."
+      }
     }
   }
 }

@@ -145,6 +145,15 @@ describe("CopilotContextStore", () => {
     expect(types).toEqual(["work_item", "project"]);
   });
 
+  it("keeps the module's page above the module on the Page tab chips", () => {
+    // On the module Page tab the route registers the module layer and the
+    // embedded page detail registers the page layer; the page is more specific.
+    store.register({ type: "module", id: "m-1", title: "Q3 Launch", summary: {} });
+    store.register({ type: "page", id: "page-1", title: "Q3 Launch", summary: {} });
+    expect(store.chips.map((chip) => chip.type)).toEqual(["page", "module"]);
+    expect(store.payload.screen.map((item) => item.type)).toEqual(["page", "module"]);
+  });
+
   it("keeps a pinned item attached after its screen unregisters", () => {
     store.register(workItem());
     store.pinItem("work_item:wi-1");

@@ -9,6 +9,55 @@
         "points_done": "{completed} van {scope, plural, one {# punt} other {# punten}} voltooid",
         "empty": "Voeg werkitems toe aan de module om de voortgang te volgen."
       }
+    },
+    "tabs": {
+      "label": "Module-tabs",
+      "work_items": "Werkitems",
+      "page": "Pagina"
+    },
+    "page": {
+      "empty": {
+        "title": "Deze module heeft nog geen pagina",
+        "description": "Leg de opdracht, beslissingen en notities van de module vast op een pagina. Begin leeg of met een paginasjabloon.",
+        "create": "Pagina maken",
+        "creating": "Bezig met maken",
+        "create_from_template": "Vanaf sjabloon maken",
+        "link_existing": "Bestaande pagina koppelen",
+        "templates_title": "Pagina vanaf sjabloon maken",
+        "no_templates": "Nog geen paginasjablonen. Maak er een aan in Projectinstellingen → Sjablonen.",
+        "default": "Standaard",
+        "no_sections": "Geen secties"
+      },
+      "link_dialog": {
+        "title": "Bestaande pagina koppelen",
+        "search_placeholder": "Projectpagina's zoeken",
+        "empty": "Dit project heeft nog geen pagina's",
+        "no_results": "Geen overeenkomende pagina's",
+        "linking": "Bezig met koppelen"
+      },
+      "no_access": {
+        "title": "Je hebt geen toegang tot de pagina van deze module",
+        "description": "De gekoppelde pagina is privé. Vraag de pagina-eigenaar of een projectbeheerder om deze te delen, of ontkoppel haar om een andere pagina te koppelen."
+      },
+      "actions": {
+        "unlink": "Pagina ontkoppelen",
+        "unlink_confirm_title": "Pagina ontkoppelen?",
+        "unlink_confirm_description": "De pagina blijft in het project; de module toont haar alleen niet meer.",
+        "unlink_confirm": "Ontkoppelen",
+        "unlinking": "Bezig met ontkoppelen",
+        "unlink_success_title": "Pagina ontkoppeld",
+        "unlink_success_message": "De pagina is nog steeds beschikbaar in de projectpagina's.",
+        "unlink_error_title": "Fout!",
+        "unlink_error_message": "De pagina kon niet worden ontkoppeld. Probeer het opnieuw."
+      },
+      "toasts": {
+        "created_title": "Pagina gemaakt",
+        "created_message": "De pagina van de module is klaar.",
+        "create_error_title": "Fout!",
+        "create_error_message": "De pagina kon niet worden gemaakt. Probeer het opnieuw.",
+        "link_error_title": "Fout!",
+        "link_error_message": "De pagina kon niet worden gekoppeld. Probeer het opnieuw."
+      }
     }
   }
 }

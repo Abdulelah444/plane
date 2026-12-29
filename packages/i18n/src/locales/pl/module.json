@@ -9,6 +9,55 @@
         "points_done": "Ukończono {completed} z {scope, plural, one {# punktu} few {# punktów} many {# punktów} other {# punktu}}",
         "empty": "Dodanie elementów pracy do modułu pozwoli śledzić postęp."
       }
+    },
+    "tabs": {
+      "label": "Karty modułu",
+      "work_items": "Elementy pracy",
+      "page": "Strona"
+    },
+    "page": {
+      "empty": {
+        "title": "Ten moduł nie ma jeszcze strony",
+        "description": "Opisz w skrócie moduł, jego decyzje i notatki na stronie. Zacznij od pustej strony lub szablonu.",
+        "create": "Utwórz stronę",
+        "creating": "Tworzenie",
+        "create_from_template": "Utwórz z szablonu",
+        "link_existing": "Połącz istniejącą stronę",
+        "templates_title": "Utwórz stronę z szablonu",
+        "no_templates": "Brak szablonów stron. Utwórz go w Ustawieniach projektu → Szablony.",
+        "default": "Domyślny",
+        "no_sections": "Brak sekcji"
+      },
+      "link_dialog": {
+        "title": "Połącz istniejącą stronę",
+        "search_placeholder": "Szukaj stron projektu",
+        "empty": "Ten projekt nie ma jeszcze stron",
+        "no_results": "Brak pasujących stron",
+        "linking": "Łączenie"
+      },
+      "no_access": {
+        "title": "Nie masz dostępu do strony tego modułu",
+        "description": "Połączona strona jest prywatna. Poproś właściciela strony lub administratora projektu o udostępnienie albo odłącz ją, aby podłączyć inną stronę."
+      },
+      "actions": {
+        "unlink": "Odłącz stronę",
+        "unlink_confirm_title": "Odłączyć stronę?",
+        "unlink_confirm_description": "Strona pozostaje w projekcie; moduł po prostu przestaje ją wyświetlać.",
+        "unlink_confirm": "Odłącz",
+        "unlinking": "Odłączanie",
+        "unlink_success_title": "Strona odłączona",
+        "unlink_success_message": "Strona jest nadal dostępna w Stronach projektu.",
+        "unlink_error_title": "Błąd!",
+        "unlink_error_message": "Nie udało się odłączyć strony. Spróbuj ponownie."
+      },
+      "toasts": {
+        "created_title": "Strona utworzona",
+        "created_message": "Strona modułu jest gotowa.",
+        "create_error_title": "Błąd!",
+        "create_error_message": "Nie udało się utworzyć strony. Spróbuj ponownie.",
+        "link_error_title": "Błąd!",
+        "link_error_message": "Nie udało się połączyć strony. Spróbuj ponownie."
+      }
     }
   }
 }

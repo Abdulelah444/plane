@@ -9,6 +9,55 @@
         "points_done": "{completed} di {scope, plural, one {# punto} many {# di punti} other {# punti}} completati",
         "empty": "Aggiunga elementi di lavoro al modulo per monitorare l’avanzamento."
       }
+    },
+    "tabs": {
+      "label": "Schede del modulo",
+      "work_items": "Elementi di lavoro",
+      "page": "Pagina"
+    },
+    "page": {
+      "empty": {
+        "title": "Questo modulo non ha ancora una pagina",
+        "description": "Scrivi nella pagina il brief del modulo, le decisioni e le note. Inizia da una pagina vuota o da un modello.",
+        "create": "Crea pagina",
+        "creating": "Creazione",
+        "create_from_template": "Crea da modello",
+        "link_existing": "Collega pagina esistente",
+        "templates_title": "Crea pagina da modello",
+        "no_templates": "Ancora nessun modello di pagina. Creane uno in Impostazioni progetto → Modelli.",
+        "default": "Predefinito",
+        "no_sections": "Nessuna sezione"
+      },
+      "link_dialog": {
+        "title": "Collega pagina esistente",
+        "search_placeholder": "Cerca tra le pagine del progetto",
+        "empty": "Questo progetto non ha ancora pagine",
+        "no_results": "Nessuna pagina corrispondente",
+        "linking": "Collegamento"
+      },
+      "no_access": {
+        "title": "Non hai accesso alla pagina di questo modulo",
+        "description": "La pagina collegata è privata. Chiedi al proprietario della pagina o a un amministratore del progetto di condividerla, oppure scollegala per collegarne un'altra."
+      },
+      "actions": {
+        "unlink": "Scollega pagina",
+        "unlink_confirm_title": "Scollegare la pagina?",
+        "unlink_confirm_description": "La pagina resta nel progetto; il modulo smette semplicemente di mostrarla.",
+        "unlink_confirm": "Scollega",
+        "unlinking": "Scollegamento",
+        "unlink_success_title": "Pagina scollegata",
+        "unlink_success_message": "La pagina è ancora disponibile nelle pagine del progetto.",
+        "unlink_error_title": "Errore!",
+        "unlink_error_message": "Non è stato possibile scollegare la pagina. Riprova."
+      },
+      "toasts": {
+        "created_title": "Pagina creata",
+        "created_message": "La pagina del modulo è pronta.",
+        "create_error_title": "Errore!",
+        "create_error_message": "Non è stato possibile creare la pagina. Riprova.",
+        "link_error_title": "Errore!",
+        "link_error_message": "Non è stato possibile collegare la pagina. Riprova."
+      }
     }
   }
 }

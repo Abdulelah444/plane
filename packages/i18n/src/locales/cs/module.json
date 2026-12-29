@@ -9,6 +9,55 @@
         "points_done": "Hotovo {completed} z {scope, plural, one {# bodu} few {# bodů} many {# bodu} other {# bodů}}",
         "empty": "Přidejte do modulu pracovní položky a sledujte průběh."
       }
+    },
+    "tabs": {
+      "label": "Záložky modulu",
+      "work_items": "Pracovní položky",
+      "page": "Stránka"
+    },
+    "page": {
+      "empty": {
+        "title": "Tento modul zatím nemá stránku",
+        "description": "Napište na stránce zadání modulu, rozhodnutí a poznámky. Začněte prázdnou stránkou nebo šablonou.",
+        "create": "Vytvořit stránku",
+        "creating": "Vytváření",
+        "create_from_template": "Vytvořit ze šablony",
+        "link_existing": "Propojit existující stránku",
+        "templates_title": "Vytvořit stránku ze šablony",
+        "no_templates": "Zatím žádné šablony stránek. Vytvořte ji v Nastavení projektu → Šablony.",
+        "default": "Výchozí",
+        "no_sections": "Žádné sekce"
+      },
+      "link_dialog": {
+        "title": "Propojit existující stránku",
+        "search_placeholder": "Hledat stránky projektu",
+        "empty": "V tomto projektu zatím nejsou žádné stránky",
+        "no_results": "Žádné odpovídající stránky",
+        "linking": "Propojování"
+      },
+      "no_access": {
+        "title": "K stránce tohoto modulu nemáte přístup",
+        "description": "Propojená stránka je soukromá. Požádejte vlastníka stránky nebo správce projektu o sdílení, nebo ji odpojte a připojte jinou stránku."
+      },
+      "actions": {
+        "unlink": "Odpojit stránku",
+        "unlink_confirm_title": "Odpojit stránku?",
+        "unlink_confirm_description": "Stránka zůstane v projektu; modul ji pouze přestane zobrazovat.",
+        "unlink_confirm": "Odpojit",
+        "unlinking": "Odpájení",
+        "unlink_success_title": "Stránka odpojena",
+        "unlink_success_message": "Stránka je stále dostupná mezi stránkami projektu.",
+        "unlink_error_title": "Chyba!",
+        "unlink_error_message": "Stránku nepodařilo se odpojit. Zkuste to prosím znovu."
+      },
+      "toasts": {
+        "created_title": "Stránka vytvořena",
+        "created_message": "Stránka modulu je připravena.",
+        "create_error_title": "Chyba!",
+        "create_error_message": "Stránku se nepodařilo vytvořit. Zkuste to prosím znovu.",
+        "link_error_title": "Chyba!",
+        "link_error_message": "Stránku se nepodařilo propojit. Zkuste to prosím znovu."
+      }
     }
   }
 }

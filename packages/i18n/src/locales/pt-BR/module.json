@@ -9,6 +9,55 @@
         "points_done": "{completed} de {scope, plural, one {# ponto} many {# de pontos} other {# pontos}} concluídos",
         "empty": "Adicione itens de trabalho ao módulo para acompanhar o progresso."
       }
+    },
+    "tabs": {
+      "label": "Abas do módulo",
+      "work_items": "Itens de trabalho",
+      "page": "Página"
+    },
+    "page": {
+      "empty": {
+        "title": "Este módulo ainda não tem uma página",
+        "description": "Escreva o resumo do módulo, as decisões e as notas em uma página. Comece em branco ou a partir de um modelo.",
+        "create": "Criar página",
+        "creating": "Criando",
+        "create_from_template": "Criar a partir de modelo",
+        "link_existing": "Vincular página existente",
+        "templates_title": "Criar página a partir de modelo",
+        "no_templates": "Nenhum modelo de página ainda. Crie um em Configurações do projeto → Modelos.",
+        "default": "Padrão",
+        "no_sections": "Sem seções"
+      },
+      "link_dialog": {
+        "title": "Vincular página existente",
+        "search_placeholder": "Buscar páginas do projeto",
+        "empty": "Este projeto ainda não tem páginas",
+        "no_results": "Nenhuma página correspondente",
+        "linking": "Vinculando"
+      },
+      "no_access": {
+        "title": "Você não tem acesso à página deste módulo",
+        "description": "A página vinculada é privada. Peça ao proprietário da página ou a um administrador do projeto que a compartilhe, ou desvincule-a para anexar outra página."
+      },
+      "actions": {
+        "unlink": "Desvincular página",
+        "unlink_confirm_title": "Desvincular página?",
+        "unlink_confirm_description": "A página permanece no projeto; o módulo apenas para de exibi-la.",
+        "unlink_confirm": "Desvincular",
+        "unlinking": "Desvinculando",
+        "unlink_success_title": "Página desvinculada",
+        "unlink_success_message": "A página continua disponível nas páginas do projeto.",
+        "unlink_error_title": "Erro!",
+        "unlink_error_message": "Não foi possível desvincular a página. Tente novamente."
+      },
+      "toasts": {
+        "created_title": "Página criada",
+        "created_message": "A página do módulo está pronta.",
+        "create_error_title": "Erro!",
+        "create_error_message": "Não foi possível criar a página. Tente novamente.",
+        "link_error_title": "Erro!",
+        "link_error_message": "Não foi possível vincular a página. Tente novamente."
+      }
     }
   }
 }

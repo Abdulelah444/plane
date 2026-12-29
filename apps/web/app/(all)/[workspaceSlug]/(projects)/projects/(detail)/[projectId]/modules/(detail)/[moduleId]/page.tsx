@@ -13,11 +13,13 @@ import { cn } from "@plane/utils";
 import { PageHead } from "@/components/core/page-title";
 import { ModuleLayoutRoot } from "@/components/issues/issue-layouts/roots/module-layout-root";
 import { ModuleAnalyticsSidebar } from "@/components/modules";
+import { ModulePageTab } from "@/components/modules/module-page-tab";
 // hooks
 import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
 import { useAppRouter } from "@/hooks/use-app-router";
 import useLocalStorage from "@/hooks/use-local-storage";
+import { useModuleTab } from "@/hooks/use-module-tab";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import { useModuleScreenContext } from "@/hooks/copilot/use-module-screen-context";
 import type { Route } from "./+types/page";
@@ -33,6 +35,8 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
   // local storage
   const { setValue, storedValue } = useLocalStorage("module_sidebar_collapsed", "false");
   const isSidebarCollapsed = storedValue === "true";
+  // the active tab lives in the URL (?tab=page, default Work items)
+  const activeTab = useModuleTab();
   // fetching module details
   const { error } = useSWR(`CURRENT_MODULE_DETAILS_${moduleId}`, () =>
     fetchModuleDetails(workspaceSlug, projectId, moduleId)
@@ -68,6 +72,10 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
             },
           ]}
         />
+      ) : activeTab === "page" ? (
+        <div className="h-full w-full overflow-hidden">
+          <ModulePageTab workspaceSlug={workspaceSlug} projectId={projectId} moduleId={moduleId} />
+        </div>
       ) : (
         <div className="flex h-full w-full">
           <div className="h-full w-full overflow-hidden">

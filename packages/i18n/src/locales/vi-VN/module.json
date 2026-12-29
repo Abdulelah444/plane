@@ -9,6 +9,55 @@
         "points_done": "Đã hoàn thành {completed}/{scope, plural, one {# điểm} other {# điểm}}",
         "empty": "Thêm mục công việc vào mô-đun để theo dõi tiến độ."
       }
+    },
+    "tabs": {
+      "label": "Thẻ của mô-đun",
+      "work_items": "Mục công việc",
+      "page": "Trang"
+    },
+    "page": {
+      "empty": {
+        "title": "Mô-đun này chưa có trang",
+        "description": "Viết tóm tắt, quyết định và ghi chú của mô-đun trên một trang. Bắt đầu từ trang trống hoặc mẫu trang.",
+        "create": "Tạo trang",
+        "creating": "Đang tạo",
+        "create_from_template": "Tạo từ mẫu",
+        "link_existing": "Liên kết trang hiện có",
+        "templates_title": "Tạo trang từ mẫu",
+        "no_templates": "Chưa có mẫu trang nào. Tạo một mẫu trong Cài đặt dự án → Mẫu.",
+        "default": "Mặc định",
+        "no_sections": "Không có phần nào"
+      },
+      "link_dialog": {
+        "title": "Liên kết trang hiện có",
+        "search_placeholder": "Tìm kiếm trang của dự án",
+        "empty": "Dự án này chưa có trang nào",
+        "no_results": "Không có trang phù hợp",
+        "linking": "Đang liên kết"
+      },
+      "no_access": {
+        "title": "Bạn không có quyền truy cập trang của mô-đun này",
+        "description": "Trang được liên kết là trang riêng tư. Hãy nhờ chủ sở hữu trang hoặc quản trị viên dự án chia sẻ, hoặc bỏ liên kết để đính kèm trang khác."
+      },
+      "actions": {
+        "unlink": "Bỏ liên kết trang",
+        "unlink_confirm_title": "Bỏ liên kết trang?",
+        "unlink_confirm_description": "Trang vẫn ở lại trong dự án; mô-đun chỉ ngừng hiển thị nó.",
+        "unlink_confirm": "Bỏ liên kết",
+        "unlinking": "Đang bỏ liên kết",
+        "unlink_success_title": "Đã bỏ liên kết trang",
+        "unlink_success_message": "Trang vẫn có sẵn trong các trang của dự án.",
+        "unlink_error_title": "Lỗi!",
+        "unlink_error_message": "Không thể bỏ liên kết trang. Vui lòng thử lại."
+      },
+      "toasts": {
+        "created_title": "Đã tạo trang",
+        "created_message": "Trang của mô-đun đã sẵn sàng.",
+        "create_error_title": "Lỗi!",
+        "create_error_message": "Không thể tạo trang. Vui lòng thử lại.",
+        "link_error_title": "Lỗi!",
+        "link_error_message": "Không thể liên kết trang. Vui lòng thử lại."
+      }
     }
   }
 }

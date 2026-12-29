@@ -9,6 +9,55 @@
         "points_done": "{completed} de {scope, plural, one {# punto} other {# puntos}} completados",
         "empty": "Agregue elementos de trabajo al módulo para hacer seguimiento del progreso."
       }
+    },
+    "tabs": {
+      "label": "Pestañas del módulo",
+      "work_items": "Elementos de trabajo",
+      "page": "Página"
+    },
+    "page": {
+      "empty": {
+        "title": "Este módulo aún no tiene una página",
+        "description": "Escriba el resumen del módulo, las decisiones y las notas en una página. Empiece en blanco o con una plantilla de página.",
+        "create": "Crear página",
+        "creating": "Creando",
+        "create_from_template": "Crear desde plantilla",
+        "link_existing": "Vincular página existente",
+        "templates_title": "Crear página desde plantilla",
+        "no_templates": "Aún no hay plantillas de página. Cree una en Ajustes del proyecto → Plantillas.",
+        "default": "Predeterminada",
+        "no_sections": "Sin secciones"
+      },
+      "link_dialog": {
+        "title": "Vincular página existente",
+        "search_placeholder": "Buscar páginas del proyecto",
+        "empty": "Este proyecto aún no tiene páginas",
+        "no_results": "No hay páginas coincidentes",
+        "linking": "Vinculando"
+      },
+      "no_access": {
+        "title": "No tienes acceso a la página de este módulo",
+        "description": "La página vinculada es privada. Pide al propietario de la página o a un administrador del proyecto que la comparta, o desvincúlala para adjuntar otra página."
+      },
+      "actions": {
+        "unlink": "Desvincular página",
+        "unlink_confirm_title": "¿Desvincular página?",
+        "unlink_confirm_description": "La página permanece en el proyecto; el módulo simplemente deja de mostrarla.",
+        "unlink_confirm": "Desvincular",
+        "unlinking": "Desvinculando",
+        "unlink_success_title": "Página desvinculada",
+        "unlink_success_message": "La página sigue disponible en las páginas del proyecto.",
+        "unlink_error_title": "¡Error!",
+        "unlink_error_message": "No se pudo desvincular la página. Inténtalo de nuevo."
+      },
+      "toasts": {
+        "created_title": "Página creada",
+        "created_message": "La página del módulo está lista.",
+        "create_error_title": "¡Error!",
+        "create_error_message": "No se pudo crear la página. Inténtalo de nuevo.",
+        "link_error_title": "¡Error!",
+        "link_error_message": "No se pudo vincular la página. Inténtalo de nuevo."
+      }
     }
   }
 }

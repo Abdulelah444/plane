@@ -9,6 +9,55 @@
         "points_done": "{completed} din {scope, plural, one {# punct} few {# puncte} other {# de puncte}} finalizate",
         "empty": "Adăugați activități în modul pentru a urmări progresul."
       }
+    },
+    "tabs": {
+      "label": "Filele modulului",
+      "work_items": "Activități",
+      "page": "Pagină"
+    },
+    "page": {
+      "empty": {
+        "title": "Acest modul nu are încă o pagină",
+        "description": "Scrieți rezumatul modulului, deciziile și notițele pe o pagină. Începeți de la o pagină goală sau de la un șablon.",
+        "create": "Creează pagina",
+        "creating": "Se creează",
+        "create_from_template": "Creează din șablon",
+        "link_existing": "Leagă pagină existentă",
+        "templates_title": "Creează pagină din șablon",
+        "no_templates": "Încă nu există șabloane de pagină. Creați unul în Setările proiectului → Șabloane.",
+        "default": "Implicit",
+        "no_sections": "Nicio secțiune"
+      },
+      "link_dialog": {
+        "title": "Leagă pagină existentă",
+        "search_placeholder": "Caută în paginile proiectului",
+        "empty": "Acest proiect nu are încă pagini",
+        "no_results": "Nicio pagină potrivită",
+        "linking": "Se leagă"
+      },
+      "no_access": {
+        "title": "Nu aveți acces la pagina acestui modul",
+        "description": "Pagina legată este privată. Rugați proprietarul paginii sau un administrator al proiectului să o partajeze, sau dezlegați-o pentru a atașa altă pagină."
+      },
+      "actions": {
+        "unlink": "Dezleagă pagina",
+        "unlink_confirm_title": "Dezlegați pagina?",
+        "unlink_confirm_description": "Pagina rămâne în proiect; modulul doar oprește afișarea ei.",
+        "unlink_confirm": "Dezleagă",
+        "unlinking": "Se dezleagă",
+        "unlink_success_title": "Pagină dezlegată",
+        "unlink_success_message": "Pagina este încă disponibilă în paginile proiectului.",
+        "unlink_error_title": "Eroare!",
+        "unlink_error_message": "Pagina nu a putut fi dezlegată. Încercați din nou."
+      },
+      "toasts": {
+        "created_title": "Pagină creată",
+        "created_message": "Pagina modulului este gata.",
+        "create_error_title": "Eroare!",
+        "create_error_message": "Pagina nu a putut fi creată. Încercați din nou.",
+        "link_error_title": "Eroare!",
+        "link_error_message": "Pagina nu a putut fi legată. Încercați din nou."
+      }
     }
   }
 }

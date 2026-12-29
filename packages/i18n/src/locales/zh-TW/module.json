@@ -9,6 +9,55 @@
         "points_done": "已完成 {completed}/{scope, plural, one {# 點} other {# 點}}",
         "empty": "將工作事項加入模組以追蹤進度。"
       }
+    },
+    "tabs": {
+      "label": "模組頁籤",
+      "work_items": "工作事項",
+      "page": "頁面"
+    },
+    "page": {
+      "empty": {
+        "title": "此模組還沒有頁面",
+        "description": "在頁面上撰寫模組的簡報、決策與筆記。從空白頁面或頁面模板開始。",
+        "create": "建立頁面",
+        "creating": "建立中",
+        "create_from_template": "從模板建立",
+        "link_existing": "連結現有頁面",
+        "templates_title": "從模板建立頁面",
+        "no_templates": "還沒有頁面模板。在專案設定 → 模板中建立一個。",
+        "default": "預設",
+        "no_sections": "無區段"
+      },
+      "link_dialog": {
+        "title": "連結現有頁面",
+        "search_placeholder": "搜尋專案頁面",
+        "empty": "此專案還沒有頁面",
+        "no_results": "沒有符合的頁面",
+        "linking": "連結中"
+      },
+      "no_access": {
+        "title": "您無權存取此模組的頁面",
+        "description": "連結的頁面是私人的。請頁面擁有者或專案管理員分享，或取消連結以附加其他頁面。"
+      },
+      "actions": {
+        "unlink": "取消連結頁面",
+        "unlink_confirm_title": "取消連結頁面？",
+        "unlink_confirm_description": "頁面仍保留在專案中；模組只是不再顯示它。",
+        "unlink_confirm": "取消連結",
+        "unlinking": "取消連結中",
+        "unlink_success_title": "已取消連結頁面",
+        "unlink_success_message": "該頁面仍可在專案頁面中使用。",
+        "unlink_error_title": "錯誤！",
+        "unlink_error_message": "無法取消連結頁面。請重試。"
+      },
+      "toasts": {
+        "created_title": "已建立頁面",
+        "created_message": "模組頁面已準備就緒。",
+        "create_error_title": "錯誤！",
+        "create_error_message": "無法建立頁面。請重試。",
+        "link_error_title": "錯誤！",
+        "link_error_message": "無法連結頁面。請重試。"
+      }
     }
   }
 }

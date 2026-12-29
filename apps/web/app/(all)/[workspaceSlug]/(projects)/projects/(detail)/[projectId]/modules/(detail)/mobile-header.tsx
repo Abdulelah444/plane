@@ -23,6 +23,7 @@ import { IssueLayoutIcon } from "@/components/issues/issue-layouts/layout-icon";
 import { useIssues } from "@/hooks/store/use-issues";
 import { useModule } from "@/hooks/store/use-module";
 import { useProject } from "@/hooks/store/use-project";
+import { useModuleTab } from "@/hooks/use-module-tab";
 
 const SUPPORTED_LAYOUTS = [
   { key: "list", i18n_title: "issue.layouts.list", icon: ListOutline },
@@ -46,6 +47,8 @@ export const ModuleIssuesMobileHeader = observer(function ModuleIssuesMobileHead
   // derived values
   const activeLayout = issueFilters?.displayFilters?.layout;
   const moduleDetails = moduleId ? getModuleById(moduleId.toString()) : undefined;
+  // the mobile controls belong to the Work items tab only
+  const activeTab = useModuleTab();
 
   const handleLayoutChange = useCallback(
     (layout: EIssueLayoutTypes) => {
@@ -70,6 +73,8 @@ export const ModuleIssuesMobileHeader = observer(function ModuleIssuesMobileHead
     },
     [workspaceSlug, projectId, moduleId, updateFilters]
   );
+
+  if (activeTab === "page") return null;
 
   return (
     <div className="block md:hidden">

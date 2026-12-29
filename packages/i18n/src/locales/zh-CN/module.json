@@ -9,6 +9,55 @@
         "points_done": "已完成 {completed}/{scope, plural, one {# 点} other {# 点}}",
         "empty": "向模块添加工作项以跟踪进度。"
       }
+    },
+    "tabs": {
+      "label": "模块标签页",
+      "work_items": "工作项",
+      "page": "页面"
+    },
+    "page": {
+      "empty": {
+        "title": "此模块还没有页面",
+        "description": "在页面上记录模块的简报、决策和笔记。从空白页面或页面模板开始。",
+        "create": "创建页面",
+        "creating": "创建中",
+        "create_from_template": "从模板创建",
+        "link_existing": "链接现有页面",
+        "templates_title": "从模板创建页面",
+        "no_templates": "还没有页面模板。在项目设置 → 模板中创建一个。",
+        "default": "默认",
+        "no_sections": "无分区"
+      },
+      "link_dialog": {
+        "title": "链接现有页面",
+        "search_placeholder": "搜索项目页面",
+        "empty": "此项目还没有页面",
+        "no_results": "没有匹配的页面",
+        "linking": "链接中"
+      },
+      "no_access": {
+        "title": "您无权访问此模块的页面",
+        "description": "链接的页面是私有的。请页面所有者或项目管理员共享，或者取消链接以附加其他页面。"
+      },
+      "actions": {
+        "unlink": "取消链接页面",
+        "unlink_confirm_title": "取消链接页面？",
+        "unlink_confirm_description": "页面仍保留在项目中；模块只是不再显示它。",
+        "unlink_confirm": "取消链接",
+        "unlinking": "取消链接中",
+        "unlink_success_title": "已取消链接页面",
+        "unlink_success_message": "该页面仍可在项目页面中使用。",
+        "unlink_error_title": "错误！",
+        "unlink_error_message": "无法取消链接页面。请重试。"
+      },
+      "toasts": {
+        "created_title": "已创建页面",
+        "created_message": "模块页面已准备就绪。",
+        "create_error_title": "错误！",
+        "create_error_message": "无法创建页面。请重试。",
+        "link_error_title": "错误！",
+        "link_error_message": "无法链接页面。请重试。"
+      }
     }
   }
 }

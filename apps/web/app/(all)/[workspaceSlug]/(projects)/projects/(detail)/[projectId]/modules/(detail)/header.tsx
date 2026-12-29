@@ -37,6 +37,8 @@ import {
   MobileLayoutSelection,
 } from "@/components/issues/issue-layouts/filters";
 import { ModuleQuickActions } from "@/components/modules";
+import { ModulePageUnlinkButton } from "@/components/modules/module-page-unlink-button";
+import { ModuleTabs } from "@/components/modules/module-tabs";
 import { PinButton } from "@/components/pinned/pin-button";
 import { WorkItemFiltersToggle } from "@/components/work-item-filters/filters-toggle";
 // hooks
@@ -48,6 +50,7 @@ import { useUserPermissions } from "@/hooks/store/user";
 import { useAppRouter } from "@/hooks/use-app-router";
 import { useIssuesActions } from "@/hooks/use-issues-actions";
 import useLocalStorage from "@/hooks/use-local-storage";
+import { useModuleTab } from "@/hooks/use-module-tab";
 import { usePlatformOS } from "@/hooks/use-platform-os";
 // plane web imports
 import { CommonProjectBreadcrumbs } from "@/components/breadcrumbs/common";
@@ -65,6 +68,9 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
   const moduleId = routerModuleId ? routerModuleId.toString() : undefined;
   // hooks
   const { isMobile } = usePlatformOS();
+  // the active tab lives in the URL (?tab=page, default Work items)
+  const activeTab = useModuleTab();
+  const isPageTab = activeTab === "page";
   // store hooks
   const {
     issuesFilter: { issueFilters },
@@ -169,92 +175,106 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
               </Tooltip>
             ) : null}
           </div>
+          {moduleId && workspaceSlug && projectId && (
+            <ModuleTabs workspaceSlug={workspaceSlug.toString()} projectId={projectId.toString()} moduleId={moduleId} />
+          )}
         </Header.LeftItem>
         <Header.RightItem className="items-center">
-          <div className="hidden gap-2 md:flex">
-            <div className="hidden @4xl:flex">
-              <LayoutSelection
-                layouts={[
-                  EIssueLayoutTypes.LIST,
-                  EIssueLayoutTypes.KANBAN,
-                  EIssueLayoutTypes.CALENDAR,
-                  EIssueLayoutTypes.SPREADSHEET,
-                  EIssueLayoutTypes.GANTT,
-                ]}
-                onChange={(layout) => handleLayoutChange(layout)}
-                selectedLayout={activeLayout}
-              />
-            </div>
-            <div className="flex @4xl:hidden">
-              <MobileLayoutSelection
-                layouts={[
-                  EIssueLayoutTypes.LIST,
-                  EIssueLayoutTypes.KANBAN,
-                  EIssueLayoutTypes.CALENDAR,
-                  EIssueLayoutTypes.SPREADSHEET,
-                  EIssueLayoutTypes.GANTT,
-                ]}
-                onChange={(layout) => handleLayoutChange(layout)}
-                activeLayout={activeLayout}
-              />
-            </div>
-            {moduleId && <WorkItemFiltersToggle entityType={EIssuesStoreType.MODULE} entityId={moduleId} />}
-            <FiltersDropdown
-              title="Display"
-              placement="bottom-end"
-              miniIcon={<PreferencesOutline className="size-3.5" />}
-            >
-              <DisplayFiltersSelection
-                layoutDisplayFiltersOptions={
-                  activeLayout ? ISSUE_DISPLAY_FILTERS_BY_PAGE.issues.layoutOptions[activeLayout] : undefined
-                }
-                displayFilters={issueFilters?.displayFilters ?? {}}
-                handleDisplayFiltersUpdate={handleDisplayFilters}
-                displayProperties={issueFilters?.displayProperties ?? {}}
-                handleDisplayPropertiesUpdate={handleDisplayProperties}
-                ignoreGroupedFilters={["module"]}
-                cycleViewDisabled={!currentProjectDetails?.cycle_view}
-                moduleViewDisabled={!currentProjectDetails?.module_view}
-              />
-            </FiltersDropdown>
-          </div>
-
-          {canUserCreateIssue ? (
+          {!isPageTab && (
             <>
-              <div className="hidden md:block">
-                <span className="hidden @4xl:flex">
-                  <Button
-                    variant="secondary"
-                    size="md"
-                    stretch="auto"
-                    label="Analytics"
-                    onClick={() => setAnalyticsModal(true)}
+              <div className="hidden gap-2 md:flex">
+                <div className="hidden @4xl:flex">
+                  <LayoutSelection
+                    layouts={[
+                      EIssueLayoutTypes.LIST,
+                      EIssueLayoutTypes.KANBAN,
+                      EIssueLayoutTypes.CALENDAR,
+                      EIssueLayoutTypes.SPREADSHEET,
+                      EIssueLayoutTypes.GANTT,
+                    ]}
+                    onChange={(layout) => handleLayoutChange(layout)}
+                    selectedLayout={activeLayout}
                   />
-                </span>
-                <span className="@4xl:hidden">
-                  <IconButton
-                    variant="secondary"
-                    size="md"
-                    icon={<Icon icon={BarOutline} />}
-                    aria-label="Analytics"
-                    onClick={() => setAnalyticsModal(true)}
+                </div>
+                <div className="flex @4xl:hidden">
+                  <MobileLayoutSelection
+                    layouts={[
+                      EIssueLayoutTypes.LIST,
+                      EIssueLayoutTypes.KANBAN,
+                      EIssueLayoutTypes.CALENDAR,
+                      EIssueLayoutTypes.SPREADSHEET,
+                      EIssueLayoutTypes.GANTT,
+                    ]}
+                    onChange={(layout) => handleLayoutChange(layout)}
+                    activeLayout={activeLayout}
                   />
-                </span>
+                </div>
+                {moduleId && <WorkItemFiltersToggle entityType={EIssuesStoreType.MODULE} entityId={moduleId} />}
+                <FiltersDropdown
+                  title="Display"
+                  placement="bottom-end"
+                  miniIcon={<PreferencesOutline className="size-3.5" />}
+                >
+                  <DisplayFiltersSelection
+                    layoutDisplayFiltersOptions={
+                      activeLayout ? ISSUE_DISPLAY_FILTERS_BY_PAGE.issues.layoutOptions[activeLayout] : undefined
+                    }
+                    displayFilters={issueFilters?.displayFilters ?? {}}
+                    handleDisplayFiltersUpdate={handleDisplayFilters}
+                    displayProperties={issueFilters?.displayProperties ?? {}}
+                    handleDisplayPropertiesUpdate={handleDisplayProperties}
+                    ignoreGroupedFilters={["module"]}
+                    cycleViewDisabled={!currentProjectDetails?.cycle_view}
+                    moduleViewDisabled={!currentProjectDetails?.module_view}
+                  />
+                </FiltersDropdown>
               </div>
-              <div className="hidden sm:flex">
-                <Button
-                  variant="primary"
-                  size="md"
-                  stretch="auto"
-                  label="Add work item"
-                  onClick={() => {
-                    toggleCreateIssueModal(true, EIssuesStoreType.MODULE);
-                  }}
-                />
-              </div>
+
+              {canUserCreateIssue ? (
+                <>
+                  <div className="hidden md:block">
+                    <span className="hidden @4xl:flex">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        stretch="auto"
+                        label="Analytics"
+                        onClick={() => setAnalyticsModal(true)}
+                      />
+                    </span>
+                    <span className="@4xl:hidden">
+                      <IconButton
+                        variant="secondary"
+                        size="md"
+                        icon={<Icon icon={BarOutline} />}
+                        aria-label="Analytics"
+                        onClick={() => setAnalyticsModal(true)}
+                      />
+                    </span>
+                  </div>
+                  <div className="hidden sm:flex">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      stretch="auto"
+                      label="Add work item"
+                      onClick={() => {
+                        toggleCreateIssueModal(true, EIssuesStoreType.MODULE);
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <></>
+              )}
             </>
-          ) : (
-            <></>
+          )}
+          {isPageTab && moduleId && workspaceSlug && projectId && (
+            <ModulePageUnlinkButton
+              workspaceSlug={workspaceSlug.toString()}
+              projectId={projectId.toString()}
+              moduleId={moduleId}
+            />
           )}
           {moduleId && (
             <PinButton
@@ -265,15 +285,17 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
             />
           )}
           <AskCopilotButton suggestedPrompt={`Summarize this module (${moduleDetails?.name ?? moduleId}).`} />
-          <IconButton
-            // the open state was a bespoke accent class; it maps to the tertiary fill
-            variant={isSidebarCollapsed ? "ghost" : "tertiary"}
-            size="md"
-            icon={<Icon icon={RightSidePaneOutline} />}
-            aria-label="Toggle sidebar"
-            aria-pressed={!isSidebarCollapsed}
-            onClick={toggleSidebar}
-          />
+          {!isPageTab && (
+            <IconButton
+              // the open state was a bespoke accent class; it maps to the tertiary fill
+              variant={isSidebarCollapsed ? "ghost" : "tertiary"}
+              size="md"
+              icon={<Icon icon={RightSidePaneOutline} />}
+              aria-label="Toggle sidebar"
+              aria-pressed={!isSidebarCollapsed}
+              onClick={toggleSidebar}
+            />
+          )}
           {moduleId && (
             <ModuleQuickActions
               parentRef={parentRef}
