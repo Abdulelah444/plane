@@ -65,6 +65,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     reopenThread,
     revealThread,
     submitComment,
+    updateComment,
     destroyComment,
     selectionActions,
   } = usePageCommentThreads();
@@ -172,6 +173,9 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       workspaceId={workspaceId}
       onRemove={(commentId) => {
         if (destroyComment) void destroyComment(commentId);
+      }}
+      onUpdate={async (commentId, commentHtml) => {
+        if (updateComment) await updateComment(commentId, commentHtml);
       }}
       workspaceSlug={workspaceSlug}
       projectId={projectId}
@@ -323,7 +327,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       className="shadow-lg relative z-20 flex h-full w-[380px] shrink-0 flex-col border-l border-subtle bg-surface-1 outline-none"
       aria-label={t("issue.comments.thread.panel.list_title")}
       data-testid="page-thread-panel"
-      data-variant="side"
+      data-variant="docked"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
@@ -347,6 +351,7 @@ function PageThreadDetail(props: {
   currentUserId: string | undefined;
   workspaceId: string;
   onRemove: (commentId: string) => void;
+  onUpdate: (commentId: string, commentHtml: string) => Promise<void>;
   workspaceSlug: string;
   projectId: string;
   pageId: string;
@@ -366,6 +371,7 @@ function PageThreadDetail(props: {
     currentUserId,
     workspaceId,
     onRemove,
+    onUpdate,
     workspaceSlug,
     projectId,
     disabled,
@@ -385,6 +391,7 @@ function PageThreadDetail(props: {
     .find((entry) => entry.thread_id === threadId);
   const anchorKind = anchor ? (anchor.kind === "spot" || !anchor.quoted_text ? "spot" : "range") : "general";
   const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -441,28 +448,70 @@ function PageThreadDetail(props: {
                 <div className="flex items-baseline gap-2">
                   <span className="text-body-xs-medium text-primary">{name}</span>
                   <span className="text-body-xs-regular text-tertiary">{calculateTimeAgo(comment.created_at)}</span>
+                  {comment.edited_at && (
+                    <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-comment-edited">
+                      {t("common.edited")}
+                    </span>
+                  )}
                 </div>
-                {/* The lite editor renders mention-component chips in a read-only body. */}
-                <LiteTextEditor
-                  editable={false}
-                  id={comment.id}
-                  initialValue={comment.comment_html ?? ""}
-                  workspaceId={workspaceId}
-                  workspaceSlug={workspaceSlug}
-                  projectId={projectId}
-                  containerClassName="p-0!"
-                  parentClassName="border-none"
-                  displayConfig={{ fontSize: "small-font" }}
-                />
-                {comment.actor === currentUserId && !disabled && (
-                  <button
-                    type="button"
-                    className="mt-1 text-body-xs-regular text-tertiary hover:text-primary"
-                    onClick={() => onRemove(comment.id)}
-                    data-testid="page-thread-comment-remove"
-                  >
-                    {t("common.remove")}
-                  </button>
+                {editingCommentId === comment.id ? (
+                  <div className="pt-1" data-testid="page-thread-comment-edit">
+                    <CommentCreate
+                      workspaceSlug={workspaceSlug}
+                      entityId={props.pageId}
+                      projectId={projectId}
+                      initialHtml={comment.comment_html ?? ""}
+                      submitLabel={t("save")}
+                      onSubmit={async (data) => {
+                        await onUpdate(comment.id, data.comment_html ?? "<p></p>");
+                        setEditingCommentId(null);
+                        return comment.id;
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="mt-1 text-body-xs-regular text-tertiary hover:text-primary"
+                      onClick={() => setEditingCommentId(null)}
+                      data-testid="page-thread-comment-edit-cancel"
+                    >
+                      {t("cancel")}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* The lite editor renders mention-component chips in a read-only body. */}
+                    <LiteTextEditor
+                      editable={false}
+                      id={comment.id}
+                      initialValue={comment.comment_html ?? ""}
+                      workspaceId={workspaceId}
+                      workspaceSlug={workspaceSlug}
+                      projectId={projectId}
+                      containerClassName="p-0!"
+                      parentClassName="border-none"
+                      displayConfig={{ fontSize: "small-font" }}
+                    />
+                    {comment.actor === currentUserId && !disabled && (
+                      <div className="mt-1 flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="text-body-xs-regular text-tertiary hover:text-primary"
+                          onClick={() => setEditingCommentId(comment.id)}
+                          data-testid="page-thread-comment-edit-button"
+                        >
+                          {t("common.actions.edit")}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-body-xs-regular text-tertiary hover:text-primary"
+                          onClick={() => onRemove(comment.id)}
+                          data-testid="page-thread-comment-remove"
+                        >
+                          {t("common.remove")}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>

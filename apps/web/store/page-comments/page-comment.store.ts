@@ -35,6 +35,7 @@ export class PageCommentStore {
       fetchComments: action,
       createComment: action,
       setThreadResolved: action,
+      updateComment: action,
       removeComment: action,
       clear: action,
     });
@@ -85,6 +86,20 @@ export class PageCommentStore {
         this.comments[comment.id] = comment;
       });
     });
+  };
+
+  updateComment = async (
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string,
+    data: { comment_html: string }
+  ): Promise<TPageComment> => {
+    const updated = await this.service.updateComment(workspaceSlug, projectId, pageId, commentId, data);
+    runInAction(() => {
+      this.comments[commentId] = updated;
+    });
+    return updated;
   };
 
   removeComment = async (

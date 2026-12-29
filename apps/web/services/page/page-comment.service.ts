@@ -55,6 +55,20 @@ export class PageCommentService extends APIService {
       });
   }
 
+  async updateComment(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string,
+    data: { comment_html: string }
+  ): Promise<TPageComment> {
+    return this.patch(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/${commentId}/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
   async deleteComment(workspaceSlug: string, projectId: string, pageId: string, commentId: string): Promise<void> {
     return this.delete(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/${commentId}/`)
       .then(() => undefined)

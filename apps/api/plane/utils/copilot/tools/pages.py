@@ -800,6 +800,9 @@ def _execute_edit_page_comment(user, slug, args, project, project_id):
         # The stripped text is a denormalised search field and is kept in step
         # with the body, the same way the serializer recomputes it note-stripped.
         comment.comment_stripped = BeautifulSoup(clean_html, "html.parser").get_text(strip=True) or ""
+        from django.utils import timezone as _timezone
+
+        comment.edited_at = _timezone.now()
         comment.save()
     finally:
         set_current_user(None)

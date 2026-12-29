@@ -91,7 +91,7 @@ urlpatterns = [
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/<uuid:pk>/",
-        PageCommentViewSet.as_view({"delete": "destroy"}),
+        PageCommentViewSet.as_view({"delete": "destroy", "patch": "partial_update"}),
         name="page-comment",
     ),
     path(

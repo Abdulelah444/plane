@@ -96,7 +96,9 @@ model: a quoted range, a zero-width spot at the caret, or a legacy general
 thread read through the same single thread stream and composer. There is no
 separate Discussion section; `list_threads` and the docked pane expose all three
 with the same resolve/reopen/reply path, and open-thread counts include spot
-threads while excluding resolved ones.
+threads while excluding resolved ones. Each comment can be edited inline by its
+author (the anchor stays; `edited_at` marks it), and the docked pane carries
+`data-variant="docked"` to match the harness.
 
 ```bash
 npx playwright test docs/qa/comment-thread-page-and-comment.spec.ts

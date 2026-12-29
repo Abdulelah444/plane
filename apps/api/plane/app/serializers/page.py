@@ -226,6 +226,7 @@ class PageCommentSerializer(BaseSerializer):
             "thread_id",
             "resolved_at",
             "resolved_by",
+            "edited_at",
             "created_at",
             "updated_at",
         ]
@@ -238,6 +239,7 @@ class PageCommentSerializer(BaseSerializer):
             "thread_id",
             "resolved_at",
             "resolved_by",
+            "edited_at",
             "created_at",
             "updated_at",
         ]

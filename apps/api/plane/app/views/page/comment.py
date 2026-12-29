@@ -82,6 +82,57 @@ class PageCommentViewSet(BaseViewSet):
         comments = self.get_queryset().filter(page_id=page.id).order_by("created_at")
         return Response(PageCommentSerializer(comments, many=True).data, status=status.HTTP_200_OK)
 
+    def partial_update(self, request, slug, project_id, page_id, pk):
+        """Edit a comment's body. The anchors and thread are never changed."""
+        page = _visible_page_for_editing(request, slug, project_id, page_id)
+        if page is None:
+            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+        locked = _page_locked_response(page)
+        if locked is not None:
+            return locked
+
+        comment = PageComment.objects.filter(id=pk, page_id=page.id, deleted_at__isnull=True).first()
+        if comment is None:
+            return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
+        # The author, the page owner and an admin may edit a comment.
+        role = ProjectMember.objects.filter(
+            project_id=project_id, member=request.user, is_active=True
+        ).values_list("role", flat=True).first()
+        if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+            return Response({"error": "You cannot edit this comment"}, status=status.HTTP_403_FORBIDDEN)
+
+        if "comment_html" not in request.data:
+            return Response({"comment_html": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = PageCommentSerializer(comment, data={"comment_html": request.data["comment_html"]}, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        new_html = serializer.validated_data.get("comment_html", comment.comment_html)
+        old_html = comment.comment_html
+        if new_html == old_html:
+            return Response(PageCommentSerializer(comment).data, status=status.HTTP_200_OK)
+
+        comment.comment_html = new_html
+        comment.comment_stripped = stripped_text(new_html)
+        comment.edited_at = timezone.now()
+        comment.save(update_fields=["comment_html", "comment_stripped", "edited_at", "updated_at"])
+
+        from django.conf import settings
+
+        origin = getattr(settings, "APP_BASE_URL", None) or getattr(settings, "WEB_URL", None)
+        page_comment_notifications.delay(
+            page_id=str(page.id),
+            project_id=str(project_id),
+            comment_id=str(comment.id),
+            thread_id=str(comment.thread_id) if comment.thread_id else None,
+            actor_id=str(request.user.id),
+            comment_html=new_html,
+            old_comment_html=old_html,
+            is_edit=True,
+            origin=origin,
+        )
+        return Response(PageCommentSerializer(comment).data, status=status.HTTP_200_OK)
+
     def destroy(self, request, slug, project_id, page_id, pk):
         page = _visible_page_for_editing(request, slug, project_id, page_id)
         if page is None:

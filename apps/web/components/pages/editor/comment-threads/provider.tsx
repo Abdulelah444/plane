@@ -101,6 +101,8 @@ export type TPageCommentThreadsContext = {
   startCommentAtCaret: () => void;
   /** Insert a spot at the caret and return its thread id + context (null off a caret). */
   newCommentAtCaret: () => { threadId: string; prefix: string; suffix: string } | null;
+  /** Edit one comment's body (its author, the page owner or an admin). */
+  updateComment: (commentId: string, commentHtml: string) => Promise<void>;
   /** Delete one comment (its author, the page owner or an admin). */
   destroyComment: (commentId: string) => Promise<void>;
   selectionActions: TEditorSelectionActions;
@@ -533,6 +535,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [enabled, t, startCommentOnQuote, openThread, revealThread, hoverThread, activeThreadId, getThreadAuthorLabel]
   );
 
+  const updateComment = useCallback(
+    async (commentId: string, commentHtml: string) => {
+      if (!commentStore) return;
+      await commentStore.updateComment(workspaceSlug, projectId, pageId, commentId, { comment_html: commentHtml });
+    },
+    [commentStore, workspaceSlug, projectId, pageId]
+  );
+
   const destroyComment = useCallback(
     async (commentId: string) => {
       if (!commentStore) return;
@@ -576,6 +586,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       newCommentAtCaret,
       selectionActions,
       setEditorRef,
+      updateComment,
       destroyComment,
     }),
     [
@@ -604,6 +615,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       startCommentAtCaret,
       newCommentAtCaret,
       selectionActions,
+      updateComment,
       destroyComment,
       setEditorRef,
     ]

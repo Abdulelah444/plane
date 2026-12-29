@@ -39,6 +39,8 @@ export type TPageComment = {
   thread_id?: string | null;
   resolved_at: string | null;
   resolved_by: string | null;
+  /** Set when the body was edited after posting; null while the comment is new. */
+  edited_at?: string | null;
   created_at: string;
   updated_at: string;
 };

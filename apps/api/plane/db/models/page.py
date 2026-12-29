@@ -117,6 +117,8 @@ class PageComment(BaseModel):
         blank=True,
         related_name="resolved_page_comment_threads",
     )
+    # Set when the body is edited after posting; NULL while the comment is new.
+    edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Page Comment"

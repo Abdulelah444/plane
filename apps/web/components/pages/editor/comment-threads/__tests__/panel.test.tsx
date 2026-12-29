@@ -62,6 +62,7 @@ const panel = vi.hoisted(() => ({
   startCommentAtCaret: vi.fn(),
   newCommentAtCaret: vi.fn(),
   destroyComment: vi.fn(),
+  updateComment: vi.fn(),
   copyThreadLink: vi.fn(),
   setEditorRef: vi.fn(),
 }));
@@ -80,7 +81,15 @@ vi.mock("../provider", () => {
 });
 
 vi.mock("@/components/comments/comment-create", () => ({
-  CommentCreate: () => <div data-testid="comment-create" />,
+  CommentCreate: (props: { onSubmit?: (data: { comment_html: string }) => Promise<string | undefined> }) => (
+    <div data-testid="comment-create">
+      <button
+        type="button"
+        data-testid="comment-create-submit"
+        onClick={() => void props.onSubmit?.({ comment_html: "<p>edited</p>" })}
+      />
+    </div>
+  ),
 }));
 vi.mock("@/components/comments/quote-chip", () => ({
   QuoteChip: () => <div data-testid="quote-chip" />,
@@ -256,6 +265,42 @@ describe("PageCommentPanel", () => {
     expect(screen.getByTestId("page-thread-panel-kind").textContent).toBe("On this page");
     // A general thread has no quote chip to reveal.
     expect(screen.queryByTestId("page-thread-panel-quote")).toBeNull();
+  });
+
+  it("lets the author edit their own comment inline and shows the edited marker", async () => {
+    panel.activeThreadId = "g1";
+    panel.comments = { g1: [makeComment("c1", "g1", "First topic")] };
+    panel.threads = [
+      {
+        threadId: "g1",
+        kind: "general",
+        quotedText: "",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    const user = userEvent.setup();
+    panel.updateComment.mockReset();
+    renderPanel();
+
+    await user.click(screen.getByTestId("page-thread-comment-edit-button"));
+    const edit = screen.getByTestId("page-thread-comment-edit");
+    expect(edit).toBeTruthy();
+    await user.click(within(edit).getByTestId("comment-create-submit"));
+
+    expect(panel.updateComment).toHaveBeenCalledWith("c1", "<p>edited</p>");
+    expect(screen.queryByTestId("page-thread-comment-edit")).toBeNull();
+  });
+
+  it("hides edit and remove buttons on other people's comments", () => {
+    panel.activeThreadId = "g1";
+    panel.comments = { g1: [{ ...makeComment("c1", "g1", "Their topic"), actor: "someone-else" }] };
+    renderPanel();
+
+    expect(screen.queryByTestId("page-thread-comment-edit-button")).toBeNull();
+    expect(screen.queryByTestId("page-thread-comment-remove")).toBeNull();
   });
 
   it("is a complementary landmark and lets Escape close it without touching the selection", async () => {

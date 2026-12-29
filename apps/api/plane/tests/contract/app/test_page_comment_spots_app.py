@@ -463,3 +463,75 @@ class TestSpotThreadListing:
         assert reply_comment.anchor_kind == "spot"
         assert reply_comment.anchor_prefix == "ships every "
         assert reply_comment.anchor_suffix == " and rolls"
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestPageCommentEdit:
+    def _create(self, client, workspace, project, page):
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {
+                "comment_html": "<p>Original</p>",
+                "anchor": {
+                    "kind": "spot",
+                    "thread_id": str(uuid.uuid4()),
+                    "prefix": "ships every ",
+                    "suffix": " and rolls",
+                },
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        return response.data["id"]
+
+    def test_author_edits_the_body_and_the_anchor_stays(self, client, workspace, project, page):
+        comment_id = self._create(client, workspace, project, page)
+        with mock.patch("plane.app.views.page.comment.page_comment_notifications.delay") as notify:
+            response = client.patch(
+                f"{comments_url(workspace.slug, project.id, page.id)}{comment_id}/",
+                {"comment_html": "<p>Edited body</p>", "quoted_text": "ignored"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK, getattr(response, "data", None)
+        comment = PageComment.objects.get(id=comment_id)
+        assert comment.comment_html == "<p>Edited body</p>"
+        assert comment.comment_stripped == "Edited body"
+        assert comment.edited_at is not None
+        # The anchor was not touched by an edit.
+        assert comment.anchor_kind == "spot"
+        assert comment.anchor_prefix == "ships every "
+        assert response.data["anchors"][0]["kind"] == "spot"
+        notify.assert_called_once()
+        assert notify.call_args.kwargs["is_edit"] is True
+
+    def test_another_user_cannot_edit(self, client, workspace, project, page, create_user):
+        from plane.db.models import User, WorkspaceMember
+
+        comment_id = self._create(client, workspace, project, page)
+        unique = uuid.uuid4().hex[:8]
+        other = User.objects.create(email=f"other-{unique}@plane.so", username=f"other_{unique}", display_name="Other")
+        WorkspaceMember.objects.create(workspace=workspace, member=other, role=15)
+        ProjectMember.objects.create(project=project, member=other, role=15, is_active=True)
+        other_client = _client_for(other)
+
+        response = other_client.patch(
+            f"{comments_url(workspace.slug, project.id, page.id)}{comment_id}/",
+            {"comment_html": "<p>Hijack</p>"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert PageComment.objects.get(id=comment_id).comment_html == "<p>Original</p>"
+
+    def test_edit_does_not_change_a_comment_on_a_locked_page(self, client, workspace, project, page):
+        comment_id = self._create(client, workspace, project, page)
+        page.is_locked = True
+        page.save(update_fields=["is_locked"])
+
+        response = client.patch(
+            f"{comments_url(workspace.slug, project.id, page.id)}{comment_id}/",
+            {"comment_html": "<p>Nope</p>"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert PageComment.objects.get(id=comment_id).comment_html == "<p>Original</p>"

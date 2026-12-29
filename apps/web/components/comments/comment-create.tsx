@@ -51,6 +51,10 @@ type TCommentCreate = {
   ) => Promise<string | undefined>;
   /** Submit a plain comment (no quote), e.g. a new general discussion thread. */
   onSubmit?: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
+  /** Pre-filled body when editing an existing comment (defaults to an empty paragraph). */
+  initialHtml?: string;
+  /** Label of the submit button (defaults to "Comment"). */
+  submitLabel?: string;
   /** Dismiss one quote chip (by its thread id) without submitting. */
   onClearQuote?: (threadId: string) => void;
   /**
@@ -83,6 +87,8 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     quotes,
     onSubmitQuote,
     onSubmit: onSubmitComment,
+    initialHtml,
+    submitLabel,
     onClearQuote,
     selectionActions,
   } = props;
@@ -136,7 +142,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     reset,
   } = useForm<Partial<Omit<TIssueComment, "anchors">>>({
     defaultValues: {
-      comment_html: "<p></p>",
+      comment_html: initialHtml ?? "<p></p>",
     },
   });
 
@@ -232,7 +238,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
             control={control}
             render={({ field: { value, onChange } }) => (
               <CommentBox
-                submitLabel={t("common.comment")}
+                submitLabel={submitLabel ?? t("common.comment")}
                 onSubmit={() => void handleSubmit(onSubmit)()}
                 canSubmit={canSubmit}
                 isSubmitting={isSubmitting}
@@ -261,7 +267,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     editable
                     workspaceId={workspaceId}
                     id={"add_comment_" + entityId}
-                    value={"<p></p>"}
+                    value={initialHtml ?? "<p></p>"}
                     workspaceSlug={workspaceSlug}
                     projectId={projectId}
                     onEnterKeyPress={(e) => {
@@ -271,7 +277,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     }}
                     ref={editorRef}
                     handleEditorReady={setIsEditorReady}
-                    initialValue={value ?? "<p></p>"}
+                    initialValue={value ?? initialHtml ?? "<p></p>"}
                     containerClassName="min-h-min max-h-[200px] overflow-y-auto overscroll-y-contain"
                     onChange={(comment_json, comment_html) => onChange(comment_html)}
                     isSubmitting={isSubmitting}
