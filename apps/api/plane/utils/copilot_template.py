@@ -2193,6 +2193,52 @@ def _converted_document(template, target, plan, generated) -> tuple[str, dict]:
 # ---------------------------------------------------------------------------
 
 
+def page_module(project: Project, module_id, *, user=None, slug: str = ""):
+    """``(module, error)`` for the module a page template write is aimed at."""
+    from plane.utils.copilot._helpers import _resolve_module
+
+    ref = str(module_id or "").strip()
+    if not ref:
+        return None, None
+    module = _resolve_module(user, slug or project.workspace.slug, str(project.id), ref)
+    if module is None:
+        return None, "Module not found in this project"
+    return module, None
+
+
+def page_module_problem(
+    project: Project, target_kind: str, target_id, module_id, *, user=None, slug: str = ""
+) -> Optional[str]:
+    """Why a page template write cannot use this module, or ``None``.
+
+    A module owns one page, so a template may target a module only when the
+    module has no live page (the new page is linked to it) or when ``target_id``
+    is that page (it is filled in place).
+    """
+    if not module_id:
+        return None
+    if normalize_target_kind(target_kind) != "page":
+        return "module_id can only be used with target_kind='page'."
+    module, error = page_module(project, module_id, user=user, slug=slug)
+    if error:
+        return error
+    from plane.utils.module_page import live_page
+
+    live = live_page(module)
+    if live is None:
+        return None
+    if target_id:
+        target, error = resolve_target(project, "page", target_id, user=user, slug=slug)
+        if error:
+            return error
+        if str(target.id) == str(live.id):
+            return None
+    return (
+        f"Module “{module.name}” already has a page. Pass its page id as target_id to fill it in place, "
+        "or unlink it first."
+    )
+
+
 def apply_template(user, slug: str, project: Project, args: dict) -> dict:
     """Write a template's sections, empty, into a new or existing document.
 
@@ -2221,6 +2267,13 @@ def apply_template(user, slug: str, project: Project, args: dict) -> dict:
     if mode not in ("replace", "append"):
         return {"error": 'mode must be "replace" or "append".'}
     target_id = args.get("target_id") or args.get("identifier")
+    if problem := page_module_problem(project, target_kind, target_id, args.get("module_id"), user=user, slug=slug):
+        return {"error": problem}
+    module = None
+    if args.get("module_id") and not target_id:
+        module, error = page_module(project, args.get("module_id"), user=user, slug=slug)
+        if error:
+            return {"error": error}
 
     skeleton = skeleton_html(template)
     valid, message, clean_skeleton = validate_html_content(skeleton)
@@ -2230,7 +2283,7 @@ def apply_template(user, slug: str, project: Project, args: dict) -> dict:
 
     if target_id:
         return _apply_to_existing(args, project, template, target_kind, target_id, mode, clean_skeleton, slug, user)
-    return _apply_to_new(args, project, template, target_kind, clean_skeleton, user)
+    return _apply_to_new(args, project, template, target_kind, clean_skeleton, user, module=module)
 
 
 def _apply_to_existing(args, project, template, target_kind, target_id, mode, clean_skeleton, slug, user):
@@ -2319,7 +2372,7 @@ def _apply_to_existing(args, project, template, target_kind, target_id, mode, cl
     }
 
 
-def _apply_to_new(args, project, template, target_kind, clean_skeleton, user):
+def _apply_to_new(args, project, template, target_kind, clean_skeleton, user, module=None):
     """Create the document with the sections written in, in this one call."""
 
     name = str(args.get("name") or "").strip() or template.name
@@ -2327,6 +2380,7 @@ def _apply_to_new(args, project, template, target_kind, clean_skeleton, user):
         page, error = _create_page(project, name, clean_skeleton, user)
         if error:
             return {"error": error}
+        _link_new_page(page, module)
         generation = _store_skeleton_run(user, template, target_kind=TemplateGeneration.TARGET_PAGE, target_page=page)
         return {
             "verified": verified_sections(template, _document_html(project, "page", page.id) or clean_skeleton),
@@ -2489,6 +2543,14 @@ def _create_issue(project, name: str, description_html: str, fields: dict, user)
     return issue, None
 
 
+def _link_new_page(page, module) -> None:
+    """Attach a page a template just created to its module, when one was named."""
+    if module is None:
+        return
+    module.page = page
+    module.save(update_fields=["page", "updated_at"])
+
+
 def _create_page(project, name: str, description_html: str, user) -> tuple[object | None, str | None]:
     from crum import set_current_user
 
@@ -2557,6 +2619,15 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
     if mode not in ("replace", "append"):
         return {"error": 'mode must be "replace" or "append".'}
 
+    target_id = args.get("target_id")
+    if problem := page_module_problem(project, target_kind, target_id, args.get("module_id"), user=user, slug=slug):
+        return {"error": problem}
+    module = None
+    if args.get("module_id") and not target_id:
+        module, error = page_module(project, args.get("module_id"), user=user, slug=slug)
+        if error:
+            return {"error": error}
+
     source = _resolve_source(
         project,
         user=user,
@@ -2569,7 +2640,6 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
         return {"error": source}
     source_text, source_name = source
 
-    target_id = args.get("target_id")
     target = None
     already: dict[str, str] = {}
     if target_id:
@@ -2660,7 +2730,9 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
             preserved,
             recovered,
         )
-    return _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args)
+    return _fill_new(
+        user, project, template, target_kind, result, source_text, source_name, provider, args, module=module
+    )
 
 
 def document_content_problem(args: dict, target, template) -> Optional[str]:
@@ -3222,7 +3294,7 @@ def _seed_untouched_sections(generation, template, to_generate: set[str], previo
     generation.refresh_from_db()
 
 
-def _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args):
+def _fill_new(user, project, template, target_kind, result, source_text, source_name, provider, args, module=None):
     """Generate every section and write it into a new work item or page."""
     from plane.utils.content_validator import validate_html_content
 
@@ -3236,6 +3308,7 @@ def _fill_new(user, project, template, target_kind, result, source_text, source_
         target_page, error = _create_page(project, name, clean_html, user)
         if error:
             return {"error": error}
+        _link_new_page(target_page, module)
         target_issue = None
     else:
         target_issue, error = _create_issue(project, name, clean_html, args.get("fields") or args, user)

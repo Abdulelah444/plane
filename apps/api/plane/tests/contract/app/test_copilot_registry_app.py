@@ -59,6 +59,27 @@ class TestModuleRegistry:
         assert "error" in result
 
     @pytest.mark.django_db
+    def test_module_read_includes_page_id_and_page_name(self, project, create_user):
+        from plane.db.models import Page, ProjectPage
+
+        page = Page.objects.create(workspace=project.workspace, name="Rollout page", owned_by=create_user)
+        ProjectPage.objects.create(project=project, page=page, workspace=project.workspace, created_by=create_user)
+        with_page = Module.objects.create(project=project, workspace=project.workspace, name="API", page=page)
+        without_page = Module.objects.create(project=project, workspace=project.workspace, name="Mobile")
+
+        got = get_entity(create_user, project.workspace.slug, "module", str(with_page.id))
+        assert got["page_id"] == str(page.id)
+        assert got["page"] == "Rollout page"
+
+        listed = list_entities(create_user, project.workspace.slug, "module", {"project_id": str(project.id)})
+        by_name = {row["name"]: row for row in listed["modules"]}
+        assert by_name["API"]["page_id"] == str(page.id)
+        assert by_name["API"]["page"] == "Rollout page"
+        assert by_name["Mobile"]["page_id"] is None
+        assert by_name["Mobile"]["page"] is None
+        assert get_entity(create_user, project.workspace.slug, "module", str(without_page.id))["page_id"] is None
+
+    @pytest.mark.django_db
     def test_a_non_member_cannot_see_the_module(self, project, other_user):
         Module.objects.create(project=project, workspace=project.workspace, name="API")
 

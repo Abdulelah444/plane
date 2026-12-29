@@ -341,6 +341,22 @@ def _line_remove_module_link(args, index, total):
     return _labelled("remove_module_link", f"Removing {phrase} from {_module_label(args)}")
 
 
+def _line_get_module_page(args, index, total):
+    return _paged(f"Reading the page of {_module_label(args)}", index, total)
+
+
+def _line_create_module_page(args, index, total):
+    return _labelled("create_module_page", f"Creating the page of {_module_label(args)}")
+
+
+def _line_link_module_page(args, index, total):
+    return _labelled("link_module_page", f"Linking a page to {_module_label(args)}")
+
+
+def _line_unlink_module_page(args, index, total):
+    return _labelled("unlink_module_page", f"Unlinking the page from {_module_label(args)}")
+
+
 def _line_move_work_items(args, index, total):
     source = _noun("module", _arg(args, "source_module_id"))
     target = _noun("module", _arg(args, "target_module_id"))
@@ -958,6 +974,10 @@ LINES = {
     "remove_work_items_from_module": _line_remove_work_items_from_module,
     "add_module_link": _line_add_module_link,
     "remove_module_link": _line_remove_module_link,
+    "get_module_page": _line_get_module_page,
+    "create_module_page": _line_create_module_page,
+    "link_module_page": _line_link_module_page,
+    "unlink_module_page": _line_unlink_module_page,
     "move_work_items": _line_move_work_items,
     "move_work_items_to_project": _line_move_work_items_to_project,
     # notifications

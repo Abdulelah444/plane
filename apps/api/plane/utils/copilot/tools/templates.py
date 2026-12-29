@@ -238,6 +238,10 @@ def _validate_apply_template(user, slug, args):
     if mode not in ("replace", "append"):
         return 'mode must be "replace" or "append".'
     target_id = args.get("target_id") or args.get("identifier")
+    if problem := copilot_template.page_module_problem(
+        project, target_kind, target_id, args.get("module_id"), user=user, slug=slug
+    ):
+        return problem
     if not target_id:
         return None
     target, error = copilot_template.resolve_target(project, target_kind, target_id, user=user, slug=slug)
@@ -282,6 +286,10 @@ def _validate_create_document_from_template(user, slug, args):
             "A source is required to fill the sections. To create the document with empty sections "
             "instead, propose apply_template (no source needed)."
         )
+    if problem := copilot_template.page_module_problem(
+        project, target_kind, args.get("target_id"), args.get("module_id"), user=user, slug=slug
+    ):
+        return problem
     if args.get("target_id"):
         target, error = copilot_template.resolve_target(
             project, target_kind, args.get("target_id"), user=user, slug=slug
@@ -845,12 +853,23 @@ def _describe_apply_template(user, slug, args):
         template = resolved if not isinstance(resolved, str) else None
     label = f"the template “{template.name}”" if template is not None else "a template"
     default_note = "" if name else " (the default)"
+    module_note = _module_note(project, args, user, slug)
     if args.get("target_id") or args.get("identifier"):
         mode = str(args.get("mode") or "append")
         ref = args.get("target_id") or args.get("identifier")
         return f"Apply {label}{default_note} to {target} {ref} ({mode})"
     name = args.get("name") or (template.name if template else "from a template")
-    return f"Create a {target} “{name}” with {label}{default_note}"
+    return f"Create a {target} “{name}” with {label}{default_note}{module_note}"
+
+
+def _module_note(project, args, user, slug):
+    """The module a page template write targets, when it names one."""
+    if project is None or not args.get("module_id"):
+        return ""
+    from plane.utils import copilot_template
+
+    module, error = copilot_template.page_module(project, args.get("module_id"), user=user, slug=slug)
+    return f" for module “{module.name}”" if module is not None else ""
 
 
 def _describe_create_document_from_template(user, slug, args):
@@ -858,7 +877,8 @@ def _describe_create_document_from_template(user, slug, args):
     target = args.get("target_kind", "work item") or "work item"
     if args.get("target_id"):
         return f"Fill a {target} from template using {where}"
-    return f"Create a {target} from template using {where}"
+    project = _resolve_project(user, slug, args.get("project_id"))
+    return f"Create a {target} from template using {where}{_module_note(project, args, user, slug)}"
 
 
 def _describe_fill_empty_sections(user, slug, args):
@@ -996,6 +1016,15 @@ TARGET_KIND_SCHEMA = {
     "description": (
         "Where the sections go: 'issue' for a work item (needs a task template) or "
         "'page' for a page (needs a page template). Defaults to 'issue'."
+    ),
+}
+
+MODULE_ID_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Module UUID or name, only with target_kind='page': the module gets its page from a "
+        "template. With no target_id the new page is linked to the module; refused when the "
+        "module already has a page, unless target_id is that page (then it is filled in place)."
     ),
 }
 
@@ -1184,7 +1213,10 @@ TOOLS = [
                     "sections are added to the existing one with mode='append' (default) — "
                     "mode='replace' is refused unless its description is empty. A template's "
                     "kind must match: task templates on work items, page templates on pages. "
-                    "Requires approval."
+                    "A module gets a template through its page: pass target_kind='page' and "
+                    "module_id with no target_id and the new page is linked to the module; it "
+                    "is refused when the module already has a page, unless target_id is that "
+                    "page (then it is filled in place). Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1208,7 +1240,8 @@ TOOLS = [
                             ),
                         },
                         "name": {"type": "string", "description": "Title of the new work item or page"},
-                        **WORK_ITEM_FIELDS,
+                        **{key: value for key, value in WORK_ITEM_FIELDS.items() if key != "module_id"},
+                        "module_id": MODULE_ID_SCHEMA,
                     },
                     "required": ["project_id"],
                 },
@@ -1466,7 +1499,10 @@ TOOLS = [
                     "where it stands and everything around it is kept — pass `all_sections` to "
                     "regenerate every section, or `mode`='replace' to rebuild a description that "
                     "has no sections of this template (refused when it has content). The "
-                    "template's kind must match the target. Requires approval."
+                    "template's kind must match the target. A module gets a document through "
+                    "its page: pass target_kind='page' and module_id with no target_id to create "
+                    "and link the module's page; refused when the module already has a page, "
+                    "unless target_id is that page (then it is filled in place). Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1497,7 +1533,12 @@ TOOLS = [
                             "type": "boolean",
                             "description": "Regenerate every section, not only the empty ones",
                         },
-                        **{key: value for key, value in WORK_ITEM_FIELDS.items() if key != "template_id"},
+                        **{
+                            key: value
+                            for key, value in WORK_ITEM_FIELDS.items()
+                            if key not in ("template_id", "module_id")
+                        },
+                        "module_id": MODULE_ID_SCHEMA,
                     },
                     "required": ["project_id"],
                 },

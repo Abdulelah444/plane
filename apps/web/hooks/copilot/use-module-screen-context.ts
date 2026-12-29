@@ -12,13 +12,19 @@ import type { TCopilotContextInput } from "@/store/copilot-context.store";
 // utils
 import { descriptionOutline } from "@/utils/copilot-description-outline";
 
+export type TModuleScreenTab = "work_items" | "page";
+
 /**
  * The Copilot context item for an open module, deeper than the old name/status:
- * lead, members, dates, a description outline, its links and its progress
- * (items per state group and a done percentage). Its items are carried by the
- * list layer, so this stays summary-only.
+ * lead, members, dates, a description outline, its links, whether it has a
+ * workspace page, which tab is open and its progress (items per state group and
+ * a done percentage). Its items are carried by the list layer, so this stays
+ * summary-only.
  */
-export const useModuleScreenContext = (module: IModule | null | undefined): TCopilotContextInput | null => {
+export const useModuleScreenContext = (
+  module: IModule | null | undefined,
+  tab: TModuleScreenTab = "work_items"
+): TCopilotContextInput | null => {
   const { getUserDetails } = useMember();
 
   if (!module) return null;
@@ -41,6 +47,9 @@ export const useModuleScreenContext = (module: IModule | null | undefined): TCop
     target_date: module.target_date ?? null,
     description_outline: descriptionOutline(module.description_html),
     links: (module.link_module ?? []).slice(0, 5).map((link) => ({ title: link.title, url: link.url })),
+    has_page: Boolean(module.page_id),
+    page_id: module.page_id ?? null,
+    tab,
     progress: {
       total,
       completed,

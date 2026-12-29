@@ -329,6 +329,37 @@ class TestRenderVaultFileContext:
 
 
 @pytest.mark.unit
+class TestRenderModulePageContext:
+    def test_renders_the_module_page_flag_and_tab_with_the_page_layer(self):
+        module_entry = {
+            "type": "module",
+            "id": "m-1",
+            "title": "Q3 Launch",
+            "summary": {"has_page": True, "page_id": "p-2", "tab": "page"},
+        }
+        page_entry = {"type": "page", "id": "p-2", "title": "Q3 Launch", "summary": {"access": 0}}
+        text = ai_copilot._render_screen_context({"screen": [page_entry, module_entry]})
+        assert text is not None
+        assert "page: Q3 Launch" in text
+        assert "module: Q3 Launch" in text
+        assert "has page=True" in text
+        assert "tab=page" in text
+        # Both layers are present in the prompt, most specific first.
+        assert text.index("page: Q3 Launch") < text.index("module: Q3 Launch")
+
+    def test_a_module_without_a_page_renders_false(self):
+        module_entry = {
+            "type": "module",
+            "id": "m-1",
+            "title": "Q3 Launch",
+            "summary": {"has_page": False, "tab": "work_items"},
+        }
+        text = ai_copilot._render_screen_context({"screen": [module_entry]})
+        assert "has page=False" in text
+        assert "tab=work_items" in text
+
+
+@pytest.mark.unit
 class TestFenceInjection:
     """A hostile title must never be able to escape its fence."""
 

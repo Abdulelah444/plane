@@ -1582,6 +1582,8 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
             "module_count",
             "page_count",
             "item_count",
+            "has_page",
+            "tab",
         ):
             value = summary.get(key)
             if value is None or value == "" or value == []:

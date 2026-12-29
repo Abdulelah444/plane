@@ -283,6 +283,17 @@ def _snap_module_archivable(user, slug, args, project, project_id, *, include_ar
     }
 
 
+def _snap_module_page(user, slug, args, project, project_id):
+    """The module's linked page id, before or after a link/unlink."""
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {}
+    return {
+        "project_id": project_id,
+        "items": [{"id": str(module.id), "fields": {"page_id": _norm(module.page_id)}}],
+    }
+
+
 def _snap_module_update(user, slug, args, project, project_id):
     from plane.db.models import ModuleMember
 
@@ -1262,6 +1273,19 @@ def _inv_restore_page_fields(args, before, result):
     if not items:
         return _not_undoable("The change could not be undone.")
     return _plan([{"op": "set_pages", "project_id": before.get("project_id"), "items": items}], "Restore the page")
+
+
+def _inv_restore_module_page(args, before, result):
+    """Undo a link or unlink: put the module's previous page id back."""
+    if result.get("error"):
+        return _not_undoable("The module's page was not changed.")
+    items = before.get("items") or []
+    if not items:
+        return _not_undoable("The module's page could not be undone.")
+    return _plan(
+        [{"op": "set_modules", "project_id": before.get("project_id"), "items": items}],
+        "Restore the module's page",
+    )
 
 
 def _inv_archive_project(args, before, result):
@@ -2996,6 +3020,9 @@ SNAPSHOT: dict[str, Callable] = {
     "update_module": _snap_module_update,
     "add_module_link": _snap_create,
     "remove_module_link": _snap_create,
+    "create_module_page": _snap_create,
+    "link_module_page": _snap_module_page,
+    "unlink_module_page": _snap_module_page,
     "remove_work_items_from_module": _snap_module_membership,
     "add_work_items_to_module": _snap_module_membership,
     "move_work_items": _snap_move_work_items,
@@ -3106,6 +3133,9 @@ INVERSE: dict[str, Callable] = {
     "update_module": _inv_restore_modules,
     "add_module_link": _inv_add_module_link,
     "remove_module_link": _inv_restore_module_link,
+    "create_module_page": _inv_delete_page,
+    "link_module_page": _inv_restore_module_page,
+    "unlink_module_page": _inv_restore_module_page,
     "remove_work_items_from_module": _inv_remove_items_from_module,
     "add_work_items_to_module": _inv_add_items_to_module,
     "move_work_items": _inv_move_work_items,

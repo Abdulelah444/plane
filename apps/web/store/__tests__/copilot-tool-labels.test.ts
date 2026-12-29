@@ -71,6 +71,16 @@ describe("copilot tool labels", () => {
     expect(toolLabel(t, "frobnicate_widgets")).not.toContain("_");
   });
 
+  it("names the module page tools in English, never their machine names", () => {
+    expect(toolLabel(t, "get_module_page")).toBe("Read module page");
+    expect(toolLabel(t, "create_module_page")).toBe("Creating module page");
+    expect(toolLabel(t, "link_module_page")).toBe("Linking module page");
+    expect(toolLabel(t, "unlink_module_page")).toBe("Unlinking module page");
+    for (const tool of ["get_module_page", "create_module_page", "link_module_page", "unlink_module_page"]) {
+      expect(stepLine(t, { tool, arguments: {} })).not.toContain("_");
+    }
+  });
+
   it("never raises and never leaves a placeholder for any tool value", () => {
     for (const tool of [undefined, null, 42, "", "  ", "a", "x".repeat(300)]) {
       const label = toolLabel(t, tool as never);

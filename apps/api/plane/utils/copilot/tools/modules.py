@@ -9,6 +9,7 @@ from plane.db.models import (
     Module,
     ModuleIssue,
     ModuleLink,
+    Page,
     State,
 )
 from plane.utils.copilot._helpers import (
@@ -654,6 +655,226 @@ def _validate_update_module(user, slug, args):
     return None
 
 
+# ------------------------------------------------------------------
+# The module's workspace page
+# ------------------------------------------------------------------
+
+MAX_MODULE_PAGE_EXCERPT = 600
+MODULE_PAGE_WRITE_ERROR = "Only project admins or members can change a module's page"
+
+
+def _module_page_target(user, slug, args):
+    """``(project, module, error)`` for a write to the module's page."""
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return None, None, "Project not found or access denied"
+    project_id = str(project.id)
+    if not _can_write_project(user, slug, project_id):
+        return None, None, MODULE_PAGE_WRITE_ERROR
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return None, None, "Module not found or access denied"
+    return project, module, None
+
+
+def _run_get_module_page(user, slug, args):
+    from plane.utils import module_page
+    from plane.utils.copilot_text import markdown_of_html
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    if project is None:
+        return {"error": "Project not found or access denied"}
+    module = _resolve_module(user, slug, str(project.id), args.get("module_id") or "")
+    if module is None:
+        return {"error": "Module not found or access denied"}
+    page = module_page.live_page(module)
+    if page is None:
+        return {
+            "module_id": str(module.id),
+            "module": module.name,
+            "page_id": None,
+            "name": None,
+            "access": None,
+            "excerpt": "",
+            "message": "This module has no page.",
+        }
+    if page.owned_by_id != user.id and page.access != Page.PUBLIC_ACCESS:
+        return {"error": "Page not found or access denied"}
+    text = markdown_of_html(page.description_html or "").strip()
+    excerpt = text[:MAX_MODULE_PAGE_EXCERPT]
+    return {
+        "module_id": str(module.id),
+        "module": module.name,
+        "page_id": str(page.id),
+        "name": page.name,
+        "access": "public" if page.access == Page.PUBLIC_ACCESS else "private",
+        "excerpt": excerpt,
+        "excerpt_truncated": len(text) > len(excerpt),
+    }
+
+
+def _execute_create_module_page(user, slug, args, project, project_id):
+    from plane.utils import module_page
+
+    if not _can_write_project(user, slug, project_id):
+        return {"error": MODULE_PAGE_WRITE_ERROR}
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {"error": "Module not found or access denied"}
+    if error := module_page.already_linked_error(module):
+        return {"error": error}
+    name = str(args.get("name") or "").strip() or module.name
+    if args.get("template_id"):
+        page, error = module_page.create_page_from_template(user, slug, project, args["template_id"], name=name)
+        if error:
+            return {"error": error}
+    else:
+        page = module_page.create_blank_page(user, project, name=name)
+    module_page.link_page(module, page)
+    return {
+        "module_id": str(module.id),
+        "module": module.name,
+        "id": str(page.id),
+        "page_id": str(page.id),
+        "name": page.name,
+        "linked": True,
+        "message": f"Created the page “{page.name}” for module “{module.name}”.",
+    }
+
+
+def _execute_link_module_page(user, slug, args, project, project_id):
+    from plane.utils import module_page
+
+    if not _can_write_project(user, slug, project_id):
+        return {"error": MODULE_PAGE_WRITE_ERROR}
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {"error": "Module not found or access denied"}
+    if error := module_page.already_linked_error(module):
+        return {"error": error}
+    ref = args.get("page_id") or args.get("name")
+    if not ref:
+        return {"error": "Name the page to link (page_id or name)"}
+    page, error = module_page.find_project_page(project, ref, by_name=True)
+    if error:
+        return {"error": error}
+    module_page.link_page(module, page)
+    return {
+        "module_id": str(module.id),
+        "module": module.name,
+        "id": str(page.id),
+        "page_id": str(page.id),
+        "name": page.name,
+        "linked": True,
+        "message": f"Linked the page “{page.name}” to module “{module.name}”.",
+    }
+
+
+def _execute_unlink_module_page(user, slug, args, project, project_id):
+    from plane.utils import module_page
+
+    if not _can_write_project(user, slug, project_id):
+        return {"error": MODULE_PAGE_WRITE_ERROR}
+    module = _resolve_module(user, slug, project_id, args.get("module_id") or "")
+    if module is None:
+        return {"error": "Module not found or access denied"}
+    if not module.page_id:
+        return {"error": "This module has no page to unlink"}
+    page = module.page
+    page_name = page.name if page is not None else ""
+    module_page.unlink_page(module)
+    return {
+        "module_id": str(module.id),
+        "module": module.name,
+        "page_id": None,
+        "name": page_name,
+        "unlinked": True,
+        "message": f"Unlinked the page from module “{module.name}”. The page itself is kept.",
+    }
+
+
+def _describe_get_module_page(user, slug, args):
+    return "Read the module's page"
+
+
+def _describe_create_module_page(user, slug, args):
+    from plane.utils import copilot_template
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    module = _resolve_module(user, slug, str(project.id), args.get("module_id") or "") if project is not None else None
+    label = f"module “{module.name}”" if module is not None else "the module"
+    template_id = args.get("template_id")
+    if template_id:
+        resolved = copilot_template.resolve_template(project, template_id, kind="page") if project else None
+        template = resolved if not isinstance(resolved, str) else None
+        template_label = f"“{template.name}”" if template else "a template"
+        return f"Create a page for {label} from template {template_label}"
+    return f"Create a page for {label}"
+
+
+def _describe_link_module_page(user, slug, args):
+    from plane.utils import module_page
+
+    project = _resolve_project(user, slug, args.get("project_id"))
+    module = _resolve_module(user, slug, str(project.id), args.get("module_id") or "") if project is not None else None
+    module_label = f"module “{module.name}”" if module is not None else "the module"
+    page_name = ""
+    if project is not None:
+        page, _error = module_page.find_project_page(
+            project, args.get("page_id") or args.get("name") or "", by_name=True
+        )
+        page_name = page.name if page is not None else ""
+    page_label = f"page “{page_name}”" if page_name else "a page"
+    return f"Link {page_label} to {module_label}"
+
+
+def _describe_unlink_module_page(user, slug, args):
+    project = _resolve_project(user, slug, args.get("project_id"))
+    module = _resolve_module(user, slug, str(project.id), args.get("module_id") or "") if project is not None else None
+    return f"Unlink the page from module “{module.name}”" if module is not None else "Unlink the module's page"
+
+
+def _validate_create_module_page(user, slug, args):
+    from plane.utils import copilot_template, module_page
+
+    project, module, error = _module_page_target(user, slug, args)
+    if error:
+        return error
+    if problem := module_page.already_linked_error(module):
+        return problem
+    if args.get("template_id"):
+        template = copilot_template.resolve_for_target(project, args.get("template_id"), "page")
+        if isinstance(template, str):
+            return template
+        if not template.sections.exists():
+            return f"“{template.name}” has no sections to apply."
+    return None
+
+
+def _validate_link_module_page(user, slug, args):
+    from plane.utils import module_page
+
+    project, module, error = _module_page_target(user, slug, args)
+    if error:
+        return error
+    if problem := module_page.already_linked_error(module):
+        return problem
+    ref = args.get("page_id") or args.get("name")
+    if not ref:
+        return "Name the page to link (page_id or name)."
+    _page, error = module_page.find_project_page(project, ref, by_name=True)
+    return error
+
+
+def _validate_unlink_module_page(user, slug, args):
+    _project, module, error = _module_page_target(user, slug, args)
+    if error:
+        return error
+    if not module.page_id:
+        return "This module has no page to unlink."
+    return None
+
+
 TOOLS = [
     Tool(
         name="create_module",
@@ -809,6 +1030,120 @@ TOOLS = [
         execute=_execute_update_module,
         describe=_describe_update_module,
         validate=_validate_update_module,
+    ),
+    Tool(
+        name="get_module_page",
+        tier="read",
+        area="modules",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "get_module_page",
+                "description": (
+                    "Read a module's workspace page: its page id, name, access and a short text "
+                    "excerpt. Says the module has no page when none is linked."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string", "description": "Module UUID or name"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        run=_run_get_module_page,
+        describe=_describe_get_module_page,
+    ),
+    Tool(
+        name="create_module_page",
+        tier="mutating",
+        area="modules",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "create_module_page",
+                "description": (
+                    "Propose creating the one page a module owns: a blank page, or one created "
+                    "from a page template via `template_id` (page templates only; task templates "
+                    "are refused). Named after the module unless `name` is given. Refused when "
+                    "the module already has a page — unlink it first. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string", "description": "Module UUID or name"},
+                        "template_id": {
+                            "type": "string",
+                            "description": "Optional page template id or name; omit for a blank page",
+                        },
+                        "name": {"type": "string", "description": "Optional page title; defaults to the module's name"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        execute=_execute_create_module_page,
+        describe=_describe_create_module_page,
+        validate=_validate_create_module_page,
+    ),
+    Tool(
+        name="link_module_page",
+        tier="mutating",
+        area="modules",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "link_module_page",
+                "description": (
+                    "Propose linking an existing page of this project to a module as its "
+                    "workspace page. Name the page by `page_id` or by its exact `name` in the "
+                    "project. Refused when the module already has a page — unlink it first. "
+                    "Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string", "description": "Module UUID or name"},
+                        "page_id": {"type": "string", "description": "The page id (UUID)"},
+                        "name": {"type": "string", "description": "Or the page's exact name in this project"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        execute=_execute_link_module_page,
+        describe=_describe_link_module_page,
+        validate=_validate_link_module_page,
+    ),
+    Tool(
+        name="unlink_module_page",
+        tier="mutating",
+        area="modules",
+        schema={
+            "type": "function",
+            "function": {
+                "name": "unlink_module_page",
+                "description": (
+                    "Propose unlinking the page from a module. The page itself is kept in the "
+                    "project. Requires approval."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "project_id": {"type": "string"},
+                        "module_id": {"type": "string", "description": "Module UUID or name"},
+                    },
+                    "required": ["project_id", "module_id"],
+                },
+            },
+        },
+        execute=_execute_unlink_module_page,
+        describe=_describe_unlink_module_page,
+        validate=_validate_unlink_module_page,
     ),
     Tool(
         name="add_module_link",

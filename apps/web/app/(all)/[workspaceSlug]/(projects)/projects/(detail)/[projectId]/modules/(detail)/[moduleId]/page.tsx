@@ -46,7 +46,7 @@ function ModuleIssuesPage({ params }: Route.ComponentProps) {
   const project = getProjectById(projectId);
   const pageTitle = project?.name && projectModule?.name ? `${project?.name} - ${projectModule?.name}` : undefined;
   // register the open module as a copilot screen-context layer.
-  const moduleContext = useModuleScreenContext(projectModule);
+  const moduleContext = useModuleScreenContext(projectModule, activeTab);
   useCopilotContext(moduleContext);
 
   const toggleSidebar = () => {

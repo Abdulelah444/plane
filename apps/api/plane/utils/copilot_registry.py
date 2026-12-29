@@ -109,9 +109,20 @@ REGISTRY: dict[str, Entity] = {
             "modules",
             False,
             ("project_id", "query", "status"),
-            ("id", "name", "lead", "members", "description", "status", "start_date", "target_date"),
+            (
+                "id",
+                "name",
+                "lead",
+                "members",
+                "description",
+                "status",
+                "start_date",
+                "target_date",
+                "page_id",
+                "page",
+            ),
             ("module",),
-            "A group of work items in a project, with an optional lead and members.",
+            "A group of work items in a project, with an optional lead, members and one workspace page.",
         ),
         Entity(
             "view",
@@ -404,6 +415,9 @@ ENTITY_WRITE_TOOLS: dict[str, frozenset[str]] = {
             "update_module",
             "add_module_link",
             "remove_module_link",
+            "create_module_page",
+            "link_module_page",
+            "unlink_module_page",
             "add_work_items_to_module",
             "remove_work_items_from_module",
             "move_work_items",
@@ -1098,8 +1112,11 @@ def _list_comments(user, slug, filters, cursor):
 
 
 def _module_row(module) -> dict:
+    from plane.utils.module_page import live_page
+
     lead = module.lead
     members = [_display(m.member) for m in module.members.all()] if hasattr(module, "members") else []
+    page = live_page(module)
     return {
         "id": str(module.id),
         "name": module.name,
@@ -1110,6 +1127,8 @@ def _module_row(module) -> dict:
         "status": module.status or None,
         "start_date": module.start_date.isoformat() if module.start_date else None,
         "target_date": module.target_date.isoformat() if module.target_date else None,
+        "page_id": str(page.id) if page else None,
+        "page": page.name if page else None,
     }
 
 
@@ -1125,7 +1144,7 @@ def _list_modules(user, slug, filters, cursor):
         qs = qs.filter(name__icontains=query)
     if filters.get("status"):
         qs = qs.filter(status=filters["status"])
-    qs = qs.select_related("lead").prefetch_related("members").order_by("-created_at")
+    qs = qs.select_related("lead", "page").prefetch_related("members").order_by("-created_at")
     return _page_result("modules", page_queryset(qs, cursor, row_mapper=_module_row))
 
 
@@ -1625,7 +1644,9 @@ def _get_work_item(user, slug, filters, identifier):
 
 def _get_module(user, slug, filters, identifier):
     accessible = accessible_projects(user, slug).values_list("id", flat=True)
-    qs = Module.objects.filter(workspace__slug=slug, project_id__in=accessible, archived_at__isnull=True)
+    qs = Module.objects.filter(
+        workspace__slug=slug, project_id__in=accessible, archived_at__isnull=True
+    ).select_related("page")
     try:
         module = qs.filter(pk=identifier).first()
     except Exception:
