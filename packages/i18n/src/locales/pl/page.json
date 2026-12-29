@@ -141,5 +141,9 @@
       "comment": "Wątek komentarzy",
       "comment_by": "Komentarz od {name}"
     }
+  },
+  "page_display_error": {
+    "title": "Nie udało się wyświetlić tej strony",
+    "open_read_only": "Otwórz w trybie tylko do odczytu"
   }
 }

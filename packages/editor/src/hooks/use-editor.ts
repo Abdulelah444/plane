@@ -4,8 +4,9 @@
  * See the LICENSE file for details.
  */
 
+import { getSchema } from "@tiptap/core";
 import { useEditorState, useEditor as useTiptapEditor } from "@tiptap/react";
-import { useImperativeHandle, useEffect } from "react";
+import { useImperativeHandle, useEffect, useMemo } from "react";
 import type { MarkdownStorage } from "tiptap-markdown";
 // extensions
 import { CoreEditorExtensions } from "@/extensions";
@@ -13,6 +14,7 @@ import { CoreEditorExtensions } from "@/extensions";
 import { CORE_EDITOR_META } from "@/constants/meta";
 // helpers
 import { getEditorRefHelpers } from "@/helpers/editor-ref";
+import { unknownSchemaExtensions } from "@/helpers/unknown-schema";
 // props
 import { CoreEditorProps } from "@/props";
 // types
@@ -58,6 +60,61 @@ export const useEditor = (props: TEditorHookProps) => {
     value,
   } = props;
 
+  // Build the extension set once, then add a neutral placeholder for any node or
+  // mark the collaborative document carries that this schema does not know —
+  // otherwise y-tiptap throws on the unknown name and deletes the surrounding
+  // content. (`getSchema` is only needed when a provider is present.)
+  const editorExtensions = useMemo(() => {
+    const base = [
+      ...CoreEditorExtensions({
+        aiHandler,
+        disabledExtensions,
+        documentSource,
+        visualPlace,
+        editable,
+        enableHistory,
+        extendedEditorProps,
+        fileHandler,
+        flaggedExtensions,
+        getEditorMetaData,
+        isTouchDevice,
+        mentionHandler,
+        placeholder,
+        showPlaceholderOnEmpty,
+        tabIndex,
+        provider,
+      }),
+      ...extensions,
+    ];
+    if (!provider?.document) return base;
+    try {
+      const placeholders = unknownSchemaExtensions(provider.document, getSchema(base));
+      return placeholders.length ? [...base, ...placeholders] : base;
+    } catch (error) {
+      console.error("Could not check the document for unknown nodes/marks:", error);
+      return base;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    aiHandler,
+    disabledExtensions,
+    documentSource,
+    visualPlace,
+    editable,
+    enableHistory,
+    extendedEditorProps,
+    fileHandler,
+    flaggedExtensions,
+    getEditorMetaData,
+    isTouchDevice,
+    mentionHandler,
+    placeholder,
+    showPlaceholderOnEmpty,
+    tabIndex,
+    provider,
+    extensions,
+  ]);
+
   const editor = useTiptapEditor(
     {
       editable,
@@ -72,27 +129,7 @@ export const useEditor = (props: TEditorHookProps) => {
         }),
         ...editorProps,
       },
-      extensions: [
-        ...CoreEditorExtensions({
-          aiHandler,
-          disabledExtensions,
-          documentSource,
-          visualPlace,
-          editable,
-          enableHistory,
-          extendedEditorProps,
-          fileHandler,
-          flaggedExtensions,
-          getEditorMetaData,
-          isTouchDevice,
-          mentionHandler,
-          placeholder,
-          showPlaceholderOnEmpty,
-          tabIndex,
-          provider,
-        }),
-        ...extensions,
-      ],
+      extensions: editorExtensions,
       content: initialValue,
       onCreate: () => handleEditorReady?.(true),
       onTransaction: () => {

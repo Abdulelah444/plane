@@ -11,4 +11,6 @@ export * from "@/helpers/comment-mark-events";
 export * from "@/constants/document-collaborative-events";
 export * from "@/helpers/get-document-server-event";
 export * from "@/helpers/yjs-utils";
+export * from "@/helpers/schema-version";
+export * from "@/helpers/unknown-schema";
 export * from "@/types/document-collaborative-events";

@@ -350,7 +350,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         ids.add(comment.thread_id);
       }
     }
-    return Array.from(ids).toSorted();
+    return Array.from(ids);
   })();
   const resolvedThreadSignature = resolvedThreadIds.join("|");
 

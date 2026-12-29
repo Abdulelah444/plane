@@ -141,5 +141,9 @@
       "comment": "Fir comentarii",
       "comment_by": "Comentariu de la {name}"
     }
+  },
+  "page_display_error": {
+    "title": "Pagina nu a putut fi afișată",
+    "open_read_only": "Deschide doar pentru citire"
   }
 }

@@ -141,5 +141,9 @@
       "comment": "Commentaarthread",
       "comment_by": "Reactie van {name}"
     }
+  },
+  "page_display_error": {
+    "title": "Deze pagina kon niet worden weergegeven",
+    "open_read_only": "Alleen-lezen openen"
   }
 }

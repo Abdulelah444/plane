@@ -71,7 +71,8 @@
       "export_chat_named": "{title} sohbetini Markdown olarak dışa aktar",
       "chat_copied": "Kopyalandı",
       "chat_downloaded": "İndirildi",
-      "internal_steps": "Dahili adımlar"
+      "internal_steps": "Dahili adımlar",
+      "debug_schema_mismatch": "Şema uyuşmazlığı: web düzenleyici {web} ve canlı hizmet {live}. Sayfalar doğru görüntülenmeyebilir."
     },
     "message_actions": {
       "copy": "Yanıtı kopyala",

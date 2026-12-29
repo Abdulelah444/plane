@@ -71,7 +71,8 @@
       "export_chat_named": "Xuất cuộc trò chuyện {title} dưới dạng Markdown",
       "chat_copied": "Đã sao chép",
       "chat_downloaded": "Đã tải xuống",
-      "internal_steps": "Các bước nội bộ"
+      "internal_steps": "Các bước nội bộ",
+      "debug_schema_mismatch": "Sai lệch lược đồ: trình soạn thảo web {web} so với dịch vụ trực tiếp {live}. Trang có thể không hiển thị đúng."
     },
     "message_actions": {
       "copy": "Sao chép câu trả lời",

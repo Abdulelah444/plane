@@ -22,6 +22,8 @@ import re
 
 from django.db import migrations
 
+from plane.utils.migration_backup import RowBackup
+
 logger = logging.getLogger(__name__)
 
 DATA_HINT_RE = re.compile(r'\sdata-hint="[^"]*"', re.I)
@@ -48,6 +50,13 @@ def forwards(apps, schema_editor):
         model = apps.get_model("db", model_name)
         manager = model._base_manager
         batch = []
+        # Back up each row's old value before bulk_update touches it.
+        backup = RowBackup("0135_strip_data_hint", model_name)
+
+        def flush(batch, backup=backup):
+            for obj in batch:
+                backup.write(obj.pk, {field: getattr(obj, field, None)})
+            manager.bulk_update(batch, [field])
 
         queryset = manager.exclude(**{f"{field}__isnull": True}).exclude(**{f"{field}": ""})
         for obj in queryset.iterator(chunk_size=BATCH_SIZE):
@@ -64,11 +73,12 @@ def forwards(apps, schema_editor):
             setattr(obj, field, stripped)
             batch.append(obj)
             if len(batch) >= BATCH_SIZE:
-                manager.bulk_update(batch, [field])
+                flush(batch)
                 batch = []
 
         if batch:
-            manager.bulk_update(batch, [field])
+            flush(batch)
+        backup.close()
 
 
 def reverse_migrate(apps, schema_editor):

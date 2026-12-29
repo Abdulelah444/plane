@@ -71,7 +71,8 @@
       "export_chat_named": "Exportă conversația {title} ca Markdown",
       "chat_copied": "Copiat",
       "chat_downloaded": "Descărcat",
-      "internal_steps": "Pași interni"
+      "internal_steps": "Pași interni",
+      "debug_schema_mismatch": "Nepotrivire de schemă: editorul web {web} față de serviciul live {live}. Paginile s-ar putea să nu se afișeze corect."
     },
     "message_actions": {
       "copy": "Copiază răspunsul",

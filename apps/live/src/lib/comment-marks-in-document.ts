@@ -16,6 +16,7 @@
  */
 
 import { getSchema } from "@tiptap/core";
+import type { Schema } from "@tiptap/pm/model";
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 // plane imports
@@ -26,13 +27,27 @@ import {
   CommentSpot,
   CoreEditorExtensionsWithoutProps,
   DocumentEditorExtensionsWithoutProps,
+  unknownSchemaExtensions,
 } from "@plane/editor/lib";
 import type { TPageCommentMarkRequest } from "@plane/editor/lib";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
 // Same schema the document codecs use, so a body read here has the shape the
 // editor edits.
-const bodySchema = getSchema([...CoreEditorExtensionsWithoutProps, ...DocumentEditorExtensionsWithoutProps]);
+const baseExtensions = [...CoreEditorExtensionsWithoutProps, ...DocumentEditorExtensionsWithoutProps];
+const bodySchema = getSchema(baseExtensions);
+
+/**
+ * The schema to read a document with: the base schema plus a neutral
+ * placeholder for any node/mark the document carries that this build does not
+ * know. Without the placeholders y-tiptap drops the unknown content when it
+ * reads the document back.
+ */
+function schemaForDocument(document: Y.Doc, fieldName: string): Schema {
+  const placeholders = unknownSchemaExtensions(document, bodySchema, fieldName);
+  if (placeholders.length === 0) return bodySchema;
+  return getSchema([...baseExtensions, ...placeholders]);
+}
 
 export type TCommentMarkOutcome = {
   applied: boolean;
@@ -64,10 +79,11 @@ export function applyCommentMarkToDocument(
   const fragment = document.getXmlFragment(fieldName);
   if (fragment.length === 0) return { applied: false, reason: "not_found" };
 
-  const root = yXmlFragmentToProseMirrorRootNode(fragment, bodySchema);
+  const schema = schemaForDocument(document, fieldName);
+  const root = yXmlFragmentToProseMirrorRootNode(fragment, schema);
   const result = applyCommentMarkTargets(
     root,
-    bodySchema,
+    schema,
     [{ threadId: request.thread_id, quotedText: request.quoted_text, prefix: request.prefix, suffix: request.suffix }],
     CommentMark.name
   );
@@ -105,10 +121,11 @@ export function applyCommentSpotToDocument(
   const fragment = document.getXmlFragment(fieldName);
   if (fragment.length === 0) return { applied: false, reason: "not_found" };
 
-  const root = yXmlFragmentToProseMirrorRootNode(fragment, bodySchema);
+  const schema = schemaForDocument(document, fieldName);
+  const root = yXmlFragmentToProseMirrorRootNode(fragment, schema);
   const result = applyCommentSpotTargets(
     root,
-    bodySchema,
+    schema,
     [{ threadId: request.thread_id, quotedText: "", prefix: request.prefix, suffix: request.suffix }],
     CommentSpot.name
   );

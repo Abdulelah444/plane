@@ -71,7 +71,8 @@
       "export_chat_named": "チャット「{title}」を Markdown でエクスポート",
       "chat_copied": "コピーしました",
       "chat_downloaded": "ダウンロードしました",
-      "internal_steps": "内部ステップ"
+      "internal_steps": "内部ステップ",
+      "debug_schema_mismatch": "スキーマの不一致：Web エディター {web} とライブサービス {live}。ページが正しく表示されない可能性があります。"
     },
     "message_actions": {
       "copy": "回答をコピー",

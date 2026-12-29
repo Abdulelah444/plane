@@ -71,7 +71,8 @@
       "export_chat_named": "Експортувати чат {title} як Markdown",
       "chat_copied": "Скопійовано",
       "chat_downloaded": "Завантажено",
-      "internal_steps": "Внутрішні кроки"
+      "internal_steps": "Внутрішні кроки",
+      "debug_schema_mismatch": "Невідповідність схеми: веб-редактор {web} і live-сервіс {live}. Сторінки можуть відображатися неправильно."
     },
     "message_actions": {
       "copy": "Копіювати відповідь",

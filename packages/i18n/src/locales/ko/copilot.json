@@ -71,7 +71,8 @@
       "export_chat_named": "채팅 {title}을(를) Markdown으로 내보내기",
       "chat_copied": "복사됨",
       "chat_downloaded": "다운로드됨",
-      "internal_steps": "내부 단계"
+      "internal_steps": "내부 단계",
+      "debug_schema_mismatch": "스키마 불일치: 웹 편집기 {web} 및 라이브 서비스 {live}. 페이지가 올바르게 표시되지 않을 수 있습니다."
     },
     "message_actions": {
       "copy": "답변 복사",

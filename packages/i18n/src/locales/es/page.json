@@ -141,5 +141,9 @@
       "comment": "Hilo de comentarios",
       "comment_by": "Comentario de {name}"
     }
+  },
+  "page_display_error": {
+    "title": "No se pudo mostrar esta página",
+    "open_read_only": "Abrir en modo solo lectura"
   }
 }

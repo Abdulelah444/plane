@@ -71,7 +71,8 @@
       "export_chat_named": "將對話 {title} 匯出為 Markdown",
       "chat_copied": "已複製",
       "chat_downloaded": "已下載",
-      "internal_steps": "內部步驟"
+      "internal_steps": "內部步驟",
+      "debug_schema_mismatch": "結構描述不符：Web 編輯器 {web} 與即時服務 {live} 不一致。頁面可能無法正確顯示。"
     },
     "message_actions": {
       "copy": "複製回答",

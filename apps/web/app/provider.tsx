@@ -12,6 +12,8 @@ import { TranslationProvider } from "@plane/i18n";
 import { PlaneToastProvider } from "@plane/blocks/toast";
 // mobx store provider
 import { StoreProvider } from "@/lib/store-context";
+// components
+import { DocumentSchemaCheck } from "@/components/common/document-schema-check";
 
 // lazy imports
 const AppProgressBar = lazy(function AppProgressBar() {
@@ -36,6 +38,7 @@ export function AppProvider(props: IAppProvider) {
   return (
     <StoreProvider>
       <>
+        <DocumentSchemaCheck />
         <AppProgressBar />
         <TranslationProvider>
           {/* The toast viewport is a provider that calls `useTranslation`, so it sits inside

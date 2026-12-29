@@ -694,6 +694,10 @@ INLINE_SAFE_MIME_TYPES: frozenset[str] = frozenset(["image/jpeg", "image/jpg", "
 # Seed directory path
 SEED_DIR = os.path.join(BASE_DIR, "seeds")
 
+# Where content-migration backups of touched rows are written (see
+# plane.utils.migration_backup). Defaults next to the app's BASE_DIR.
+MIGRATION_BACKUP_DIR = os.environ.get("MIGRATION_BACKUP_DIR") or os.path.join(BASE_DIR, "migration_backups")
+
 ENABLE_DRF_SPECTACULAR = os.environ.get("ENABLE_DRF_SPECTACULAR", "0") == "1"
 
 if ENABLE_DRF_SPECTACULAR:

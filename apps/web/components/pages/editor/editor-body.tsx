@@ -53,6 +53,7 @@ import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { AIService } from "@/services/ai.service";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
+import { PageEditorErrorBoundary } from "./page-editor-error-boundary";
 import { setToast } from "@plane/blocks/toast";
 
 const aiService = new AIService();
@@ -371,58 +372,60 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
               The document body could not be read. It has been left untouched; ask an administrator to check it.
             </div>
           ) : (
-            <CollaborativeDocumentEditorWithRef
-              editable={isContentEditable}
-              id={pageId}
-              fileHandler={config.fileHandler}
-              handleEditorReady={handleEditorReady}
-              ref={editorForwardRef}
-              titleRef={titleEditorRef}
-              containerClassName="h-full p-0 pb-64"
-              displayConfig={displayConfig}
-              getEditorMetaData={getEditorMetaData}
-              mentionHandler={{
-                searchCallback: async (query) => {
-                  const res = await fetchMentions(query);
-                  if (!res) throw new Error("Failed in fetching mentions");
-                  return res;
-                },
-                // oxlint-disable-next-line no-shadow
-                renderComponent: (props) => <EditorMentionsRoot {...props} />,
-                getMentionedEntityDetails: (id: string) => ({ display_name: getUserDetails(id)?.display_name ?? "" }),
-              }}
-              updatePageProperties={updatePageProperties}
-              realtimeConfig={realtimeConfig}
-              serverHandler={serverHandler}
-              user={userConfig}
-              disabledExtensions={documentEditorExtensions.disabled}
-              flaggedExtensions={documentEditorExtensions.flagged}
-              aiHandler={{
-                currentSectionVersion,
-                onRefreshSection: handleRefreshSection,
-                onPickTemplate: handlePickTemplate,
-                onRegenerateSection: handleRegenerateSection,
-                // The page body names itself, so the review dialog says where an
-                // accepted draft lands and can hand a long ask to the Copilot.
-                onInlineEdit: (params) =>
-                  onInlineEdit({ ...params, allowBackground: true, targetLabel: "the page body" }),
-                // What to do with a selected passage, inferred from the page it is on.
-                selectionAI: pageSelectionAI,
-              }}
-              onAssetChange={updateAssetsList}
-              extendedEditorProps={extendedEditorProps}
-              isFetchingFallbackBinary={isFetchingFallbackBinary}
-              // A body that could not be loaded is reported, not drawn as source text: an
-              // edit to that text would save it back over the page. An empty page (or one
-              // still arriving) is a normal, empty body.
-              selectionActions={{
-                ...pageCommentThreads?.selectionActions,
-                ...pageAiMenuActions,
-                // The selection bar's "Ask copilot" button and the right-click menu's row are the one
-                // hook, so the body carries neither without the other.
-                ...writingSelectionActions,
-              }}
-            />
+            <PageEditorErrorBoundary page={page} projectId={projectId} workspaceSlug={workspaceSlug}>
+              <CollaborativeDocumentEditorWithRef
+                editable={isContentEditable}
+                id={pageId}
+                fileHandler={config.fileHandler}
+                handleEditorReady={handleEditorReady}
+                ref={editorForwardRef}
+                titleRef={titleEditorRef}
+                containerClassName="h-full p-0 pb-64"
+                displayConfig={displayConfig}
+                getEditorMetaData={getEditorMetaData}
+                mentionHandler={{
+                  searchCallback: async (query) => {
+                    const res = await fetchMentions(query);
+                    if (!res) throw new Error("Failed in fetching mentions");
+                    return res;
+                  },
+                  // oxlint-disable-next-line no-shadow
+                  renderComponent: (props) => <EditorMentionsRoot {...props} />,
+                  getMentionedEntityDetails: (id: string) => ({ display_name: getUserDetails(id)?.display_name ?? "" }),
+                }}
+                updatePageProperties={updatePageProperties}
+                realtimeConfig={realtimeConfig}
+                serverHandler={serverHandler}
+                user={userConfig}
+                disabledExtensions={documentEditorExtensions.disabled}
+                flaggedExtensions={documentEditorExtensions.flagged}
+                aiHandler={{
+                  currentSectionVersion,
+                  onRefreshSection: handleRefreshSection,
+                  onPickTemplate: handlePickTemplate,
+                  onRegenerateSection: handleRegenerateSection,
+                  // The page body names itself, so the review dialog says where an
+                  // accepted draft lands and can hand a long ask to the Copilot.
+                  onInlineEdit: (params) =>
+                    onInlineEdit({ ...params, allowBackground: true, targetLabel: "the page body" }),
+                  // What to do with a selected passage, inferred from the page it is on.
+                  selectionAI: pageSelectionAI,
+                }}
+                onAssetChange={updateAssetsList}
+                extendedEditorProps={extendedEditorProps}
+                isFetchingFallbackBinary={isFetchingFallbackBinary}
+                // A body that could not be loaded is reported, not drawn as source text: an
+                // edit to that text would save it back over the page. An empty page (or one
+                // still arriving) is a normal, empty body.
+                selectionActions={{
+                  ...pageCommentThreads?.selectionActions,
+                  ...pageAiMenuActions,
+                  // The selection bar's "Ask copilot" button and the right-click menu's row are the one
+                  // hook, so the body carries neither without the other.
+                  ...writingSelectionActions,
+                }}
+              />
+            </PageEditorErrorBoundary>
           )}
           <GenerateSectionsModal
             isOpen={isSectionModalOpen}

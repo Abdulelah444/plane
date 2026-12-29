@@ -141,5 +141,9 @@
       "comment": "Vlákno komentářů",
       "comment_by": "Komentář od {name}"
     }
+  },
+  "page_display_error": {
+    "title": "Stránku se nepodařilo zobrazit",
+    "open_read_only": "Otevřít jen pro čtení"
   }
 }

@@ -71,7 +71,8 @@
       "export_chat_named": "ჩატის {title} ექსპორტი Markdown-ად",
       "chat_copied": "დაკოპირებულია",
       "chat_downloaded": "ჩამოტვირთულია",
-      "internal_steps": "შიდა ნაბიჯები"
+      "internal_steps": "შიდა ნაბიჯები",
+      "debug_schema_mismatch": "სქემის შეუთანხმებლობა: ვებ რედაქტორი {web} და live სერვისი {live}. გვერდები შესაძლოა არასწორად გამოჩნდეს."
     },
     "message_actions": {
       "copy": "პასუხის კოპირება",

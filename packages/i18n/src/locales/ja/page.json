@@ -141,5 +141,9 @@
       "comment": "コメントスレッド",
       "comment_by": "{name} のコメント"
     }
+  },
+  "page_display_error": {
+    "title": "このページを表示できませんでした",
+    "open_read_only": "読み取り専用で開く"
   }
 }

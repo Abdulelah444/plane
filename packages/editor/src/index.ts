@@ -69,6 +69,10 @@ export {
 export type { TApplyCommentMarksResult } from "@/helpers/comment-mark-doc";
 export type { CommentMarkOptions, CommentSpotOptions } from "@/extensions/comment";
 export { CommentGutter } from "@/components/editors/comment-gutter";
+export { collectDocumentNames, unknownSchemaExtensions, unknownSchemaNames } from "@/helpers/unknown-schema";
+export type { TUnknownSchemaNames } from "@/helpers/unknown-schema";
+export { DOCUMENT_SCHEMA_VERSION, documentSchemaFingerprint } from "@/helpers/schema-version";
+export type { TDocumentSchemaVersion } from "@/helpers/schema-version";
 export { getCommentSpotFromSelection, insertCommentSpotAtSelection, removeCommentSpot } from "@/helpers/comment-spot";
 export type { TCommentSpotInsertResult } from "@/helpers/comment-spot";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";

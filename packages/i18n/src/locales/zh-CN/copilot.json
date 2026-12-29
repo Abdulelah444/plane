@@ -71,7 +71,8 @@
       "export_chat_named": "将对话 {title} 导出为 Markdown",
       "chat_copied": "已复制",
       "chat_downloaded": "已下载",
-      "internal_steps": "内部步骤"
+      "internal_steps": "内部步骤",
+      "debug_schema_mismatch": "模式不匹配：Web 编辑器 {web} 与实时服务 {live} 不一致。页面可能无法正确显示。"
     },
     "message_actions": {
       "copy": "复制回答",

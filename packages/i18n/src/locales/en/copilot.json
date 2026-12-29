@@ -71,7 +71,8 @@
       "export_chat_named": "Export chat {title} as Markdown",
       "chat_copied": "Copied",
       "chat_downloaded": "Downloaded",
-      "internal_steps": "Internal steps"
+      "internal_steps": "Internal steps",
+      "debug_schema_mismatch": "Schema mismatch: web editor {web} vs live service {live}. Pages may not render correctly."
     },
     "message_actions": {
       "copy": "Copy answer",

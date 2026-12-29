@@ -141,5 +141,9 @@
       "comment": "Yorum dizisi",
       "comment_by": "{name} yorumu"
     }
+  },
+  "page_display_error": {
+    "title": "Bu sayfa görüntülenemedi",
+    "open_read_only": "Salt okunur olarak aç"
   }
 }

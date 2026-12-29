@@ -72,6 +72,7 @@ import { copilotSuggestions } from "./copilot-suggestions";
 import { useFloatingWindowGeometry } from "./window-geometry";
 import type { TCopilotContextChip } from "@/store/copilot-context.store";
 import { mergeScreenContext } from "@/store/copilot-context.store";
+import { documentSchemaStore } from "@/store/document-schema.store";
 import { lookupLabel } from "@/store/copilot-tool-labels";
 
 type Props = {
@@ -2061,7 +2062,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     </div>
                   )}
 
-                  {isCopilotAdmin && chips.length > 0 && (
+                  {isCopilotAdmin && (chips.length > 0 || documentSchemaStore.mismatch) && (
                     <details className="mb-2 rounded-md border border-subtle bg-layer-1 px-2 py-1.5">
                       <summary className="cursor-pointer text-caption-sm-regular text-tertiary">
                         {t("copilot.panel.debug_what_copilot_sees")}
@@ -2069,6 +2070,20 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       <p className="font-mono mt-1 text-caption-xs-regular text-tertiary" data-testid="build-commit">
                         {BUILD_LABEL}
                       </p>
+                      {documentSchemaStore.mismatch && (
+                        <p
+                          className="mt-1 rounded-sm border border-warning-subtle bg-warning-subtle px-2 py-1 text-caption-xs-regular text-warning-primary"
+                          role="alert"
+                          data-testid="document-schema-mismatch"
+                        >
+                          {t("copilot.panel.debug_schema_mismatch", {
+                            web: `${documentSchemaStore.web.schema_version} (${documentSchemaStore.web.fingerprint})`,
+                            live: documentSchemaStore.live
+                              ? `${documentSchemaStore.live.schema_version} (${documentSchemaStore.live.fingerprint})`
+                              : "—",
+                          })}
+                        </p>
+                      )}
                       <pre
                         className="font-mono mt-1 overflow-x-auto text-caption-xs-regular break-all whitespace-pre-wrap text-secondary"
                         data-testid="copilot-context-debug"

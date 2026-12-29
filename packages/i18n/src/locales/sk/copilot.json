@@ -71,7 +71,8 @@
       "export_chat_named": "Exportovať chat {title} ako Markdown",
       "chat_copied": "Skopírované",
       "chat_downloaded": "Stiahnuté",
-      "internal_steps": "Interné kroky"
+      "internal_steps": "Interné kroky",
+      "debug_schema_mismatch": "Nezhoda schémy: webový editor {web} oproti live službe {live}. Stránky sa nemusia zobraziť správne."
     },
     "message_actions": {
       "copy": "Kopírovať odpoveď",

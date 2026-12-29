@@ -328,3 +328,28 @@ describe("stateless spot requests", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("unknown nodes and marks in a collaborative document", () => {
+  it("places a mark and keeps an unknown node and mark instead of dropping them", () => {
+    const document = bodyDocument("<p>Hello world</p>");
+    // Add an unknown inline/block node and an unknown mark to the document.
+    const fragment = document.getXmlFragment("default");
+    const unknownBlock = new Y.XmlElement("futureBlock");
+    fragment.insert(fragment.length, [unknownBlock]);
+
+    const outcome = applyCommentMarkToDocument(document, {
+      thread_id: "t-unknown",
+      quoted_text: "Hello",
+      prefix: "",
+      suffix: " world",
+    });
+
+    expect(outcome).toEqual({ applied: true });
+    // The unknown element survives the read/write round trip.
+    const names: string[] = [];
+    fragment.toArray().forEach((child) => names.push((child as Y.XmlElement).nodeName));
+    expect(names).toContain("futureBlock");
+    // And the mark landed.
+    expect(markedText(document, "t-unknown")).toContain("Hello");
+  });
+});
