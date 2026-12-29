@@ -8,7 +8,7 @@ import { update, concat, set, sortBy } from "lodash-es";
 import { action, computed, observable, makeObservable, runInAction } from "mobx";
 import { computedFn } from "mobx-utils";
 // types
-import type { IModule, ILinkDetails, TModulePlotType } from "@plane/types";
+import type { IModule, ILinkDetails, TModulePlotType, TPage } from "@plane/types";
 import type { DistributionUpdates } from "@plane/utils";
 import { updateDistribution, orderModules, shouldFilterModule } from "@plane/utils";
 // helpers
@@ -71,6 +71,15 @@ export interface IModuleStore {
     data: Partial<ILinkDetails>
   ) => Promise<ILinkDetails>;
   deleteModuleLink: (workspaceSlug: string, projectId: string, moduleId: string, linkId: string) => Promise<void>;
+  // module workspace page
+  createModulePage: (
+    workspaceSlug: string,
+    projectId: string,
+    moduleId: string,
+    data?: { page_id?: string; template_id?: string }
+  ) => Promise<TPage>;
+  linkModulePage: (workspaceSlug: string, projectId: string, moduleId: string, pageId: string) => Promise<TPage>;
+  unlinkModulePage: (workspaceSlug: string, projectId: string, moduleId: string) => Promise<void>;
   // favorites
   addModuleToFavorites: (workspaceSlug: string, projectId: string, moduleId: string) => Promise<void>;
   removeModuleFromFavorites: (workspaceSlug: string, projectId: string, moduleId: string) => Promise<void>;
@@ -116,6 +125,9 @@ export class ModulesStore implements IModuleStore {
       createModuleLink: action,
       updateModuleLink: action,
       deleteModuleLink: action,
+      createModulePage: action,
+      linkModulePage: action,
+      unlinkModulePage: action,
       addModuleToFavorites: action,
       removeModuleFromFavorites: action,
       archiveModule: action,
@@ -459,6 +471,7 @@ export class ModulesStore implements IModuleStore {
         delete this.moduleMap[moduleId];
         if (this.rootStore.favorite.entityMap[moduleId]) this.rootStore.favorite.removeFavoriteFromStore(moduleId);
       });
+      return;
     });
   };
 
@@ -476,15 +489,11 @@ export class ModulesStore implements IModuleStore {
     moduleId: string,
     data: Partial<ILinkDetails>
   ) => {
-    try {
-      const moduleLink = await this.moduleService.createModuleLink(workspaceSlug, projectId, moduleId, data);
-      runInAction(() => {
-        update(this.moduleMap, [moduleId, "link_module"], (moduleLinks = []) => concat(moduleLinks, moduleLink));
-      });
-      return moduleLink;
-    } catch (error) {
-      throw error;
-    }
+    const moduleLink = await this.moduleService.createModuleLink(workspaceSlug, projectId, moduleId, data);
+    runInAction(() => {
+      update(this.moduleMap, [moduleId, "link_module"], (moduleLinks = []) => concat(moduleLinks, moduleLink));
+    });
+    return moduleLink;
   };
 
   /**
@@ -530,17 +539,63 @@ export class ModulesStore implements IModuleStore {
    * @param linkId
    */
   deleteModuleLink = async (workspaceSlug: string, projectId: string, moduleId: string, linkId: string) => {
-    try {
-      const moduleLink = await this.moduleService.deleteModuleLink(workspaceSlug, projectId, moduleId, linkId);
-      runInAction(() => {
-        update(this.moduleMap, [moduleId, "link_module"], (moduleLinks = []) =>
-          moduleLinks.filter((link: ILinkDetails) => link.id !== linkId)
-        );
-      });
-      return moduleLink;
-    } catch (error) {
-      throw error;
-    }
+    const moduleLink = await this.moduleService.deleteModuleLink(workspaceSlug, projectId, moduleId, linkId);
+    runInAction(() => {
+      update(this.moduleMap, [moduleId, "link_module"], (moduleLinks = []) =>
+        moduleLinks.filter((link: ILinkDetails) => link.id !== linkId)
+      );
+    });
+    return moduleLink;
+  };
+
+  /**
+   * @description creates or links the module's workspace page
+   * @param workspaceSlug
+   * @param projectId
+   * @param moduleId
+   * @param data
+   * @returns TPage
+   */
+  createModulePage = async (
+    workspaceSlug: string,
+    projectId: string,
+    moduleId: string,
+    data: { page_id?: string; template_id?: string } = {}
+  ) => {
+    const page = await this.moduleService.createModulePage(workspaceSlug, projectId, moduleId, data);
+    runInAction(() => {
+      set(this.moduleMap, [moduleId, "page_id"], page?.id ?? null);
+    });
+    return page;
+  };
+
+  /**
+   * @description links an existing project page as the module's workspace page
+   * @param workspaceSlug
+   * @param projectId
+   * @param moduleId
+   * @param pageId
+   * @returns TPage
+   */
+  linkModulePage = async (workspaceSlug: string, projectId: string, moduleId: string, pageId: string) => {
+    const page = await this.moduleService.linkModulePage(workspaceSlug, projectId, moduleId, pageId);
+    runInAction(() => {
+      set(this.moduleMap, [moduleId, "page_id"], page?.id ?? null);
+    });
+    return page;
+  };
+
+  /**
+   * @description unlinks the module's workspace page (never deletes it)
+   * @param workspaceSlug
+   * @param projectId
+   * @param moduleId
+   */
+  unlinkModulePage = async (workspaceSlug: string, projectId: string, moduleId: string) => {
+    await this.moduleService.unlinkModulePage(workspaceSlug, projectId, moduleId);
+    runInAction(() => {
+      set(this.moduleMap, [moduleId, "page_id"], null);
+    });
   };
 
   /**
@@ -611,6 +666,7 @@ export class ModulesStore implements IModuleStore {
           set(this.moduleMap, [moduleId, "archived_at"], response.archived_at);
           if (this.rootStore.favorite.entityMap[moduleId]) this.rootStore.favorite.removeFavoriteFromStore(moduleId);
         });
+        return;
       })
       .catch((error) => {
         console.error("Failed to archive module in module store", error);
@@ -633,6 +689,7 @@ export class ModulesStore implements IModuleStore {
         runInAction(() => {
           set(this.moduleMap, [moduleId, "archived_at"], null);
         });
+        return;
       })
       .catch((error) => {
         console.error("Failed to restore module in module store", error);

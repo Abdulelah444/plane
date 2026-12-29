@@ -136,6 +136,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "project-module-issues": "entity:module",
     "project-issue-module-links": "entity:module",
     "issue-module": "entity:module",
+    "module-page": "entity:module",
     "workspace-modules": "entity:module",
     # Cycles.
     "project-cycle": "entity:cycle",

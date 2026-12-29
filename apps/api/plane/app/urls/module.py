@@ -12,6 +12,7 @@ from plane.app.views import (
     ModuleFavoriteViewSet,
     ModuleUserPropertiesEndpoint,
     ModuleArchiveUnarchiveEndpoint,
+    ModulePageEndpoint,
 )
 
 
@@ -91,6 +92,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/modules/<uuid:module_id>/archive/",
         ModuleArchiveUnarchiveEndpoint.as_view(),
         name="module-archive-unarchive",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/modules/<uuid:module_id>/page/",
+        ModulePageEndpoint.as_view(),
+        name="module-page",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/archived-modules/",

@@ -6,7 +6,7 @@
 
 // types
 import { API_BASE_URL } from "@plane/constants";
-import type { IModule, ILinkDetails, ModuleLink, TIssuesResponse } from "@plane/types";
+import type { IModule, ILinkDetails, ModuleLink, TIssuesResponse, TPage } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
 
@@ -70,6 +70,38 @@ export class ModuleService extends APIService {
 
   async deleteModule(workspaceSlug: string, projectId: string, moduleId: string): Promise<any> {
     return this.delete(`/api/workspaces/${workspaceSlug}/projects/${projectId}/modules/${moduleId}/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /**
+   * Create the module's workspace page. Pass `{ page_id }` to link an existing
+   * project page, `{ template_id }` to create one from a page template, or
+   * nothing for a blank page.
+   */
+  async createModulePage(
+    workspaceSlug: string,
+    projectId: string,
+    moduleId: string,
+    data: { page_id?: string; template_id?: string } = {}
+  ): Promise<TPage> {
+    return this.post(`/api/workspaces/${workspaceSlug}/projects/${projectId}/modules/${moduleId}/page/`, data)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Link an existing project page as the module's page. */
+  async linkModulePage(workspaceSlug: string, projectId: string, moduleId: string, pageId: string): Promise<TPage> {
+    return this.createModulePage(workspaceSlug, projectId, moduleId, { page_id: pageId });
+  }
+
+  /** Unlink the module's page. The page itself is never deleted. */
+  async unlinkModulePage(workspaceSlug: string, projectId: string, moduleId: string): Promise<void> {
+    return this.delete(`/api/workspaces/${workspaceSlug}/projects/${projectId}/modules/${moduleId}/page/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

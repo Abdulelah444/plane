@@ -179,6 +179,8 @@ from .module.issue import ModuleIssueViewSet
 
 from .module.archive import ModuleArchiveUnarchiveEndpoint
 
+from .module.page import ModulePageEndpoint
+
 from .api import ApiTokenEndpoint
 
 from .page.base import (
@@ -335,3 +337,4 @@ from .vault import (
 )
 
 from .template import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
+

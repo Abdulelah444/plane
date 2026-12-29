@@ -79,6 +79,8 @@ export interface IModule {
   member_ids: string[];
   link_module?: ILinkDetails[];
   sub_issues?: number;
+  /** The module workspace page, or null when unlinked / the page is deleted or archived. */
+  page_id?: string | null;
   is_favorite: boolean;
   sort_order: number;
   view_props: {

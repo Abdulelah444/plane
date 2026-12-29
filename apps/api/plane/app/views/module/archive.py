@@ -180,8 +180,17 @@ class ModuleArchiveUnarchiveEndpoint(BaseAPIView):
             Module.objects.filter(workspace__slug=self.kwargs.get("slug"))
             .filter(project_id=self.kwargs.get("project_id"))
             .filter(archived_at__isnull=False)
+            .annotate(
+                live_page_id=Case(
+                    When(page__isnull=True, then=None),
+                    When(page__deleted_at__isnull=False, then=None),
+                    When(page__archived_at__isnull=False, then=None),
+                    default=F("page_id"),
+                    output_field=UUIDField(),
+                )
+            )
             .annotate(is_favorite=Exists(favorite_subquery))
-            .select_related("workspace", "project", "lead")
+            .select_related("workspace", "project", "lead", "page")
             .prefetch_related("members")
             .prefetch_related(
                 Prefetch(
@@ -288,7 +297,10 @@ class ModuleArchiveUnarchiveEndpoint(BaseAPIView):
                 "created_at",
                 "updated_at",
                 "archived_at",
+                "live_page_id",
             )
+            for row in modules:
+                row["page_id"] = row.pop("live_page_id", None)
             datetime_fields = ["created_at", "updated_at"]
             modules = user_timezone_converter(modules, datetime_fields, request.user.user_timezone)
             return Response(modules, status=status.HTTP_200_OK)

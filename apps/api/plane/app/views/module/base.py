@@ -70,6 +70,16 @@ from plane.bgtasks.recent_visited_task import recent_visited_task
 from plane.utils.host import base_host
 
 
+def _live_page_key(rows):
+    """Expose the ``live_page_id`` annotation as ``page_id`` in values() rows."""
+    if isinstance(rows, dict):
+        rows["page_id"] = rows.pop("live_page_id", None)
+        return rows
+    for row in rows:
+        row["page_id"] = row.pop("live_page_id", None)
+    return rows
+
+
 class ModuleViewSet(BaseViewSet):
     model = Module
     webhook_event = "module"
@@ -215,8 +225,18 @@ class ModuleViewSet(BaseViewSet):
             .get_queryset()
             .filter(project_id=self.kwargs.get("project_id"))
             .filter(workspace__slug=self.kwargs.get("slug"))
+            .annotate(
+                live_page_id=Case(
+                    When(page__isnull=True, then=None),
+                    When(page__deleted_at__isnull=False, then=None),
+                    When(page__archived_at__isnull=False, then=None),
+                    default=F("page_id"),
+                    output_field=UUIDField(),
+                )
+            )
             .annotate(is_favorite=Exists(favorite_subquery))
             .prefetch_related("members")
+            .select_related("page")
             .prefetch_related(
                 Prefetch(
                     "link_module",
@@ -335,8 +355,10 @@ class ModuleViewSet(BaseViewSet):
                     "backlog_issues",
                     "created_at",
                     "updated_at",
+                    "live_page_id",
                 )
             ).first()
+            module = _live_page_key(module)
             # Send the model activity
             model_activity.delay(
                 model_name="module",
@@ -389,7 +411,9 @@ class ModuleViewSet(BaseViewSet):
                 "backlog_issues",
                 "created_at",
                 "updated_at",
+                "live_page_id",
             )
+            modules = _live_page_key(modules)
             datetime_fields = ["created_at", "updated_at"]
             modules = user_timezone_converter(modules, datetime_fields, request.user.user_timezone)
         return Response(modules, status=status.HTTP_200_OK)
@@ -704,7 +728,9 @@ class ModuleViewSet(BaseViewSet):
                 "backlog_issues",
                 "created_at",
                 "updated_at",
+                "live_page_id",
             ).first()
+            module = _live_page_key(module)
 
             # Send the model activity
             model_activity.delay(

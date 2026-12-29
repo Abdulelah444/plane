@@ -97,6 +97,15 @@ class Module(ProjectBaseModel):
     external_id = models.CharField(max_length=255, blank=True, null=True)
     archived_at = models.DateTimeField(null=True)
     logo_props = models.JSONField(default=dict)
+    # The module's workspace page: one project page per module, unlinked (not
+    # deleted) when the page goes, and set to NULL when the page is deleted.
+    page = models.ForeignKey(
+        "db.Page",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="module_pages",
+    )
 
     class Meta:
         unique_together = ["name", "project", "deleted_at"]

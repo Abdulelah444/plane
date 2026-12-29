@@ -24,6 +24,21 @@ from plane.db.models import (
 )
 
 
+def module_page_id(obj):
+    """The module's linked page id, or None when the page is deleted or archived.
+
+    Prefers the ``live_page_id`` annotation the module views add (no extra join);
+    on an unannotated instance it reads the ``page`` relation.
+    """
+    if "live_page_id" in obj.__dict__:
+        value = obj.__dict__["live_page_id"]
+        return str(value) if value is not None else None
+    page = getattr(obj, "page", None)
+    if page is None or page.deleted_at is not None or page.archived_at is not None:
+        return None
+    return str(page.id)
+
+
 class ModuleWriteSerializer(BaseSerializer):
     lead_id = serializers.PrimaryKeyRelatedField(
         source="lead", queryset=User.objects.all(), required=False, allow_null=True
@@ -46,6 +61,8 @@ class ModuleWriteSerializer(BaseSerializer):
             "updated_at",
             "archived_at",
             "deleted_at",
+            # The module page is set only through the modules/<id>/page/ endpoint.
+            "page",
         ]
 
     def to_representation(self, instance):
@@ -129,6 +146,11 @@ class ModuleWriteSerializer(BaseSerializer):
 
 
 class ModuleFlatSerializer(BaseSerializer):
+    page_id = serializers.SerializerMethodField()
+
+    def get_page_id(self, obj):
+        return module_page_id(obj)
+
     class Meta:
         model = Module
         fields = "__all__"
@@ -222,6 +244,13 @@ class ModuleSerializer(DynamicBaseSerializer):
     backlog_issues = serializers.IntegerField(read_only=True)
     total_estimate_points = serializers.FloatField(read_only=True)
     completed_estimate_points = serializers.FloatField(read_only=True)
+    # Null when the linked page is gone, soft-deleted or archived. The
+    # ``live_page_id`` queryset annotation answers it without a join, and the
+    # serialized ``page`` relation covers instances that were not annotated.
+    page_id = serializers.SerializerMethodField()
+
+    def get_page_id(self, obj):
+        return module_page_id(obj)
 
     class Meta:
         model = Module
@@ -245,6 +274,7 @@ class ModuleSerializer(DynamicBaseSerializer):
             "external_source",
             "external_id",
             "logo_props",
+            "page_id",
             # computed fields
             "total_estimate_points",
             "completed_estimate_points",
