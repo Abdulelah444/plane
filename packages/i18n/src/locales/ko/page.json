@@ -136,6 +136,10 @@
       "comment": "댓글",
       "general": "이 페이지",
       "general_comment": "이 페이지에 대한 댓글"
+    },
+    "aria": {
+      "comment": "댓글 스레드",
+      "comment_by": "{name}님의 댓글"
     }
   }
 }

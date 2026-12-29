@@ -136,6 +136,10 @@
       "comment": "评论",
       "general": "此页面",
       "general_comment": "关于此页面的评论"
+    },
+    "aria": {
+      "comment": "评论线程",
+      "comment_by": "{name} 的评论"
     }
   }
 }

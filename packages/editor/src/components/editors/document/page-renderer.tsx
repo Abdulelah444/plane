@@ -111,6 +111,9 @@ export function PageRenderer(props: Props) {
             <CommentGutter
               editor={editor}
               onCommentThreadClick={selectionActions?.onCommentThreadClick}
+              onCommentThreadHover={selectionActions?.onCommentThreadHover}
+              activeThreadId={selectionActions?.activeCommentThreadId}
+              getThreadLabel={selectionActions?.getCommentThreadLabel}
               label={selectionActions?.commentLabel}
             />
             <EditorWritingMenu editor={editor} selectionActions={selectionActions} />

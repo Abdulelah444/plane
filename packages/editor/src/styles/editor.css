@@ -542,6 +542,17 @@ span[data-name][data-type="emoji"] img {
 .ProseMirror mark[data-comment-thread-id].comment-thread-flash {
   animation: comment-thread-flash 1.4s ease-out;
 }
+/* Hovering a bubble or the pane row outlines the matching text, and hovering
+   the text outlines its bubble (the gutter mirrors this class). */
+.ProseMirror mark[data-comment-thread-id].comment-thread-active {
+  background-color: var(--editor-colors-comment-highlight-hover, rgba(250, 204, 21, 0.34));
+  outline: 2px solid var(--editor-colors-comment-spot, rgba(250, 204, 21, 0.9));
+  outline-offset: 1px;
+}
+.ProseMirror mark[data-comment-thread-id]:focus-visible {
+  outline: 2px solid var(--editor-colors-comment-spot, rgba(250, 204, 21, 0.9));
+  outline-offset: 1px;
+}
 
 /* A spot comment: a zero-width inline marker drawn as a small comment glyph at
    the caret. The element itself takes no width, so it never shifts the text. */
@@ -575,6 +586,10 @@ span[data-name][data-type="emoji"] img {
 .ProseMirror comment-spot[data-comment-thread-id].comment-thread-flash::after {
   animation: comment-spot-flash 1.4s ease-out;
 }
+.ProseMirror comment-spot[data-comment-thread-id].comment-thread-active::after,
+.ProseMirror comment-spot[data-comment-thread-id]:focus-visible::after {
+  box-shadow: 0 0 0 3px var(--editor-colors-comment-highlight-flash, rgba(250, 204, 21, 0.6));
+}
 @keyframes comment-spot-flash {
   0% {
     box-shadow: 0 0 0 4px var(--editor-colors-comment-highlight-flash, rgba(250, 204, 21, 0.6));
@@ -590,4 +605,7 @@ span[data-name][data-type="emoji"] img {
 }
 .comment-gutter-bubble.comment-thread-resolved {
   opacity: 0.45;
+}
+.comment-gutter-bubble.comment-thread-active {
+  border-color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
 }

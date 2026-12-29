@@ -136,6 +136,10 @@
       "comment": "Comentariu",
       "general": "Pe această pagină",
       "general_comment": "Comentariu la această pagină"
+    },
+    "aria": {
+      "comment": "Fir comentarii",
+      "comment_by": "Comentariu de la {name}"
     }
   }
 }

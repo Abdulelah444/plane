@@ -12,6 +12,8 @@ export const COMMENT_MARK_ATTRIBUTE = "data-comment-thread-id";
 
 export type CommentMarkOptions = {
   HTMLAttributes: Record<string, unknown>;
+  /** Accessible name of a range mark; the host replaces it per thread. */
+  ariaLabel: string;
 };
 
 declare module "@tiptap/core" {
@@ -51,6 +53,7 @@ export const CommentMark = Mark.create<CommentMarkOptions>({
   addOptions() {
     return {
       HTMLAttributes: {},
+      ariaLabel: "Comment thread",
     };
   },
 
@@ -82,7 +85,15 @@ export const CommentMark = Mark.create<CommentMarkOptions>({
   },
 
   renderHTML({ HTMLAttributes }) {
-    return ["mark", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes), 0];
+    return [
+      "mark",
+      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, {
+        role: "button",
+        tabindex: "0",
+        "aria-label": this.options.ariaLabel,
+      }),
+      0,
+    ];
   },
 
   addStorage() {

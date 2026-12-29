@@ -20,6 +20,9 @@ export const COMMENT_THREAD_FLASH_CLASS = "comment-thread-flash";
 /** Class applied to resolved threads so their highlight is dropped visually. */
 export const COMMENT_THREAD_RESOLVED_CLASS = "comment-thread-resolved";
 
+/** Class applied to the thread under the pointer/focus, so designer and text sync. */
+export const COMMENT_THREAD_ACTIVE_CLASS = "comment-thread-active";
+
 /** Selector for the zero-width spot marker belonging to a thread. */
 export const commentSpotSelector = (threadId: string) =>
   `comment-spot[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"]`;
@@ -246,6 +249,29 @@ export function flashCommentThread(editor: Editor, threadId: string, duration = 
     marks.forEach((element) => element.classList.remove(COMMENT_THREAD_FLASH_CLASS));
   }, duration);
   return true;
+}
+
+/**
+ * Keep one thread marked active in the rendered document (the range and/or
+ * spot highlighting while its bubble or pane row is hovered/focused).
+ */
+export function setActiveCommentThread(editor: Editor, threadId: string | null): void {
+  if (!editor) return;
+  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
+    const active = Boolean(threadId) && anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) === threadId;
+    anchor.classList.toggle(COMMENT_THREAD_ACTIVE_CLASS, active);
+  });
+}
+
+/** Give rendered anchors the thread's accessible name (the host owns the author lookup). */
+export function setCommentThreadAriaLabels(editor: Editor, labels: Record<string, string>): void {
+  if (!editor) return;
+  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
+    const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
+    const label = labels[threadId];
+    if (!label) return;
+    anchor.setAttribute("aria-label", label);
+  });
 }
 
 /** Scroll to a thread and flash it in one call. */

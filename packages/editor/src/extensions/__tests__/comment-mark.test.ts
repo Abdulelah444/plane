@@ -43,7 +43,12 @@ describe("comment mark", () => {
     expect(instance.commands.setCommentMark("thread-1")).toBe(true);
 
     const html = instance.getHTML();
-    expect(html).toContain(`<mark ${COMMENT_MARK_ATTRIBUTE}="thread-1">quote</mark>`);
+    // The mark carries the anchor id and button semantics; the API sanitizer
+    // allows role/tabindex/aria-label on comment marks.
+    expect(html).toContain(`<mark ${COMMENT_MARK_ATTRIBUTE}="thread-1"`);
+    expect(html).toContain('role="button"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain(">quote</mark>");
   });
 
   it("parses its own HTML back into a comment mark", () => {

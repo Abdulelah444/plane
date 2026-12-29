@@ -147,7 +147,7 @@ describe("comment-thread helpers", () => {
     const result = insertCommentSpotAtSelection(instance, "s-9");
 
     expect(result).toEqual({ threadId: "s-9", prefix: "Hello", suffix: " world" });
-    expect(instance.getHTML()).toContain('<comment-spot data-comment-thread-id="s-9"></comment-spot>');
+    expect(instance.getHTML()).toContain('<comment-spot data-comment-thread-id="s-9"');
     expect(instance.state.doc.textContent).toBe("Hello world");
 
     // The caret stays next to the marker.

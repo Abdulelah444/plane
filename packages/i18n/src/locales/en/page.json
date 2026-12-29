@@ -136,6 +136,10 @@
       "comment": "Comment",
       "general": "On this page",
       "general_comment": "Comment on this page"
+    },
+    "aria": {
+      "comment": "Comment thread",
+      "comment_by": "Comment by {name}"
     }
   }
 }

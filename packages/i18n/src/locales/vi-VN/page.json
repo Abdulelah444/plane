@@ -136,6 +136,10 @@
       "comment": "Bình luận",
       "general": "Trên trang này",
       "general_comment": "Bình luận về trang này"
+    },
+    "aria": {
+      "comment": "Chuỗi bình luận",
+      "comment_by": "Bình luận bởi {name}"
     }
   }
 }

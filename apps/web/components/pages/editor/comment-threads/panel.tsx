@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
@@ -51,6 +51,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   const {
     activeThreadId,
     isPanelOpen,
+    hoverThread,
     closeThread,
     openThread,
     openThreads,
@@ -85,6 +86,38 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   const windowSize = useSize();
   const isMobile = windowSize[0] < MOBILE_BREAKPOINT;
   const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+  const panelRef = useRef<HTMLElement | null>(null);
+
+  // Focus the pane when it opens or the active thread changes, without
+  // touching the document selection: Escape (below) closes the pane and
+  // returns focus to the thread's gutter bubble or the document.
+  useEffect(() => {
+    if (!isPanelOpen) return;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [isPanelOpen, activeThreadId]);
+
+  useEffect(() => {
+    if (!isPanelOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if ((event.target as HTMLElement | null)?.closest("[data-comment-composer-input]")) return;
+      event.preventDefault();
+      const closingThread = activeThreadId;
+      closeThread();
+      if (closingThread) {
+        window.requestAnimationFrame(() => {
+          const bubble = document.querySelector<HTMLElement>(
+            `[data-testid="comment-gutter-bubble"][data-thread-id="${closingThread.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`
+          );
+          bubble?.focus({ preventScroll: true });
+        });
+      } else {
+        document.querySelector<HTMLElement>(".ProseMirror")?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPanelOpen, activeThreadId, closeThread]);
 
   if (!isPanelOpen) return null;
 
@@ -95,6 +128,9 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   const openThreadAndReveal = (threadId: string) => {
     openThread(threadId);
     revealThread(threadId);
+  };
+  const onHoverThread = (threadId: string | null) => {
+    hoverThread?.(threadId);
   };
 
   const title = (
@@ -230,8 +266,13 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
             <button
               key={thread.threadId}
               type="button"
-              className="w-full rounded-md border border-transparent p-2 text-left hover:bg-surface-2"
+              className={`w-full rounded-md border p-2 text-left hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 ${
+                thread.threadId === activeThreadId ? "border-strong bg-surface-2" : "border-transparent"
+              }`}
+              aria-current={thread.threadId === activeThreadId ? "true" : undefined}
               onClick={() => openThreadAndReveal(thread.threadId)}
+              onMouseEnter={() => onHoverThread?.(thread.threadId)}
+              onMouseLeave={() => onHoverThread?.(null)}
               data-testid="page-thread-list-item"
               data-thread-id={thread.threadId}
               data-kind={thread.kind}
@@ -241,6 +282,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
                 <span data-testid="page-thread-list-item-count">
                   {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
                 </span>
+                {thread.resolved && <span>{t("issue.comments.thread.status.resolved")}</span>}
               </span>
             </button>
           ))
@@ -275,10 +317,18 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   // page stays readable and scrollable while a thread is open.
   return (
     <aside
-      className="shadow-lg relative z-20 flex h-full w-[380px] shrink-0 flex-col border-l border-subtle bg-surface-1"
+      ref={panelRef}
+      role="complementary"
+      tabIndex={-1}
+      className="shadow-lg relative z-20 flex h-full w-[380px] shrink-0 flex-col border-l border-subtle bg-surface-1 outline-none"
       aria-label={t("issue.comments.thread.panel.list_title")}
       data-testid="page-thread-panel"
       data-variant="side"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeThread();
+      }}
     >
       {title}
       {body}
@@ -353,7 +403,7 @@ function PageThreadDetail(props: {
             <button
               type="button"
               onClick={onReopen}
-              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
               data-testid="page-thread-reopen"
             >
               <RefreshOutline className="size-3.5" />
@@ -363,7 +413,7 @@ function PageThreadDetail(props: {
             <button
               type="button"
               onClick={onResolve}
-              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+              className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
               data-testid="page-thread-resolve"
             >
               <CheckDoneOutline className="size-3.5" />

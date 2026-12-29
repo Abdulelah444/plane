@@ -136,6 +136,10 @@
       "comment": "Comentário",
       "general": "Nesta página",
       "general_comment": "Comentário sobre esta página"
+    },
+    "aria": {
+      "comment": "Thread de comentários",
+      "comment_by": "Comentário de {name}"
     }
   }
 }

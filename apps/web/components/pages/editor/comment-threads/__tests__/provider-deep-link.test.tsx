@@ -45,6 +45,8 @@ function Probe() {
       current: {
         revealCommentThread: reveal,
         setResolvedCommentThreads: vi.fn(),
+        setCommentThreadAriaLabels: vi.fn(),
+        setActiveCommentThread: vi.fn(),
         emitRealTimeUpdate: vi.fn(),
         hasCommentThread: vi.fn(() => true),
         removeCommentThread: vi.fn(),
@@ -81,6 +83,15 @@ describe("PageCommentThreadsProvider ?thread= deep link", () => {
     expect(screen.getByTestId("open").textContent).toBe("true");
     await waitFor(() =>
       expect((window as unknown as { __reveal?: ReturnType<typeof vi.fn> }).__reveal).toHaveBeenCalledWith("thread-1")
+    );
+  });
+
+  it("opens the panel on a spot thread deep link and reveals its spot", async () => {
+    renderAt("/acme/projects/p1/pages/page-1?thread=spot-9");
+    expect(screen.getByTestId("active").textContent).toBe("spot-9");
+    expect(screen.getByTestId("open").textContent).toBe("true");
+    await waitFor(() =>
+      expect((window as unknown as { __reveal?: ReturnType<typeof vi.fn> }).__reveal).toHaveBeenCalledWith("spot-9")
     );
   });
 

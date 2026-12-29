@@ -136,6 +136,10 @@
       "comment": "評論",
       "general": "此頁面",
       "general_comment": "關於此頁面的評論"
+    },
+    "aria": {
+      "comment": "留言串",
+      "comment_by": "{name} 的留言"
     }
   }
 }

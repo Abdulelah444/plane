@@ -85,14 +85,26 @@ the work item flow:
   edited (the marks are Yjs changes, so an edit merges instead of dropping
   them), and
 - section 11 — a comment's own text carries a mark that opens its thread. The
-  390 case enables touch, since a phone has no hover.
+  390 case enables touch, since a phone has no hover,
+- sections 13–14 — the Word-style margin gutter (real bubble buttons and a caret
+  spot glyph with accessible names, hover/focus sync in both directions) and the
+  docked `role="complementary"` comment pane, which opens from a bubble or spot,
+  marks the active thread, and closes on Escape without losing selection.
+
+**Comments are one concept.** A page comment is always one anchored comment
+model: a quoted range, a zero-width spot at the caret, or a legacy general
+thread read through the same single thread stream and composer. There is no
+separate Discussion section; `list_threads` and the docked pane expose all three
+with the same resolve/reopen/reply path, and open-thread counts include spot
+threads while excluding resolved ones.
 
 ```bash
 npx playwright test docs/qa/comment-thread-page-and-comment.spec.ts
 ```
 
 Screenshots (captured after pressing "Simulate a concurrent edit", so they show
-the merged state):
+the merged state; the gutter and docked-pane surfaces are in sections 13–14 of
+the same harness):
 
 ```bash
 npx --yes playwright@1.49.1 screenshot --viewport-size=1440,900 \
@@ -278,6 +290,27 @@ The per-user preference endpoint is contract-tested where it lives:
 
 ```bash
 cd apps/api && uv run pytest -m contract plane/tests/contract/app/test_ai_providers_app.py -k copilot_settings
+```
+
+## Copilot step lines (what the panel says while it works)
+
+Every tool call shows one line in the panel, and every write shows a card whose
+line comes from the tool's `describe()`. A reviewer checks the narration on a
+real turn: the lines must name a human object, fit one line, and carry no UUID,
+no underscored tool name and no secret. The rule for authoring them, and the
+contract each line holds to, is `apps/api/docs/copilot-tools.md`.
+
+Ask the copilot three things and read the `step` events (the panel, or
+`GET /api/workspaces/<slug>/ai/copilot/turns/<id>/events/`):
+
+1. a document/OKR summarisation ("summarise the 2027 objectives"),
+2. a cross-object question ("how do Key Results relate to OKRs?"),
+3. a work-item lookup by identifier ("what is OWNIT-1 about?").
+
+The registry gate that stops the regression is the enforcement, not a checklist:
+
+```bash
+cd apps/api && uv run pytest plane/tests/unit/utils/test_ai_copilot.py -k EveryToolHasAnActivityLine
 ```
 
 ## Vault housekeeping (move / reorder / rename / delete / trash)
@@ -495,3 +528,23 @@ The seed no longer builds the work item's description from headings: a heading t
 parses starts the suggestion plugin's own recursion (same stack as above, but from the
 initial document), unrelated to the selection menu. The QA description uses paragraphs and
 tables instead.
+
+## Copilot real streaming (token by token) and the live Thinking block
+
+`copilot-streaming.spec.ts` proves both in the running app: the answer's text
+grows across **at least five separate animation frames** while a turn streams,
+and the thinking block appears while the turn works, collapses to
+"Thought for Ns", reopens on click, and never leaks its tags into the answer.
+
+Prereqs: the API (`:8000`) and web (`:3001`) are running, with a Copilot
+provider that streams. `docs/qa/stub_provider.py` imitates a token-by-token
+model when every chunk is spaced out:
+
+```bash
+STUB_CHUNK_DELAY=0.12 python3 docs/qa/stub_provider.py --port 9099 --script docs/qa/selection-suggestions-script.json
+PLAPP_SESSION=<session-id> npx --yes playwright@1.49.1 test docs/qa/copilot-streaming.spec.ts
+```
+
+`recordings/copilot-live-thinking-streaming.webm` is one turn recorded from that
+run: the thinking block streams in the model's own words, then the answer grows
+token by token beneath it.

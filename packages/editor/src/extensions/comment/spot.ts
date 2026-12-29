@@ -12,6 +12,8 @@ import { COMMENT_MARK_ATTRIBUTE } from "./index";
 
 export type CommentSpotOptions = {
   HTMLAttributes: Record<string, unknown>;
+  /** Accessible name of the spot glyph; the host replaces it per thread. */
+  ariaLabel: string;
 };
 
 /**
@@ -45,6 +47,7 @@ export const CommentSpot = Node.create<CommentSpotOptions>({
   addOptions() {
     return {
       HTMLAttributes: {},
+      ariaLabel: "Comment thread",
     };
   },
 
@@ -79,7 +82,14 @@ export const CommentSpot = Node.create<CommentSpotOptions>({
   // the stored HTML stays the exact `<comment-spot data-comment-thread-id>` the
   // API writes and the sanitizer allows.
   renderHTML({ HTMLAttributes }) {
-    return ["comment-spot", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes)];
+    return [
+      "comment-spot",
+      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, {
+        role: "button",
+        tabindex: "0",
+        "aria-label": this.options.ariaLabel,
+      }),
+    ];
   },
 
   renderText() {

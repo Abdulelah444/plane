@@ -52,6 +52,7 @@ const panel = vi.hoisted(() => ({
   openCount: 0,
   openThread: vi.fn(),
   openThreads: vi.fn(),
+  hoverThread: vi.fn(),
   closeThread: vi.fn(),
   revealThread: vi.fn(),
   removePendingQuote: vi.fn(),
@@ -135,6 +136,7 @@ describe("PageCommentPanel", () => {
     panel.openCount = 0;
     panel.openThread.mockReset();
     panel.openThreads.mockReset();
+    panel.hoverThread.mockReset();
     panel.revealThread.mockReset();
     panel.closeThread.mockReset();
   });
@@ -144,7 +146,8 @@ describe("PageCommentPanel", () => {
 
     const pane = screen.getByTestId("page-thread-panel");
     expect(pane.getAttribute("aria-modal")).toBeNull();
-    expect(pane.getAttribute("role")).toBeNull();
+    expect(pane.getAttribute("role")).toBe("complementary");
+    expect(pane.getAttribute("aria-label")).toBeTruthy();
     expect(screen.queryByTestId("page-thread-panel-backdrop")).toBeNull();
     // No full-page inset-0 overlay anywhere in the pane.
     expect(pane.className).not.toContain("inset-0");
@@ -253,6 +256,55 @@ describe("PageCommentPanel", () => {
     expect(screen.getByTestId("page-thread-panel-kind").textContent).toBe("On this page");
     // A general thread has no quote chip to reveal.
     expect(screen.queryByTestId("page-thread-panel-quote")).toBeNull();
+  });
+
+  it("is a complementary landmark and lets Escape close it without touching the selection", async () => {
+    panel.activeThreadId = "r1";
+    panel.threads = [
+      {
+        threadId: "r1",
+        kind: "range",
+        quotedText: "Friday at noon",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    const bubble = document.createElement("button");
+    bubble.setAttribute("data-testid", "comment-gutter-bubble");
+    bubble.setAttribute("data-thread-id", "r1");
+    document.body.appendChild(bubble);
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(screen.getByRole("complementary")).toBeTruthy();
+    await user.keyboard("{Escape}");
+
+    expect(panel.closeThread).toHaveBeenCalled();
+    expect(bubble).toBeTruthy();
+    bubble.remove();
+  });
+
+  it("hovering a thread row mirrors the hover to the body and margin", async () => {
+    panel.threads = [
+      {
+        threadId: "s1",
+        kind: "spot",
+        quotedText: "",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.hover(screen.getByTestId("page-thread-list-item"));
+    expect(panel.hoverThread).toHaveBeenCalledWith("s1");
+    await user.unhover(screen.getByTestId("page-thread-list-item"));
+    expect(panel.hoverThread).toHaveBeenCalledWith(null);
   });
 
   it("shows the quote chip for a range thread detail", () => {

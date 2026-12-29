@@ -136,6 +136,10 @@
       "comment": "Komentár",
       "general": "Na tejto stránke",
       "general_comment": "Komentár k tejto stránke"
+    },
+    "aria": {
+      "comment": "Vlákno komentárov",
+      "comment_by": "Komentár od {name}"
     }
   }
 }

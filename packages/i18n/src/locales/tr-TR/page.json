@@ -136,6 +136,10 @@
       "comment": "Yorum",
       "general": "Bu sayfada",
       "general_comment": "Bu sayfa hakkında yorum"
+    },
+    "aria": {
+      "comment": "Yorum dizisi",
+      "comment_by": "{name} yorumu"
     }
   }
 }

@@ -136,6 +136,10 @@
       "comment": "Kommentar",
       "general": "Auf dieser Seite",
       "general_comment": "Kommentar zu dieser Seite"
+    },
+    "aria": {
+      "comment": "Kommentar",
+      "comment_by": "Kommentar von {name}"
     }
   }
 }

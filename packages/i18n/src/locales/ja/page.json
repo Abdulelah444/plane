@@ -136,6 +136,10 @@
       "comment": "コメント",
       "general": "このページ",
       "general_comment": "このページへのコメント"
+    },
+    "aria": {
+      "comment": "コメントスレッド",
+      "comment_by": "{name} のコメント"
     }
   }
 }

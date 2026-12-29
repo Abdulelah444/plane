@@ -1,515 +1,1082 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Comment threads QA harness</title>
-<style>
-  :root {
-    --bg: #0f1115; --fg: #e7ebf3; --muted: #98a4b8; --border: #2a3344;
-    --surface-1: #161b24; --surface-2: #1d2430; --primary: #3e78ff;
-    --tertiary: #98a4b8; --secondary: #cdd5e1;
-    --highlight: rgba(250, 204, 21, 0.22);
-    --highlight-hover: rgba(250, 204, 21, 0.36);
-    --highlight-flash: rgba(250, 204, 21, 0.6);
-  }
-  body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-  header { padding: 14px 20px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; }
-  main { padding: 20px; max-width: 720px; }
-  section { margin-bottom: 24px; }
-  h2 { font-size: 14px; color: var(--muted); margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; }
-  .card { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: var(--surface-1); }
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Comment threads QA harness</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --fg: #e7ebf3;
+        --muted: #98a4b8;
+        --border: #2a3344;
+        --surface-1: #161b24;
+        --surface-2: #1d2430;
+        --primary: #3e78ff;
+        --tertiary: #98a4b8;
+        --secondary: #cdd5e1;
+        --highlight: rgba(250, 204, 21, 0.22);
+        --highlight-hover: rgba(250, 204, 21, 0.36);
+        --highlight-flash: rgba(250, 204, 21, 0.6);
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      header {
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--border);
+        font-weight: 600;
+        font-size: 15px;
+      }
+      main {
+        padding: 20px;
+        max-width: 720px;
+      }
+      section {
+        margin-bottom: 24px;
+      }
+      h2 {
+        font-size: 14px;
+        color: var(--muted);
+        margin: 0 0 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        background: var(--surface-1);
+      }
 
-  /* Description body with a highlight mark */
-  .description { font-size: 15px; line-height: 1.6; }
-  .description mark[data-comment-thread-id] {
-    background-color: var(--highlight); color: inherit; border-radius: 2px; cursor: pointer;
-    transition: background-color .2s ease; padding: 0 1px;
-  }
-  .description mark[data-comment-thread-id]:hover { background-color: var(--highlight-hover); }
-  @keyframes thread-flash { 0% { background-color: var(--highlight-flash); } 100% { background-color: var(--highlight); } }
-  .description mark[data-comment-thread-id].comment-thread-flash { animation: thread-flash 1.4s ease-out; }
+      /* Description body with a highlight mark */
+      .description {
+        font-size: 15px;
+        line-height: 1.6;
+      }
+      .description mark[data-comment-thread-id] {
+        background-color: var(--highlight);
+        color: inherit;
+        border-radius: 2px;
+        cursor: pointer;
+        transition: background-color 0.2s ease;
+        padding: 0 1px;
+      }
+      .description mark[data-comment-thread-id]:hover {
+        background-color: var(--highlight-hover);
+      }
+      @keyframes thread-flash {
+        0% {
+          background-color: var(--highlight-flash);
+        }
+        100% {
+          background-color: var(--highlight);
+        }
+      }
+      .description mark[data-comment-thread-id].comment-thread-flash {
+        animation: thread-flash 1.4s ease-out;
+      }
 
-  /* Floating selection bar */
-  .selection-bar {
-    display: inline-flex; gap: 6px; padding: 4px; border: 1px solid var(--border);
-    border-radius: 8px; background: var(--surface-2); box-shadow: 0 8px 24px rgba(0,0,0,.4);
-    position: relative; z-index: 5;
-  }
-  .selection-bar button {
-    display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent;
-    color: var(--fg); font-size: 13px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
-  }
-  .selection-bar button:hover { background: var(--border); }
+      /* Floating selection bar */
+      .selection-bar {
+        display: inline-flex;
+        gap: 6px;
+        padding: 4px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-2);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+        position: relative;
+        z-index: 5;
+      }
+      .selection-bar button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        border: 0;
+        background: transparent;
+        color: var(--fg);
+        font-size: 13px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .selection-bar button:hover {
+        background: var(--border);
+      }
 
-  /* Quote chip */
-  .quote-chip {
-    display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border);
-    border-radius: 8px; background: var(--surface-2); padding: 6px 10px; font-size: 13px;
-    color: var(--secondary); max-width: 100%;
-  }
-  .quote-chip .bar { width: 3px; align-self: stretch; background: var(--primary); border-radius: 2px; }
+      /* Quote chip */
+      .quote-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface-2);
+        padding: 6px 10px;
+        font-size: 13px;
+        color: var(--secondary);
+        max-width: 100%;
+      }
+      .quote-chip .bar {
+        width: 3px;
+        align-self: stretch;
+        background: var(--primary);
+        border-radius: 2px;
+      }
 
-  /* Comment card */
-  .comment { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--surface-1); }
+      /* Comment card */
+      .comment {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 12px;
+        background: var(--surface-1);
+      }
 
-  /* Thread panel (side) */
-  .panel-side {
-    position: fixed; top: 0; right: 0; bottom: 0; width: 340px; max-width: 100%;
-    background: var(--surface-1); border-left: 1px solid var(--border); z-index: 20;
-    display: flex; flex-direction: column;
-  }
-  .panel-side header { border-bottom: 1px solid var(--border); }
-  .panel-side .body { padding: 12px; overflow: auto; }
-  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 15; }
+      /* Thread panel (side) */
+      .panel-side {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 340px;
+        max-width: 100%;
+        background: var(--surface-1);
+        border-left: 1px solid var(--border);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+      }
+      .panel-side header {
+        border-bottom: 1px solid var(--border);
+      }
+      .panel-side .body {
+        padding: 12px;
+        overflow: auto;
+      }
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.35);
+        z-index: 15;
+      }
 
-  /* Thread panel (sheet) */
-  .panel-sheet {
-    position: fixed; left: 0; right: 0; bottom: 0; max-height: 80vh;
-    background: var(--surface-1); border-top: 1px solid var(--border); z-index: 20;
-    display: flex; flex-direction: column; border-radius: 14px 14px 0 0;
-  }
-  .grabber { width: 40px; height: 4px; border-radius: 2px; background: var(--border); margin: 8px auto 0; }
+      /* Thread panel (sheet) */
+      .panel-sheet {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        max-height: 80vh;
+        background: var(--surface-1);
+        border-top: 1px solid var(--border);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        border-radius: 14px 14px 0 0;
+      }
+      .grabber {
+        width: 40px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border);
+        margin: 8px auto 0;
+      }
 
-  .muted { color: var(--muted); font-size: 13px; }
-  .row { display: flex; gap: 8px; align-items: center; }
-  .label { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
-  code { background: var(--surface-2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .label {
+        font-weight: 600;
+        font-size: 13px;
+        margin-bottom: 6px;
+      }
+      code {
+        background: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
 
-  /* Resolved threads lose the highlight (mirrors the editor's .comment-thread-resolved). */
-  mark[data-comment-thread-id].comment-thread-resolved {
-    background-color: transparent;
-  }
+      /* Resolved threads lose the highlight (mirrors the editor's .comment-thread-resolved). */
+      mark[data-comment-thread-id].comment-thread-resolved {
+        background-color: transparent;
+      }
 
-  /* Filter tabs */
-  .filter { border: 1px solid var(--border); background: transparent; color: var(--muted);
-    font-size: 13px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
-  .filter.active { background: var(--surface-2); color: var(--fg); }
+      /* Filter tabs */
+      .filter {
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--muted);
+        font-size: 13px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .filter.active {
+        background: var(--surface-2);
+        color: var(--fg);
+      }
 
-  /* Thread list rows */
-  .thread-row { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
-    margin-bottom: 8px; background: var(--surface-1); }
-  .thread-row .quote-text { color: var(--secondary); font-size: 13px; display: block; }
-  .thread-row.is-resolved { opacity: .85; }
-  .thread-row.is-orphaned { opacity: .5; }
+      /* Thread list rows */
+      .thread-row {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        background: var(--surface-1);
+      }
+      .thread-row .quote-text {
+        color: var(--secondary);
+        font-size: 13px;
+        display: block;
+      }
+      .thread-row.is-resolved {
+        opacity: 0.85;
+      }
+      .thread-row.is-orphaned {
+        opacity: 0.5;
+      }
 
-  /* Template section + data block chrome (cards / rows with stable ids) */
-  .template-section { border-left: 2px solid var(--border); padding-left: 12px; margin-bottom: 16px; }
-  .section-header { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-  .id-badge { font-family: ui-monospace, monospace; background: var(--surface-2); border: 1px solid var(--border);
-    padding: 1px 6px; border-radius: 6px; color: var(--secondary); font-size: 12px; }
-  .count-badge { font-family: ui-monospace, monospace; background: var(--surface-2); border-radius: 999px;
-    color: var(--muted); font-size: 11px; min-width: 18px; height: 18px; display: inline-grid; place-items: center; padding: 0 5px; }
-  .quote-chip .bar { width: 3px; align-self: stretch; background: var(--primary); border-radius: 2px; }
-  .block { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 8px 0; background: var(--surface-1); }
-  .block header { display: flex; align-items: center; gap: 8px; border: 0; padding: 0 0 8px; font-size: 13px; color: var(--fg); }
-  table.plain { border-collapse: collapse; width: 100%; font-size: 13px; }
-  table.plain th, table.plain td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
-  .btn { border: 1px solid var(--border); background: var(--surface-2); color: var(--fg);
-    padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-  .btn:hover { background: var(--border); }
-</style>
-</head>
-<body>
-  <header>Comment threads QA harness</header>
-  <main>
-    <section id="select">
-      <h2>1 · Select text → floating bar</h2>
-      <div class="card">
-        <div class="label">Description</div>
-        <p class="description" id="description">
-          The release train ships every <span id="quote-range">Friday at noon</span> and rolls out
-          to canary first, then to the wider fleet over the following week.
-        </p>
-        <div class="row" style="margin-top: 10px;">
-          <div class="selection-bar" data-testid="selection-bar">
-            <button data-testid="selection-comment">💬 Comment</button>
-            <button data-testid="selection-copy-link">🔗 Copy link</button>
+      /* Template section + data block chrome (cards / rows with stable ids) */
+      .template-section {
+        border-left: 2px solid var(--border);
+        padding-left: 12px;
+        margin-bottom: 16px;
+      }
+      .section-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--muted);
+        margin-bottom: 8px;
+      }
+      .id-badge {
+        font-family: ui-monospace, monospace;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        padding: 1px 6px;
+        border-radius: 6px;
+        color: var(--secondary);
+        font-size: 12px;
+      }
+      .count-badge {
+        font-family: ui-monospace, monospace;
+        background: var(--surface-2);
+        border-radius: 999px;
+        color: var(--muted);
+        font-size: 11px;
+        min-width: 18px;
+        height: 18px;
+        display: inline-grid;
+        place-items: center;
+        padding: 0 5px;
+      }
+      .quote-chip .bar {
+        width: 3px;
+        align-self: stretch;
+        background: var(--primary);
+        border-radius: 2px;
+      }
+      .block {
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px;
+        margin: 8px 0;
+        background: var(--surface-1);
+      }
+      .block header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 0;
+        padding: 0 0 8px;
+        font-size: 13px;
+        color: var(--fg);
+      }
+      table.plain {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+      }
+      table.plain th,
+      table.plain td {
+        border-bottom: 1px solid var(--border);
+        padding: 6px 8px;
+        text-align: left;
+      }
+      .btn {
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+        color: var(--fg);
+        padding: 5px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .btn:hover {
+        background: var(--border);
+      }
+
+      /* Word-style margin gutter and caret spot (section 13) */
+      .gutter-layout {
+        position: relative;
+        padding-right: 44px;
+      }
+      .comment-gutter {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 36px;
+      }
+      .comment-gutter-bubble {
+        position: absolute;
+        right: 0;
+        width: 24px;
+        height: 24px;
+        display: grid;
+        place-items: center;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface-1);
+        color: rgba(180, 130, 0, 0.9);
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .comment-gutter-bubble.comment-thread-resolved {
+        opacity: 0.45;
+      }
+      .comment-gutter-bubble.comment-thread-active {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
+      .comment-spot-glyph {
+        display: inline-block;
+        width: 0.85em;
+        height: 0.85em;
+        vertical-align: -0.15em;
+        border-radius: 3px 3px 3px 1px;
+        background-color: rgba(250, 204, 21, 0.9);
+        box-shadow: 0 0 0 1px rgba(180, 130, 0, 0.5);
+        cursor: pointer;
+        margin: 0 0.15em;
+        border: 0;
+      }
+      .comment-spot-glyph.comment-thread-active,
+      .comment-spot-glyph:focus-visible {
+        box-shadow: 0 0 0 3px var(--highlight-flash);
+      }
+      mark[data-comment-thread-id].comment-thread-active {
+        background-color: var(--highlight-hover);
+        outline: 2px solid rgba(250, 204, 21, 0.9);
+        outline-offset: 1px;
+      }
+      .docked-pane {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 380px;
+        max-width: 100%;
+        background: var(--surface-1);
+        border-left: 1px solid var(--border);
+        z-index: 20;
+        display: none;
+        flex-direction: column;
+        outline: none;
+        pointer-events: none;
+      }
+      .docked-pane[data-open="true"] {
+        display: flex;
+        pointer-events: auto;
+      }
+      .docked-pane header {
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .docked-pane .body {
+        padding: 12px;
+        overflow: auto;
+        flex: 1;
+      }
+      .pane-row {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+        background: var(--surface-1);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      .pane-row:hover,
+      .pane-row[aria-current="true"] {
+        background: var(--surface-2);
+        border-color: var(--border);
+      }
+      .pane-row .quote-text {
+        color: var(--secondary);
+        font-size: 13px;
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <header>Comment threads QA harness</header>
+    <main>
+      <section id="select">
+        <h2>1 · Select text → floating bar</h2>
+        <div class="card">
+          <div class="label">Description</div>
+          <p class="description" id="description">
+            The release train ships every <span id="quote-range">Friday at noon</span> and rolls out to canary first,
+            then to the wider fleet over the following week.
+          </p>
+          <div class="row" style="margin-top: 10px">
+            <div class="selection-bar" data-testid="selection-bar">
+              <button data-testid="selection-comment">💬 Comment</button>
+              <button data-testid="selection-copy-link">🔗 Copy link</button>
+            </div>
+            <span class="muted">shown above the selection (long-press on a phone)</span>
           </div>
-          <span class="muted">shown above the selection (long-press on a phone)</span>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="comment">
-      <h2>2 · Composer with quote chip</h2>
-      <div class="card">
-        <div class="quote-chip" data-testid="comment-quote-chip">
-          <span class="bar"></span>
-          <span>Friday at noon</span>
-          <button aria-label="Remove quote" data-testid="quote-remove" style="border:0;background:none;color:var(--muted);cursor:pointer">✕</button>
-        </div>
-        <div class="muted" style="margin-top: 8px;">composer body… (chip dismissed with ✕)</div>
-      </div>
-    </section>
-
-    <section id="posted">
-      <h2>3 · Posted comment with highlight + quote</h2>
-      <div class="card comment">
-        <p class="description">
-          The text gets a soft highlight: the release train ships every
-          <mark data-comment-thread-id="thread-1" data-testid="posted-highlight">Friday at noon</mark>
-          and rolls out to canary first.
-        </p>
-        <div class="quote-chip" data-testid="comment-anchor-quote" style="margin-top: 10px;">
-          <span class="bar"></span>
-          <span>Friday at noon</span>
-        </div>
-      </div>
-    </section>
-
-    <section id="flash">
-      <h2>4 · Jump quote → highlight (flash)</h2>
-      <div class="card">
-        <p class="description">
-          <mark data-comment-thread-id="thread-1" class="comment-thread-flash">Friday at noon</mark>
-        </p>
-        <div class="muted">the flash animation (1.4s) marks the jump target</div>
-      </div>
-    </section>
-
-    <section id="copy-link">
-      <h2>5 · Copy link opens item scrolled to highlight</h2>
-      <div class="card">
-        <div class="muted">URL: <code>/browse/PROJ-42#comment-thread-thread-1</code></div>
-        <div class="muted" style="margin-top:6px">opens the item scrolled to the flashed highlight</div>
-      </div>
-    </section>
-
-    <section id="threads">
-      <h2>6 · Thread list with filters (all / open / mine / resolved)</h2>
-      <div class="card" data-testid="thread-list">
-        <div class="row" style="margin-bottom: 10px;">
-          <button data-testid="thread-filter-all" class="filter active" aria-pressed="true">All</button>
-          <button data-testid="thread-filter-open" class="filter">Open</button>
-          <button data-testid="thread-filter-mine" class="filter">Mine</button>
-          <button data-testid="thread-filter-resolved" class="filter">Resolved</button>
-        </div>
-        <div id="thread-items">
-          <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-open">
-            <span class="quote-text">ship on Friday</span>
-            <span class="muted">1 comment</span>
+      <section id="comment">
+        <h2>2 · Composer with quote chip</h2>
+        <div class="card">
+          <div class="quote-chip" data-testid="comment-quote-chip">
+            <span class="bar"></span>
+            <span>Friday at noon</span>
+            <button
+              aria-label="Remove quote"
+              data-testid="quote-remove"
+              style="border: 0; background: none; color: var(--muted); cursor: pointer"
+            >
+              ✕
+            </button>
           </div>
-          <div class="thread-row is-resolved" data-testid="thread-list-item" data-thread-id="thread-done" data-resolved="true">
-            <span class="quote-text">already resolved</span>
-            <span class="muted" data-testid="thread-list-resolved">Resolved</span>
-          </div>
-          <div class="thread-row is-orphaned" data-testid="thread-list-item" data-thread-id="thread-lost" data-orphaned="true">
-            <span class="muted" data-testid="thread-list-orphaned-note">the text this referred to was changed</span>
+          <div class="muted" style="margin-top: 8px">composer body… (chip dismissed with ✕)</div>
+        </div>
+      </section>
+
+      <section id="posted">
+        <h2>3 · Posted comment with highlight + quote</h2>
+        <div class="card comment">
+          <p class="description">
+            The text gets a soft highlight: the release train ships every
+            <mark data-comment-thread-id="thread-1" data-testid="posted-highlight">Friday at noon</mark>
+            and rolls out to canary first.
+          </p>
+          <div class="quote-chip" data-testid="comment-anchor-quote" style="margin-top: 10px">
+            <span class="bar"></span>
+            <span>Friday at noon</span>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="resolve">
-      <h2>7 · Resolve drops the highlight; reopen restores it</h2>
-      <div class="card" data-testid="thread-detail">
-        <p class="description" id="resolve-description">
-          This <mark data-comment-thread-id="thread-r" id="resolve-mark">highlight</mark> is dropped when resolved.
-        </p>
-        <div class="row" style="margin-top: 10px;">
-          <button data-testid="thread-resolve">Resolve</button>
-          <button data-testid="thread-reopen" style="display:none">Reopen</button>
+      <section id="flash">
+        <h2>4 · Jump quote → highlight (flash)</h2>
+        <div class="card">
+          <p class="description">
+            <mark data-comment-thread-id="thread-1" class="comment-thread-flash">Friday at noon</mark>
+          </p>
+          <div class="muted">the flash animation (1.4s) marks the jump target</div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="orphan">
-      <h2>8 · Deleting the quoted text orphans the thread without losing it</h2>
-      <div class="card" data-testid="orphan-detail">
-        <p class="description" id="orphan-description">
-          The quota is <span id="orphan-quote">ten requests</span> per minute.
-        </p>
-        <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-orphan">
-          <span class="quote-text" id="orphan-thread-quote">ten requests</span>
+      <section id="copy-link">
+        <h2>5 · Copy link opens item scrolled to highlight</h2>
+        <div class="card">
+          <div class="muted">URL: <code>/browse/PROJ-42#comment-thread-thread-1</code></div>
+          <div class="muted" style="margin-top: 6px">opens the item scrolled to the flashed highlight</div>
         </div>
-        <div class="muted" data-testid="thread-orphaned" style="display:none">the text this referred to was changed</div>
-        <button data-testid="delete-quoted-text" style="margin-top:10px">Delete quoted text</button>
-      </div>
-    </section>
+      </section>
 
-    <section id="reply">
-      <h2>9 · A thread holds its root comment and replies</h2>
-      <div class="card" data-testid="reply-detail">
-        <div class="quote-chip" style="margin-bottom:10px;">
-          <span class="bar"></span>
-          <span>ten requests</span>
-        </div>
-        <div class="comment" data-testid="thread-comment"><div class="muted">root: is this the right limit?</div></div>
-        <div class="comment" data-testid="thread-comment" style="margin-top:8px"><div class="muted">reply: yes, confirmed.</div></div>
-        <div class="comment" data-testid="thread-panel-composer" style="margin-top:8px"><div class="muted">reply composer…</div></div>
-      </div>
-    </section>
-  
-    <section id="page-two-anchors">
-      <h2>10 · Page: two people anchor while editing (marks merge)</h2>
-      <div class="card" data-testid="page-annotate">
-        <p class="description" id="page-body">
-          The release train ships every
-          <mark data-comment-thread-id="page-thread-a" data-testid="page-mark-a">Friday at noon</mark>
-          and rolls out to canary first. Anyone can
-          <mark data-comment-thread-id="page-thread-b" data-testid="page-mark-b">add a note</mark>
-          while someone else types.
-        </p>
-        <div class="row" style="margin-top: 10px;">
-          <button data-testid="page-concurrent-edit">Simulate a concurrent edit</button>
-        </div>
-        <div class="muted" data-testid="page-merge-note" style="margin-top: 8px;">
-          both anchors and the edit coexist in one document
-        </div>
-      </div>
-    </section>
-
-    <section id="comment-on-comment">
-      <h2>11 · Comment on the text of an existing comment</h2>
-      <div class="card comment" data-testid="comment-annotate">
-        <p class="description">
-          First comment says: the rollout
-          <mark data-comment-thread-id="inner-thread" data-testid="comment-inner-mark">plan needs a date</mark>
-          before we ship.
-        </p>
-        <div class="quote-chip" data-testid="comment-inner-quote" style="margin-top: 10px;">
-          <span class="bar"></span>
-          <span>plan needs a date</span>
-        </div>
-      </div>
-    </section>
-
-    <section id="data-block-anchors">
-      <h2>12 · Anchor to a card / row / field by id, with a count badge, across regeneration</h2>
-      <div class="card" data-testid="data-block-anchors">
-        <div class="template-section" id="section-requests" data-section-id="requests">
-          <div class="section-header">
-            <span>Requests</span>
-            <span class="count-badge" data-testid="section-thread-count" data-section-count="1">1</span>
+      <section id="threads">
+        <h2>6 · Thread list with filters (all / open / mine / resolved)</h2>
+        <div class="card" data-testid="thread-list">
+          <div class="row" style="margin-bottom: 10px">
+            <button data-testid="thread-filter-all" class="active filter" aria-pressed="true">All</button>
+            <button data-testid="thread-filter-open" class="filter">Open</button>
+            <button data-testid="thread-filter-mine" class="filter">Mine</button>
+            <button data-testid="thread-filter-resolved" class="filter">Resolved</button>
           </div>
+          <div id="thread-items">
+            <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-open">
+              <span class="quote-text">ship on Friday</span>
+              <span class="muted">1 comment</span>
+            </div>
+            <div
+              class="thread-row is-resolved"
+              data-testid="thread-list-item"
+              data-thread-id="thread-done"
+              data-resolved="true"
+            >
+              <span class="quote-text">already resolved</span>
+              <span class="muted" data-testid="thread-list-resolved">Resolved</span>
+            </div>
+            <div
+              class="thread-row is-orphaned"
+              data-testid="thread-list-item"
+              data-thread-id="thread-lost"
+              data-orphaned="true"
+            >
+              <span class="muted" data-testid="thread-list-orphaned-note">the text this referred to was changed</span>
+            </div>
+          </div>
+        </div>
+      </section>
 
-          <div class="block" data-block-id="blk-cards">
-            <header>
-              <span>Cards</span>
-              <span class="count-badge" data-testid="block-thread-count" data-block-count="1">1</span>
-            </header>
-            <div data-card-id="R3" data-testid="card-r3">
-              <h3 style="margin:0 0 6px; font-size:14px;">R3. Open the gate</h3>
+      <section id="resolve">
+        <h2>7 · Resolve drops the highlight; reopen restores it</h2>
+        <div class="card" data-testid="thread-detail">
+          <p class="description" id="resolve-description">
+            This <mark data-comment-thread-id="thread-r" id="resolve-mark">highlight</mark> is dropped when resolved.
+          </p>
+          <div class="row" style="margin-top: 10px">
+            <button data-testid="thread-resolve">Resolve</button>
+            <button data-testid="thread-reopen" style="display: none">Reopen</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="orphan">
+        <h2>8 · Deleting the quoted text orphans the thread without losing it</h2>
+        <div class="card" data-testid="orphan-detail">
+          <p class="description" id="orphan-description">
+            The quota is <span id="orphan-quote">ten requests</span> per minute.
+          </p>
+          <div class="thread-row" data-testid="thread-list-item" data-thread-id="thread-orphan">
+            <span class="quote-text" id="orphan-thread-quote">ten requests</span>
+          </div>
+          <div class="muted" data-testid="thread-orphaned" style="display: none">
+            the text this referred to was changed
+          </div>
+          <button data-testid="delete-quoted-text" style="margin-top: 10px">Delete quoted text</button>
+        </div>
+      </section>
+
+      <section id="reply">
+        <h2>9 · A thread holds its root comment and replies</h2>
+        <div class="card" data-testid="reply-detail">
+          <div class="quote-chip" style="margin-bottom: 10px">
+            <span class="bar"></span>
+            <span>ten requests</span>
+          </div>
+          <div class="comment" data-testid="thread-comment">
+            <div class="muted">root: is this the right limit?</div>
+          </div>
+          <div class="comment" data-testid="thread-comment" style="margin-top: 8px">
+            <div class="muted">reply: yes, confirmed.</div>
+          </div>
+          <div class="comment" data-testid="thread-panel-composer" style="margin-top: 8px">
+            <div class="muted">reply composer…</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="page-two-anchors">
+        <h2>10 · Page: two people anchor while editing (marks merge)</h2>
+        <div class="card" data-testid="page-annotate">
+          <p class="description" id="page-body">
+            The release train ships every
+            <mark data-comment-thread-id="page-thread-a" data-testid="page-mark-a">Friday at noon</mark>
+            and rolls out to canary first. Anyone can
+            <mark data-comment-thread-id="page-thread-b" data-testid="page-mark-b">add a note</mark>
+            while someone else types.
+          </p>
+          <div class="row" style="margin-top: 10px">
+            <button data-testid="page-concurrent-edit">Simulate a concurrent edit</button>
+          </div>
+          <div class="muted" data-testid="page-merge-note" style="margin-top: 8px">
+            both anchors and the edit coexist in one document
+          </div>
+        </div>
+      </section>
+
+      <section id="comment-on-comment">
+        <h2>11 · Comment on the text of an existing comment</h2>
+        <div class="card comment" data-testid="comment-annotate">
+          <p class="description">
+            First comment says: the rollout
+            <mark data-comment-thread-id="inner-thread" data-testid="comment-inner-mark">plan needs a date</mark>
+            before we ship.
+          </p>
+          <div class="quote-chip" data-testid="comment-inner-quote" style="margin-top: 10px">
+            <span class="bar"></span>
+            <span>plan needs a date</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="data-block-anchors">
+        <h2>12 · Anchor to a card / row / field by id, with a count badge, across regeneration</h2>
+        <div class="card" data-testid="data-block-anchors">
+          <div class="template-section" id="section-requests" data-section-id="requests">
+            <div class="section-header">
+              <span>Requests</span>
+              <span class="count-badge" data-testid="section-thread-count" data-section-count="1">1</span>
+            </div>
+
+            <div class="block" data-block-id="blk-cards">
+              <header>
+                <span>Cards</span>
+                <span class="count-badge" data-testid="block-thread-count" data-block-count="1">1</span>
+              </header>
+              <div data-card-id="R3" data-testid="card-r3">
+                <h3 style="margin: 0 0 6px; font-size: 14px">R3. Open the gate</h3>
+                <table class="plain">
+                  <tbody>
+                    <tr data-field-key="refused_when" data-testid="field-refused-when">
+                      <th>Refused when</th>
+                      <td data-testid="field-value">before noon</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="block" data-block-id="blk-table" data-testid="block-table">
+              <header><span>Tasks</span></header>
               <table class="plain">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Job</th>
+                  </tr>
+                </thead>
                 <tbody>
-                  <tr data-field-key="refused_when" data-testid="field-refused-when">
-                    <th>Refused when</th>
-                    <td data-testid="field-value">before noon</td>
+                  <tr data-row-id="T2" data-testid="row-t2">
+                    <td>T2</td>
+                    <td>File a ticket</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </div>
 
-          <div class="block" data-block-id="blk-table" data-testid="block-table">
-            <header><span>Tasks</span></header>
-            <table class="plain">
-              <thead><tr><th>#</th><th>Job</th></tr></thead>
-              <tbody>
-                <tr data-row-id="T2" data-testid="row-t2"><td>T2</td><td>File a ticket</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- The anchored card: its heading is marked, and the quote chip shows the id badge. -->
-        <div class="template-section" id="section-anchored" style="margin-top:16px">
-          <div class="block">
-            <div data-card-id="R3" id="card-regenerate">
-              <h3 style="margin:0 0 6px; font-size:14px;">R3. <mark data-comment-thread-id="t-card-r3" data-testid="mark-r3">Open the gate</mark></h3>
-              <div class="quote-chip" data-testid="quote-chip-r3">
-                <span class="bar"></span>
-                <span class="id-badge" data-testid="quote-target-id">R3</span>
-                <span>Open the gate</span>
+          <!-- The anchored card: its heading is marked, and the quote chip shows the id badge. -->
+          <div class="template-section" id="section-anchored" style="margin-top: 16px">
+            <div class="block">
+              <div data-card-id="R3" id="card-regenerate">
+                <h3 style="margin: 0 0 6px; font-size: 14px">
+                  R3. <mark data-comment-thread-id="t-card-r3" data-testid="mark-r3">Open the gate</mark>
+                </h3>
+                <div class="quote-chip" data-testid="quote-chip-r3">
+                  <span class="bar"></span>
+                  <span class="id-badge" data-testid="quote-target-id">R3</span>
+                  <span>Open the gate</span>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="row" style="margin-top:10px; gap:10px;">
-            <button class="btn" data-testid="regenerate-keep">Regenerate (keep ids)</button>
-            <button class="btn" data-testid="regenerate-drop">Regenerate (drop R3)</button>
-          </div>
-          <div class="muted" data-testid="regenerate-outcome" style="margin-top:8px;">
-            ids kept → anchors kept · ids gone → orphaned
+            <div class="row" style="margin-top: 10px; gap: 10px">
+              <button class="btn" data-testid="regenerate-keep">Regenerate (keep ids)</button>
+              <button class="btn" data-testid="regenerate-drop">Regenerate (drop R3)</button>
+            </div>
+            <div class="muted" data-testid="regenerate-outcome" style="margin-top: 8px">
+              ids kept → anchors kept · ids gone → orphaned
+            </div>
           </div>
         </div>
+      </section>
+
+      <section id="gutter-bubbles">
+        <h2>13 · Margin gutter bubbles + caret spot (Word-style)</h2>
+        <div class="card">
+          <div class="gutter-layout" data-testid="page-comments-demo">
+            <p class="description" id="gutter-body">
+              The rollout starts
+              <mark
+                data-comment-thread-id="g-range-1"
+                data-testid="gutter-mark-range"
+                role="button"
+                tabindex="0"
+                aria-label="Comment by Ada"
+                >on Friday</mark
+              >
+              and the team
+              <button
+                type="button"
+                role="button"
+                class="comment-spot-glyph"
+                data-comment-thread-id="g-spot-1"
+                data-testid="gutter-spot"
+                aria-label="Comment by Grace"
+                title="Comment by Grace"
+              ></button>
+              confirms the canary window.
+            </p>
+            <div class="comment-gutter" data-testid="comment-gutter" contenteditable="false" aria-label="Comments">
+              <button
+                type="button"
+                class="comment-gutter-bubble"
+                data-testid="comment-gutter-bubble"
+                data-thread-id="g-range-1"
+                data-kind="range"
+                aria-label="Comment by Ada"
+                style="top: 2px"
+              >
+                💬
+              </button>
+              <button
+                type="button"
+                class="comment-gutter-bubble"
+                data-testid="comment-gutter-bubble"
+                data-thread-id="g-spot-1"
+                data-kind="spot"
+                aria-label="Comment by Grace"
+                style="top: 30px"
+              >
+                💬
+              </button>
+            </div>
+          </div>
+          <div class="muted" style="margin-top: 8px">
+            Hovering a bubble outlines its text range (and vice versa); both bubble and spot glyph are real buttons with
+            accessible names ("Comment by &lt;name&gt;"). Clicking a bubble or spot opens the docked pane on that
+            thread.
+          </div>
+        </div>
+      </section>
+
+      <section id="docked-pane">
+        <h2>14 · Docked non-modal comment pane (no backdrop, no aria-modal)</h2>
+        <div class="card">
+          <div class="muted">
+            The pane is a <code>&lt;aside role="complementary"&gt;</code> beside the scrolling document, listing every
+            thread (range, spot, legacy general) in one stream. Escape closes it and returns focus to the bubble without
+            losing the editor selection.
+          </div>
+          <div class="muted" style="margin-top: 6px">
+            Deep link: <code>?thread=g-spot-1</code> opens the pane on the spot thread as well as a range thread.
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 14 · Docked non-modal comment pane -->
+    <aside
+      class="docked-pane"
+      data-testid="page-thread-panel"
+      data-variant="docked"
+      role="complementary"
+      tabindex="-1"
+      aria-label="Threads"
+    >
+      <header>
+        <span>Threads</span>
+        <button type="button" class="btn" data-testid="page-thread-panel-close" aria-label="Close thread">✕</button>
+      </header>
+      <div class="body" data-testid="page-thread-list">
+        <button
+          type="button"
+          class="pane-row"
+          data-testid="page-thread-list-item"
+          data-thread-id="g-range-1"
+          data-kind="range"
+        >
+          <span class="quote-text">on Friday</span>
+          <span class="muted">1 Comment</span>
+        </button>
+        <button
+          type="button"
+          class="pane-row"
+          data-testid="page-thread-list-item"
+          data-thread-id="g-spot-1"
+          data-kind="spot"
+          aria-current="true"
+        >
+          <span class="quote-text">Comment</span>
+          <span class="muted">1 Comment</span>
+        </button>
       </div>
-    </section>
-</main>
-
-  <!-- 6 · Thread side panel -->
-  <div class="backdrop" data-testid="thread-panel-backdrop"></div>
-  <aside class="panel-side" data-testid="thread-panel" data-variant="side">
-    <header>Thread <span class="muted">(1)</span></header>
-    <div class="body">
-      <div class="quote-chip" data-testid="thread-panel-quote">
-        <span class="bar"></span>
-        <span>Friday at noon</span>
+      <div class="body" data-testid="page-thread-detail">
+        <div class="quote-chip" data-testid="page-thread-panel-kind" style="margin-bottom: 10px">
+          <span class="bar"></span><span>Comment</span>
+        </div>
+        <div class="row">
+          <button type="button" class="btn" data-testid="page-thread-resolve">Resolve</button>
+        </div>
+        <div class="comment" style="margin-top: 10px" data-testid="page-thread-comment">
+          <div class="muted">Grace: canary window looks right.</div>
+        </div>
+        <button type="button" class="btn" data-testid="page-thread-comment-remove" style="margin-top: 8px">
+          Remove
+        </button>
       </div>
-      <div class="comment" style="margin-top:10px">
-        <div class="muted">canary ships first? double-check.</div>
+    </aside>
+
+    <!-- 6 · Thread side panel -->
+    <div class="backdrop" data-testid="thread-panel-backdrop"></div>
+    <aside class="panel-side" data-testid="thread-panel" data-variant="side">
+      <header>Thread <span class="muted">(1)</span></header>
+      <div class="body">
+        <div class="quote-chip" data-testid="thread-panel-quote">
+          <span class="bar"></span>
+          <span>Friday at noon</span>
+        </div>
+        <div class="comment" style="margin-top: 10px">
+          <div class="muted">canary ships first? double-check.</div>
+        </div>
       </div>
-    </div>
-  </aside>
+    </aside>
 
-  <aside class="panel-sheet" data-testid="thread-panel" data-variant="sheet" style="display:none">
-    <div class="grabber"></div>
-    <header>Thread <span class="muted">(1)</span></header>
-    <div class="body">
-      <div class="quote-chip" data-testid="thread-panel-quote"><span class="bar"></span><span>Friday at noon</span></div>
-      <div class="comment" style="margin-top:10px"><div class="muted">canary ships first? double-check.</div></div>
-    </div>
-  </aside>
+    <aside class="panel-sheet" data-testid="thread-panel" data-variant="sheet" style="display: none">
+      <div class="grabber"></div>
+      <header>Thread <span class="muted">(1)</span></header>
+      <div class="body">
+        <div class="quote-chip" data-testid="thread-panel-quote">
+          <span class="bar"></span><span>Friday at noon</span>
+        </div>
+        <div class="comment" style="margin-top: 10px"><div class="muted">canary ships first? double-check.</div></div>
+      </div>
+    </aside>
 
-  <script>
-    // Toggle which panel variant is visible so the harness can screenshot both.
-    // The side panel is on by default; a ?sheet=1 query shows the sheet instead.
-    const side = document.querySelector('[data-variant="side"]');
-    const sheet = document.querySelector('[data-variant="sheet"]');
-    const backdrop = document.querySelector('[data-testid="thread-panel-backdrop"]');
-    function applyVariant() {
-      const q = new URLSearchParams(location.search);
-      const isSheet = q.get('sheet') === '1';
-      const isSide = q.get('panel') === 'side';
-      side.style.display = isSide ? 'flex' : 'none';
-      sheet.style.display = isSheet ? 'flex' : 'none';
-      backdrop.style.display = isSide ? 'block' : 'none';
-    }
-    applyVariant();
+    <script>
+      // Toggle which panel variant is visible so the harness can screenshot both.
+      // The side panel is on by default; a ?sheet=1 query shows the sheet instead.
+      const side = document.querySelector('[data-variant="side"]');
+      const sheet = document.querySelector('[data-variant="sheet"]');
+      const backdrop = document.querySelector('[data-testid="thread-panel-backdrop"]');
+      function applyVariant() {
+        const q = new URLSearchParams(location.search);
+        const isSheet = q.get("sheet") === "1";
+        const isSide = q.get("panel") === "side";
+        side.style.display = isSide ? "flex" : "none";
+        sheet.style.display = isSheet ? "flex" : "none";
+        backdrop.style.display = isSide ? "block" : "none";
+      }
+      applyVariant();
 
-    // Wire the quote → highlight jump: clicking an anchored quote chip scrolls to
-    // its highlight and flashes it. This is what the real components do.
-    function flashHighlight(threadId) {
-      const marks = document.querySelectorAll(`mark[data-comment-thread-id="${threadId}"]`);
-      marks.forEach((m) => m.classList.remove('comment-thread-flash'));
-      // force reflow so restarting the animation re-triggers
-      const first = marks[0];
-      if (!first) return;
-      const markEl = Array.from(marks);
-      markEl.forEach((m) => { m.classList.remove('comment-thread-flash'); void m.offsetWidth; m.classList.add('comment-thread-flash'); });
-    }
-    document.querySelectorAll('[data-testid="comment-anchor-quote"], [data-testid="thread-panel-quote"]')
-      .forEach((chip) => {
-        chip.style.cursor = 'pointer';
-        chip.addEventListener('click', () => flashHighlight('thread-1'));
+      // Wire the quote → highlight jump: clicking an anchored quote chip scrolls to
+      // its highlight and flashes it. This is what the real components do.
+      function flashHighlight(threadId) {
+        const marks = document.querySelectorAll(`mark[data-comment-thread-id="${threadId}"]`);
+        marks.forEach((m) => m.classList.remove("comment-thread-flash"));
+        // force reflow so restarting the animation re-triggers
+        const first = marks[0];
+        if (!first) return;
+        const markEl = Array.from(marks);
+        markEl.forEach((m) => {
+          m.classList.remove("comment-thread-flash");
+          void m.offsetWidth;
+          m.classList.add("comment-thread-flash");
+        });
+      }
+      document
+        .querySelectorAll('[data-testid="comment-anchor-quote"], [data-testid="thread-panel-quote"]')
+        .forEach((chip) => {
+          chip.style.cursor = "pointer";
+          chip.addEventListener("click", () => flashHighlight("thread-1"));
+        });
+      document.querySelectorAll('mark[data-comment-thread-id][data-testid="posted-highlight"]').forEach((mark) => {
+        mark.addEventListener("click", () => flashHighlight("thread-1"));
       });
-    document.querySelectorAll('mark[data-comment-thread-id][data-testid="posted-highlight"]')
-      .forEach((mark) => {
-        mark.addEventListener('click', () => flashHighlight('thread-1'));
-      });
 
-    // ---- Thread list filters ----
-    const filterButtons = document.querySelectorAll('[data-testid^="thread-filter-"]');
-    const threadItems = Array.from(document.querySelectorAll('#thread-items [data-testid="thread-list-item"]'));
-    filterButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const key = btn.getAttribute('data-testid').replace('thread-filter-', '');
-        filterButtons.forEach((b) => { b.classList.remove('active'); b.setAttribute('aria-pressed', 'false'); });
-        btn.classList.add('active');
-        btn.setAttribute('aria-pressed', 'true');
-        threadItems.forEach((item) => {
-          const resolved = item.hasAttribute('data-resolved');
-          let visible = true;
-          if (key === 'open') visible = !resolved;
-          else if (key === 'resolved') visible = resolved;
-          else if (key === 'mine') visible = !resolved; // harness approximation for "my threads"
-          item.style.display = visible ? '' : 'none';
+      // ---- Thread list filters ----
+      const filterButtons = document.querySelectorAll('[data-testid^="thread-filter-"]');
+      const threadItems = Array.from(document.querySelectorAll('#thread-items [data-testid="thread-list-item"]'));
+      filterButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.getAttribute("data-testid").replace("thread-filter-", "");
+          filterButtons.forEach((b) => {
+            b.classList.remove("active");
+            b.setAttribute("aria-pressed", "false");
+          });
+          btn.classList.add("active");
+          btn.setAttribute("aria-pressed", "true");
+          threadItems.forEach((item) => {
+            const resolved = item.hasAttribute("data-resolved");
+            let visible = true;
+            if (key === "open") visible = !resolved;
+            else if (key === "resolved") visible = resolved;
+            else if (key === "mine") visible = !resolved; // harness approximation for "my threads"
+            item.style.display = visible ? "" : "none";
+          });
         });
       });
-    });
 
-    // ---- Resolve / reopen drops and restores the highlight ----
-    const resolveBtn = document.querySelector('[data-testid="thread-resolve"]');
-    const reopenBtn = document.querySelector('[data-testid="thread-reopen"]');
-    const resolveMark = document.querySelector('#resolve-mark');
-    resolveBtn.addEventListener('click', () => {
-      resolveMark.classList.add('comment-thread-resolved');
-      resolveMark.setAttribute('data-resolved', 'true');
-      resolveBtn.style.display = 'none';
-      reopenBtn.style.display = '';
-    });
-    reopenBtn.addEventListener('click', () => {
-      resolveMark.classList.remove('comment-thread-resolved');
-      resolveMark.removeAttribute('data-resolved');
-      reopenBtn.style.display = 'none';
-      resolveBtn.style.display = '';
-    });
+      // ---- Resolve / reopen drops and restores the highlight ----
+      const resolveBtn = document.querySelector('[data-testid="thread-resolve"]');
+      const reopenBtn = document.querySelector('[data-testid="thread-reopen"]');
+      const resolveMark = document.querySelector("#resolve-mark");
+      resolveBtn.addEventListener("click", () => {
+        resolveMark.classList.add("comment-thread-resolved");
+        resolveMark.setAttribute("data-resolved", "true");
+        resolveBtn.style.display = "none";
+        reopenBtn.style.display = "";
+      });
+      reopenBtn.addEventListener("click", () => {
+        resolveMark.classList.remove("comment-thread-resolved");
+        resolveMark.removeAttribute("data-resolved");
+        reopenBtn.style.display = "none";
+        resolveBtn.style.display = "";
+      });
 
-    // ---- Deleting quoted text orphans the thread without losing it ----
-    const deleteBtn = document.querySelector('[data-testid="delete-quoted-text"]');
-    const orphanQuote = document.querySelector('#orphan-quote');
-    const orphanThreadQuote = document.querySelector('#orphan-thread-quote');
-    const orphanNote = document.querySelector('[data-testid="thread-orphaned"]');
-    deleteBtn.addEventListener('click', () => {
-      orphanQuote.textContent = '';               // the quoted text is gone from the description
-      orphanThreadQuote.textContent = '';          // the thread keeps its record, now greyed
-      orphanNote.style.display = '';
-      const row = document.querySelector('#orphan [data-testid="thread-list-item"]');
-      row.classList.add('is-orphaned');
-      row.setAttribute('data-orphaned', 'true');
-      const note = document.createElement('span');
-      note.className = 'muted';
-      note.setAttribute('data-testid', 'thread-list-orphaned-note');
-      note.textContent = 'the text this referred to was changed';
-      row.appendChild(note);
-    });
+      // ---- Deleting quoted text orphans the thread without losing it ----
+      const deleteBtn = document.querySelector('[data-testid="delete-quoted-text"]');
+      const orphanQuote = document.querySelector("#orphan-quote");
+      const orphanThreadQuote = document.querySelector("#orphan-thread-quote");
+      const orphanNote = document.querySelector('[data-testid="thread-orphaned"]');
+      deleteBtn.addEventListener("click", () => {
+        orphanQuote.textContent = ""; // the quoted text is gone from the description
+        orphanThreadQuote.textContent = ""; // the thread keeps its record, now greyed
+        orphanNote.style.display = "";
+        const row = document.querySelector('#orphan [data-testid="thread-list-item"]');
+        row.classList.add("is-orphaned");
+        row.setAttribute("data-orphaned", "true");
+        const note = document.createElement("span");
+        note.className = "muted";
+        note.setAttribute("data-testid", "thread-list-orphaned-note");
+        note.textContent = "the text this referred to was changed";
+        row.appendChild(note);
+      });
 
-    // ---- A page keeps both anchors while someone else edits ----
-    const concurrentBtn = document.querySelector('[data-testid="page-concurrent-edit"]');
-    const pageBody = document.querySelector('#page-body');
-    concurrentBtn.addEventListener('click', () => {
-      // Insert text at the start of the paragraph, the way another editor would.
-      const first = pageBody.firstChild;
-      pageBody.insertBefore(document.createTextNode('Heads up: '), first);
-      const marks = pageBody.querySelectorAll('mark[data-comment-thread-id]');
-      pageBody.setAttribute('data-marks', String(marks.length));
-    });
+      // ---- A page keeps both anchors while someone else edits ----
+      const concurrentBtn = document.querySelector('[data-testid="page-concurrent-edit"]');
+      const pageBody = document.querySelector("#page-body");
+      concurrentBtn.addEventListener("click", () => {
+        // Insert text at the start of the paragraph, the way another editor would.
+        const first = pageBody.firstChild;
+        pageBody.insertBefore(document.createTextNode("Heads up: "), first);
+        const marks = pageBody.querySelectorAll("mark[data-comment-thread-id]");
+        pageBody.setAttribute("data-marks", String(marks.length));
+      });
 
-    // ---- A comment's own text carries a mark that opens its thread ----
-    const innerMark = document.querySelector('[data-testid="comment-inner-mark"]');
-    innerMark.addEventListener('click', () => {
-      innerMark.setAttribute('data-opened', 'true');
-    });
+      // ---- A comment's own text carries a mark that opens its thread ----
+      const innerMark = document.querySelector('[data-testid="comment-inner-mark"]');
+      innerMark.addEventListener("click", () => {
+        innerMark.setAttribute("data-opened", "true");
+      });
 
-    // ---- Template data-block anchors: regenerate survival ----
-    const cardRegen = document.querySelector('#card-regenerate');
-    const markR3 = document.querySelector('[data-testid="mark-r3"]');
-    const regenOutcome = document.querySelector('[data-testid="regenerate-outcome"]');
-    const quoteChipR3 = document.querySelector('[data-testid="quote-chip-r3"]');
+      // ---- Template data-block anchors: regenerate survival ----
+      const cardRegen = document.querySelector("#card-regenerate");
+      const markR3 = document.querySelector('[data-testid="mark-r3"]');
+      const regenOutcome = document.querySelector('[data-testid="regenerate-outcome"]');
+      const quoteChipR3 = document.querySelector('[data-testid="quote-chip-r3"]');
 
-    function rewrapCard(newTitle, threadId) {
-      // Rebuild the heading with the mark around the new title (ids kept).
-      const h3 = cardRegen.querySelector('h3');
-      h3.innerHTML = 'R3. <mark data-comment-thread-id="' + threadId + '" data-testid="mark-r3">' + newTitle + '</mark>';
-    }
+      function rewrapCard(newTitle, threadId) {
+        // Rebuild the heading with the mark around the new title (ids kept).
+        const h3 = cardRegen.querySelector("h3");
+        h3.innerHTML =
+          'R3. <mark data-comment-thread-id="' + threadId + '" data-testid="mark-r3">' + newTitle + "</mark>";
+      }
 
-    document.querySelector('[data-testid="regenerate-keep"]').addEventListener('click', () => {
-      // The model regenerated the same card, so the id R3 survives. The anchor
-      // is re-applied at that id, and the thread stays open.
-      rewrapCard('Open the gate promptly', 't-card-r3');
-      cardRegen.setAttribute('data-anchor-state', 'kept');
-      regenOutcome.textContent = 'ids kept → anchor kept: the highlight survived regeneration';
-      regenOutcome.setAttribute('data-outcome', 'kept');
-    });
+      document.querySelector('[data-testid="regenerate-keep"]').addEventListener("click", () => {
+        // The model regenerated the same card, so the id R3 survives. The anchor
+        // is re-applied at that id, and the thread stays open.
+        rewrapCard("Open the gate promptly", "t-card-r3");
+        cardRegen.setAttribute("data-anchor-state", "kept");
+        regenOutcome.textContent = "ids kept → anchor kept: the highlight survived regeneration";
+        regenOutcome.setAttribute("data-outcome", "kept");
+      });
 
-    document.querySelector('[data-testid="regenerate-drop"]').addEventListener('click', () => {
-      // R3 was dropped/reordered, so the id is gone. The anchor is orphaned:
-      // the highlight is removed and the thread is greyed with the note.
-      cardRegen.setAttribute('data-anchor-state', 'orphaned');
-      cardRegen.setAttribute('data-card-id', 'R4');
-      const h3 = cardRegen.querySelector('h3');
-      h3.innerHTML = 'R4. Something else';
-      // The thread record stays, greyed, with the orphan note.
-      quoteChipR3.classList.add('is-orphaned');
-      quoteChipR3.setAttribute('data-orphaned', 'true');
-      const note = document.createElement('span');
-      note.className = 'muted';
-      note.setAttribute('data-testid', 'thread-orphaned-note');
-      note.textContent = 'the text this referred to was changed';
-      if (!quoteChipR3.querySelector('[data-testid="thread-orphaned-note"]')) quoteChipR3.appendChild(note);
-      regenOutcome.textContent = 'ids gone → orphaned: the highlight is gone and the thread is greyed';
-      regenOutcome.setAttribute('data-outcome', 'orphaned');
-    });
-  </script>
-</body>
+      document.querySelector('[data-testid="regenerate-drop"]').addEventListener("click", () => {
+        // R3 was dropped/reordered, so the id is gone. The anchor is orphaned:
+        // the highlight is removed and the thread is greyed with the note.
+        cardRegen.setAttribute("data-anchor-state", "orphaned");
+        cardRegen.setAttribute("data-card-id", "R4");
+        const h3 = cardRegen.querySelector("h3");
+        h3.innerHTML = "R4. Something else";
+        // The thread record stays, greyed, with the orphan note.
+        quoteChipR3.classList.add("is-orphaned");
+        quoteChipR3.setAttribute("data-orphaned", "true");
+        const note = document.createElement("span");
+        note.className = "muted";
+        note.setAttribute("data-testid", "thread-orphaned-note");
+        note.textContent = "the text this referred to was changed";
+        if (!quoteChipR3.querySelector('[data-testid="thread-orphaned-note"]')) quoteChipR3.appendChild(note);
+        regenOutcome.textContent = "ids gone → orphaned: the highlight is gone and the thread is greyed";
+        regenOutcome.setAttribute("data-outcome", "orphaned");
+      });
+
+      // ---- 13/14 · Gutter bubbles, spot glyph and docked pane ----
+      const gutter = document.querySelector("#gutter-bubbles");
+      const docked = document.querySelector('[data-testid="page-thread-panel"]');
+      const bubbles = Array.from(document.querySelectorAll('[data-testid="comment-gutter-bubble"]'));
+      function setActive(threadId) {
+        document.querySelectorAll("[data-comment-thread-id]").forEach((el) => {
+          el.classList.toggle("comment-thread-active", el.getAttribute("data-comment-thread-id") === threadId);
+        });
+        bubbles.forEach((bubble) => {
+          bubble.classList.toggle("comment-thread-active", bubble.getAttribute("data-thread-id") === threadId);
+          if (bubble.getAttribute("data-thread-id") === threadId) bubble.setAttribute("aria-current", "true");
+          else bubble.removeAttribute("aria-current");
+        });
+        document.querySelectorAll('[data-testid="page-thread-list-item"]').forEach((row) => {
+          if (row.getAttribute("data-thread-id") === threadId) row.setAttribute("aria-current", "true");
+          else row.removeAttribute("aria-current");
+        });
+      }
+      bubbles.forEach((bubble) => {
+        const id = bubble.getAttribute("data-thread-id");
+        const enter = () => setActive(id);
+        const leave = () => setActive(null);
+        bubble.addEventListener("mouseenter", enter);
+        bubble.addEventListener("focus", enter);
+        bubble.addEventListener("mouseleave", leave);
+        bubble.addEventListener("blur", leave);
+        bubble.addEventListener("click", () => {
+          setActive(id);
+          gutter.setAttribute("data-opened-thread", id);
+          docked.setAttribute("data-open-thread", id);
+          docked.setAttribute("data-open", "true");
+          docked.focus();
+        });
+      });
+      document.querySelectorAll("#gutter-body [data-comment-thread-id]").forEach((el) => {
+        const id = el.getAttribute("data-comment-thread-id");
+        el.addEventListener("mouseover", () => setActive(id));
+        el.addEventListener("mouseout", () => setActive(null));
+        el.addEventListener("focus", () => setActive(id));
+        el.addEventListener("blur", () => setActive(null));
+        el.addEventListener("click", () => {
+          setActive(id);
+          gutter.setAttribute("data-opened-thread", id);
+          docked.setAttribute("data-open-thread", id);
+          docked.setAttribute("data-open", "true");
+        });
+      });
+      document.querySelectorAll('[data-testid="page-thread-list-item"]').forEach((row) => {
+        const id = row.getAttribute("data-thread-id");
+        row.addEventListener("mouseenter", () => setActive(id));
+        row.addEventListener("mouseleave", () => setActive(null));
+        row.addEventListener("click", () => setActive(id));
+      });
+      document.querySelector('[data-testid="page-thread-panel-close"]').addEventListener("click", () => {
+        docked.setAttribute("data-closed", "true");
+        docked.style.display = "none";
+      });
+      window.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          docked.setAttribute("data-escape", "true");
+          const openThread = docked.getAttribute("data-open-thread");
+          docked.setAttribute("data-open", "false");
+          docked.removeAttribute("data-open-thread");
+          if (openThread) {
+            const bubble = document.querySelector(
+              `[data-testid="comment-gutter-bubble"][data-thread-id="${openThread}"]`
+            );
+            bubble?.focus();
+          }
+        }
+      });
+    </script>
+  </body>
 </html>

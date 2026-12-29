@@ -136,6 +136,10 @@
       "comment": "Opmerking",
       "general": "Op deze pagina",
       "general_comment": "Opmerking over deze pagina"
+    },
+    "aria": {
+      "comment": "Commentaarthread",
+      "comment_by": "Reactie van {name}"
     }
   }
 }

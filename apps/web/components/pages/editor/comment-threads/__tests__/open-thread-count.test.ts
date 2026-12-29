@@ -56,6 +56,25 @@ describe("countOpenPageThreads", () => {
     expect(countOpenPageThreads(comments)).toBe(2);
   });
 
+  it("counts a spot-anchored thread as open and excludes it once resolved", () => {
+    const spot = (id: string, threadId: string, resolvedAt: string | null = null): TPageComment => ({
+      ...anchored(id, threadId, resolvedAt),
+      anchors: [
+        {
+          thread_id: threadId,
+          kind: "spot",
+          quoted_text: "",
+          prefix: "before",
+          suffix: "after",
+          resolved_at: resolvedAt,
+          resolved_by: null,
+        },
+      ],
+    });
+    const comments = [spot("c1", "s1"), spot("c2", "s2", "2026-12-29T01:00:00Z"), anchored("c3", "r1")];
+    expect(countOpenPageThreads(comments)).toBe(2);
+  });
+
   it("groups replies under their thread", () => {
     const comments = [discussion("c1", "g1"), discussion("c2", "g1"), discussion("c3", "g1", "2026-12-29T01:00:00Z")];
     // A reply carries the resolved state too, so the thread stays resolved.

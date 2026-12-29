@@ -5,21 +5,27 @@
  */
 
 import type { Editor } from "@tiptap/core";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 // plane imports
 import { cn } from "@plane/utils";
 // helpers
 import { collectCommentGutterItems, sortGutterBubbles } from "@/helpers/comment-gutter";
 import type { TCommentGutterBubble } from "@/helpers/comment-gutter";
-import { revealCommentThread } from "@/helpers/comment-thread";
+import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
+import { setActiveCommentThread, revealCommentThread } from "@/helpers/comment-thread";
 
 const GUTTER_GAP = 16;
 
 type Props = {
   editor: Editor;
   onCommentThreadClick?: (threadId: string) => void;
+  onCommentThreadHover?: (threadId: string | null) => void;
   /** Accessible name of a bubble (the host's translated "Comment" label). */
   label?: string;
+  /** Per-thread accessible name, e.g. "Comment by Ada". */
+  getThreadLabel?: (threadId: string) => string | undefined;
+  /** Thread currently open in the host's pane, highlighted in the margin. */
+  activeThreadId?: string | null;
 };
 
 const lineTopOf = (view: Editor["view"], pos: number): number | null => {
@@ -41,9 +47,19 @@ const lineTopOf = (view: Editor["view"], pos: number): number | null => {
  * visible while scrolling. A bubble is a plain button: clicking it tells the
  * host to open/reveal its thread and never opens a dialog or locks scrolling.
  */
-export function CommentGutter({ editor, onCommentThreadClick, label }: Props) {
+export function CommentGutter({
+  editor,
+  onCommentThreadClick,
+  onCommentThreadHover,
+  label,
+  getThreadLabel,
+  activeThreadId = null,
+}: Props) {
   const [bubbles, setBubbles] = useState<TCommentGutterBubble[]>([]);
   const [left, setLeft] = useState(0);
+  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const lastSignatureRef = useRef("");
 
   const measure = useCallback(() => {
     if (editor.isDestroyed) return;
@@ -62,7 +78,7 @@ export function CommentGutter({ editor, onCommentThreadClick, label }: Props) {
     const contentRight =
       pmRect.left +
       (Number.isFinite(contentWidth) && contentWidth > 0 ? Math.min(pmRect.width, contentWidth) : pmRect.width);
-    setLeft(contentRight - gutterRect.left + GUTTER_GAP);
+    const nextLeft = contentRight - gutterRect.left + GUTTER_GAP;
 
     const measured: TCommentGutterBubble[] = [];
     for (const item of items) {
@@ -79,36 +95,98 @@ export function CommentGutter({ editor, onCommentThreadClick, label }: Props) {
         top: top - gutterRect.top,
       });
     }
-    setBubbles(sortGutterBubbles(measured));
+    const sorted = sortGutterBubbles(measured);
+    // Scroll fires many frames in a row with the same measured values; skip
+    // the re-render when nothing moved so the bubbles never flicker.
+    const signature = `${nextLeft}|${sorted.map((bubble) => `${bubble.threadId}:${bubble.top}:${bubble.resolved}`).join(",")}`;
+    if (signature === lastSignatureRef.current) return;
+    lastSignatureRef.current = signature;
+    setLeft(nextLeft);
+    setBubbles(sorted);
   }, [editor]);
+
+  const scheduleMeasure = useCallback(() => {
+    if (typeof requestAnimationFrame === "undefined") {
+      measure();
+      return;
+    }
+    if (frameRef.current !== null) return;
+    frameRef.current = requestAnimationFrame(() => {
+      frameRef.current = null;
+      measure();
+    });
+  }, [measure]);
+
+  const setHovered = useCallback(
+    (threadId: string | null) => {
+      setHoveredThreadId(threadId);
+      setActiveCommentThread(editor, threadId);
+      onCommentThreadHover?.(threadId);
+    },
+    [editor, onCommentThreadHover]
+  );
 
   useEffect(() => {
     measure();
-    const onScroll = () => measure();
-    const onResize = () => measure();
+    const onScroll = () => scheduleMeasure();
+    const onResize = () => scheduleMeasure();
+    const onTransaction = () => scheduleMeasure();
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
-    editor.on("transaction", measure);
-    editor.on("update", measure);
-    editor.on("selectionUpdate", measure);
+    editor.on("transaction", onTransaction);
+    editor.on("update", onTransaction);
+    editor.on("selectionUpdate", onTransaction);
 
     // Layout changes when the editor container resizes; observe it when the
     // environment has ResizeObserver (happy-dom may not).
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => measure());
+      observer = new ResizeObserver(() => scheduleMeasure());
       observer.observe(editor.view.dom.closest(".editor-container") ?? editor.view.dom);
     }
+
+    // Hovering a highlighted range or spot in the body marks its bubble, so
+    // the margin and the text move together in both directions.
+    const dom = editor.view.dom;
+    const onPointerOver = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest<HTMLElement>(`[${COMMENT_MARK_ATTRIBUTE}]`);
+      const threadId = anchor?.getAttribute(COMMENT_MARK_ATTRIBUTE);
+      if (!anchor || !threadId) return;
+      setHovered(threadId);
+    };
+    const onPointerOut = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest<HTMLElement>(`[${COMMENT_MARK_ATTRIBUTE}]`);
+      if (!anchor) return;
+      const related = (event as MouseEvent).relatedTarget as HTMLElement | null;
+      if (related && anchor.contains(related)) return;
+      setHovered(null);
+    };
+    dom.addEventListener("mouseover", onPointerOver);
+    dom.addEventListener("mouseout", onPointerOut);
 
     return () => {
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
-      editor.off("transaction", measure);
-      editor.off("update", measure);
-      editor.off("selectionUpdate", measure);
+      editor.off("transaction", onTransaction);
+      editor.off("update", onTransaction);
+      editor.off("selectionUpdate", onTransaction);
       observer?.disconnect();
+      dom.removeEventListener("mouseover", onPointerOver);
+      dom.removeEventListener("mouseout", onPointerOut);
+      if (frameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
+      }
     };
-  }, [editor, measure]);
+  }, [editor, measure, scheduleMeasure, setHovered]);
+
+  // Keep the body highlight in step with the thread open in the host's pane.
+  useEffect(() => {
+    setActiveCommentThread(editor, hoveredThreadId ?? activeThreadId);
+    return () => setActiveCommentThread(editor, null);
+  }, [editor, hoveredThreadId, activeThreadId]);
 
   return (
     <div
@@ -122,13 +200,20 @@ export function CommentGutter({ editor, onCommentThreadClick, label }: Props) {
           type="button"
           className={cn(
             "comment-gutter-bubble shadow-sm pointer-events-auto absolute grid size-6 place-items-center rounded-full border border-strong bg-surface-1 text-tertiary transition-colors hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
-            bubble.resolved && "comment-thread-resolved opacity-50"
+            bubble.resolved && "comment-thread-resolved opacity-50",
+            (bubble.threadId === hoveredThreadId || bubble.threadId === activeThreadId) &&
+              "comment-thread-active bg-surface-2 text-primary"
           )}
           style={{ top: bubble.top, left }}
-          aria-label={label}
+          aria-label={getThreadLabel?.(bubble.threadId) ?? label}
+          aria-current={bubble.threadId === activeThreadId ? "true" : undefined}
           data-thread-id={bubble.threadId}
           data-kind={bubble.kind}
           data-testid="comment-gutter-bubble"
+          onMouseEnter={() => setHovered(bubble.threadId)}
+          onMouseLeave={() => setHovered(null)}
+          onFocus={() => setHovered(bubble.threadId)}
+          onBlur={() => setHovered(null)}
           onClick={(event) => {
             event.stopPropagation();
             onCommentThreadClick?.(bubble.threadId);

@@ -64,6 +64,10 @@ export type TPageCommentThreadsContext = {
   clearPendingQuotes: () => void;
   activeThreadId: string | null;
   isPanelOpen: boolean;
+  /** The thread hovered in the body or margin; the pane follows it when one is open. */
+  hoveredThreadId: string | null;
+  /** Mark a thread as hovered (mirrors its highlight in the body and margin). */
+  hoverThread: (threadId: string | null) => void;
   openThread: (threadId: string) => void;
   openThreads: () => void;
   closeThread: () => void;
@@ -129,6 +133,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [pendingSpot, setPendingSpot] = useState<TPageCommentTarget | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   // refs
   const editorRefHolder = useRef<React.RefObject<EditorRefApi | null> | null>(null);
   // hooks
@@ -152,11 +157,13 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const revealThread = useCallback((threadId: string) => {
     if (!threadId) return;
-    const revealed = getEditor()?.revealCommentThread(threadId);
-    if (!revealed) {
-      setActiveThreadId(threadId);
-      setIsPanelOpen(true);
-    }
+    setActiveThreadId(threadId);
+    setIsPanelOpen(true);
+    getEditor()?.revealCommentThread(threadId);
+  }, []);
+
+  const hoverThread = useCallback((threadId: string | null) => {
+    setHoveredThreadId(threadId);
   }, []);
 
   const openThread = useCallback((threadId: string) => {
@@ -348,6 +355,45 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     getEditor()?.setResolvedCommentThreads(resolvedThreadIds);
   }, [resolvedThreadIds]);
 
+  // Per-thread accessible labels ("Comment by Ada") for the marks and spots
+  // in the body, and the bubble's label lookup; read from the comments store
+  // so a rename or new comment updates them.
+  const getThreadAuthorLabel = useCallback(
+    (threadId: string): string | undefined => {
+      const comments = commentStore?.getComments() ?? [];
+      const root = comments.find(
+        (comment) => comment.thread_id === threadId || comment.anchors?.some((anchor) => anchor.thread_id === threadId)
+      );
+      const name = root?.actor_detail?.display_name?.trim();
+      return name ? t("page_comments.aria.comment_by", { name }) : t("page_comments.aria.comment");
+    },
+    [commentStore, t]
+  );
+
+  // Read the store on every render (not memoized on the store object) so a
+  // new comment or a rename updates the marks' accessible names immediately.
+  const threadAriaLabels = (() => {
+    const labels: Record<string, string> = {};
+    for (const thread of getThreads()) {
+      labels[thread.threadId] = getThreadAuthorLabel(thread.threadId) ?? t("page_comments.aria.comment");
+    }
+    return labels;
+  })();
+  const threadAriaLabelSignature = JSON.stringify(threadAriaLabels);
+  const latestAriaLabelsRef = useRef(threadAriaLabels);
+  latestAriaLabelsRef.current = threadAriaLabels;
+
+  useEffect(() => {
+    getEditor()?.setCommentThreadAriaLabels(latestAriaLabelsRef.current);
+    // The signature re-runs the effect only when a label actually changed.
+  }, [threadAriaLabelSignature]);
+
+  // The editor's active highlight follows the thread open in the pane or
+  // hovered in the body/margin.
+  useEffect(() => {
+    getEditor()?.setActiveCommentThread(hoveredThreadId ?? activeThreadId);
+  }, [hoveredThreadId, activeThreadId]);
+
   const copyThreadLink = useCallback(
     (threadId: string) => {
       if (!threadId) return;
@@ -474,9 +520,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
               openThread(threadId);
               revealThread(threadId);
             },
+            onCommentThreadHover: hoverThread,
+            activeCommentThreadId: activeThreadId,
+            getCommentThreadLabel: getThreadAuthorLabel,
           }
         : {},
-    [enabled, t, startCommentOnQuote, openThread, revealThread]
+    [enabled, t, startCommentOnQuote, openThread, revealThread, hoverThread, activeThreadId, getThreadAuthorLabel]
   );
 
   const destroyComment = useCallback(
@@ -503,6 +552,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
+      hoveredThreadId,
+      hoverThread,
       openThread,
       openThreads,
       closeThread,
@@ -530,6 +581,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       clearPendingQuotes,
       activeThreadId,
       isPanelOpen,
+      hoveredThreadId,
+      hoverThread,
       openThread,
       openThreads,
       closeThread,

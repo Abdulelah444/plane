@@ -136,6 +136,10 @@
       "comment": "Komentar",
       "general": "Di halaman ini",
       "general_comment": "Komentar tentang halaman ini"
+    },
+    "aria": {
+      "comment": "Utas komentar",
+      "comment_by": "Komentar oleh {name}"
     }
   }
 }

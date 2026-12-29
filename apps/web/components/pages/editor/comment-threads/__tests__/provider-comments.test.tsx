@@ -29,6 +29,8 @@ const { storeState, editorState } = vi.hoisted(() => {
     newCommentAtCaret: vi.fn((..._args: unknown[]) => editor.insertSpotResult),
     revealCommentThread: vi.fn(() => true),
     setResolvedCommentThreads: vi.fn(),
+    setCommentThreadAriaLabels: vi.fn(),
+    setActiveCommentThread: vi.fn(),
     emitRealTimeUpdate: vi.fn(),
     hasCommentThread: vi.fn(() => true),
     removeCommentThread: vi.fn(),
@@ -40,7 +42,12 @@ const { storeState, editorState } = vi.hoisted(() => {
 vi.mock("@/store/page-comments", () => ({
   usePageCommentStore: () => storeState,
 }));
-vi.mock("@plane/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("@plane/i18n", () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) =>
+      key === "page_comments.aria.comment_by" ? `Comment by ${String(params?.name ?? "")}` : key,
+  }),
+}));
 vi.mock("@plane/blocks/toast", () => ({ setToast: vi.fn() }));
 vi.mock("@plane/editor", () => ({
   requestPageCommentMark: vi.fn(() => true),
@@ -213,5 +220,45 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.activeThreadId).toBe("r1");
     expect(ctx.isPanelOpen).toBe(true);
     expect(editorState.revealCommentThread).toHaveBeenCalledWith("r1");
+  });
+
+  it("labels the threaded anchors with the author name and tracks the active thread", async () => {
+    storeState.comments = [
+      comment({
+        id: "c1",
+        actor_detail: {
+          id: "u1",
+          first_name: "Ada",
+          last_name: "Lovelace",
+          display_name: "Ada Lovelace",
+          email: "ada@example.com",
+          avatar_url: "",
+          is_bot: false,
+        },
+        thread_id: "s1",
+        anchors: [
+          {
+            thread_id: "s1",
+            kind: "spot",
+            quoted_text: "",
+            prefix: "a",
+            suffix: "b",
+            resolved_at: null,
+            resolved_by: null,
+          },
+        ],
+      }),
+    ];
+    renderProvider();
+    await waitFor(() =>
+      expect(editorState.setCommentThreadAriaLabels).toHaveBeenCalledWith({ s1: "Comment by Ada Lovelace" })
+    );
+    expect(ctx.getOpenThreadCount()).toBe(1);
+
+    act(() => ctx.hoverThread("s1"));
+    expect(ctx.hoveredThreadId).toBe("s1");
+    expect(editorState.setActiveCommentThread).toHaveBeenLastCalledWith("s1");
+    act(() => ctx.hoverThread(null));
+    expect(editorState.setActiveCommentThread).toHaveBeenLastCalledWith(null);
   });
 });

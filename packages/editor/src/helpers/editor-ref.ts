@@ -29,6 +29,8 @@ import {
   getSelectionContext,
   revealCommentThread,
   scrollToCommentThread,
+  setActiveCommentThread,
+  setCommentThreadAriaLabels,
   setCommentThreadOnSelection,
   removeCommentThread,
   setResolvedCommentThreads,
@@ -232,6 +234,14 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
     revealCommentThread: (threadId, behavior = "smooth") => {
       if (!editor) return false;
       return revealCommentThread(editor, threadId, behavior);
+    },
+    setActiveCommentThread: (threadId) => {
+      if (!editor) return;
+      setActiveCommentThread(editor, threadId);
+    },
+    setCommentThreadAriaLabels: (labels) => {
+      if (!editor) return;
+      setCommentThreadAriaLabels(editor, labels);
     },
     setResolvedCommentThreads: (threadIds) => {
       if (!editor) return 0;

@@ -8,7 +8,7 @@ import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it } from "vitest";
 // local imports
-import { COMMENT_MARK_ATTRIBUTE, CommentSpot } from "../comment";
+import { COMMENT_MARK_ATTRIBUTE, CommentMark, CommentSpot } from "../comment";
 
 let editor: Editor | undefined;
 
@@ -16,7 +16,7 @@ const createEditor = (content = "<p></p>") => {
   editor = new Editor({
     element: document.createElement("div"),
     content,
-    extensions: [StarterKit, CommentSpot],
+    extensions: [StarterKit, CommentMark, CommentSpot],
   });
   return editor;
 };
@@ -40,7 +40,12 @@ describe("comment spot", () => {
 
     expect(spotIds(instance)).toEqual(["s-1"]);
     const html = instance.getHTML();
-    expect(html).toContain(`<comment-spot ${COMMENT_MARK_ATTRIBUTE}="s-1"></comment-spot>`);
+    // The spot carries the anchor id plus button semantics; the stored
+    // sanitizer allows role/tabindex/aria-label on the marker.
+    expect(html).toContain(`<comment-spot ${COMMENT_MARK_ATTRIBUTE}="s-1"`);
+    expect(html).toContain('role="button"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-label="Comment thread"');
     // The marker never adds visible text.
     expect(instance.state.doc.textContent).toBe("Before After");
   });
@@ -66,6 +71,14 @@ describe("comment spot", () => {
     });
     expect(instance.state.doc.textBetween(1, spotPos!)).toBe("Hello");
     expect(instance.state.doc.textBetween(spotPos! + 1, instance.state.doc.content.size - 1)).toBe(" world");
+  });
+
+  it("renders a range mark as a labelled button too", () => {
+    const instance = createEditor('<p><mark data-comment-thread-id="r-1">quoted</mark></p>');
+    const html = instance.getHTML();
+    expect(html).toContain('role="button"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-label="Comment thread"');
   });
 
   it("does not render a marker for an empty thread id", () => {

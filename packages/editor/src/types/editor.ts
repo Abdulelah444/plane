@@ -60,6 +60,12 @@ export type TEditorSelectionActions = {
   }) => void;
   /** Called when the reader clicks a comment-thread highlight in the body. */
   onCommentThreadClick?: (threadId: string) => void;
+  /** Called when a thread is hovered/focused in the body or margin (null on leave). */
+  onCommentThreadHover?: (threadId: string | null) => void;
+  /** The thread currently open in the host's pane; its margin bubble is marked current. */
+  activeCommentThreadId?: string | null;
+  /** Accessible name of a thread's anchor/bubble (e.g. "Comment by Ada"). */
+  getCommentThreadLabel?: (threadId: string) => string | undefined;
   /**
    * Called with the plain-text selection when the user picks "Ask copilot". The
    * host app captures the selection as copilot context and opens the panel.
@@ -215,6 +221,10 @@ export type CoreEditorRefApi = {
   revealCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
   /** Drop the highlight on resolved threads; returns the number of marks restyled. */
   setResolvedCommentThreads: (threadIds: string[]) => number;
+  /** Mark one thread's range/spot active (hover/focus sync with the margin and pane). */
+  setActiveCommentThread: (threadId: string | null) => void;
+  /** Give rendered marks/spots per-thread accessible labels. */
+  setCommentThreadAriaLabels: (labels: Record<string, string>) => void;
   /** Every rendered thread with its enclosing section/block, for the count badge. */
   getCommentThreadLocations: () => TCommentThreadLocation[];
   /** The plain text of the whole document (mark text included). */

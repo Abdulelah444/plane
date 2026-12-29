@@ -136,6 +136,10 @@
       "comment": "Komentář",
       "general": "Na této stránce",
       "general_comment": "Komentář k této stránce"
+    },
+    "aria": {
+      "comment": "Vlákno komentářů",
+      "comment_by": "Komentář od {name}"
     }
   }
 }
