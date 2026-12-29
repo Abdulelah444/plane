@@ -62,6 +62,11 @@
         "select_time": "Виберіть час",
         "no_available_time": "Немає доступного часу на цю дату"
       }
+    },
+    "page": {
+      "mentioned_in_page": "згадав(ла) вас у",
+      "mentioned_in_comment": "згадав(ла) вас у коментарі до",
+      "replied_in_thread": "відповів(ла) у гілці до"
     }
   }
 }

@@ -62,6 +62,11 @@
         "select_time": "Select time",
         "no_available_time": "No available time for this date"
       }
+    },
+    "page": {
+      "mentioned_in_page": "mentioned you in",
+      "mentioned_in_comment": "mentioned you in a comment on",
+      "replied_in_thread": "replied in a thread on"
     }
   }
 }

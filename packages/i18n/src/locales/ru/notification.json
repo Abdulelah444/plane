@@ -62,6 +62,11 @@
         "select_time": "Выберите время",
         "no_available_time": "Нет доступного времени на эту дату"
       }
+    },
+    "page": {
+      "mentioned_in_page": "упомянул(а) вас в",
+      "mentioned_in_comment": "упомянул(а) вас в комментарии к",
+      "replied_in_thread": "ответил(а) в ветке к"
     }
   }
 }

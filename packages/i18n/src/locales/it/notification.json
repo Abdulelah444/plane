@@ -62,6 +62,11 @@
         "select_time": "Seleziona orario",
         "no_available_time": "Nessun orario disponibile per questa data"
       }
+    },
+    "page": {
+      "mentioned_in_page": "ti ha menzionato in",
+      "mentioned_in_comment": "ti ha menzionato in un commento su",
+      "replied_in_thread": "ha risposto in un thread su"
     }
   }
 }

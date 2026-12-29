@@ -62,6 +62,11 @@
         "select_time": "Selecteer tijd",
         "no_available_time": "Geen beschikbare tijd voor deze datum"
       }
+    },
+    "page": {
+      "mentioned_in_page": "noemde u in",
+      "mentioned_in_comment": "noemde u in een reactie op",
+      "replied_in_thread": "reageerde in een thread op"
     }
   }
 }

@@ -62,6 +62,11 @@
         "select_time": "აირჩიეთ დრო",
         "no_available_time": "ამ თარიღისთვის ხელმისაწვდომი დრო არ არის"
       }
+    },
+    "page": {
+      "mentioned_in_page": "აგიხსენიეთ",
+      "mentioned_in_comment": "აგიხსენიეთ კომენტარში",
+      "replied_in_thread": "უპასუხა თემაში"
     }
   }
 }

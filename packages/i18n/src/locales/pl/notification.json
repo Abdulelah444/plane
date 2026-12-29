@@ -62,6 +62,11 @@
         "select_time": "Wybierz godzinę",
         "no_available_time": "Brak dostępnych godzin dla tej daty"
       }
+    },
+    "page": {
+      "mentioned_in_page": "wspomniał(a) o Tobie w",
+      "mentioned_in_comment": "wspomniał(a) o Tobie w komentarzu do",
+      "replied_in_thread": "odpowiedział(a) w wątku w"
     }
   }
 }

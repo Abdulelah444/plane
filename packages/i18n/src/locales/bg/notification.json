@@ -62,6 +62,11 @@
         "select_time": "Изберете час",
         "no_available_time": "Няма свободен час за тази дата"
       }
+    },
+    "page": {
+      "mentioned_in_page": "ви спомена в",
+      "mentioned_in_comment": "ви спомена в коментар на",
+      "replied_in_thread": "отговори в нишка на"
     }
   }
 }

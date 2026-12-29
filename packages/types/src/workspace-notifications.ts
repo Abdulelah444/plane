@@ -27,6 +27,21 @@ export type TNotificationIssueLite = {
   state_group: string | undefined;
 };
 
+export type TNotificationPageKind = "page_mention" | "page_comment_mention" | "page_comment";
+
+// the `data` payload of a page notification (page body mention, comment mention, thread reply)
+export type TNotificationPageData = {
+  id: string | undefined;
+  page_id: string | undefined;
+  name: string | undefined;
+  project_id: string | undefined;
+  module_id: string | undefined;
+  type: TNotificationPageKind | string | undefined;
+  snippet: string | undefined;
+  thread_id: string | undefined;
+  comment_id: string | undefined;
+};
+
 export type TNotificationData = {
   issue: TNotificationIssueLite | undefined;
   issue_activity: {
@@ -38,6 +53,14 @@ export type TNotificationData = {
     new_value: string | undefined;
     old_value: string | undefined;
   };
+  page_id?: string | undefined;
+  name?: string | undefined;
+  module_id?: string | null | undefined;
+  type?: TNotificationPageKind | string | undefined;
+  snippet?: string | undefined;
+  thread_id?: string | null | undefined;
+  comment_id?: string | null | undefined;
+  page?: TNotificationPageData | undefined;
 };
 
 export type TNotification = {

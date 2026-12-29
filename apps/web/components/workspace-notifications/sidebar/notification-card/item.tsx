@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { observer } from "mobx-react";
-import { ClockOutline } from "@makeplane/propel/icons";
+import { ClockOutline, PagesOutline } from "@makeplane/propel/icons";
 // plane imports
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Row } from "@plane/blocks/layout";
@@ -16,9 +16,11 @@ import { useWorkspaceNotifications } from "@/hooks/store/notifications";
 import { useNotification } from "@/hooks/store/notifications/use-notification";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useWorkspace } from "@/hooks/store/use-workspace";
+import { useAppRouter } from "@/hooks/use-app-router";
 // local imports
 import { NotificationContent } from "./content";
 import { NotificationOption } from "./options";
+import { getPageNotification, getPageNotificationLink } from "./page-notification";
 
 type TNotificationItem = {
   workspaceSlug: string;
@@ -32,6 +34,7 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
   const { asJson: notification, markNotificationAsRead } = useNotification(notificationId);
   const { getIsIssuePeeked, setPeekIssue } = useIssueDetail();
   const { getWorkspaceBySlug } = useWorkspace();
+  const router = useAppRouter();
   // states
   const [isSnoozeStateModalOpen, setIsSnoozeStateModalOpen] = useState(false);
   const [customSnoozeModal, setCustomSnoozeModal] = useState(false);
@@ -41,23 +44,37 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
   const issueId = notification?.data?.issue?.id || undefined;
   const isUnread = notification.read_at === null;
   const workspace = getWorkspaceBySlug(workspaceSlug);
+  const pageNotification = getPageNotification(notification);
+  const isPageNotification = pageNotification !== null;
 
-  const notificationField = notification?.data?.issue_activity.field || undefined;
+  const notificationField = notification?.data?.issue_activity?.field || undefined;
   const notificationTriggeredBy = notification.triggered_by_details || undefined;
 
+  const markAsReadIfUnread = async () => {
+    if (notification.read_at === null) {
+      try {
+        await markNotificationAsRead(workspaceSlug);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  };
+
   const handleNotificationIssuePeekOverview = async () => {
-    if (workspaceSlug && projectId && issueId && !isSnoozeStateModalOpen && !customSnoozeModal) {
+    if (isSnoozeStateModalOpen || customSnoozeModal) return;
+    if (pageNotification) {
+      const link = projectId ? getPageNotificationLink(pageNotification, workspaceSlug, projectId) : null;
+      if (!link) return;
       setPeekIssue(undefined);
       setCurrentSelectedNotificationId(notificationId);
-
-      // make the notification as read
-      if (notification.read_at === null) {
-        try {
-          await markNotificationAsRead(workspaceSlug);
-        } catch (error) {
-          console.error(error);
-        }
-      }
+      await markAsReadIfUnread();
+      router.push(link);
+      return;
+    }
+    if (workspaceSlug && projectId && issueId) {
+      setPeekIssue(undefined);
+      setCurrentSelectedNotificationId(notificationId);
+      await markAsReadIfUnread();
 
       if (notification?.is_inbox_issue === false) {
         if (!getIsIssuePeeked(issueId)) {
@@ -67,7 +84,14 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
     }
   };
 
-  if (!workspaceSlug || !notificationId || !notification?.id || !notificationField || !workspace?.id || !projectId)
+  if (
+    !workspaceSlug ||
+    !notificationId ||
+    !notification?.id ||
+    !workspace?.id ||
+    !projectId ||
+    (!isPageNotification && !notificationField)
+  )
     return <></>;
 
   return (
@@ -125,8 +149,20 @@ export const NotificationItem = observer(function NotificationItem(props: TNotif
 
           <div className="relative flex items-center gap-3 text-caption-sm-regular text-secondary">
             <div className="line-clamp-1 w-full truncate overflow-hidden break-words whitespace-normal">
-              {notification?.data?.issue?.identifier}-{notification?.data?.issue?.sequence_id}&nbsp;
-              {notification?.data?.issue?.name}
+              {pageNotification ? (
+                <span className="flex items-center gap-1">
+                  <PagesOutline className="size-3.5 flex-shrink-0 text-tertiary" />
+                  <span className="truncate">{pageNotification.pageName}</span>
+                  {pageNotification.snippet && (
+                    <span className="truncate text-tertiary">— {pageNotification.snippet}</span>
+                  )}
+                </span>
+              ) : (
+                <>
+                  {notification?.data?.issue?.identifier}-{notification?.data?.issue?.sequence_id}&nbsp;
+                  {notification?.data?.issue?.name}
+                </>
+              )}
             </div>
             <div className="flex-shrink-0">
               {notification?.snoozed_till ? (

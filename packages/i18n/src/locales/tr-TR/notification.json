@@ -62,6 +62,11 @@
         "select_time": "Saat seçin",
         "no_available_time": "Bu tarih için uygun saat yok"
       }
+    },
+    "page": {
+      "mentioned_in_page": "sizi şurada bahsetti:",
+      "mentioned_in_comment": "bir yorumda sizden bahsetti:",
+      "replied_in_thread": "bir başlıkta yanıtladı:"
     }
   }
 }

@@ -62,6 +62,11 @@
         "select_time": "Selectați ora",
         "no_available_time": "Nicio oră disponibilă pentru această dată"
       }
+    },
+    "page": {
+      "mentioned_in_page": "v-a menționat în",
+      "mentioned_in_comment": "v-a menționat într-un comentariu la",
+      "replied_in_thread": "a răspuns într-un fir la"
     }
   }
 }

@@ -62,6 +62,11 @@
         "select_time": "選擇時間",
         "no_available_time": "此日期沒有可用的時間"
       }
+    },
+    "page": {
+      "mentioned_in_page": "在以下頁面提到了你:",
+      "mentioned_in_comment": "在留言中提到了你:",
+      "replied_in_thread": "在以下頁面回覆了討論串:"
     }
   }
 }

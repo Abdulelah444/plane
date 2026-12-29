@@ -62,6 +62,11 @@
         "select_time": "Vyberte čas",
         "no_available_time": "Pro toto datum není k dispozici žádný čas"
       }
+    },
+    "page": {
+      "mentioned_in_page": "zmínil(a) vás v",
+      "mentioned_in_comment": "zmínil(a) vás v komentáři u",
+      "replied_in_thread": "odpověděl(a) ve vlákně u"
     }
   }
 }

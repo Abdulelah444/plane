@@ -62,6 +62,11 @@
         "select_time": "Chọn giờ",
         "no_available_time": "Không có giờ khả dụng cho ngày này"
       }
+    },
+    "page": {
+      "mentioned_in_page": "đã nhắc đến bạn trong",
+      "mentioned_in_comment": "đã nhắc đến bạn trong bình luận về",
+      "replied_in_thread": "đã trả lời trong chuỗi về"
     }
   }
 }

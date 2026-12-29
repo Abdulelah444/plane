@@ -6,6 +6,7 @@
 
 import type { ReactNode } from "react";
 // plane imports
+import { useTranslation } from "@plane/i18n";
 import type { TNotification } from "@plane/types";
 import {
   cn,
@@ -22,6 +23,7 @@ import {
   renderAdditionalValue,
   shouldShowConnector,
 } from "../../notification-card/content";
+import { getPageNotification, getPageNotificationActionKey } from "./page-notification";
 
 // Types
 export type TNotificationFieldData = {
@@ -162,12 +164,28 @@ export function NotificationContent({
   renderCommentBox?: boolean;
   isUnread?: boolean;
 }) {
+  const { t } = useTranslation();
   const { data, triggered_by_details: triggeredBy } = notification;
   const emphasisClassName = isUnread ? "font-semibold" : "font-medium";
-  const notificationField = data?.issue_activity.field;
-  const newValue = data?.issue_activity.new_value;
-  const oldValue = data?.issue_activity.old_value;
-  const verb = data?.issue_activity.verb;
+  const pageNotification = getPageNotification(notification);
+
+  if (pageNotification) {
+    const actorName = triggeredBy?.is_bot
+      ? triggeredBy.first_name
+      : (triggeredBy?.display_name ?? triggeredBy?.first_name ?? "");
+    return (
+      <>
+        <span className={cn("text-primary", emphasisClassName)}>{actorName} </span>
+        <span className="text-tertiary">{t(getPageNotificationActionKey(pageNotification.kind))} </span>
+        <span className={cn("text-primary", emphasisClassName)}>{pageNotification.pageName}</span>
+      </>
+    );
+  }
+
+  const notificationField = data?.issue_activity?.field;
+  const newValue = data?.issue_activity?.new_value;
+  const oldValue = data?.issue_activity?.old_value;
+  const verb = data?.issue_activity?.verb;
 
   const fieldData: TNotificationFieldData = {
     field: notificationField,

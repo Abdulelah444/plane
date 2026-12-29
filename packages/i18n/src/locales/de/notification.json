@@ -62,6 +62,11 @@
         "select_time": "Uhrzeit auswählen",
         "no_available_time": "Für dieses Datum ist keine Uhrzeit verfügbar"
       }
+    },
+    "page": {
+      "mentioned_in_page": "hat Sie in",
+      "mentioned_in_comment": "hat Sie in einem Kommentar zu",
+      "replied_in_thread": "hat in einem Thread geantwortet auf"
     }
   }
 }

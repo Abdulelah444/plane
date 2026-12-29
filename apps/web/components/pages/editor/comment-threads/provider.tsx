@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
+import { useSearchParams } from "next/navigation";
 import { mutate } from "swr";
 // plane imports
 import { setToast } from "@plane/blocks/toast";
@@ -137,6 +138,33 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     setActiveThreadId(threadId);
     setIsPanelOpen(true);
   }, []);
+
+  // Deep link: `?thread=<id>` opens the panel on that thread and reveals it.
+  // An anchored thread has a highlight in the document, which is revealed once
+  // the editor is ready; a general discussion thread has none, so the panel
+  // simply opens on it.
+  const searchParams = useSearchParams();
+  const linkedThreadId = searchParams.get("thread");
+  useEffect(() => {
+    if (!linkedThreadId) return;
+    setActiveThreadId(linkedThreadId);
+    setIsPanelOpen(true);
+    // The editor ref arrives after mount; retry on animation frames until the
+    // highlight is found, so a deep link still reveals it once the document loads.
+    let cancelled = false;
+    let attempts = 0;
+    const reveal = () => {
+      if (cancelled) return;
+      if (getEditor()?.revealCommentThread(linkedThreadId)) return;
+      attempts += 1;
+      if (attempts < 60) requestAnimationFrame(reveal);
+    };
+    requestAnimationFrame(reveal);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedThreadId]);
 
   const openThreads = useCallback(() => {
     setActiveThreadId(null);
