@@ -575,7 +575,9 @@ def render_blocks(
             out.append("<ul>" + "".join(f"<li>{leaf(item)}</li>" for item in items) + "</ul>")
         elif btype == "checklist":
             items = payload.get("items") if isinstance(payload.get("items"), list) else []
-            fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str)]
+            # A blank fixed item (an old template's stray first row) would render
+            # as an empty checkbox; skip it.
+            fixed = [f for f in (block.get("fixed_items") or []) if isinstance(f, str) and f.strip()]
             all_items = fixed + items
             out.append('<ul data-type="taskList">' + "".join(_task_item(item) for item in all_items) + "</ul>")
         elif btype == "table":

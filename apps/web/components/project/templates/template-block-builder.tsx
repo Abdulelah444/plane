@@ -41,6 +41,19 @@ const patchAt = <T,>(list: T[], index: number, patch: Partial<T>): T[] =>
 const replaceAt = <T,>(list: T[], index: number, value: T): T[] => list.map((item, i) => (i === index ? value : item));
 
 /**
+ * The first unused `column-N` / `field-N` key for a list of keyed entries.
+ * Numbering by count would reuse a key after a delete (two `column-3`s), which
+ * the renderer reads as one column; numbering by the highest existing number
+ * never collides.
+ */
+const nextKey = (entries: { key?: string }[], prefix: string): string => {
+  const used = new Set(entries.map((entry) => entry.key));
+  let index = 1;
+  while (used.has(`${prefix}-${index}`)) index += 1;
+  return `${prefix}-${index}`;
+};
+
+/**
  * One fixed checklist item. Rendered by a small component rather than inline, so
  * the row's own state (its value) is the identity, not its position.
  */
@@ -72,6 +85,7 @@ function FixedItemRow(props: {
         type="button"
         className="grid size-7 shrink-0 place-items-center rounded-sm text-tertiary hover:text-danger-primary"
         onClick={onRemove}
+        onMouseDown={(e) => e.preventDefault()}
         aria-label="Remove fixed item"
       >
         ×
@@ -81,14 +95,15 @@ function FixedItemRow(props: {
 }
 
 /**
- * The fixed checklist items, in order. Fixed items are a set of distinct lines
- * (adding a duplicate is refused below), so the item text is a stable key: an
- * index key would make React reuse the wrong row's input state on insert.
+ * The fixed checklist items, in order. Rows are keyed by position: the item
+ * text is editable, so keying by it would rebuild the row (and drop focus) on
+ * every keystroke, and two blank rows would share a key.
  */
 const renderFixedItems = (block: TFormatBlock, onChange: (items: string[]) => void, onDuplicate: () => void) => {
   const rows = (block.fixed_items || []).map((item, itemIndex) => (
     <FixedItemRow
-      key={`fixed-${item}`}
+      // oxlint-disable-next-line react/no-array-index-key -- the item text is editable, so a data key would rebuild the row (and drop focus) on every keystroke
+      key={itemIndex}
       value={item}
       onChange={(value) => onChange(replaceAt(block.fixed_items || [], itemIndex, value))}
       onRemove={() => onChange((block.fixed_items || []).filter((_, i) => i !== itemIndex))}
@@ -267,7 +282,8 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
       {blocks.map((block, index) => {
         const isOpen = openIndex === index;
         return (
-          <div key={`block-${block.type}-${block.title ?? ""}`} className="rounded-sm border border-subtle">
+          // oxlint-disable-next-line react/no-array-index-key -- blocks are reordered in place and hold no per-row state; a data key (type+title) collides for two untitled blocks
+          <div key={index} className="rounded-sm border border-subtle">
             <div className="flex items-center gap-1 p-1.5">
               <button
                 type="button"
@@ -425,7 +441,8 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                     <span className="text-caption-sm-regular text-secondary">Columns</span>
                     {(block.columns || []).map((column, columnIndex) => (
                       <ColumnRow
-                        key={`column-${column.key}`}
+                        // oxlint-disable-next-line react/no-array-index-key -- the key is editable, so a data key would rebuild the row (and drop focus) on every keystroke and collide when two columns share a key
+                        key={columnIndex}
                         column={column}
                         sectionOptions={sectionOptions}
                         onChange={(columnPatch) =>
@@ -449,7 +466,7 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                           ...block,
                           columns: [
                             ...(block.columns || []),
-                            { key: `column-${(block.columns || []).length + 1}`, label: "" },
+                            { key: nextKey(block.columns || [], "column"), label: "" },
                           ],
                         })
                       }
@@ -580,7 +597,8 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                     <span className="text-caption-sm-regular text-secondary">Fields</span>
                     {(block.fields || []).map((field, fieldIndex) => (
                       <FieldRow
-                        key={`field-${field.key}`}
+                        // oxlint-disable-next-line react/no-array-index-key -- the key is editable, so a data key would rebuild the row (and drop focus) on every keystroke and collide when two fields share a key
+                        key={fieldIndex}
                         field={field}
                         sectionOptions={sectionOptions}
                         onChange={(fieldPatch) =>
@@ -604,7 +622,7 @@ export const TemplateBlockBuilder = observer(function TemplateBlockBuilder(props
                           ...block,
                           fields: [
                             ...(block.fields || []),
-                            { key: `field-${(block.fields || []).length + 1}`, label: "", kind: "text" },
+                            { key: nextKey(block.fields || [], "field"), label: "", kind: "text" },
                           ],
                         })
                       }

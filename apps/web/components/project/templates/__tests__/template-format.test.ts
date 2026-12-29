@@ -80,6 +80,10 @@ describe("defaultBlock / describeBlock", () => {
     expect(describeBlock(defaultBlock("cards", 0))).toBe("Cards · 1 field");
     expect(describeBlock({ type: "table", columns: [], min_rows: 5 })).toBe("Table · 0 columns · at least 5 rows");
   });
+
+  it("starts a checklist with no fixed items", () => {
+    expect(defaultBlock("checklist", 0).fixed_items).toEqual([]);
+  });
 });
 
 describe("parseTemplateFile", () => {
@@ -167,6 +171,56 @@ describe("parseTemplateFile", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.errors.some((e) => e.path.includes(".columns"))).toBe(true);
+  });
+
+  it("rejects a table with duplicate column keys", () => {
+    const result = parseTemplateFile(
+      JSON.stringify({
+        name: "x",
+        sections: [
+          {
+            heading: "A",
+            blocks: [
+              {
+                type: "table",
+                columns: [
+                  { key: "b", label: "1" },
+                  { key: "b", label: "2" },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.some((e) => e.message.includes("used twice"))).toBe(true);
+  });
+
+  it("rejects a cards block with duplicate field keys", () => {
+    const result = parseTemplateFile(
+      JSON.stringify({
+        name: "x",
+        sections: [
+          {
+            heading: "A",
+            blocks: [
+              {
+                type: "cards",
+                fields: [
+                  { key: "f", label: "1", kind: "text" },
+                  { key: "f", label: "2", kind: "text" },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.some((e) => e.message.includes("used twice"))).toBe(true);
   });
 
   it("fills a missing key from the heading", () => {

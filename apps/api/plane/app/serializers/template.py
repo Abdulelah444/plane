@@ -45,7 +45,33 @@ class ProjectTemplateSectionSerializer(BaseSerializer):
         for block in value:
             if not isinstance(block, dict) or "type" not in block:
                 raise serializers.ValidationError("Each block needs a type")
+            self._validate_keys(block)
         return value
+
+    @staticmethod
+    def _validate_keys(block):
+        """Reject a blank or repeated key among a block's columns or fields.
+
+        The renderer reads a table row by column key, so two columns sharing a
+        key show the same value and a blank key never shows at all. The editor
+        also keys its rows by these values, so duplicates make deletes act on
+        the wrong row. Rejecting here turns that into a message the screen can
+        show, instead of silently storing a broken table.
+        """
+        for name in ("columns", "fields"):
+            entries = block.get(name)
+            if not isinstance(entries, list):
+                continue
+            seen = set()
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                key = str(entry.get("key") or "").strip()
+                if not key:
+                    raise serializers.ValidationError(f"Each {name[:-1]} needs a key")
+                if key in seen:
+                    raise serializers.ValidationError(f'Key "{key}" is used twice in one block')
+                seen.add(key)
 
     def validate_rules(self, value):
         """Structured rules only; each needs a kind and a readable label."""

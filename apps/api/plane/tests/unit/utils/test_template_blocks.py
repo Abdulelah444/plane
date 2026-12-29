@@ -52,6 +52,17 @@ class TestRenderBlocks:
         assert html.index("always") < html.index("extra")
         assert '<input type="checkbox">' in html
 
+    def test_checklist_skips_a_blank_fixed_item(self):
+        # An old template's stray blank first item must not render as an empty
+        # checkbox.
+        html = render_blocks(
+            [{"type": "checklist", "fixed_items": ["", "present"]}],
+            {"0": {"items": ["extra"]}},
+        )
+        assert html.count('data-type="taskItem"') == 2
+        assert "present" in html
+        assert "extra" in html
+
     def test_table_has_header_and_rows(self):
         html = render_blocks(
             [{"type": "table", "columns": [{"key": "job", "label": "It does not"}]}],

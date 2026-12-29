@@ -121,16 +121,16 @@ export const assignSectionKeys = <T extends { key?: string; heading: string }>(s
   });
 };
 
-export const defaultBlock = (type: TBlockType, index: number): TFormatBlock => {
+export const defaultBlock = (type: TBlockType, _index: number): TFormatBlock => {
   switch (type) {
     case "prose":
       return { type };
     case "list":
       return { type };
     case "checklist":
-      return { type, fixed_items: [""] };
+      return { type, fixed_items: [] };
     case "table":
-      return { type, columns: [{ key: `column-${index + 1}`, label: "" }] };
+      return { type, columns: [{ key: "column-1", label: "" }] };
     case "cards":
       return {
         type,
@@ -446,14 +446,23 @@ const validateBlocks = (rawBlocks: unknown, raw: string, path: string, errors: T
         });
         return;
       }
+      const seen = new Set<string>();
       columns.forEach((column, columnIndex) => {
-        if (!isPlainObject(column) || !asString(column.key).trim()) {
+        const key = isPlainObject(column) ? asString(column.key).trim() : "";
+        if (!key) {
           errors.push({
             line: findLine(raw, "columns"),
             path: `${blockPath}.columns[${columnIndex}].key`,
             message: "Each column needs a key.",
           });
+        } else if (seen.has(key)) {
+          errors.push({
+            line: findLine(raw, "columns", key),
+            path: `${blockPath}.columns[${columnIndex}].key`,
+            message: `Column key "${key}" is used twice — keys must be unique within a table.`,
+          });
         }
+        seen.add(key);
       });
     }
 
@@ -463,14 +472,23 @@ const validateBlocks = (rawBlocks: unknown, raw: string, path: string, errors: T
         errors.push({ line: findLine(raw, "fields"), path: `${blockPath}.fields`, message: "Cards need fields." });
         return;
       }
+      const seen = new Set<string>();
       fields.forEach((field, fieldIndex) => {
-        if (!isPlainObject(field) || !asString(field.key).trim()) {
+        const key = isPlainObject(field) ? asString(field.key).trim() : "";
+        if (!key) {
           errors.push({
             line: findLine(raw, "fields"),
             path: `${blockPath}.fields[${fieldIndex}].key`,
             message: "Each card field needs a key.",
           });
+        } else if (seen.has(key)) {
+          errors.push({
+            line: findLine(raw, "fields", key),
+            path: `${blockPath}.fields[${fieldIndex}].key`,
+            message: `Card field key "${key}" is used twice — keys must be unique within a block.`,
+          });
         }
+        seen.add(key);
       });
     }
 

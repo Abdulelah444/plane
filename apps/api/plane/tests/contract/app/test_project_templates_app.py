@@ -190,6 +190,55 @@ class TestProjectTemplateFields:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.django_db
+    def test_duplicate_column_key_is_rejected(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            _url(workspace, template_project),
+            {
+                "name": "DupCol",
+                "kind": "task",
+                "sections": [
+                    {
+                        "heading": "A",
+                        "blocks": [
+                            {
+                                "type": "table",
+                                "columns": [{"key": "b", "label": "1"}, {"key": "b", "label": "2"}],
+                            }
+                        ],
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "used twice" in str(response.data)
+
+    @pytest.mark.django_db
+    def test_blank_column_key_is_rejected(self, session_client, create_user, workspace, template_project):
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            _url(workspace, template_project),
+            {
+                "name": "BlankCol",
+                "kind": "task",
+                "sections": [
+                    {
+                        "heading": "A",
+                        "blocks": [{"type": "table", "columns": [{"key": "", "label": "Owner"}]}],
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "needs a key" in str(response.data)
+
 
 @pytest.mark.contract
 class TestSeedTemplateImport:
