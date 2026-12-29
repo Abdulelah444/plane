@@ -161,8 +161,10 @@ REST_FRAMEWORK = {
 }
 
 # Number of reverse proxies in front of the API. DRF throttles use it to pick the
-# client IP from X-Forwarded-For. Unset keeps DRF's default (None).
+# client IP from X-Forwarded-For. It defaults to 1 (the bundled proxy): DRF's own
+# default (None) keys on the whole header, which the client controls.
 _num_proxies_raw = os.environ.get("NUM_PROXIES", "").strip()
+REST_FRAMEWORK["NUM_PROXIES"] = 1
 if _num_proxies_raw.isdecimal() and len(_num_proxies_raw) <= 3:
     REST_FRAMEWORK["NUM_PROXIES"] = int(_num_proxies_raw)
 elif _num_proxies_raw:
@@ -384,7 +386,11 @@ AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", None) or os.environ.
 if AWS_S3_ENDPOINT_URL and USE_MINIO:
     parsed_url = urlparse(os.environ.get("WEB_URL", "http://localhost"))
     AWS_S3_CUSTOM_DOMAIN = f"{parsed_url.netloc}/{AWS_STORAGE_BUCKET_NAME}"
-    AWS_S3_URL_PROTOCOL = f"{parsed_url.scheme}:"
+    # Mirror the MINIO_ENDPOINT_SSL check that S3Storage already makes, so presigned URLs
+    # built from these settings agree with the ones S3Storage generates. Without this,
+    # deployments that terminate TLS at a proxy and leave WEB_URL on http get http://
+    # download links on an https site.
+    AWS_S3_URL_PROTOCOL = "https:" if os.environ.get("MINIO_ENDPOINT_SSL") == "1" else f"{parsed_url.scheme}:"
 
 # RabbitMQ connection settings
 RABBITMQ_HOST = os.environ.get("RABBITMQ_HOST", "localhost")
@@ -424,6 +430,9 @@ CELERY_IMPORTS = (
     "plane.bgtasks.copilot_turn_task",
     # embedding model download/remove (search by meaning).
     "plane.bgtasks.embedding_model_task",
+    # background tasks
+    "plane.bgtasks.logger_task",
+    "plane.bgtasks.webhook_task",
 )
 
 # Long-running copilot turns are routed to a dedicated queue, consumed by a
@@ -514,6 +523,8 @@ if LIVE_BASE_URL and not is_valid_url(LIVE_BASE_URL):
 LIVE_BASE_PATH = os.environ.get("LIVE_BASE_PATH", "/live/")
 
 LIVE_URL = urljoin(LIVE_BASE_URL, LIVE_BASE_PATH) if LIVE_BASE_URL else None
+# Shared secret for server-to-server calls to the live server
+LIVE_SERVER_SECRET_KEY = os.environ.get("LIVE_SERVER_SECRET_KEY")
 
 # WEB URL
 WEB_URL = os.environ.get("WEB_URL")

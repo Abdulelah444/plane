@@ -61,33 +61,28 @@ class S3Storage(S3Boto3Storage):
             "region_name": self.aws_region,
         }
 
-        # Presign endpoint. Browser-facing presigned URLs must point at the
-        # public host when MinIO sits behind the reverse proxy, so this client's
-        # endpoint is request.get_host(). Presigning is a local signing operation
-        # (no network), so this client never makes a request and needs no timeouts.
-        if os.environ.get("USE_MINIO") == "1":
-            use_ssl = os.environ.get("MINIO_ENDPOINT_SSL") == "1"
-            endpoint_protocol = "https" if use_ssl else (request.scheme if request else "http")
-            presign_endpoint = (
-                f"{endpoint_protocol}://{request.get_host()}" if request else self.aws_s3_endpoint_url
-            )
-        else:
-            presign_endpoint = self.aws_s3_endpoint_url
+        # Presigned URLs make no network call, and with MinIO the signed URL must carry the host the
+        # browser used to reach Plane.
+        request_endpoint = None
+        if os.environ.get("USE_MINIO") == "1" and request:
+            endpoint_protocol = "https" if os.environ.get("MINIO_ENDPOINT_SSL") == "1" else request.scheme
+            request_endpoint = f"{endpoint_protocol}://{request.get_host()}"
 
-        self.s3_client = boto3.client(
+        self.presign_client = boto3.client(
             "s3",
             **credentials,
-            endpoint_url=presign_endpoint,
+            endpoint_url=request_endpoint or self.aws_s3_endpoint_url,
             config=Config(signature_version="s3v4"),
         )
 
-        # Server-side reads/writes must use the internal endpoint (e.g. the minio
-        # service) — never request.get_host(), which the api container cannot
-        # reach — and fail fast instead of hanging on an unreachable store.
+        # Calls the server makes itself (read, head, copy, upload, delete) use the configured endpoint, never a
+        # host taken from the request, so a forged Host header cannot redirect them or the signed credentials.
+        # They fail fast instead of hanging on an unreachable store.
+        # ponytail: with no configured endpoint, server calls still fall back to the request host.
         self._internal_client = boto3.client(
             "s3",
             **credentials,
-            endpoint_url=self.aws_s3_endpoint_url,
+            endpoint_url=self.aws_s3_endpoint_url or request_endpoint,
             config=Config(
                 signature_version="s3v4",
                 connect_timeout=3,
@@ -95,6 +90,7 @@ class S3Storage(S3Boto3Storage):
                 retries={"max_attempts": 0, "mode": "standard"},
             ),
         )
+        self.s3_client = self._internal_client
 
     def generate_presigned_post(self, object_name, file_type, file_size, expiration=None):
         """Generate a presigned URL to upload an S3 object"""
@@ -118,7 +114,7 @@ class S3Storage(S3Boto3Storage):
         # Generate the presigned POST URL
         try:
             # Generate a presigned URL for the S3 object
-            response = self.s3_client.generate_presigned_post(
+            response = self.presign_client.generate_presigned_post(
                 Bucket=self.aws_storage_bucket_name,
                 Key=object_name,
                 Fields=fields,
@@ -168,7 +164,7 @@ class S3Storage(S3Boto3Storage):
             disposition = "attachment"
         params["ResponseContentDisposition"] = self._get_content_disposition(disposition, filename)
         try:
-            response = self.s3_client.generate_presigned_url(
+            response = self.presign_client.generate_presigned_url(
                 "get_object",
                 Params=params,
                 ExpiresIn=expiration,
