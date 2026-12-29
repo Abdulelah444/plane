@@ -131,8 +131,11 @@
     "cta": "查看其他页面"
   },
   "page_comments": {
-    "discussion": {
-      "title": "讨论"
+    "new_comment": "新评论",
+    "labels": {
+      "comment": "评论",
+      "general": "此页面",
+      "general_comment": "关于此页面的评论"
     }
   }
 }

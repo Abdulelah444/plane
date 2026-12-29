@@ -131,8 +131,11 @@
     "cta": "Zobrazit další stránky"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Diskuze"
+    "new_comment": "Nový komentář",
+    "labels": {
+      "comment": "Komentář",
+      "general": "Na této stránce",
+      "general_comment": "Komentář k této stránce"
     }
   }
 }

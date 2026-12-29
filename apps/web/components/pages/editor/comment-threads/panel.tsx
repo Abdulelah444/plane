@@ -26,6 +26,7 @@ import { useWorkspace } from "@/hooks/store/use-workspace";
 import useSize from "@/hooks/use-window-size";
 // local imports
 import { usePageCommentThreads } from "./provider";
+import type { TPageThreadSummary } from "./provider";
 
 type Props = {
   workspaceSlug: string;
@@ -37,11 +38,11 @@ type Props = {
 const MOBILE_BREAKPOINT = 768;
 
 /**
- * Page comments, shown the same way work item threads are: a right-side panel
- * on desktop and a bottom sheet on a phone. A page body is collaborative, so
- * this lists the page's threads and opens one to reply, resolve or reopen.
- * Unanchored general discussion threads live under their own section with an
- * always-available composer.
+ * Page comments: a docked, non-modal side pane (a bottom sheet on a phone)
+ * that sits beside the scrolling document, so the page is always readable and
+ * scrollable while a thread is open. One stream lists every thread — a quoted
+ * range, a caret spot, or a legacy general thread — with its label and comment
+ * count; opening one shows the same thread detail and reply composer.
  */
 export const PageCommentPanel = observer(function PageCommentPanel(props: Props) {
   const { workspaceSlug, projectId, pageId, disabled = false } = props;
@@ -54,6 +55,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     openThread,
     openThreads,
     pendingQuotes,
+    pendingSpot,
     removePendingQuote,
     getCommentsForThread,
     getThreads,
@@ -61,9 +63,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     resolveThread,
     reopenThread,
     revealThread,
-    submitAnchoredComment,
-    submitDiscussionComment,
-    replyToDiscussionThread,
+    submitComment,
     destroyComment,
     selectionActions,
   } = usePageCommentThreads();
@@ -88,9 +88,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
 
   if (!isPanelOpen) return null;
 
-  const allThreads = getThreads();
-  const discussionThreads = allThreads.filter((thread) => !thread.quotedText);
-  const threads = allThreads.filter((thread) =>
+  const threads = getThreads().filter((thread) =>
     filter === "open" ? !thread.resolved : filter === "resolved" ? thread.resolved : true
   );
 
@@ -150,22 +148,10 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       onReopen={() => reopenThread(threadId)}
       onReveal={() => revealThread(threadId)}
       selectionActions={composerSelectionActions}
-      onSubmitQuote={async (data, quotes) => {
-        const anchor = getCommentsForThread(threadId)
-          .flatMap((comment) => comment.anchors)
-          .find((entry) => entry.thread_id === threadId);
-        const comment = await submitAnchoredComment(data, [
-          {
-            thread_id: threadId,
-            quoted_text: quotes[0]?.text ?? "",
-            prefix: anchor?.prefix ?? "",
-            suffix: anchor?.suffix ?? "",
-          },
-        ]);
-        return comment?.id;
-      }}
-      onSubmitDiscussion={async (data) => {
-        const comment = await replyToDiscussionThread(data, threadId);
+      onSubmitComment={async (data) => {
+        // One reply path: the thread id is reused for every kind of thread
+        // (range, spot or legacy general).
+        const comment = await submitComment(data, { threadId });
         return comment?.id;
       }}
     />
@@ -181,73 +167,40 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
             selectionActions={composerSelectionActions}
             onClearQuote={(id) => removePendingQuote(id)}
             onSubmitQuote={async (data, quotes) => {
-              // Rebuild each anchor from the quote it names; prefix/suffix come
-              // from the pending quote the composer only hands back text.
-              const anchors = quotes.map((quote) => {
-                const pending = pendingQuotes.find((item) => item.threadId === quote.threadId);
-                return {
-                  thread_id: quote.threadId,
-                  quoted_text: quote.text,
-                  prefix: pending?.prefix ?? "",
-                  suffix: pending?.suffix ?? "",
-                };
-              });
-              const comment = await submitAnchoredComment(data, anchors);
-              return comment?.id;
+              // Each quote is its own anchored range thread; rebuild its
+              // prefix/suffix from the pending quote the composer only hands back text.
+              const comments = await Promise.all(
+                quotes.map((quote) => {
+                  const pending = pendingQuotes.find((item) => item.threadId === quote.threadId);
+                  return submitComment(data, {
+                    target: {
+                      kind: "range",
+                      threadId: quote.threadId,
+                      quotedText: quote.text,
+                      prefix: pending?.prefix ?? "",
+                      suffix: pending?.suffix ?? "",
+                    },
+                  });
+                })
+              );
+              return comments.find((comment) => comment?.id)?.id;
             }}
           />
         </div>
       )}
-      {!disabled && (
-        <div className="border-b border-subtle px-2 py-2" data-testid="page-discussion-section">
-          <div className="px-1 pb-1 text-body-xs-medium text-secondary">{t("page_comments.discussion.title")}</div>
-          <div data-testid="page-discussion-composer">
-            <CommentCreate
-              workspaceSlug={workspaceSlug}
-              entityId={pageId}
-              projectId={projectId}
-              selectionActions={composerSelectionActions}
-              onSubmit={async (data) => {
-                const comment = await submitDiscussionComment(data);
-                return comment?.id;
-              }}
-            />
-          </div>
-          {discussionThreads.length > 0 && (
-            <div className="mt-2 flex flex-col gap-1" data-testid="page-discussion-threads">
-              {discussionThreads.map((thread) => (
-                <div
-                  key={thread.threadId}
-                  className="rounded-md border border-subtle bg-surface-2 px-2 py-1.5"
-                  data-testid="page-discussion-thread"
-                  data-thread-id={thread.threadId}
-                >
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-2 text-left text-body-xs-medium text-secondary hover:text-primary"
-                    onClick={() => openThreadAndReveal(thread.threadId)}
-                    data-testid="page-discussion-thread-open"
-                  >
-                    <span>{t("page_comments.discussion.title")}</span>
-                    <span className="text-body-xs-regular text-tertiary">
-                      {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
-                    </span>
-                  </button>
-                  <div className="mt-1 flex flex-col gap-1.5">
-                    {getCommentsForThread(thread.threadId).map((comment) => (
-                      <ThreadComment
-                        key={comment.id}
-                        comment={comment}
-                        workspaceId={workspaceId}
-                        workspaceSlug={workspaceSlug}
-                        projectId={projectId}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+      {!disabled && pendingQuotes.length === 0 && pendingSpot && (
+        <div className="border-b border-subtle px-2 py-2" data-testid="page-spot-composer">
+          <div className="px-1 pb-1 text-body-xs-medium text-secondary">{t("page_comments.labels.comment")}</div>
+          <CommentCreate
+            workspaceSlug={workspaceSlug}
+            entityId={pageId}
+            projectId={projectId}
+            selectionActions={composerSelectionActions}
+            onSubmit={async (data) => {
+              const comment = await submitComment(data, { target: pendingSpot });
+              return comment?.id;
+            }}
+          />
         </div>
       )}
       <div className="flex gap-1 overflow-x-auto border-b border-subtle px-3 py-2" role="tablist">
@@ -267,7 +220,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
           </button>
         ))}
       </div>
-      <div className="flex-1 overflow-y-auto px-2 py-2">
+      <div className="flex-1 overflow-y-auto px-2 py-2" data-testid="page-thread-list">
         {threads.length === 0 ? (
           <p className="px-2 py-4 text-body-sm-regular text-tertiary" data-testid="page-thread-list-empty">
             {t("issue.comments.thread.panel.list_empty")}
@@ -281,12 +234,11 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               onClick={() => openThreadAndReveal(thread.threadId)}
               data-testid="page-thread-list-item"
               data-thread-id={thread.threadId}
+              data-kind={thread.kind}
             >
-              <span className="block truncate text-body-sm-regular text-secondary">
-                {thread.quotedText || t("page_comments.discussion.title")}
-              </span>
+              <span className="block truncate text-body-sm-regular text-secondary">{threadLabel(thread, t)}</span>
               <span className="mt-1 flex items-center gap-2 text-body-xs-regular text-tertiary">
-                <span>
+                <span data-testid="page-thread-list-item-count">
                   {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
                 </span>
               </span>
@@ -319,66 +271,26 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     );
   }
 
+  // Docked beside the scrolling document: no backdrop, no aria-modal — the
+  // page stays readable and scrollable while a thread is open.
   return (
-    <>
-      {/* Kept below the work-item peek (z-[25]) so a peek opened from the page
-          stacks above the panel instead of being covered by its backdrop. */}
-      <button
-        type="button"
-        aria-label={t("issue.comments.thread.panel.close")}
-        className="absolute inset-0 z-10 bg-black/20"
-        onClick={closeThread}
-        data-testid="page-thread-panel-backdrop"
-      />
-      <aside
-        className="shadow-lg absolute inset-y-0 right-0 z-20 flex w-[380px] max-w-full flex-col border-l border-subtle bg-surface-1"
-        role="dialog"
-        aria-modal="true"
-        data-testid="page-thread-panel"
-        data-variant="side"
-      >
-        {title}
-        {body}
-      </aside>
-    </>
+    <aside
+      className="shadow-lg relative z-20 flex h-full w-[380px] shrink-0 flex-col border-l border-subtle bg-surface-1"
+      aria-label={t("issue.comments.thread.panel.list_title")}
+      data-testid="page-thread-panel"
+      data-variant="side"
+    >
+      {title}
+      {body}
+    </aside>
   );
 });
 
-/** One comment body inside a discussion thread preview or a thread detail. */
-function ThreadComment(props: {
-  comment: TPageComment;
-  workspaceId: string;
-  workspaceSlug: string;
-  projectId: string;
-}) {
-  const { comment, workspaceId, workspaceSlug, projectId } = props;
-  const { getUserDetails } = useMember();
-  const member = getUserDetails(comment.actor);
-  const name = member?.display_name ?? comment.actor_detail?.display_name ?? "";
-  return (
-    <div className="flex gap-2">
-      <Avatar
-        alt={name}
-        fallback={name?.[0]?.toUpperCase()}
-        size="2xs"
-        src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined}
-      />
-      <div className="min-w-0 flex-1">
-        <span className="text-body-xs-medium text-primary">{name}</span>
-        <LiteTextEditor
-          editable={false}
-          id={comment.id}
-          initialValue={comment.comment_html ?? ""}
-          workspaceId={workspaceId}
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          containerClassName="p-0!"
-          parentClassName="border-none"
-          displayConfig={{ fontSize: "small-font" }}
-        />
-      </div>
-    </div>
-  );
+/** The one list label: quoted text for a range, "Comment" for a spot, "On this page" for legacy general. */
+function threadLabel(thread: TPageThreadSummary, t: (key: string) => string): string {
+  if (thread.kind === "range") return thread.quotedText || t("page_comments.labels.comment");
+  if (thread.kind === "spot") return t("page_comments.labels.comment");
+  return t("page_comments.labels.general");
 }
 
 function PageThreadDetail(props: {
@@ -395,13 +307,8 @@ function PageThreadDetail(props: {
   onResolve: () => void;
   onReopen: () => void;
   onReveal: () => void;
-  /** The composer hands only the body; the thread supplies the anchor. */
-  onSubmitQuote: (
-    data: Partial<Omit<TIssueComment, "anchors">>,
-    quotes: TCommentQuote[]
-  ) => Promise<string | undefined>;
-  /** Reply to an unanchored (general discussion) thread. */
-  onSubmitDiscussion: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
+  /** The one reply path: the provider anchors it on this thread (range, spot or general). */
+  onSubmitComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
   /** What the reply composer's selection bar offers besides "Ask copilot". */
   selectionActions?: TEditorSelectionActions;
 }) {
@@ -418,8 +325,7 @@ function PageThreadDetail(props: {
     onResolve,
     onReopen,
     onReveal,
-    onSubmitQuote,
-    onSubmitDiscussion,
+    onSubmitComment,
     selectionActions,
   } = props;
   const { t } = useTranslation();
@@ -427,12 +333,18 @@ function PageThreadDetail(props: {
   const anchor: TPageCommentAnchor | undefined = comments
     .flatMap((comment) => comment.anchors ?? [])
     .find((entry) => entry.thread_id === threadId);
+  const anchorKind = anchor ? (anchor.kind === "spot" || !anchor.quoted_text ? "spot" : "range") : "general";
+  const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {anchor?.quoted_text && (
+      {anchor?.quoted_text ? (
         <div className="px-4 pt-3" data-testid="page-thread-panel-quote">
           <QuoteChip text={anchor.quoted_text} onClick={onReveal} />
+        </div>
+      ) : (
+        <div className="px-4 pt-3 text-body-xs-medium text-tertiary" data-testid="page-thread-panel-kind">
+          {anchorKind === "spot" ? t("page_comments.labels.comment") : t("page_comments.labels.general")}
         </div>
       )}
       {!disabled && (
@@ -507,29 +419,19 @@ function PageThreadDetail(props: {
           );
         })}
       </div>
-      {!disabled &&
-        (anchor ? (
-          <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
-            <CommentCreate
-              workspaceSlug={workspaceSlug}
-              entityId={props.pageId}
-              projectId={projectId}
-              quotes={[{ threadId, text: anchor.quoted_text }]}
-              selectionActions={selectionActions}
-              onSubmitQuote={onSubmitQuote}
-            />
-          </div>
-        ) : (
-          <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
-            <CommentCreate
-              workspaceSlug={workspaceSlug}
-              entityId={props.pageId}
-              projectId={projectId}
-              selectionActions={selectionActions}
-              onSubmit={onSubmitDiscussion}
-            />
-          </div>
-        ))}
+      {!disabled && (
+        <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+          <CommentCreate
+            workspaceSlug={workspaceSlug}
+            entityId={props.pageId}
+            projectId={projectId}
+            quotes={quotes.length > 0 ? quotes : undefined}
+            selectionActions={selectionActions}
+            onSubmitQuote={quotes.length > 0 ? async (data) => onSubmitComment(data) : undefined}
+            onSubmit={quotes.length > 0 ? undefined : onSubmitComment}
+          />
+        </div>
+      )}
     </div>
   );
 }

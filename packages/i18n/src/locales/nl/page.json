@@ -131,8 +131,11 @@
     "cta": "Andere pagina's bekijken"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Discussie"
+    "new_comment": "Nieuwe opmerking",
+    "labels": {
+      "comment": "Opmerking",
+      "general": "Op deze pagina",
+      "general_comment": "Opmerking over deze pagina"
     }
   }
 }

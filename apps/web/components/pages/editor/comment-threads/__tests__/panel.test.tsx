@@ -22,7 +22,13 @@ vi.mock("@plane/i18n", async () => {
       }
       if (typeof node === "string") return node;
     }
-    return key;
+    // `common.<key>` lives in common.json under `common`; try there too.
+    const commonKeys = (common.default as { common?: Record<string, unknown> }).common ?? {};
+    let node: unknown = commonKeys;
+    for (const part of key.replace(/^common\./, "").split(".")) {
+      node = node && typeof node === "object" ? (node as Record<string, unknown>)[part] : undefined;
+    }
+    return typeof node === "string" ? node : key;
   };
   return { useTranslation: () => ({ t: (key: string) => lookup(key) }) };
 });
@@ -31,8 +37,10 @@ const panel = vi.hoisted(() => ({
   activeThreadId: null as string | null,
   isPanelOpen: true,
   pendingQuotes: [] as Array<{ threadId: string; text: string; prefix: string; suffix: string }>,
+  pendingSpot: null as { kind: "spot"; threadId: string; prefix: string; suffix: string } | null,
   threads: [] as Array<{
     threadId: string;
+    kind: "range" | "spot" | "general";
     quotedText: string;
     authorId: string;
     commentCount: number;
@@ -49,9 +57,9 @@ const panel = vi.hoisted(() => ({
   removePendingQuote: vi.fn(),
   resolveThread: vi.fn(),
   reopenThread: vi.fn(),
-  submitAnchoredComment: vi.fn(),
-  submitDiscussionComment: vi.fn(),
-  replyToDiscussionThread: vi.fn(),
+  submitComment: vi.fn(),
+  startCommentAtCaret: vi.fn(),
+  newCommentAtCaret: vi.fn(),
   destroyComment: vi.fn(),
   copyThreadLink: vi.fn(),
   setEditorRef: vi.fn(),
@@ -95,6 +103,7 @@ vi.mock("@/hooks/use-window-size", () => ({
   default: () => [1440, 900],
 }));
 
+import { PageNewCommentButton } from "../new-comment";
 import { PageCommentPanel } from "../panel";
 import { PageCommentsToggle } from "../toggle";
 
@@ -119,6 +128,7 @@ describe("PageCommentPanel", () => {
     panel.activeThreadId = null;
     panel.isPanelOpen = true;
     panel.pendingQuotes = [];
+    panel.pendingSpot = null;
     panel.threads = [];
     panel.comments = {};
     panel.resolved = {};
@@ -126,22 +136,78 @@ describe("PageCommentPanel", () => {
     panel.openThread.mockReset();
     panel.openThreads.mockReset();
     panel.revealThread.mockReset();
+    panel.closeThread.mockReset();
   });
 
-  it("shows the Discussion composer with no selection", () => {
+  it("renders as a docked pane with no backdrop and no aria-modal", () => {
     renderPanel();
 
-    expect(screen.getByTestId("page-discussion-section")).toBeTruthy();
-    expect(screen.getByText("Discussion")).toBeTruthy();
-    expect(within(screen.getByTestId("page-discussion-composer")).getByTestId("comment-create")).toBeTruthy();
-    // No pending quote: the anchored composer stays hidden.
-    expect(screen.queryByTestId("page-thread-panel-composer")).toBeNull();
+    const pane = screen.getByTestId("page-thread-panel");
+    expect(pane.getAttribute("aria-modal")).toBeNull();
+    expect(pane.getAttribute("role")).toBeNull();
+    expect(screen.queryByTestId("page-thread-panel-backdrop")).toBeNull();
+    // No full-page inset-0 overlay anywhere in the pane.
+    expect(pane.className).not.toContain("inset-0");
+    expect(pane.className).not.toContain("absolute");
+    expect(screen.getByTestId("page-thread-panel-close")).toBeTruthy();
   });
 
-  it("calls reveal when a thread is clicked in the list", async () => {
+  it("has no separate Discussion section or composer", () => {
+    renderPanel();
+
+    expect(screen.queryByTestId("page-discussion-section")).toBeNull();
+    expect(screen.queryByTestId("page-discussion-composer")).toBeNull();
+    expect(screen.queryByText("Discussion")).toBeNull();
+  });
+
+  it("lists a range, a spot and a legacy general thread in one stream with labels and counts", () => {
+    panel.threads = [
+      {
+        threadId: "r1",
+        kind: "range",
+        quotedText: "Friday at noon",
+        authorId: "u1",
+        commentCount: 2,
+        resolved: false,
+        orphaned: false,
+      },
+      {
+        threadId: "s1",
+        kind: "spot",
+        quotedText: "",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+      {
+        threadId: "g1",
+        kind: "general",
+        quotedText: "",
+        authorId: "u1",
+        commentCount: 3,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    renderPanel();
+
+    const list = screen.getByTestId("page-thread-list");
+    const items = within(list).getAllByTestId("page-thread-list-item");
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Friday at noon");
+    expect(items[0].textContent).toContain("2 Comments");
+    expect(items[1].textContent).toContain("Comment");
+    expect(items[1].textContent).toContain("1 Comment");
+    expect(items[2].textContent).toContain("On this page");
+    expect(items[2].textContent).toContain("3 Comments");
+  });
+
+  it("opens and reveals a thread when clicked in the stream", async () => {
     panel.threads = [
       {
         threadId: "t1",
+        kind: "range",
         quotedText: "Friday at noon",
         authorId: "u1",
         commentCount: 1,
@@ -154,40 +220,29 @@ describe("PageCommentPanel", () => {
 
     await user.click(screen.getByTestId("page-thread-list-item"));
 
-    expect(panel.revealThread).toHaveBeenCalledWith("t1");
     expect(panel.openThread).toHaveBeenCalledWith("t1");
+    expect(panel.revealThread).toHaveBeenCalledWith("t1");
   });
 
-  it("lists general discussion threads with their replies", async () => {
+  it("shows the pending spot composer after the caret New comment action", () => {
+    panel.pendingSpot = { kind: "spot", threadId: "s1", prefix: "before", suffix: "after" };
+    renderPanel();
+
+    expect(within(screen.getByTestId("page-spot-composer")).getByTestId("comment-create")).toBeTruthy();
+  });
+
+  it("uses one reply composer in the thread detail for a general thread", () => {
+    panel.activeThreadId = "g1";
     panel.threads = [
       {
         threadId: "g1",
+        kind: "general",
         quotedText: "",
         authorId: "u1",
-        commentCount: 2,
-        resolved: false,
+        commentCount: 1,
+        resolved: true,
         orphaned: false,
       },
-    ];
-    panel.comments = {
-      g1: [makeComment("c1", "g1", "First topic"), makeComment("c2", "g1", "A reply")],
-    };
-    const user = userEvent.setup();
-    renderPanel();
-
-    const thread = screen.getByTestId("page-discussion-thread");
-    expect(within(thread).getAllByTestId("lite-text-editor")).toHaveLength(2);
-
-    await user.click(screen.getByTestId("page-discussion-thread-open"));
-
-    expect(panel.revealThread).toHaveBeenCalledWith("g1");
-    expect(panel.openThread).toHaveBeenCalledWith("g1");
-  });
-
-  it("resolves and reopens a general thread from the thread detail", () => {
-    panel.activeThreadId = "g1";
-    panel.threads = [
-      { threadId: "g1", quotedText: "", authorId: "u1", commentCount: 1, resolved: true, orphaned: false },
     ];
     panel.comments = { g1: [makeComment("c1", "g1", "First topic")] };
     panel.resolved = { g1: true };
@@ -195,8 +250,50 @@ describe("PageCommentPanel", () => {
 
     expect(screen.getByTestId("page-thread-reopen")).toBeTruthy();
     expect(screen.getByTestId("page-thread-panel-composer")).toBeTruthy();
+    expect(screen.getByTestId("page-thread-panel-kind").textContent).toBe("On this page");
     // A general thread has no quote chip to reveal.
     expect(screen.queryByTestId("page-thread-panel-quote")).toBeNull();
+  });
+
+  it("shows the quote chip for a range thread detail", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = {
+      r1: [
+        {
+          ...makeComment("c1", "r1", "First"),
+          anchors: [
+            {
+              thread_id: "r1",
+              kind: "range",
+              quoted_text: "Friday at noon",
+              prefix: "",
+              suffix: "",
+              resolved_at: null,
+              resolved_by: null,
+            },
+          ],
+        },
+      ],
+    };
+    renderPanel();
+
+    expect(screen.getByTestId("page-thread-panel-quote")).toBeTruthy();
+    expect(screen.getByTestId("page-thread-panel-composer")).toBeTruthy();
+  });
+});
+
+describe("PageNewCommentButton", () => {
+  beforeEach(() => {
+    panel.startCommentAtCaret.mockReset();
+  });
+
+  it("starts a spot comment at the caret", async () => {
+    const user = userEvent.setup();
+    render(<PageNewCommentButton />);
+
+    await user.click(screen.getByTestId("page-new-comment"));
+
+    expect(panel.startCommentAtCaret).toHaveBeenCalledTimes(1);
   });
 });
 

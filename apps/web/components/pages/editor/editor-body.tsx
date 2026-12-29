@@ -331,10 +331,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   return (
     <Row
       className={cn(
-        "vertical-scrollbar relative scrollbar-md flex size-full flex-col overflow-x-hidden overflow-y-auto duration-200",
-        // The comment panel overlays the right edge on desktop; keep the body
-        // scrollable clear of it so its last lines are never hidden under it.
-        { "md:pr-[380px]": Boolean(pageCommentThreads?.isPanelOpen) }
+        "vertical-scrollbar relative scrollbar-md flex size-full flex-col overflow-x-hidden overflow-y-auto duration-200"
       )}
       variant={ERowVariant.HUGGING}
     >

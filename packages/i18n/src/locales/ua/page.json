@@ -131,8 +131,11 @@
     "cta": "Переглянути інші сторінки"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Обговорення"
+    "new_comment": "Новий коментар",
+    "labels": {
+      "comment": "Коментар",
+      "general": "На цій сторінці",
+      "general_comment": "Коментар до цієї сторінки"
     }
   }
 }

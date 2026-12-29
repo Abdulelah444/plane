@@ -131,8 +131,11 @@
     "cta": "Zobraziť ďalšie stránky"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Diskusia"
+    "new_comment": "Nový komentár",
+    "labels": {
+      "comment": "Komentár",
+      "general": "Na tejto stránke",
+      "general_comment": "Komentár k tejto stránke"
     }
   }
 }

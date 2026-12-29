@@ -131,8 +131,11 @@
     "cta": "Xem các trang khác"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Thảo luận"
+    "new_comment": "Bình luận mới",
+    "labels": {
+      "comment": "Bình luận",
+      "general": "Trên trang này",
+      "general_comment": "Bình luận về trang này"
     }
   }
 }

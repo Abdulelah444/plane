@@ -33,8 +33,32 @@ export type TPagePendingQuote = {
   suffix: string;
 };
 
-type TPageCommentThreadsContext = {
+/** What a thread is anchored to: a quoted range, a caret spot, or a legacy general thread. */
+export type TPageThreadKind = "range" | "spot" | "general";
+
+/** A thread as the unified stream lists it. */
+export type TPageThreadSummary = TCommentThreadSummary & {
+  kind: TPageThreadKind;
+};
+
+/** The anchor shape the create endpoint (and the live mark request) accept. */
+export type TPageCommentAnchorInput = {
+  thread_id: string;
+  kind?: "range" | "spot";
+  quoted_text?: string;
+  prefix?: string;
+  suffix?: string;
+};
+
+/** Where a new comment goes: a quoted range, or a spot inserted at the caret. */
+export type TPageCommentTarget =
+  | { kind: "range"; threadId?: string; quotedText: string; prefix?: string; suffix?: string }
+  | { kind: "spot"; threadId: string; prefix: string; suffix: string };
+
+export type TPageCommentThreadsContext = {
   pendingQuotes: TPagePendingQuote[];
+  /** A spot inserted at the caret, waiting for its first comment. */
+  pendingSpot: TPageCommentTarget | null;
   startCommentOnQuote: (quote: Omit<TPagePendingQuote, "threadId">) => void;
   removePendingQuote: (threadId: string) => void;
   clearPendingQuotes: () => void;
@@ -46,7 +70,7 @@ type TPageCommentThreadsContext = {
   revealThread: (threadId: string) => void;
   copyThreadLink: (threadId: string) => void;
   getCommentsForThread: (threadId: string) => TPageComment[];
-  getThreads: () => TCommentThreadSummary[];
+  getThreads: () => TPageThreadSummary[];
   /** Number of unresolved (open) threads on this page. */
   getOpenThreadCount: () => number;
   isThreadResolved: (threadId: string) => boolean;
@@ -54,24 +78,25 @@ type TPageCommentThreadsContext = {
   resolveThread: (threadId: string) => Promise<void>;
   reopenThread: (threadId: string) => Promise<void>;
   /**
-   * Create an anchored comment, then ask the live server to place its mark in
-   * the page body. The highlight arrives through the collaboration connection,
-   * so it is visible a moment later rather than immediately.
+   * The one way to post a page comment: start an anchored range/spot thread,
+   * reply to an existing thread (`threadId`, no target), or comment in a legacy
+   * general thread. A new anchored comment also asks the live server to place
+   * its mark in the page body; the highlight arrives through the
+   * collaboration connection, so it is visible a moment later rather than
+   * immediately.
    */
-  submitAnchoredComment: (
+  submitComment: (
     data: Partial<Omit<TIssueComment, "anchors">>,
-    anchors: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }[]
+    options?: { target?: TPageCommentTarget; threadId?: string }
   ) => Promise<TPageComment | undefined>;
   /**
-   * Start a general discussion thread: a comment with no anchors. The server
-   * numbers the thread; the reply and the list read `comment.thread_id`.
+   * The caret "New comment": insert a comment spot at the caret (when the
+   * editor is live), open the panel and return the new spot thread. Without an
+   * editor the panel opens on the pending composer with a spot target.
    */
-  submitDiscussionComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<TPageComment | undefined>;
-  /** Reply to an unanchored discussion thread on this page (`{"thread_id"}` only). */
-  replyToDiscussionThread: (
-    data: Partial<Omit<TIssueComment, "anchors">>,
-    threadId: string
-  ) => Promise<TPageComment | undefined>;
+  startCommentAtCaret: () => void;
+  /** Insert a spot at the caret and return its thread id + context (null off a caret). */
+  newCommentAtCaret: () => { threadId: string; prefix: string; suffix: string } | null;
   /** Delete one comment (its author, the page owner or an admin). */
   destroyComment: (commentId: string) => Promise<void>;
   selectionActions: TEditorSelectionActions;
@@ -101,6 +126,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const { workspaceSlug, projectId, pageId, enabled = true, children } = props;
   // state
   const [pendingQuotes, setPendingQuotes] = useState<TPagePendingQuote[]>([]);
+  const [pendingSpot, setPendingSpot] = useState<TPageCommentTarget | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   // refs
@@ -173,6 +199,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const closeThread = useCallback(() => {
     setActiveThreadId(null);
+    setPendingSpot(null);
     setIsPanelOpen(false);
   }, []);
 
@@ -180,10 +207,38 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     // Each selection is a distinct quote with its own thread id; a second
     // selection must not replace the first. Open the panel so the composer (with
     // a chip per quote) is where the reader types.
+    setPendingSpot(null);
     setPendingQuotes((current) => [...current, { threadId: generateThreadId(), ...quote }]);
     setActiveThreadId(null);
     setIsPanelOpen(true);
   }, []);
+
+  /** Insert a spot at the caret in the live editor; null when there is no live editor or caret. */
+  const insertSpotAtCaret = useCallback(() => {
+    const editor = getEditor();
+    const insert = editor?.newCommentAtCaret;
+    if (!editor || !insert) return null;
+    return insert();
+  }, []);
+
+  const startCommentAtCaret = useCallback(() => {
+    const spot = insertSpotAtCaret();
+    setPendingQuotes([]);
+    if (spot) {
+      setPendingSpot({ kind: "spot", threadId: spot.threadId, prefix: spot.prefix, suffix: spot.suffix });
+    } else {
+      // No live caret to insert a spot at: fall back to the caret's text
+      // context so the composer below can still anchor the thread.
+      const context = getEditor()?.getSelectionContext?.();
+      setPendingSpot(
+        context ? { kind: "spot", threadId: generateThreadId(), prefix: context.prefix, suffix: context.suffix } : null
+      );
+    }
+    setActiveThreadId(null);
+    setIsPanelOpen(true);
+  }, [insertSpotAtCaret]);
+
+  const newCommentAtCaret = useCallback(() => insertSpotAtCaret(), [insertSpotAtCaret]);
 
   const removePendingQuote = useCallback((threadId: string) => {
     setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
@@ -199,7 +254,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore]
   );
 
-  const getThreads = useCallback((): TCommentThreadSummary[] => {
+  const getThreads = useCallback((): TPageThreadSummary[] => {
     const byThread = new Map<string, Array<{ comment: TPageComment; anchor?: TPageCommentAnchor }>>();
     for (const comment of commentStore?.getComments() ?? []) {
       const anchors = comment.anchors ?? [];
@@ -210,16 +265,22 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           byThread.set(threadId, [...(byThread.get(threadId) ?? []), { comment, anchor }]);
         }
       } else if (comment.thread_id) {
-        // A general discussion thread: no quoted range, grouped by its own id.
+        // A legacy general thread: no anchor, grouped by its own id.
         byThread.set(comment.thread_id, [...(byThread.get(comment.thread_id) ?? []), { comment }]);
       }
     }
     return Array.from(byThread.entries()).map(([threadId, entries]) => {
       const root = entries[0];
       const anchor = entries.find((entry) => entry.anchor)?.anchor;
+      const kind: TPageThreadKind = anchor
+        ? anchor.kind === "spot" || !anchor.quoted_text
+          ? "spot"
+          : "range"
+        : "general";
       return {
         threadId,
-        quotedText: anchor?.quoted_text ?? "",
+        kind,
+        quotedText: kind === "range" ? (anchor?.quoted_text ?? "") : "",
         authorId: root?.comment?.actor ?? "",
         commentCount: entries.length,
         resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
@@ -304,38 +365,89 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [t]
   );
 
-  const submitAnchoredComment = useCallback(
+  const submitComment = useCallback(
     async (
       data: Partial<Omit<TIssueComment, "anchors">>,
-      anchors: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }[]
+      options: { target?: TPageCommentTarget; threadId?: string } = {}
     ) => {
       if (!commentStore) return undefined;
+      const { target, threadId } = options;
+      const comment_html = data.comment_html ?? "<p></p>";
+      if (!target) {
+        // A reply to an existing thread reuses its `thread_id` (anchored, spot
+        // or legacy general); a general thread without one is numbered by the server.
+        return commentStore.createComment(workspaceSlug, projectId, pageId, {
+          comment_html,
+          ...(threadId ? { thread_id: threadId } : {}),
+        });
+      }
+      let spotTarget = target.kind === "spot" ? target : null;
+      if (spotTarget && !spotTarget.prefix.trim() && !spotTarget.suffix.trim()) {
+        // An empty page leaves no caret context; the server needs one side of
+        // prefix/suffix for a spot, so an empty document anchors to the start.
+        const context = getEditor()?.getSelectionContext?.();
+        spotTarget = {
+          ...spotTarget,
+          prefix: spotTarget.prefix || context?.prefix || "",
+          suffix: spotTarget.suffix || context?.suffix || "",
+        };
+        if (!spotTarget.prefix.trim() && !spotTarget.suffix.trim()) {
+          setToast({
+            title: t("common.error.label"),
+            type: "error",
+            message: t("issue.comments.thread.panel.orphaned"),
+          });
+          return undefined;
+        }
+      }
+      const anchor: TPageCommentAnchorInput = spotTarget
+        ? {
+            thread_id: spotTarget.threadId,
+            kind: "spot",
+            quoted_text: "",
+            prefix: spotTarget.prefix,
+            suffix: spotTarget.suffix,
+          }
+        : {
+            thread_id: target.threadId ?? generateThreadId(),
+            kind: "range",
+            quoted_text: target.kind === "range" ? target.quotedText : "",
+            prefix: target.prefix ?? "",
+            suffix: target.suffix ?? "",
+          };
       const comment = await commentStore.createComment(workspaceSlug, projectId, pageId, {
-        comment_html: data.comment_html ?? "<p></p>",
-        anchors,
+        comment_html,
+        anchors: [anchor],
       });
       // The body belongs to the live server, and its Yjs document is the only
-      // copy that survives the next save. Ask it to place each mark in that
-      // document; every editor then receives them through normal document sync,
-      // so a concurrent edit merges instead of overwriting the highlights.
+      // copy that survives the next save. Ask it to place the mark in that
+      // document; every editor then receives it through normal document sync,
+      // so a concurrent edit merges instead of overwriting the highlight.
       const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
-      const allRequested = anchors.every((anchor) =>
-        requestPageCommentMark(emit, {
-          thread_id: anchor.thread_id,
-          quoted_text: anchor.quoted_text,
-          prefix: anchor.prefix ?? "",
-          suffix: anchor.suffix ?? "",
-        })
+      const requested = requestPageCommentMark(
+        emit,
+        anchor.kind === "spot"
+          ? {
+              thread_id: anchor.thread_id,
+              kind: "spot",
+              quoted_text: "",
+              prefix: anchor.prefix ?? "",
+              suffix: anchor.suffix ?? "",
+            }
+          : {
+              thread_id: anchor.thread_id,
+              quoted_text: anchor.quoted_text ?? "",
+              prefix: anchor.prefix ?? "",
+              suffix: anchor.suffix ?? "",
+            }
       );
-      if (!allRequested) {
+      if (!requested) {
         setToast({ title: t("common.error.label"), type: "error", message: t("issue.comments.thread.resolve.error") });
       } else {
-        // The highlights land through the collaboration connection, a moment
-        // after the request. Waiting for them means the reader finds out here
+        // The highlight lands through the collaboration connection, a moment
+        // after the request. Waiting for it means the reader finds out here
         // rather than noticing later that a quote was never highlighted.
-        const placed = await waitForPageCommentMark(() =>
-          anchors.every((anchor) => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)))
-        );
+        const placed = await waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)));
         if (!placed) {
           setToast({
             title: t("common.error.label"),
@@ -345,30 +457,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         }
       }
       setPendingQuotes([]);
+      setPendingSpot(null);
       return comment;
     },
     [commentStore, workspaceSlug, projectId, pageId, t]
-  );
-
-  const submitDiscussionComment = useCallback(
-    async (data: Partial<Omit<TIssueComment, "anchors">>) => {
-      if (!commentStore) return undefined;
-      return commentStore.createComment(workspaceSlug, projectId, pageId, {
-        comment_html: data.comment_html ?? "<p></p>",
-      });
-    },
-    [commentStore, workspaceSlug, projectId, pageId]
-  );
-
-  const replyToDiscussionThread = useCallback(
-    async (data: Partial<Omit<TIssueComment, "anchors">>, threadId: string) => {
-      if (!commentStore) return undefined;
-      return commentStore.createComment(workspaceSlug, projectId, pageId, {
-        comment_html: data.comment_html ?? "<p></p>",
-        thread_id: threadId,
-      });
-    },
-    [commentStore, workspaceSlug, projectId, pageId]
   );
 
   const selectionActions: TEditorSelectionActions = useMemo(
@@ -377,10 +469,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
             onCommentSelection: ({ text, prefix, suffix }) => startCommentOnQuote({ text, prefix, suffix }),
-            onCommentThreadClick: (threadId) => openThread(threadId),
+            // A gutter bubble or highlight click opens the thread and reveals it, without a dialog.
+            onCommentThreadClick: (threadId) => {
+              openThread(threadId);
+              revealThread(threadId);
+            },
           }
         : {},
-    [enabled, t, startCommentOnQuote, openThread]
+    [enabled, t, startCommentOnQuote, openThread, revealThread]
   );
 
   const destroyComment = useCallback(
@@ -401,6 +497,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const value = useMemo<TPageCommentThreadsContext>(
     () => ({
       pendingQuotes,
+      pendingSpot,
       startCommentOnQuote,
       removePendingQuote,
       clearPendingQuotes,
@@ -418,15 +515,16 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isThreadOrphaned,
       resolveThread,
       reopenThread,
-      submitAnchoredComment,
-      submitDiscussionComment,
-      replyToDiscussionThread,
+      submitComment,
+      startCommentAtCaret,
+      newCommentAtCaret,
       selectionActions,
       setEditorRef,
       destroyComment,
     }),
     [
       pendingQuotes,
+      pendingSpot,
       startCommentOnQuote,
       removePendingQuote,
       clearPendingQuotes,
@@ -444,9 +542,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isThreadOrphaned,
       resolveThread,
       reopenThread,
-      submitAnchoredComment,
-      submitDiscussionComment,
-      replyToDiscussionThread,
+      submitComment,
+      startCommentAtCaret,
+      newCommentAtCaret,
       selectionActions,
       destroyComment,
       setEditorRef,

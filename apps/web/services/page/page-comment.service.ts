@@ -14,7 +14,7 @@ import { APIService } from "@/services/api.service";
 export type TPageCommentCreate = {
   comment_html: string;
   anchors?: TPageCommentMark[];
-  /** Reply to an unanchored (general discussion) thread on the same page. */
+  /** Reply to an existing thread on the same page (anchored, spot or legacy general). */
   thread_id?: string;
 };
 

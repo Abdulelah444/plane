@@ -131,8 +131,11 @@
     "cta": "სხვა გვერდების ნახვა"
   },
   "page_comments": {
-    "discussion": {
-      "title": "დისკუსია"
+    "new_comment": "ახალი კომენტარი",
+    "labels": {
+      "comment": "კომენტარი",
+      "general": "ამ გვერდზე",
+      "general_comment": "კომენტარი ამ გვერდზე"
     }
   }
 }

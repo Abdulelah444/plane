@@ -131,8 +131,11 @@
     "cta": "Vezi alte pagini"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Discuție"
+    "new_comment": "Comentariu nou",
+    "labels": {
+      "comment": "Comentariu",
+      "general": "Pe această pagină",
+      "general_comment": "Comentariu la această pagină"
     }
   }
 }

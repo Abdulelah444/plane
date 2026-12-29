@@ -13,6 +13,7 @@ import { useTranslation } from "@plane/i18n";
 import { cn } from "@plane/utils";
 // components
 import { PageToolbar } from "@/components/pages/editor/toolbar";
+import { PageNewCommentButton } from "@/components/pages/editor/comment-threads/new-comment";
 import { PageCommentsToggle } from "@/components/pages/editor/comment-threads/toggle";
 // hooks
 import { usePageFilters } from "@/hooks/use-page-filters";
@@ -52,6 +53,7 @@ export const PageEditorToolbarRoot = observer(function PageEditorToolbarRoot(pro
           <div className="flex w-full max-w-full items-center justify-between">
             <div className="flex-1">{editorRef && <PageToolbar editorRef={editorRef} />}</div>
             <div className="flex -translate-y-px items-center gap-2">
+              <PageNewCommentButton />
               <PageCommentsToggle />
               {!isNavigationPaneOpen && (
                 <IconButton
@@ -70,6 +72,7 @@ export const PageEditorToolbarRoot = observer(function PageEditorToolbarRoot(pro
       </div>
       {shouldHideToolbar && (
         <div className="absolute top-3 right-0 z-10 flex h-6 items-center gap-2 px-page-x">
+          <PageNewCommentButton />
           <PageCommentsToggle />
           {!isNavigationPaneOpen && (
             <IconButton

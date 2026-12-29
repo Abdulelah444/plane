@@ -16,6 +16,8 @@ export type TPageExtended = object;
  */
 export type TPageCommentAnchor = {
   thread_id: string;
+  /** `range` quotes text; `spot` is a zero-width marker at the caret. */
+  kind?: "range" | "spot";
   quoted_text: string;
   prefix: string;
   suffix: string;
@@ -41,10 +43,11 @@ export type TPageComment = {
   updated_at: string;
 };
 
-/** A range the server should wrap in the stored page body. */
+/** A range (or a caret `spot`) the server should anchor in the stored page body. */
 export type TPageCommentMark = {
   thread_id: string;
-  quoted_text: string;
+  kind?: "range" | "spot";
+  quoted_text?: string;
   prefix?: string;
   suffix?: string;
 };

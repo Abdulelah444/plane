@@ -131,8 +131,11 @@
     "cta": "Voir d’autres pages"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Discussion"
+    "new_comment": "Nouveau commentaire",
+    "labels": {
+      "comment": "Commentaire",
+      "general": "Sur cette page",
+      "general_comment": "Commentaire sur cette page"
     }
   }
 }

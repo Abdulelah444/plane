@@ -131,8 +131,11 @@
     "cta": "他のページを表示"
   },
   "page_comments": {
-    "discussion": {
-      "title": "ディスカッション"
+    "new_comment": "新しいコメント",
+    "labels": {
+      "comment": "コメント",
+      "general": "このページ",
+      "general_comment": "このページへのコメント"
     }
   }
 }

@@ -131,8 +131,11 @@
     "cta": "檢視其他頁面"
   },
   "page_comments": {
-    "discussion": {
-      "title": "討論"
+    "new_comment": "新評論",
+    "labels": {
+      "comment": "評論",
+      "general": "此頁面",
+      "general_comment": "關於此頁面的評論"
     }
   }
 }

@@ -131,8 +131,11 @@
     "cta": "Вижте други страници"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Дискусия"
+    "new_comment": "Нов коментар",
+    "labels": {
+      "comment": "Коментар",
+      "general": "На тази страница",
+      "general_comment": "Коментар към тази страница"
     }
   }
 }

@@ -1,0 +1,217 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { useEffect } from "react";
+import { act, render, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TPageComment } from "@plane/types";
+
+const { storeState, editorState } = vi.hoisted(() => {
+  const state = {
+    comments: [] as TPageComment[],
+    fetchComments: vi.fn(async () => state.comments),
+    clear: vi.fn(),
+    getComments: () => state.comments,
+    setThreadResolved: vi.fn(async () => []),
+    createComment: vi.fn(async (..._args: unknown[]) => ({ id: "new", anchors: [] })),
+    removeComment: vi.fn(async () => undefined),
+  };
+  const editor = {
+    insertSpotResult: { threadId: "spot-1", prefix: "before", suffix: "after" } as {
+      threadId: string;
+      prefix: string;
+      suffix: string;
+    } | null,
+    newCommentAtCaret: vi.fn((..._args: unknown[]) => editor.insertSpotResult),
+    revealCommentThread: vi.fn(() => true),
+    setResolvedCommentThreads: vi.fn(),
+    emitRealTimeUpdate: vi.fn(),
+    hasCommentThread: vi.fn(() => true),
+    removeCommentThread: vi.fn(),
+    getSelectionContext: vi.fn(() => ({ prefix: "before", suffix: "after" })),
+  };
+  return { storeState: state, editorState: editor };
+});
+
+vi.mock("@/store/page-comments", () => ({
+  usePageCommentStore: () => storeState,
+}));
+vi.mock("@plane/i18n", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock("@plane/blocks/toast", () => ({ setToast: vi.fn() }));
+vi.mock("@plane/editor", () => ({
+  requestPageCommentMark: vi.fn(() => true),
+  waitForPageCommentMark: vi.fn(async () => true),
+}));
+vi.mock("@/components/issues/issue-detail/comment-threads/provider", () => ({}));
+vi.mock("../open-thread-count", () => ({ pageOpenThreadCountKey: () => "key" }));
+vi.mock("swr", () => ({ mutate: vi.fn() }));
+
+import { requestPageCommentMark } from "@plane/editor";
+import { PageCommentThreadsProvider, usePageCommentThreads } from "../provider";
+import type { TPageCommentThreadsContext } from "../provider";
+
+let ctx: TPageCommentThreadsContext;
+function Probe() {
+  const value = usePageCommentThreads();
+  ctx = value;
+  useEffect(() => {
+    value.setEditorRef({ current: editorState as never });
+  }, [value]);
+  return null;
+}
+
+const renderProvider = () =>
+  render(
+    <MemoryRouter initialEntries={["/acme/projects/p1/pages/page-1"]}>
+      <PageCommentThreadsProvider workspaceSlug="acme" projectId="p1" pageId="page-1">
+        <Probe />
+      </PageCommentThreadsProvider>
+    </MemoryRouter>
+  );
+
+const comment = (overrides: Partial<TPageComment>): TPageComment => ({
+  id: "c1",
+  page: "page-1",
+  actor: "u1",
+  comment_html: "<p>hi</p>",
+  comment_stripped: "hi",
+  anchors: [],
+  thread_id: null,
+  resolved_at: null,
+  resolved_by: null,
+  created_at: "2026-12-29T00:00:00Z",
+  updated_at: "2026-12-29T00:00:00Z",
+  ...overrides,
+});
+
+describe("PageCommentThreadsProvider.submitComment", () => {
+  beforeEach(() => {
+    storeState.comments = [];
+    storeState.createComment.mockReset();
+    storeState.createComment.mockResolvedValue({ id: "new", anchors: [] });
+    editorState.insertSpotResult = { threadId: "spot-1", prefix: "before", suffix: "after" };
+    editorState.newCommentAtCaret.mockClear();
+    editorState.revealCommentThread.mockClear();
+    (requestPageCommentMark as unknown as ReturnType<typeof vi.fn>).mockClear();
+  });
+
+  it("sends a range anchor with quoted_text, prefix and suffix", async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "range", threadId: "r1", quotedText: "Friday", prefix: "a", suffix: "b" } }
+      );
+    });
+
+    expect(storeState.createComment).toHaveBeenCalledWith("acme", "p1", "page-1", {
+      comment_html: "<p>hi</p>",
+      anchors: [{ thread_id: "r1", kind: "range", quoted_text: "Friday", prefix: "a", suffix: "b" }],
+    });
+    expect(requestPageCommentMark).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ thread_id: "r1", quoted_text: "Friday", prefix: "a", suffix: "b" })
+    );
+  });
+
+  it("sends a spot anchor with kind spot and prefix/suffix", async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "spot", threadId: "s1", prefix: "before", suffix: "after" } }
+      );
+    });
+
+    expect(storeState.createComment).toHaveBeenCalledWith("acme", "p1", "page-1", {
+      comment_html: "<p>hi</p>",
+      anchors: [{ thread_id: "s1", kind: "spot", quoted_text: "", prefix: "before", suffix: "after" }],
+    });
+    expect(requestPageCommentMark).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ thread_id: "s1", kind: "spot", prefix: "before", suffix: "after" })
+    );
+  });
+
+  it("reuses thread_id for a reply to an existing thread without a new anchor", async () => {
+    renderProvider();
+    await act(async () => {
+      await ctx.submitComment({ comment_html: "<p>reply</p>" }, { threadId: "r1" });
+    });
+
+    expect(storeState.createComment).toHaveBeenCalledWith("acme", "p1", "page-1", {
+      comment_html: "<p>reply</p>",
+      thread_id: "r1",
+    });
+    expect(requestPageCommentMark).not.toHaveBeenCalled();
+  });
+
+  it("inserts a spot at the caret and opens its pending composer", async () => {
+    renderProvider();
+    act(() => ctx.startCommentAtCaret());
+
+    expect(editorState.newCommentAtCaret).toHaveBeenCalled();
+    expect(ctx.isPanelOpen).toBe(true);
+    expect(ctx.activeThreadId).toBeNull();
+    expect(ctx.pendingSpot).toEqual({ kind: "spot", threadId: "spot-1", prefix: "before", suffix: "after" });
+  });
+
+  it("groups range, spot and legacy general threads into one list with their kind", async () => {
+    storeState.comments = [
+      comment({
+        id: "c1",
+        thread_id: "r1",
+        anchors: [
+          {
+            thread_id: "r1",
+            kind: "range",
+            quoted_text: "Friday",
+            prefix: "",
+            suffix: "",
+            resolved_at: null,
+            resolved_by: null,
+          },
+        ],
+      }),
+      comment({
+        id: "c2",
+        thread_id: "s1",
+        anchors: [
+          {
+            thread_id: "s1",
+            kind: "spot",
+            quoted_text: "",
+            prefix: "a",
+            suffix: "b",
+            resolved_at: null,
+            resolved_by: null,
+          },
+        ],
+      }),
+      comment({ id: "c3", thread_id: "g1", anchors: [] }),
+    ];
+    renderProvider();
+    await waitFor(() => expect(ctx).toBeTruthy());
+
+    const threads = ctx.getThreads();
+    expect(threads.map((thread) => [thread.threadId, thread.kind])).toEqual([
+      ["r1", "range"],
+      ["s1", "spot"],
+      ["g1", "general"],
+    ]);
+    expect(ctx.getOpenThreadCount()).toBe(3);
+  });
+
+  it("opens and reveals a thread on a highlight/gutter click", async () => {
+    renderProvider();
+    act(() => ctx.selectionActions.onCommentThreadClick?.("r1"));
+
+    expect(ctx.activeThreadId).toBe("r1");
+    expect(ctx.isPanelOpen).toBe(true);
+    expect(editorState.revealCommentThread).toHaveBeenCalledWith("r1");
+  });
+});

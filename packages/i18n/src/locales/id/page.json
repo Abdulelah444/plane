@@ -131,8 +131,11 @@
     "cta": "Lihat halaman lainnya"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Diskusi"
+    "new_comment": "Komentar baru",
+    "labels": {
+      "comment": "Komentar",
+      "general": "Di halaman ini",
+      "general_comment": "Komentar tentang halaman ini"
     }
   }
 }

@@ -131,8 +131,11 @@
     "cta": "Diğer sayfaları görüntüle"
   },
   "page_comments": {
-    "discussion": {
-      "title": "Tartışma"
+    "new_comment": "Yeni yorum",
+    "labels": {
+      "comment": "Yorum",
+      "general": "Bu sayfada",
+      "general_comment": "Bu sayfa hakkında yorum"
     }
   }
 }
