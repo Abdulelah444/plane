@@ -3,6 +3,9 @@
 # See the LICENSE file for details.
 
 # Python imports
+import uuid
+
+# Django imports
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -135,6 +138,27 @@ class PageCommentViewSet(BaseViewSet):
         # any further anchors go in `extra_anchors`.
         first = targets[0] if targets else None
         thread_id = first.thread_id if first else None
+        if first is None:
+            # No anchor: either a reply to an existing general-discussion thread
+            # (`{"thread_id": ...}`, no quoted text), or a new discussion thread
+            # the server numbers itself.
+            requested_thread_id = request.data.get("thread_id")
+            if requested_thread_id:
+                thread_id = str(requested_thread_id)
+                thread_comments = list(
+                    PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
+                )
+                if not thread_comments or any(c.quoted_text or c.extra_anchors for c in thread_comments):
+                    return Response(
+                        {"thread_id": ["No unanchored thread with this id on this page."]},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            else:
+                # A general discussion thread gets a server-generated id; the
+                # client could not know a uuid it did not send, so it never writes
+                # a highlight for it.
+                thread_id = str(uuid.uuid4())
+
         quoted_text = first.quoted_text if first else None
         prefix = first.prefix if first else ""
         suffix = first.suffix if first else ""

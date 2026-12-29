@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Thẻ của mô-đun",
       "work_items": "Mục công việc",
-      "page": "Trang"
+      "page": "Trang",
+      "page_with_count": "Trang ({count})"
     },
     "page": {
       "empty": {

@@ -129,5 +129,10 @@
     "title": "Página no encontrada",
     "description": "La página que intentas abrir no existe o no tienes permiso para verla.",
     "cta": "Ver otras páginas"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Discusión"
+    }
   }
 }

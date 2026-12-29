@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Tab modul",
       "work_items": "Item kerja",
-      "page": "Halaman"
+      "page": "Halaman",
+      "page_with_count": "Halaman ({count})"
     },
     "page": {
       "empty": {

@@ -9,12 +9,15 @@ import Link from "next/link";
 import { Tab, Tabs, TabsList } from "@makeplane/propel/components/tabs";
 import { useTranslation } from "@plane/i18n";
 // hooks
+import { usePageOpenThreadCount } from "@/components/pages/editor/comment-threads/open-thread-count";
 import { useModuleTab } from "@/hooks/use-module-tab";
 
 type Props = {
   workspaceSlug: string;
   projectId: string;
   moduleId: string;
+  /** The module's linked page, when there is one: its open threads badge the Page tab. */
+  pageId?: string | null;
 };
 
 /**
@@ -22,12 +25,15 @@ type Props = {
  * Work items), so links and reloads keep it and the route stays the same.
  */
 export const ModuleTabs = observer(function ModuleTabs(props: Props) {
-  const { workspaceSlug, projectId, moduleId } = props;
+  const { workspaceSlug, projectId, moduleId, pageId = null } = props;
   // plane hooks
   const { t } = useTranslation();
   // derived values
   const activeTab = useModuleTab();
   const basePath = `/${workspaceSlug}/projects/${projectId}/modules/${moduleId}`;
+  const openThreadCount = usePageOpenThreadCount(workspaceSlug, projectId, pageId);
+  const pageLabel =
+    openThreadCount > 0 ? t("module.tabs.page_with_count", { count: openThreadCount }) : t("module.tabs.page");
 
   return (
     <Tabs variant="underline" value={activeTab}>
@@ -40,12 +46,7 @@ export const ModuleTabs = observer(function ModuleTabs(props: Props) {
             nativeButton={false}
             render={<Link href={basePath} />}
           />
-          <Tab
-            value="page"
-            label={t("module.tabs.page")}
-            nativeButton={false}
-            render={<Link href={`${basePath}?tab=page`} />}
-          />
+          <Tab value="page" label={pageLabel} nativeButton={false} render={<Link href={`${basePath}?tab=page`} />} />
         </TabsList>
       </div>
     </Tabs>

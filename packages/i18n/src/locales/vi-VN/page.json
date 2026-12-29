@@ -129,5 +129,10 @@
     "title": "Không tìm thấy trang",
     "description": "Trang bạn đang cố mở không tồn tại hoặc bạn không có quyền xem trang này.",
     "cta": "Xem các trang khác"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Thảo luận"
+    }
   }
 }

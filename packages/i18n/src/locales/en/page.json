@@ -129,5 +129,10 @@
     "title": "Page not found",
     "description": "The page you are trying to access doesn't exist or you don't have permission to view it.",
     "cta": "View other Pages"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Discussion"
+    }
   }
 }

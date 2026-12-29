@@ -13,7 +13,8 @@
     "tabs": {
       "label": "模組頁籤",
       "work_items": "工作事項",
-      "page": "頁面"
+      "page": "頁面",
+      "page_with_count": "頁面 ({count})"
     },
     "page": {
       "empty": {

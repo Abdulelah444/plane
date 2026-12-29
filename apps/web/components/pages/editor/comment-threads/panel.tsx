@@ -11,16 +11,18 @@ import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { useTranslation } from "@plane/i18n";
 import type { TEditorSelectionActions } from "@plane/editor";
-import type { TIssueComment, TPageComment } from "@plane/types";
+import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
 // components
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { CommentCreate } from "@/components/comments/comment-create";
 import type { TCommentQuote } from "@/components/comments/comment-create";
 import { QuoteChip } from "@/components/comments/quote-chip";
+import { LiteTextEditor } from "@/components/editor/lite-text";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
+import { useWorkspace } from "@/hooks/store/use-workspace";
 import useSize from "@/hooks/use-window-size";
 // local imports
 import { usePageCommentThreads } from "./provider";
@@ -38,6 +40,8 @@ const MOBILE_BREAKPOINT = 768;
  * Page comments, shown the same way work item threads are: a right-side panel
  * on desktop and a bottom sheet on a phone. A page body is collaborative, so
  * this lists the page's threads and opens one to reply, resolve or reopen.
+ * Unanchored general discussion threads live under their own section with an
+ * always-available composer.
  */
 export const PageCommentPanel = observer(function PageCommentPanel(props: Props) {
   const { workspaceSlug, projectId, pageId, disabled = false } = props;
@@ -58,6 +62,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     reopenThread,
     revealThread,
     submitAnchoredComment,
+    submitDiscussionComment,
+    replyToDiscussionThread,
     destroyComment,
     selectionActions,
   } = usePageCommentThreads();
@@ -72,6 +78,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     [selectionActions, askCopilotSelectionAction]
   );
   const { data: currentUser } = useUser();
+  const { getWorkspaceBySlug } = useWorkspace();
+  const workspaceId = getWorkspaceBySlug(workspaceSlug)?.id ?? "";
   // Follows live resizes, like the work item panel: full-height aside above
   // 768px, bottom sheet below.
   const windowSize = useSize();
@@ -80,9 +88,16 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
 
   if (!isPanelOpen) return null;
 
-  const threads = getThreads().filter((thread) =>
+  const allThreads = getThreads();
+  const discussionThreads = allThreads.filter((thread) => !thread.quotedText);
+  const threads = allThreads.filter((thread) =>
     filter === "open" ? !thread.resolved : filter === "resolved" ? thread.resolved : true
   );
+
+  const openThreadAndReveal = (threadId: string) => {
+    openThread(threadId);
+    revealThread(threadId);
+  };
 
   const title = (
     <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-3">
@@ -120,6 +135,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   const body = threadId ? (
     <PageThreadDetail
       currentUserId={currentUser?.id}
+      workspaceId={workspaceId}
       onRemove={(commentId) => {
         if (destroyComment) void destroyComment(commentId);
       }}
@@ -146,6 +162,10 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
             suffix: anchor?.suffix ?? "",
           },
         ]);
+        return comment?.id;
+      }}
+      onSubmitDiscussion={async (data) => {
+        const comment = await replyToDiscussionThread(data, threadId);
         return comment?.id;
       }}
     />
@@ -178,6 +198,58 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
           />
         </div>
       )}
+      {!disabled && (
+        <div className="border-b border-subtle px-2 py-2" data-testid="page-discussion-section">
+          <div className="px-1 pb-1 text-body-xs-medium text-secondary">{t("page_comments.discussion.title")}</div>
+          <div data-testid="page-discussion-composer">
+            <CommentCreate
+              workspaceSlug={workspaceSlug}
+              entityId={pageId}
+              projectId={projectId}
+              selectionActions={composerSelectionActions}
+              onSubmit={async (data) => {
+                const comment = await submitDiscussionComment(data);
+                return comment?.id;
+              }}
+            />
+          </div>
+          {discussionThreads.length > 0 && (
+            <div className="mt-2 flex flex-col gap-1" data-testid="page-discussion-threads">
+              {discussionThreads.map((thread) => (
+                <div
+                  key={thread.threadId}
+                  className="rounded-md border border-subtle bg-surface-2 px-2 py-1.5"
+                  data-testid="page-discussion-thread"
+                  data-thread-id={thread.threadId}
+                >
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between gap-2 text-left text-body-xs-medium text-secondary hover:text-primary"
+                    onClick={() => openThreadAndReveal(thread.threadId)}
+                    data-testid="page-discussion-thread-open"
+                  >
+                    <span>{t("page_comments.discussion.title")}</span>
+                    <span className="text-body-xs-regular text-tertiary">
+                      {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
+                    </span>
+                  </button>
+                  <div className="mt-1 flex flex-col gap-1.5">
+                    {getCommentsForThread(thread.threadId).map((comment) => (
+                      <ThreadComment
+                        key={comment.id}
+                        comment={comment}
+                        workspaceId={workspaceId}
+                        workspaceSlug={workspaceSlug}
+                        projectId={projectId}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex gap-1 overflow-x-auto border-b border-subtle px-3 py-2" role="tablist">
         {(["all", "open", "resolved"] as const).map((key) => (
           <button
@@ -206,11 +278,13 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               key={thread.threadId}
               type="button"
               className="w-full rounded-md border border-transparent p-2 text-left hover:bg-surface-2"
-              onClick={() => openThread(thread.threadId)}
+              onClick={() => openThreadAndReveal(thread.threadId)}
               data-testid="page-thread-list-item"
               data-thread-id={thread.threadId}
             >
-              <span className="block truncate text-body-sm-regular text-secondary">{thread.quotedText}</span>
+              <span className="block truncate text-body-sm-regular text-secondary">
+                {thread.quotedText || t("page_comments.discussion.title")}
+              </span>
               <span className="mt-1 flex items-center gap-2 text-body-xs-regular text-tertiary">
                 <span>
                   {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
@@ -247,15 +321,17 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
 
   return (
     <>
+      {/* Kept below the work-item peek (z-[25]) so a peek opened from the page
+          stacks above the panel instead of being covered by its backdrop. */}
       <button
         type="button"
         aria-label={t("issue.comments.thread.panel.close")}
-        className="fixed inset-0 z-30 bg-black/20"
+        className="absolute inset-0 z-10 bg-black/20"
         onClick={closeThread}
         data-testid="page-thread-panel-backdrop"
       />
       <aside
-        className="shadow-lg fixed inset-y-0 right-0 z-40 flex w-[380px] max-w-full flex-col border-l border-subtle bg-surface-1"
+        className="shadow-lg absolute inset-y-0 right-0 z-20 flex w-[380px] max-w-full flex-col border-l border-subtle bg-surface-1"
         role="dialog"
         aria-modal="true"
         data-testid="page-thread-panel"
@@ -268,8 +344,46 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   );
 });
 
+/** One comment body inside a discussion thread preview or a thread detail. */
+function ThreadComment(props: {
+  comment: TPageComment;
+  workspaceId: string;
+  workspaceSlug: string;
+  projectId: string;
+}) {
+  const { comment, workspaceId, workspaceSlug, projectId } = props;
+  const { getUserDetails } = useMember();
+  const member = getUserDetails(comment.actor);
+  const name = member?.display_name ?? comment.actor_detail?.display_name ?? "";
+  return (
+    <div className="flex gap-2">
+      <Avatar
+        alt={name}
+        fallback={name?.[0]?.toUpperCase()}
+        size="2xs"
+        src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined}
+      />
+      <div className="min-w-0 flex-1">
+        <span className="text-body-xs-medium text-primary">{name}</span>
+        <LiteTextEditor
+          editable={false}
+          id={comment.id}
+          initialValue={comment.comment_html ?? ""}
+          workspaceId={workspaceId}
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          containerClassName="p-0!"
+          parentClassName="border-none"
+          displayConfig={{ fontSize: "small-font" }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function PageThreadDetail(props: {
   currentUserId: string | undefined;
+  workspaceId: string;
   onRemove: (commentId: string) => void;
   workspaceSlug: string;
   projectId: string;
@@ -286,15 +400,17 @@ function PageThreadDetail(props: {
     data: Partial<Omit<TIssueComment, "anchors">>,
     quotes: TCommentQuote[]
   ) => Promise<string | undefined>;
+  /** Reply to an unanchored (general discussion) thread. */
+  onSubmitDiscussion: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
   /** What the reply composer's selection bar offers besides "Ask copilot". */
   selectionActions?: TEditorSelectionActions;
 }) {
   const {
     currentUserId,
+    workspaceId,
     onRemove,
     workspaceSlug,
     projectId,
-    pageId,
     disabled,
     threadId,
     comments,
@@ -303,11 +419,14 @@ function PageThreadDetail(props: {
     onReopen,
     onReveal,
     onSubmitQuote,
+    onSubmitDiscussion,
     selectionActions,
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
-  const anchor = comments[0]?.anchors?.find((entry) => entry.thread_id === threadId);
+  const anchor: TPageCommentAnchor | undefined = comments
+    .flatMap((comment) => comment.anchors ?? [])
+    .find((entry) => entry.thread_id === threadId);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -316,7 +435,7 @@ function PageThreadDetail(props: {
           <QuoteChip text={anchor.quoted_text} onClick={onReveal} />
         </div>
       )}
-      {!disabled && anchor && (
+      {!disabled && (
         <div className="flex items-center gap-2 px-4 pt-3">
           {resolved ? (
             <button
@@ -361,12 +480,17 @@ function PageThreadDetail(props: {
                   <span className="text-body-xs-medium text-primary">{name}</span>
                   <span className="text-body-xs-regular text-tertiary">{calculateTimeAgo(comment.created_at)}</span>
                 </div>
-                {/* The body is rendered by the shared lite editor as read-only text;
-                    inner quotes are flattened so a comment never nests an editor. */}
-                <div
-                  className="prose-sm text-body-sm-regular text-secondary"
-                  // The server sanitizes comment_html on write.
-                  dangerouslySetInnerHTML={{ __html: comment.comment_html }}
+                {/* The lite editor renders mention-component chips in a read-only body. */}
+                <LiteTextEditor
+                  editable={false}
+                  id={comment.id}
+                  initialValue={comment.comment_html ?? ""}
+                  workspaceId={workspaceId}
+                  workspaceSlug={workspaceSlug}
+                  projectId={projectId}
+                  containerClassName="p-0!"
+                  parentClassName="border-none"
+                  displayConfig={{ fontSize: "small-font" }}
                 />
                 {comment.actor === currentUserId && !disabled && (
                   <button
@@ -383,18 +507,29 @@ function PageThreadDetail(props: {
           );
         })}
       </div>
-      {!disabled && anchor && (
-        <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
-          <CommentCreate
-            workspaceSlug={workspaceSlug}
-            entityId={pageId}
-            projectId={projectId}
-            quotes={[{ threadId, text: anchor.quoted_text }]}
-            selectionActions={selectionActions}
-            onSubmitQuote={onSubmitQuote}
-          />
-        </div>
-      )}
+      {!disabled &&
+        (anchor ? (
+          <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+            <CommentCreate
+              workspaceSlug={workspaceSlug}
+              entityId={props.pageId}
+              projectId={projectId}
+              quotes={[{ threadId, text: anchor.quoted_text }]}
+              selectionActions={selectionActions}
+              onSubmitQuote={onSubmitQuote}
+            />
+          </div>
+        ) : (
+          <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+            <CommentCreate
+              workspaceSlug={workspaceSlug}
+              entityId={props.pageId}
+              projectId={projectId}
+              selectionActions={selectionActions}
+              onSubmit={onSubmitDiscussion}
+            />
+          </div>
+        ))}
     </div>
   );
 }

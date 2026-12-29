@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Onglets du module",
       "work_items": "Éléments de travail",
-      "page": "Page"
+      "page": "Page",
+      "page_with_count": "Page ({count})"
     },
     "page": {
       "empty": {

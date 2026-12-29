@@ -129,5 +129,10 @@
     "title": "Pagina niet gevonden",
     "description": "De pagina die je probeert te openen bestaat niet of je hebt geen toestemming om deze te bekijken.",
     "cta": "Andere pagina's bekijken"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Discussie"
+    }
   }
 }

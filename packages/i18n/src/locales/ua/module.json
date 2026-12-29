@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Вкладки модуля",
       "work_items": "Робочі одиниці",
-      "page": "Сторінка"
+      "page": "Сторінка",
+      "page_with_count": "Сторінка ({count})"
     },
     "page": {
       "empty": {

@@ -23,6 +23,8 @@ import { Banner } from "@makeplane/propel/components/banner";
 import { PageNavigationPaneRoot } from "../navigation-pane";
 import { PageVersionsOverlay } from "../version";
 import { PagesVersionEditor } from "../version/editor";
+import { PageCommentPanel } from "./comment-threads/panel";
+import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorBody } from "./editor-body";
 import type { TEditorBodyConfig, TEditorBodyHandlers } from "./editor-body";
 import { PageEditorToolbarRoot } from "./toolbar";
@@ -71,6 +73,9 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
   const { t } = useTranslation();
   // refs
   const editorRef = useRef<EditorRefApi>(null);
+  // The page is normally mounted inside the comment provider (PageWithComments),
+  // which exposes the thread panel. Keep a bare PageRoot working without one.
+  const commentThreads = useOptionalPageCommentThreads();
   // derived values
   const {
     isContentEditable,
@@ -199,6 +204,14 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
           />
         </div>
       </div>
+      {commentThreads && projectId && page.id && (
+        <PageCommentPanel
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          pageId={page.id}
+          disabled={!isContentEditable}
+        />
+      )}
       <PageNavigationPaneRoot
         storeType={storeType}
         handleClose={handleCloseNavigationPane}

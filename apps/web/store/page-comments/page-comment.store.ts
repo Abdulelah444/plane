@@ -62,7 +62,7 @@ export class PageCommentStore {
     workspaceSlug: string,
     projectId: string,
     pageId: string,
-    data: { comment_html: string; anchors?: TPageCommentMark[] }
+    data: { comment_html: string; anchors?: TPageCommentMark[]; thread_id?: string }
   ): Promise<TPageComment> => {
     const comment = await this.service.createComment(workspaceSlug, projectId, pageId, data);
     runInAction(() => {

@@ -129,5 +129,10 @@
     "title": "Halaman tidak ditemukan",
     "description": "Halaman yang Anda coba buka tidak ada atau Anda tidak memiliki izin untuk melihatnya.",
     "cta": "Lihat halaman lainnya"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Diskusi"
+    }
   }
 }

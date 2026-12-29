@@ -203,8 +203,10 @@ class PageCommentSerializer(BaseSerializer):
     The anchor travels the same way as a work item comment's anchor
     (``thread_id``/``quoted_text``/``prefix``/``suffix``/``resolved_at``) even
     though it is stored flat on the row, so the client renders both from one
-    component. ``thread_id`` is client-generated and not a UUID field: page
-    threads live inside the collaborative document and never need a database id.
+    component. ``thread_id`` is client-generated for anchored threads and
+    server-generated for general discussion threads; it is not a UUID field:
+    page threads live inside the collaborative document and never need a
+    database id.
     """
 
     actor_detail = UserLiteSerializer(read_only=True, source="actor")
@@ -220,6 +222,7 @@ class PageCommentSerializer(BaseSerializer):
             "comment_html",
             "comment_stripped",
             "anchors",
+            "thread_id",
             "resolved_at",
             "resolved_by",
             "created_at",
@@ -230,6 +233,7 @@ class PageCommentSerializer(BaseSerializer):
             "page",
             "actor",
             "comment_stripped",
+            "thread_id",
             "resolved_at",
             "resolved_by",
             "created_at",
@@ -238,9 +242,11 @@ class PageCommentSerializer(BaseSerializer):
 
     def get_anchors(self, obj):
         # The first anchor is the flat row (the single-anchor fast path); any
-        # further anchors live in the `extra_anchors` JSON list.
+        # further anchors live in the `extra_anchors` JSON list. A comment on an
+        # unanchored (general discussion) thread carries a thread_id but no
+        # quoted range, so it has no anchor to report.
         anchors = []
-        if obj.thread_id:
+        if obj.thread_id and obj.quoted_text:
             anchors.append(
                 {
                     "thread_id": obj.thread_id,

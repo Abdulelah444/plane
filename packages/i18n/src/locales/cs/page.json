@@ -129,5 +129,10 @@
     "title": "Stránka nenalezena",
     "description": "Stránka, kterou se snažíte otevřít, neexistuje nebo k ní nemáte oprávnění.",
     "cta": "Zobrazit další stránky"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Diskuze"
+    }
   }
 }

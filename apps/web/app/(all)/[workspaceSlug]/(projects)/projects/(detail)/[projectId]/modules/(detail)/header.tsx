@@ -176,7 +176,12 @@ export const ModuleIssuesHeader = observer(function ModuleIssuesHeader() {
             ) : null}
           </div>
           {moduleId && workspaceSlug && projectId && (
-            <ModuleTabs workspaceSlug={workspaceSlug.toString()} projectId={projectId.toString()} moduleId={moduleId} />
+            <ModuleTabs
+              workspaceSlug={workspaceSlug.toString()}
+              projectId={projectId.toString()}
+              moduleId={moduleId}
+              pageId={moduleDetails?.page_id ?? null}
+            />
           )}
         </Header.LeftItem>
         <Header.RightItem className="items-center">

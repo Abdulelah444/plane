@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Раздели на модула",
       "work_items": "Работни елементи",
-      "page": "Страница"
+      "page": "Страница",
+      "page_with_count": "Страница ({count})"
     },
     "page": {
       "empty": {

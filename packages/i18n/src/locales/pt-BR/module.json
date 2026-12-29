@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Abas do módulo",
       "work_items": "Itens de trabalho",
-      "page": "Página"
+      "page": "Página",
+      "page_with_count": "Página ({count})"
     },
     "page": {
       "empty": {

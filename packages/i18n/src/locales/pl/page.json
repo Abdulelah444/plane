@@ -129,5 +129,10 @@
     "title": "Nie znaleziono strony",
     "description": "Strona, którą próbujesz otworzyć, nie istnieje lub nie masz uprawnień, aby ją wyświetlić.",
     "cta": "Zobacz inne strony"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Dyskusja"
+    }
   }
 }

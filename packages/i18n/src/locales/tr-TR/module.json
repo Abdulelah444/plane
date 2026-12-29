@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Modül sekmeleri",
       "work_items": "İş Öğeleri",
-      "page": "Sayfa"
+      "page": "Sayfa",
+      "page_with_count": "Sayfa ({count})"
     },
     "page": {
       "empty": {

@@ -43,3 +43,16 @@ class TestInlineStyleFiltering:
         assert "color:red" in clean_html
         for dropped in ("position", "inset", "z-index", "url(", "evil.example"):
             assert dropped not in clean_html
+
+
+@pytest.mark.unit
+class TestMentionComponent:
+    def test_mention_component_is_kept(self):
+        html = (
+            '<p>Hey <mention-component id="m1" entity_identifier="user-1" '
+            'entity_name="user_mention"></mention-component> there</p>'
+        )
+        clean_html = _clean(html)
+        assert "<mention-component" in clean_html
+        assert 'entity_identifier="user-1"' in clean_html
+        assert 'entity_name="user_mention"' in clean_html

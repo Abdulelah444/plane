@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Karty modułu",
       "work_items": "Elementy pracy",
-      "page": "Strona"
+      "page": "Strona",
+      "page_with_count": "Strona ({count})"
     },
     "page": {
       "empty": {

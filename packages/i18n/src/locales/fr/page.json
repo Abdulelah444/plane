@@ -129,5 +129,10 @@
     "title": "Page introuvable",
     "description": "La page que vous essayez d’ouvrir n’existe pas ou vous n’avez pas l’autorisation de la consulter.",
     "cta": "Voir d’autres pages"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Discussion"
+    }
   }
 }

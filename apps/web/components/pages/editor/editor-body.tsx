@@ -52,7 +52,6 @@ import { isRenderablePageHtml } from "@/hooks/use-page-fallback";
 import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { AIService } from "@/services/ai.service";
-import { PageCommentPanel } from "./comment-threads/panel";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { setToast } from "@plane/blocks/toast";
 
@@ -317,7 +316,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     }
   );
 
-  // Comments on the page are mounted by the page route; the editor reads the
+  // Comments on the page are mounted by the page root; the editor reads the
   // selection actions they expose and hands back its ref so a posted comment can
   // ask the live server to place the highlight in this very document.
   const pageCommentThreads = useOptionalPageCommentThreads();
@@ -331,7 +330,12 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
 
   return (
     <Row
-      className="vertical-scrollbar relative scrollbar-md flex size-full flex-col overflow-x-hidden overflow-y-auto duration-200"
+      className={cn(
+        "vertical-scrollbar relative scrollbar-md flex size-full flex-col overflow-x-hidden overflow-y-auto duration-200",
+        // The comment panel overlays the right edge on desktop; keep the body
+        // scrollable clear of it so its last lines are never hidden under it.
+        { "md:pr-[380px]": Boolean(pageCommentThreads?.isPanelOpen) }
+      )}
       variant={ERowVariant.HUGGING}
     >
       <div id="page-content-container" className="relative w-full flex-shrink-0">
@@ -421,14 +425,6 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
                 // hook, so the body carries neither without the other.
                 ...writingSelectionActions,
               }}
-            />
-          )}
-          {projectId && (
-            <PageCommentPanel
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              pageId={pageId}
-              disabled={!isContentEditable}
             />
           )}
           <GenerateSectionsModal

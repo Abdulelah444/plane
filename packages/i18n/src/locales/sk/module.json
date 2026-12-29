@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Karty modulu",
       "work_items": "Pracovné položky",
-      "page": "Stránka"
+      "page": "Stránka",
+      "page_with_count": "Stránka ({count})"
     },
     "page": {
       "empty": {

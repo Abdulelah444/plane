@@ -49,6 +49,8 @@ type TCommentCreate = {
     data: Partial<Omit<TIssueComment, "anchors">>,
     quotes: TCommentQuote[]
   ) => Promise<string | undefined>;
+  /** Submit a plain comment (no quote), e.g. a new general discussion thread. */
+  onSubmit?: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
   /** Dismiss one quote chip (by its thread id) without submitting. */
   onClearQuote?: (threadId: string) => void;
   /**
@@ -80,6 +82,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     onSubmitCallback,
     quotes,
     onSubmitQuote,
+    onSubmit: onSubmitComment,
     onClearQuote,
     selectionActions,
   } = props;
@@ -142,6 +145,9 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
       let comment: Partial<TIssueComment> | undefined;
       if (quotes && quotes.length > 0 && onSubmitQuote) {
         const id = await onSubmitQuote(formData, quotes);
+        comment = id ? ({ id } as Partial<TIssueComment>) : undefined;
+      } else if (onSubmitComment) {
+        const id = await onSubmitComment(formData);
         comment = id ? ({ id } as Partial<TIssueComment>) : undefined;
       } else if (activityOperations) {
         comment = await activityOperations.createComment(formData);

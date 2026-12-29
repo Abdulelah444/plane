@@ -13,7 +13,8 @@
     "tabs": {
       "label": "模块标签页",
       "work_items": "工作项",
-      "page": "页面"
+      "page": "页面",
+      "page_with_count": "页面 ({count})"
     },
     "page": {
       "empty": {

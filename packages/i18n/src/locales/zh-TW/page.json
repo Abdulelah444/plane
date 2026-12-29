@@ -129,5 +129,10 @@
     "title": "找不到頁面",
     "description": "您嘗試存取的頁面不存在，或您沒有檢視此頁面的權限。",
     "cta": "檢視其他頁面"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "討論"
+    }
   }
 }

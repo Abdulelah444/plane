@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Filele modulului",
       "work_items": "Activități",
-      "page": "Pagină"
+      "page": "Pagină",
+      "page_with_count": "Pagină ({count})"
     },
     "page": {
       "empty": {

@@ -129,5 +129,10 @@
     "title": "Seite nicht gefunden",
     "description": "Die Seite, die Sie öffnen möchten, existiert nicht oder Sie haben keine Berechtigung, sie anzusehen.",
     "cta": "Weitere Seiten anzeigen"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Diskussion"
+    }
   }
 }

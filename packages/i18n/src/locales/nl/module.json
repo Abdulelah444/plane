@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Module-tabs",
       "work_items": "Werkitems",
-      "page": "Pagina"
+      "page": "Pagina",
+      "page_with_count": "Pagina ({count})"
     },
     "page": {
       "empty": {

@@ -301,6 +301,139 @@ class TestPageCommentThreads:
 
 @pytest.mark.contract
 @pytest.mark.django_db
+class TestPageCommentDiscussion:
+    """General discussion threads: unanchored comments with a server thread id."""
+
+    def test_unanchored_comment_starts_a_thread(self, client, workspace, project, page):
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>Let's talk about the rollout.</p>"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        comment = PageComment.objects.get(id=response.data["id"])
+        assert comment.thread_id
+        assert response.data["thread_id"] == comment.thread_id
+        assert comment.quoted_text in (None, "")
+        assert comment.extra_anchors == []
+        assert response.data["anchors"] == []
+
+    def test_reply_to_unanchored_thread_works(self, client, workspace, project, page):
+        root = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>root</p>"},
+            format="json",
+        )
+        assert root.status_code == status.HTTP_201_CREATED
+        thread_id = root.data["thread_id"]
+
+        reply = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>reply</p>", "thread_id": thread_id},
+            format="json",
+        )
+
+        assert reply.status_code == status.HTTP_201_CREATED, getattr(reply, "data", None)
+        reply_comment = PageComment.objects.get(id=reply.data["id"])
+        assert reply_comment.thread_id == thread_id
+        assert reply_comment.quoted_text in (None, "")
+        assert reply_comment.extra_anchors == []
+        assert reply.data["anchors"] == []
+
+    def test_reply_to_another_pages_thread_is_refused(self, client, workspace, project, page, create_user):
+        other_page = Page.objects.create(
+            workspace=workspace,
+            owned_by=create_user,
+            access=Page.PUBLIC_ACCESS,
+            name="Other notes",
+            description_html=BODY,
+        )
+        ProjectPage.objects.create(workspace=workspace, project=project, page=other_page)
+        root = client.post(
+            comments_url(workspace.slug, project.id, other_page.id),
+            {"comment_html": "<p>elsewhere</p>"},
+            format="json",
+        )
+        assert root.status_code == status.HTTP_201_CREATED
+        other_thread_id = root.data["thread_id"]
+
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>wrong page</p>", "thread_id": other_thread_id},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not PageComment.objects.filter(page=page).exists()
+
+    def test_thread_id_alone_cannot_reply_to_an_anchored_thread(self, client, workspace, project, page):
+        thread_id = str(uuid.uuid4())
+        root = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {
+                "comment_html": "<p>anchored</p>",
+                "anchor": {"thread_id": thread_id, "quoted_text": "Friday at noon"},
+            },
+            format="json",
+        )
+        assert root.status_code == status.HTTP_201_CREATED
+
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>sneaky reply</p>", "thread_id": thread_id},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_unknown_thread_id_is_refused(self, client, workspace, project, page):
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>orphan reply</p>", "thread_id": str(uuid.uuid4())},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not PageComment.objects.filter(page=page).exists()
+
+    def test_resolve_and_reopen_work_on_a_general_thread(self, client, workspace, project, page):
+        root = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": "<p>root</p>"},
+            format="json",
+        )
+        thread_id = root.data["thread_id"]
+
+        resolved = client.post(thread_url(workspace.slug, project.id, page.id, thread_id, "resolve"))
+        assert resolved.status_code == status.HTTP_200_OK, getattr(resolved, "data", None)
+        assert resolved.data[0]["resolved_at"] is not None
+        assert PageComment.objects.get(id=root.data["id"]).resolved_at is not None
+
+        reopened = client.post(thread_url(workspace.slug, project.id, page.id, thread_id, "reopen"))
+        assert reopened.status_code == status.HTTP_200_OK
+        assert reopened.data[0]["resolved_at"] is None
+        assert PageComment.objects.get(id=root.data["id"]).resolved_at is None
+
+    def test_mention_markup_survives_sanitising(self, client, workspace, project, page, create_user):
+        html = (
+            '<p>Hey <mention-component entity_identifier="'
+            f'{create_user.id}" entity_name="user_mention"></mention-component>'
+            ", please review.</p>"
+        )
+        response = client.post(
+            comments_url(workspace.slug, project.id, page.id),
+            {"comment_html": html},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
+        assert "<mention-component" in response.data["comment_html"]
+        assert f'entity_identifier="{create_user.id}"' in response.data["comment_html"]
+        assert 'entity_name="user_mention"' in response.data["comment_html"]
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
 class TestPageCommentMarks:
     def test_places_the_wrapper_without_touching_the_body(self, client, workspace, project, page):
         response = client.post(

@@ -33,6 +33,8 @@ export type TPageComment = {
   comment_stripped: string | null;
   /** The quoted ranges this comment is anchored to (several highlights, one comment). */
   anchors: TPageCommentAnchor[];
+  /** The thread this comment belongs to; set for general (unanchored) discussion too. */
+  thread_id?: string | null;
   resolved_at: string | null;
   resolved_by: string | null;
   created_at: string;

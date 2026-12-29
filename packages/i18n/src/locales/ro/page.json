@@ -129,5 +129,10 @@
     "title": "Pagina nu a fost găsită",
     "description": "Pagina pe care încerci să o deschizi nu există sau nu ai permisiunea să o vizualizezi.",
     "cta": "Vezi alte pagini"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Discuție"
+    }
   }
 }

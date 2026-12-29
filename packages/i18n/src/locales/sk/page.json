@@ -129,5 +129,10 @@
     "title": "Stránka nebola nájdená",
     "description": "Stránka, ktorú sa snažíte otvoriť, neexistuje alebo na jej zobrazenie nemáte oprávnenie.",
     "cta": "Zobraziť ďalšie stránky"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Diskusia"
+    }
   }
 }

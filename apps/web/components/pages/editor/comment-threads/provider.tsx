@@ -6,6 +6,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
+import { mutate } from "swr";
 // plane imports
 import { setToast } from "@plane/blocks/toast";
 import { requestPageCommentMark, waitForPageCommentMark } from "@plane/editor";
@@ -16,6 +17,7 @@ import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/typ
 import { usePageCommentStore } from "@/store/page-comments";
 // local imports
 import type { TCommentThreadSummary } from "@/components/issues/issue-detail/comment-threads/provider";
+import { pageOpenThreadCountKey } from "./open-thread-count";
 
 /**
  * A quote selected in the page body, waiting for its comment.
@@ -44,6 +46,8 @@ type TPageCommentThreadsContext = {
   copyThreadLink: (threadId: string) => void;
   getCommentsForThread: (threadId: string) => TPageComment[];
   getThreads: () => TCommentThreadSummary[];
+  /** Number of unresolved (open) threads on this page. */
+  getOpenThreadCount: () => number;
   isThreadResolved: (threadId: string) => boolean;
   isThreadOrphaned: (threadId: string) => boolean;
   resolveThread: (threadId: string) => Promise<void>;
@@ -56,6 +60,16 @@ type TPageCommentThreadsContext = {
   submitAnchoredComment: (
     data: Partial<Omit<TIssueComment, "anchors">>,
     anchors: { thread_id: string; quoted_text: string; prefix?: string; suffix?: string }[]
+  ) => Promise<TPageComment | undefined>;
+  /**
+   * Start a general discussion thread: a comment with no anchors. The server
+   * numbers the thread; the reply and the list read `comment.thread_id`.
+   */
+  submitDiscussionComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<TPageComment | undefined>;
+  /** Reply to an unanchored discussion thread on this page (`{"thread_id"}` only). */
+  replyToDiscussionThread: (
+    data: Partial<Omit<TIssueComment, "anchors">>,
+    threadId: string
   ) => Promise<TPageComment | undefined>;
   /** Delete one comment (its author, the page owner or an admin). */
   destroyComment: (commentId: string) => Promise<void>;
@@ -151,29 +165,36 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const getCommentsForThread = useCallback(
     (threadId: string): TPageComment[] =>
-      (commentStore?.getComments() ?? []).filter((comment) =>
-        comment.anchors?.some((anchor) => anchor.thread_id === threadId)
+      (commentStore?.getComments() ?? []).filter(
+        (comment) => comment.thread_id === threadId || comment.anchors?.some((anchor) => anchor.thread_id === threadId)
       ),
     [commentStore]
   );
 
   const getThreads = useCallback((): TCommentThreadSummary[] => {
-    const byThread = new Map<string, Array<{ comment: TPageComment; anchor: TPageCommentAnchor }>>();
+    const byThread = new Map<string, Array<{ comment: TPageComment; anchor?: TPageCommentAnchor }>>();
     for (const comment of commentStore?.getComments() ?? []) {
-      for (const anchor of comment.anchors ?? []) {
-        const threadId = anchor.thread_id;
-        if (!threadId) continue;
-        byThread.set(threadId, [...(byThread.get(threadId) ?? []), { comment, anchor }]);
+      const anchors = comment.anchors ?? [];
+      if (anchors.length > 0) {
+        for (const anchor of anchors) {
+          const threadId = anchor.thread_id;
+          if (!threadId) continue;
+          byThread.set(threadId, [...(byThread.get(threadId) ?? []), { comment, anchor }]);
+        }
+      } else if (comment.thread_id) {
+        // A general discussion thread: no quoted range, grouped by its own id.
+        byThread.set(comment.thread_id, [...(byThread.get(comment.thread_id) ?? []), { comment }]);
       }
     }
     return Array.from(byThread.entries()).map(([threadId, entries]) => {
       const root = entries[0];
+      const anchor = entries.find((entry) => entry.anchor)?.anchor;
       return {
         threadId,
-        quotedText: root?.anchor?.quoted_text ?? "",
+        quotedText: anchor?.quoted_text ?? "",
         authorId: root?.comment?.actor ?? "",
         commentCount: entries.length,
-        resolved: entries.some((entry) => Boolean(entry.anchor.resolved_at)),
+        resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
         orphaned: false,
       };
     });
@@ -181,11 +202,22 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const isThreadResolved = useCallback(
     (threadId: string) =>
-      getCommentsForThread(threadId).some((comment) =>
-        comment.anchors.some((anchor) => anchor.thread_id === threadId && Boolean(anchor.resolved_at))
+      getCommentsForThread(threadId).some(
+        (comment) =>
+          Boolean(comment.resolved_at) ||
+          comment.anchors.some((anchor) => anchor.thread_id === threadId && Boolean(anchor.resolved_at))
       ),
     [getCommentsForThread]
   );
+
+  const getOpenThreadCount = useCallback(() => getThreads().filter((thread) => !thread.resolved).length, [getThreads]);
+
+  // Track the open-thread count as comments load or change, and keep the module
+  // Page tab's badge (which reads it through SWR) in step with this page.
+  const openThreadCount = getOpenThreadCount();
+  useEffect(() => {
+    void mutate(pageOpenThreadCountKey(workspaceSlug, projectId, pageId), openThreadCount, false);
+  }, [workspaceSlug, projectId, pageId, openThreadCount]);
 
   // A page body is collaborative, so whether the quote still exists is decided
   // by the live document; the server reports it when the comment is created.
@@ -207,15 +239,20 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore, workspaceSlug, projectId, pageId]
   );
 
-  const resolvedThreadIds = useMemo(() => {
+  // Read the store on every render (not memoized on the store object) so a
+  // resolve/reopen reaches the editor's highlight styling immediately.
+  const resolvedThreadIds = (() => {
     const ids = new Set<string>();
     for (const comment of commentStore?.getComments() ?? []) {
       for (const anchor of comment.anchors ?? []) {
         if (anchor.thread_id && anchor.resolved_at) ids.add(anchor.thread_id);
       }
+      if (comment.thread_id && comment.resolved_at && (comment.anchors?.length ?? 0) === 0) {
+        ids.add(comment.thread_id);
+      }
     }
     return Array.from(ids);
-  }, [commentStore]);
+  })();
 
   // Keep the editor's resolved styling in sync as comments load or change.
   useEffect(() => {
@@ -285,6 +322,27 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore, workspaceSlug, projectId, pageId, t]
   );
 
+  const submitDiscussionComment = useCallback(
+    async (data: Partial<Omit<TIssueComment, "anchors">>) => {
+      if (!commentStore) return undefined;
+      return commentStore.createComment(workspaceSlug, projectId, pageId, {
+        comment_html: data.comment_html ?? "<p></p>",
+      });
+    },
+    [commentStore, workspaceSlug, projectId, pageId]
+  );
+
+  const replyToDiscussionThread = useCallback(
+    async (data: Partial<Omit<TIssueComment, "anchors">>, threadId: string) => {
+      if (!commentStore) return undefined;
+      return commentStore.createComment(workspaceSlug, projectId, pageId, {
+        comment_html: data.comment_html ?? "<p></p>",
+        thread_id: threadId,
+      });
+    },
+    [commentStore, workspaceSlug, projectId, pageId]
+  );
+
   const selectionActions: TEditorSelectionActions = useMemo(
     () =>
       enabled
@@ -300,9 +358,16 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const destroyComment = useCallback(
     async (commentId: string) => {
       if (!commentStore) return;
+      const removed = commentStore.getComments().find((comment) => comment.id === commentId);
+      const threadId = removed?.thread_id ?? removed?.anchors?.map((anchor) => anchor.thread_id).find(Boolean) ?? null;
       await commentStore.removeComment(workspaceSlug, projectId, pageId, commentId);
+      // Deleting a thread's last comment drops its highlight from the document
+      // (a general discussion thread has no highlight to drop).
+      if (threadId && getCommentsForThread(threadId).length === 0) {
+        getEditor()?.removeCommentThread(threadId);
+      }
     },
-    [commentStore, workspaceSlug, projectId, pageId]
+    [commentStore, workspaceSlug, projectId, pageId, getCommentsForThread]
   );
 
   const value = useMemo<TPageCommentThreadsContext>(
@@ -320,11 +385,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       copyThreadLink,
       getCommentsForThread,
       getThreads,
+      getOpenThreadCount,
       isThreadResolved,
       isThreadOrphaned,
       resolveThread,
       reopenThread,
       submitAnchoredComment,
+      submitDiscussionComment,
+      replyToDiscussionThread,
       selectionActions,
       setEditorRef,
       destroyComment,
@@ -343,11 +411,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       copyThreadLink,
       getCommentsForThread,
       getThreads,
+      getOpenThreadCount,
       isThreadResolved,
       isThreadOrphaned,
       resolveThread,
       reopenThread,
       submitAnchoredComment,
+      submitDiscussionComment,
+      replyToDiscussionThread,
       selectionActions,
       destroyComment,
       setEditorRef,

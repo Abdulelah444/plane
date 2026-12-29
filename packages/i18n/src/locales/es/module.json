@@ -13,7 +13,8 @@
     "tabs": {
       "label": "Pestañas del módulo",
       "work_items": "Elementos de trabajo",
-      "page": "Página"
+      "page": "Página",
+      "page_with_count": "Página ({count})"
     },
     "page": {
       "empty": {

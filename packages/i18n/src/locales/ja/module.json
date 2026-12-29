@@ -13,7 +13,8 @@
     "tabs": {
       "label": "モジュールのタブ",
       "work_items": "作業項目",
-      "page": "ページ"
+      "page": "ページ",
+      "page_with_count": "ページ ({count})"
     },
     "page": {
       "empty": {

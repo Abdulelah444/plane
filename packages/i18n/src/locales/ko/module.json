@@ -13,7 +13,8 @@
     "tabs": {
       "label": "모듈 탭",
       "work_items": "작업 항목",
-      "page": "페이지"
+      "page": "페이지",
+      "page_with_count": "페이지 ({count})"
     },
     "page": {
       "empty": {

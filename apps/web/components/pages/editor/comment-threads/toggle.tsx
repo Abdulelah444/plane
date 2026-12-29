@@ -1,0 +1,41 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { observer } from "mobx-react";
+// plane imports
+import { useTranslation } from "@plane/i18n";
+// local imports
+import { useOptionalPageCommentThreads } from "./provider";
+
+/**
+ * Opens (or closes) the page's comment panel and shows how many open threads
+ * the page has. Rendered in the page editor toolbar, inside the comment
+ * provider, so it disappears on pages that mount no comment provider.
+ */
+export const PageCommentsToggle = observer(function PageCommentsToggle() {
+  const { t } = useTranslation();
+  const threads = useOptionalPageCommentThreads();
+  if (!threads) return null;
+  const openCount = threads.getOpenThreadCount();
+  const label = t("issue.comments.thread.panel.list_title");
+  return (
+    <button
+      type="button"
+      onClick={() => (threads.isPanelOpen ? threads.closeThread() : threads.openThreads())}
+      aria-label={openCount > 0 ? `${label} (${openCount})` : label}
+      aria-expanded={threads.isPanelOpen}
+      className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+      data-testid="page-comments-toggle"
+    >
+      <span>{label}</span>
+      {openCount > 0 && (
+        <span className="text-tertiary" data-testid="page-comments-toggle-count">
+          ({openCount})
+        </span>
+      )}
+    </button>
+  );
+});

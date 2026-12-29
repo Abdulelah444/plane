@@ -129,5 +129,10 @@
     "title": "页面未找到",
     "description": "您尝试访问的页面不存在，或您没有查看该页面的权限。",
     "cta": "查看其他页面"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "讨论"
+    }
   }
 }

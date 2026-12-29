@@ -129,5 +129,10 @@
     "title": "Sayfa bulunamadı",
     "description": "Açmaya çalıştığınız sayfa mevcut değil veya bu sayfayı görüntüleme izniniz yok.",
     "cta": "Diğer sayfaları görüntüle"
+  },
+  "page_comments": {
+    "discussion": {
+      "title": "Tartışma"
+    }
   }
 }
