@@ -122,6 +122,7 @@ def _refresh_flags(generation: TemplateGeneration) -> None:
             "key": section.key,
             "heading": section.heading,
             "rules": section.rules or [],
+            "blocks": section.blocks or [],
         }
         for section in generation.template.sections.all()
     ]

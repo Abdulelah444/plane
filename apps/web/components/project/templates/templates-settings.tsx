@@ -227,6 +227,13 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
       .filter(({ index: i, section }) => i !== index && section.heading.trim())
       .map(({ section }) => ({ key: section.key || slugify(section.heading), heading: section.heading }));
 
+  /** Every section with a heading, for the rule editor's two ends (a rule may
+   * point at its own section, so the current one must be offered too). */
+  const allSectionOptions = () =>
+    (editing?.sections ?? [])
+      .filter((section) => section.heading.trim())
+      .map((section) => ({ key: section.key || slugify(section.heading), heading: section.heading }));
+
   if (isLoading) return <div className="py-6 text-body-sm-regular text-tertiary">Loading templates…</div>;
 
   return (
@@ -405,7 +412,7 @@ export const TemplatesSettingsForm = observer(function TemplatesSettingsForm(pro
                   <TemplateRuleEditor
                     rules={(section.rules ?? []) as TTemplateRule[]}
                     onChange={(rules) => updateSection(index, { rules })}
-                    sections={sectionOptions(index)}
+                    sections={allSectionOptions()}
                   />
                 </div>
               );

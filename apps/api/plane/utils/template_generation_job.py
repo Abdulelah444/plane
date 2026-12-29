@@ -289,7 +289,12 @@ def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: b
         from plane.utils.template_rules import collect_flags
 
         rule_sections = [
-            {"key": section.key, "heading": section.heading, "rules": section.rules or []}
+            {
+                "key": section.key,
+                "heading": section.heading,
+                "rules": section.rules or [],
+                "blocks": section.blocks or [],
+            }
             for section in template.sections.all()
         ]
         flag_result = collect_flags(rule_sections, done_rows)

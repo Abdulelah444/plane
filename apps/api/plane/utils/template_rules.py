@@ -60,6 +60,51 @@ def _rows_of(payload: Any) -> list[dict]:
     return []
 
 
+def _section_rows(section: dict, data: Any) -> list[dict]:
+    """Every row-like record in a section, with the code-assigned id the renderer
+    gives it (``R1``, ``T1``, …).
+
+    The renderer numbers cards by ``id_prefix`` and table rows by
+    ``row_id_prefix``; the stored data does not carry those ids, so a rule that
+    matches on ``id`` would find nothing. This derives them the same way, so a
+    rule reads the same ids a person sees in the document. A row that already
+    carries an ``id`` keeps it, and a section with no blocks falls back to
+    reading every payload's rows as they are.
+    """
+    blocks = section.get("blocks") or []
+    if not blocks:
+        rows: list[dict] = []
+        for payload in _block_payloads(data):
+            rows.extend(_rows_of(payload))
+        return rows
+
+    rows: list[dict] = []
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            continue
+        payload = data.get(str(index)) if isinstance(data, dict) else None
+        if not isinstance(payload, dict):
+            continue
+        btype = block.get("type")
+        if btype == "cards":
+            id_prefix = block.get("id_prefix") or "R"
+            cards = payload.get("cards")
+            for card_index, card in enumerate(cards if isinstance(cards, list) else []):
+                if isinstance(card, dict):
+                    rows.append({**card, "id": card.get("id") or f"{id_prefix}{card_index + 1}"})
+        elif btype == "table":
+            row_id_prefix = block.get("row_id_prefix")
+            table_rows = payload.get("rows")
+            for row_index, row in enumerate(table_rows if isinstance(table_rows, list) else []):
+                if not isinstance(row, dict):
+                    continue
+                if row_id_prefix:
+                    rows.append({**row, "id": row.get("id") or f"{row_id_prefix}{row_index + 1}"})
+                else:
+                    rows.append(row)
+    return rows
+
+
 def _cell_text(value: Any) -> str:
     if isinstance(value, str):
         return value.strip()
@@ -91,6 +136,16 @@ def collect_values(data: Any, field: str) -> list[str]:
             value = _row_get(row, field)
             if value and value not in values:
                 values.append(value)
+    return values
+
+
+def _values_of(rows: list[dict], field: str) -> list[str]:
+    """Every non-empty value of ``field`` across already-collected rows."""
+    values: list[str] = []
+    for row in rows:
+        value = _row_get(row, field)
+        if value and value not in values:
+            values.append(value)
     return values
 
 
@@ -130,12 +185,18 @@ def run_rule(rule: dict, sections: dict[str, dict], data_by_key: dict) -> list[d
     source_heading = (source or {}).get("heading") or source_key or "?"
     target_heading = (target or {}).get("heading") or target_key or "?"
 
-    source_values = collect_values(data_by_key.get(source_key), field)
-    target_rows = collect_rows(data_by_key.get(target_key))
+    source_rows = _section_rows(source or {}, data_by_key.get(source_key))
+    target_rows = _section_rows(target or {}, data_by_key.get(target_key))
+    source_values = _values_of(source_rows, field)
 
     if kind == "has_at_least_one":
         kind_field = rule.get("kind_field") or ""
         kind_value = str(rule.get("kind_value") or "").strip().lower()
+        # The editor writes the linking field as ``link_field`` (the target
+        # column that names the source row); ``target_field`` is the older name
+        # for the same thing, kept so a rule saved before the editor had the box
+        # still runs.
+        link_field = rule.get("link_field") or rule.get("target_field") or field
         # An optional kind filter, e.g. "... a tests row of kind succeeds".
         relevant = [
             row
@@ -143,7 +204,7 @@ def run_rule(rule: dict, sections: dict[str, dict], data_by_key: dict) -> list[d
             if not kind_value
             or _row_get(row, kind_field).strip().lower() == kind_value
         ]
-        seen = {_row_get(row, target_field) for row in relevant}
+        seen = {_row_get(row, link_field) for row in relevant}
         return [
             _flag(
                 rule,
@@ -190,7 +251,7 @@ def run_rule(rule: dict, sections: dict[str, dict], data_by_key: dict) -> list[d
             if not kind_value or _row_get(row, kind_field).strip().lower() == kind_value
         }
         flags: list[dict] = []
-        for row in collect_rows(data_by_key.get(source_key)):
+        for row in source_rows:
             if not _row_get(row, case_field):
                 # No refusal case on this row: nothing to cover.
                 continue
@@ -232,8 +293,9 @@ def checkable(rule: dict, sections: dict[str, dict]) -> Optional[str]:
 def collect_flags(template_sections: list[dict], data_by_key: dict) -> dict:
     """Run every rule on a template. Returns flags and honestly-unchecked rules.
 
-    ``template_sections`` items carry ``key``, ``heading`` and ``rules`` (a list of
-    structured rules). Nothing here mutates, fixes or blocks anything.
+    ``template_sections`` items carry ``key``, ``heading``, ``rules`` and
+    ``blocks`` (the last so a rule can match the code-assigned row ids). Nothing
+    here mutates, fixes or blocks anything.
     """
     sections = {str(section.get("key")): section for section in template_sections if section.get("key")}
     flags: list[dict] = []

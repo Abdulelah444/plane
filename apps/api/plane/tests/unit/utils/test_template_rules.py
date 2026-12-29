@@ -173,6 +173,72 @@ class TestHasAtLeastOne:
         result = collect_flags(_with_rules(AT_LEAST_ONE), data)
         assert [flag["value"] for flag in result["flags"]] == ["R2"]
 
+    def test_the_editor_written_link_field_is_used(self):
+        # The editor writes ``link_field`` (not ``target_field``); the rule must
+        # match the target's linking column, not the source's id column.
+        rule = {
+            "id": "r2",
+            "kind": "has_at_least_one",
+            "from": "requests",
+            "field": "id",
+            "to": "tests",
+            "link_field": "request",
+            "kind_field": "kind",
+            "kind_value": "succeeds",
+        }
+        data = {
+            "requests": _requests(("R1", ""), ("R2", "")),
+            "tests": _tests(("R1", "succeeds", "r1_ok")),
+            "tasks": _tasks(),
+        }
+        result = collect_flags(_with_rules(rule), data)
+        assert [flag["value"] for flag in result["flags"]] == ["R2"]
+
+
+@pytest.mark.unit
+class TestIdsDerivedFromBlocks:
+    """The stored data has no ids; the renderer assigns them. A rule must read
+    the same ids a person sees, so it derives them from the block schema."""
+
+    def _sections(self):
+        return [
+            {
+                "key": "requests",
+                "heading": "Requests",
+                "rules": [],
+                "blocks": [{"type": "cards", "id_prefix": "R", "fields": []}],
+            },
+            {
+                "key": "tests",
+                "heading": "Tests",
+                "rules": [],
+                "blocks": [{"type": "table", "columns": []}],
+            },
+            {"key": "tasks", "heading": "Tasks", "rules": [], "blocks": []},
+        ]
+
+    def test_a_card_id_is_derived_from_the_prefix(self):
+        rule = {
+            "id": "r2",
+            "kind": "has_at_least_one",
+            "from": "requests",
+            "field": "id",
+            "to": "tests",
+            "link_field": "request",
+        }
+        sections = self._sections()
+        for section in sections:
+            if section["key"] == "tests":
+                section["rules"] = [rule]
+        # The stored cards carry no id; the renderer would number them R1, R2.
+        data = {
+            "requests": {"0": {"cards": [{"title": "A", "refused_when": ""}, {"title": "B", "refused_when": ""}]}},
+            "tests": {"0": {"rows": [{"request": "R1"}]}},
+            "tasks": {},
+        }
+        result = collect_flags(sections, data)
+        assert [flag["value"] for flag in result["flags"]] == ["R2"]
+
 
 @pytest.mark.unit
 class TestHonesty:

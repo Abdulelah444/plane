@@ -160,7 +160,22 @@ export const TemplateRuleEditor = observer(function TemplateRuleEditor(props: Pr
             </label>
             {rule.kind !== "appears_exactly_once" && (
               <label className="flex flex-col gap-1">
-                <span className="text-caption-sm-regular text-secondary">Only rows of kind (optional)</span>
+                <span className="text-caption-sm-regular text-secondary">
+                  {rule.kind === "covered_by" ? "Kind column" : "Kind column (optional)"}
+                </span>
+                <input
+                  className={input}
+                  value={rule.kind_field ?? ""}
+                  placeholder="kind"
+                  onChange={(event) => patch(index, { kind_field: event.target.value })}
+                />
+              </label>
+            )}
+            {rule.kind !== "appears_exactly_once" && (
+              <label className="flex flex-col gap-1">
+                <span className="text-caption-sm-regular text-secondary">
+                  {rule.kind === "covered_by" ? "Only rows of kind" : "Only rows of kind (optional)"}
+                </span>
                 <input
                   className={input}
                   value={rule.kind_value ?? ""}
