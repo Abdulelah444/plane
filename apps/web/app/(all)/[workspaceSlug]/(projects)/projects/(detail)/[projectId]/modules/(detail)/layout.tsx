@@ -14,7 +14,13 @@ import { ModuleIssuesMobileHeader } from "./mobile-header";
 export default function ProjectModuleIssuesLayout() {
   return (
     <>
-      <AppHeader header={<ModuleIssuesHeader />} mobileHeader={<ModuleIssuesMobileHeader />} />
+      <AppHeader
+        header={<ModuleIssuesHeader />}
+        mobileHeader={<ModuleIssuesMobileHeader />}
+        // The module header stacks the breadcrumbs and the Work items | Page tabs,
+        // so it must grow past the 48px single-row height instead of clipping the top row.
+        rowClassName="min-h-12 h-auto py-2"
+      />
       <ContentWrapper>
         <Outlet />
       </ContentWrapper>

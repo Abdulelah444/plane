@@ -23,6 +23,28 @@ export const COMMENT_THREAD_RESOLVED_CLASS = "comment-thread-resolved";
 /** Class applied to the thread under the pointer/focus, so designer and text sync. */
 export const COMMENT_THREAD_ACTIVE_CLASS = "comment-thread-active";
 
+/**
+ * The editor's live view, or null when it is not (yet) mounted.
+ * tiptap throws from `editor.view` when the editor is being recreated after an
+ * `editable` flip (e.g. locking a page); a highlight helper must degrade, not
+ * take the page down.
+ */
+function viewOf(editor: Editor | null | undefined): Editor["view"] | null {
+  if (!editor) return null;
+  try {
+    // Touch `dom` too: tiptap's unmounted-view proxy stubs some props but
+    // throws for `dom`, so this is what actually tells us the view exists.
+    return editor.view?.dom ? editor.view : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The editor's rendered root, or null when the view is not (yet) mounted. */
+function viewDomOf(editor: Editor | null | undefined): HTMLElement | null {
+  return viewOf(editor)?.dom ?? null;
+}
+
 /** Selector for the zero-width spot marker belonging to a thread. */
 export const commentSpotSelector = (threadId: string) =>
   `comment-spot[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"]`;
@@ -162,8 +184,8 @@ export type TCommentThreadLocation = {
  * attributes directly. One entry per distinct thread id.
  */
 export function getCommentThreadLocations(editor: Editor): TCommentThreadLocation[] {
-  if (!editor) return [];
-  const root = editor.view.dom;
+  const root = viewDomOf(editor);
+  if (!root) return [];
   const byThread = new Map<string, TCommentThreadLocation>();
   const anchors = root.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR);
   anchors.forEach((anchor) => {
@@ -203,6 +225,8 @@ export function setCommentThreadOnSelection(editor: Editor, threadId: string): b
 /** Remove one thread's comment mark and spot marker from the whole document. */
 export function removeCommentThread(editor: Editor, threadId: string): boolean {
   if (!threadId) return false;
+  const view = viewOf(editor);
+  if (!view) return false;
   const markType = editor.state.schema.marks.comment;
   const spotType = editor.state.schema.nodes.commentSpot;
   if (!markType && !spotType) return false;
@@ -220,7 +244,7 @@ export function removeCommentThread(editor: Editor, threadId: string): boolean {
     }
   }
   tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
-  editor.view.dispatch(tr);
+  view.dispatch(tr);
   return true;
 }
 
@@ -230,7 +254,7 @@ export function removeCommentThread(editor: Editor, threadId: string): boolean {
  */
 export function scrollToCommentThread(editor: Editor, threadId: string, behavior: ScrollBehavior = "smooth"): boolean {
   if (!threadId) return false;
-  const mark = editor.view.dom.querySelector<HTMLElement>(commentThreadSelector(threadId));
+  const mark = viewDomOf(editor)?.querySelector<HTMLElement>(commentThreadSelector(threadId));
   if (!mark) return false;
   mark.scrollIntoView({ behavior, block: "center" });
   return true;
@@ -242,7 +266,7 @@ export function scrollToCommentThread(editor: Editor, threadId: string, behavior
  */
 export function flashCommentThread(editor: Editor, threadId: string, duration = 1400): boolean {
   if (!threadId) return false;
-  const marks = Array.from(editor.view.dom.querySelectorAll<HTMLElement>(commentThreadSelector(threadId)));
+  const marks = Array.from(viewDomOf(editor)?.querySelectorAll<HTMLElement>(commentThreadSelector(threadId)) ?? []);
   if (marks.length === 0) return false;
   marks.forEach((element) => element.classList.add(COMMENT_THREAD_FLASH_CLASS));
   window.setTimeout(() => {
@@ -256,22 +280,24 @@ export function flashCommentThread(editor: Editor, threadId: string, duration = 
  * spot highlighting while its bubble or pane row is hovered/focused).
  */
 export function setActiveCommentThread(editor: Editor, threadId: string | null): void {
-  if (!editor) return;
-  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
-    const active = Boolean(threadId) && anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) === threadId;
-    anchor.classList.toggle(COMMENT_THREAD_ACTIVE_CLASS, active);
-  });
+  viewDomOf(editor)
+    ?.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR)
+    .forEach((anchor) => {
+      const active = Boolean(threadId) && anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) === threadId;
+      anchor.classList.toggle(COMMENT_THREAD_ACTIVE_CLASS, active);
+    });
 }
 
 /** Give rendered anchors the thread's accessible name (the host owns the author lookup). */
 export function setCommentThreadAriaLabels(editor: Editor, labels: Record<string, string>): void {
-  if (!editor) return;
-  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
-    const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
-    const label = labels[threadId];
-    if (!label) return;
-    anchor.setAttribute("aria-label", label);
-  });
+  viewDomOf(editor)
+    ?.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR)
+    .forEach((anchor) => {
+      const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
+      const label = labels[threadId];
+      if (!label) return;
+      anchor.setAttribute("aria-label", label);
+    });
 }
 
 /** Scroll to a thread and flash it in one call. */
@@ -288,10 +314,11 @@ export function revealCommentThread(editor: Editor, threadId: string, behavior: 
  * Returns the number of marks restyled.
  */
 export function setResolvedCommentThreads(editor: Editor, threadIds: string[]): number {
-  if (!editor) return 0;
+  const view = viewOf(editor);
+  if (!view) return 0;
   const resolved = new Set(threadIds);
   let restyled = 0;
-  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
+  view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
     const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
     const shouldResolve = resolved.has(threadId);
     const currentlyResolved = anchor.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
@@ -309,7 +336,7 @@ export function setResolvedCommentThreads(editor: Editor, threadIds: string[]): 
     // It changes no content, so `onChange`/`onUpdate` stay silent.
     const tr = editor.state.tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
     tr.setMeta(CORE_EDITOR_META.COMMENT_RESOLVED, true);
-    editor.view.dispatch(tr);
+    view.dispatch(tr);
   }
   return restyled;
 }

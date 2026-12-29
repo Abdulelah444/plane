@@ -164,4 +164,21 @@ describe("comment-thread helpers", () => {
     expect(insertCommentSpotAtSelection(instance, "s-1")).toBeNull();
     expect(instance.getHTML()).not.toContain("data-comment-thread-id");
   });
+
+  it("does not throw when the editor view is not mounted (e.g. while a lock flips editable)", () => {
+    // tiptap's unmounted view proxy throws on `view.dom`; a highlight sync that
+    // runs at that moment must degrade instead of taking the page down.
+    const unmounted = {
+      view: {
+        get dom(): HTMLElement {
+          throw new Error("[tiptap error]: The editor view is not available. Cannot access view['dom'].");
+        },
+      },
+    } as unknown as Editor;
+
+    expect(setResolvedCommentThreads(unmounted, ["t1"])).toBe(0);
+    expect(getCommentThreadLocations(unmounted)).toEqual([]);
+    expect(revealCommentThread(unmounted, "t1", "instant")).toBe(false);
+    expect(removeCommentThread(unmounted, "t1")).toBe(false);
+  });
 });

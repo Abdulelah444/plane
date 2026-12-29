@@ -163,58 +163,62 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
   );
 
   return (
-    <div className="relative flex size-full flex-col overflow-hidden transition-all duration-300 ease-in-out">
-      {/* The docked comment pane is a flex sibling of the document column, so the page stays scrollable. */}
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <PageVersionsOverlay
-            editorComponent={PagesVersionEditor}
-            fetchVersionDetails={handlers.fetchVersionDetails}
-            handleRestore={handleRestoreVersion}
-            pageId={page.id ?? ""}
-            restoreEnabled={isContentEditable}
-            storeType={storeType}
-          />
-          {showContentTooLargeBanner && (
-            <Banner placement="page" variant="warning" title={t("page_content_limit_banner.message")} />
-          )}
-          {/* positioning context for the floating navigation pane button when the toolbar is hidden */}
-          <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-            <PageEditorToolbarRoot
-              handleOpenNavigationPane={handleOpenNavigationPane}
-              isNavigationPaneOpen={isNavigationPaneOpen}
-              page={page}
-            />
-            <PageEditorBody
-              setPageEditorRef={setPageEditorRef}
-              config={config}
-              customRealtimeEventHandlers={mergedCustomEventHandlers}
-              editorReady={editorReady}
-              editorForwardRef={editorRef}
-              handleEditorReady={handleEditorReady}
-              handleOpenNavigationPane={handleOpenNavigationPane}
-              handlers={handlers}
-              isNavigationPaneOpen={isNavigationPaneOpen}
-              page={page}
-              projectId={projectId}
+    <div className="relative flex size-full overflow-hidden transition-all duration-300 ease-in-out">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {/* The docked comment pane is a flex sibling of the document column, so the page stays scrollable. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            <PageVersionsOverlay
+              editorComponent={PagesVersionEditor}
+              fetchVersionDetails={handlers.fetchVersionDetails}
+              handleRestore={handleRestoreVersion}
+              pageId={page.id ?? ""}
+              restoreEnabled={isContentEditable}
               storeType={storeType}
-              webhookConnectionParams={webhookConnectionParams}
-              workspaceSlug={workspaceSlug}
-              extendedEditorProps={extendedEditorProps}
-              isFetchingFallbackBinary={isFetchingFallbackBinary}
-              onCollaborationStateChange={setCollaborationState}
             />
+            {showContentTooLargeBanner && (
+              <Banner placement="page" variant="warning" title={t("page_content_limit_banner.message")} />
+            )}
+            {/* positioning context for the floating navigation pane button when the toolbar is hidden */}
+            <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+              <PageEditorToolbarRoot
+                handleOpenNavigationPane={handleOpenNavigationPane}
+                isNavigationPaneOpen={isNavigationPaneOpen}
+                page={page}
+              />
+              <PageEditorBody
+                setPageEditorRef={setPageEditorRef}
+                config={config}
+                customRealtimeEventHandlers={mergedCustomEventHandlers}
+                editorReady={editorReady}
+                editorForwardRef={editorRef}
+                handleEditorReady={handleEditorReady}
+                handleOpenNavigationPane={handleOpenNavigationPane}
+                handlers={handlers}
+                isNavigationPaneOpen={isNavigationPaneOpen}
+                page={page}
+                projectId={projectId}
+                storeType={storeType}
+                webhookConnectionParams={webhookConnectionParams}
+                workspaceSlug={workspaceSlug}
+                extendedEditorProps={extendedEditorProps}
+                isFetchingFallbackBinary={isFetchingFallbackBinary}
+                onCollaborationStateChange={setCollaborationState}
+              />
+            </div>
           </div>
+          {commentThreads && projectId && page.id && (
+            <PageCommentPanel
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              pageId={page.id}
+              disabled={!isContentEditable}
+            />
+          )}
         </div>
-        {commentThreads && projectId && page.id && (
-          <PageCommentPanel
-            workspaceSlug={workspaceSlug}
-            projectId={projectId}
-            pageId={page.id}
-            disabled={!isContentEditable}
-          />
-        )}
       </div>
+      {/* Row sibling: the closed pane's negative right margin slides it off the right edge,
+          not up over the document (which happens when its parent is a column). */}
       <PageNavigationPaneRoot
         storeType={storeType}
         handleClose={handleCloseNavigationPane}

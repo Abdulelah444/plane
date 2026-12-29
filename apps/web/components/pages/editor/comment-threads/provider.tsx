@@ -336,7 +336,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   );
 
   // Read the store on every render (not memoized on the store object) so a
-  // resolve/reopen reaches the editor's highlight styling immediately.
+  // resolve/reopen reaches the editor's highlight styling immediately. Keyed by
+  // the resolved ids themselves, so an unrelated re-render (a lock flipping
+  // `editable`, which recreates the editor) does not re-run the highlight sync
+  // against an editor whose view is not mounted.
   const resolvedThreadIds = (() => {
     const ids = new Set<string>();
     for (const comment of commentStore?.getComments() ?? []) {
@@ -347,13 +350,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         ids.add(comment.thread_id);
       }
     }
-    return Array.from(ids);
+    return Array.from(ids).toSorted();
   })();
+  const resolvedThreadSignature = resolvedThreadIds.join("|");
 
   // Keep the editor's resolved styling in sync as comments load or change.
   useEffect(() => {
     getEditor()?.setResolvedCommentThreads(resolvedThreadIds);
-  }, [resolvedThreadIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedThreadSignature]);
 
   // Per-thread accessible labels ("Comment by Ada") for the marks and spots
   // in the body, and the bubble's label lookup; read from the comments store
