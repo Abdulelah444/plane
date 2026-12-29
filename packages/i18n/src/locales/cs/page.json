@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Vlákno komentářů",
       "comment_by": "Komentář od {name}"
+    },
+    "gutter": {
+      "toggle": "Komentáře na okraji",
+      "count_label": "{count} komentářů",
+      "reply_one": "1 odpověď",
+      "reply_other": "{count} odpovědí"
     }
   },
   "page_display_error": {

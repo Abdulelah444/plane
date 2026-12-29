@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Kommentar",
       "comment_by": "Kommentar von {name}"
+    },
+    "gutter": {
+      "toggle": "Randkommentare",
+      "count_label": "{count} Kommentare",
+      "reply_one": "1 Antwort",
+      "reply_other": "{count} Antworten"
     }
   },
   "page_display_error": {

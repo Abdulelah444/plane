@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Discussione commento",
       "comment_by": "Commento di {name}"
+    },
+    "gutter": {
+      "toggle": "Commenti a margine",
+      "count_label": "{count} commenti",
+      "reply_one": "1 risposta",
+      "reply_other": "{count} risposte"
     }
   },
   "page_display_error": {

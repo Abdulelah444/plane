@@ -33,6 +33,7 @@ vi.mock("@plane/editor", () => ({
 }));
 vi.mock("@/components/issues/issue-detail/comment-threads/provider", () => ({}));
 vi.mock("../open-thread-count", () => ({ pageOpenThreadCountKey: () => "key" }));
+vi.mock("../gutter-card", () => ({ PageCommentGutterCard: () => null }));
 vi.mock("swr", () => ({ mutate: vi.fn() }));
 
 import { PageCommentThreadsProvider, usePageCommentThreads } from "../provider";

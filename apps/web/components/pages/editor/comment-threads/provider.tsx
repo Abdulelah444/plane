@@ -18,6 +18,7 @@ import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/typ
 import { usePageCommentStore } from "@/store/page-comments";
 // local imports
 import type { TCommentThreadSummary } from "@/components/issues/issue-detail/comment-threads/provider";
+import { PageCommentGutterCard } from "./gutter-card";
 import { pageOpenThreadCountKey } from "./open-thread-count";
 
 /**
@@ -63,6 +64,14 @@ export type TPageCommentThreadsContext = {
   removePendingQuote: (threadId: string) => void;
   clearPendingQuotes: () => void;
   activeThreadId: string | null;
+  /** The thread whose card is expanded in the margin gutter. */
+  expandedThreadId: string | null;
+  /** Collapse the expanded card without closing the thread. */
+  collapseThreadCard: () => void;
+  /** Whether the margin gutter (cards or markers) is shown; highlights stay when hidden. */
+  isGutterVisible: boolean;
+  setGutterVisible: (visible: boolean) => void;
+  toggleGutter: () => void;
   isPanelOpen: boolean;
   /** The thread hovered in the body or margin; the pane follows it when one is open. */
   hoveredThreadId: string | null;
@@ -107,6 +116,8 @@ export type TPageCommentThreadsContext = {
   destroyComment: (commentId: string) => Promise<void>;
   selectionActions: TEditorSelectionActions;
   setEditorRef: (ref: React.RefObject<EditorRefApi | null>) => void;
+  /** Render one thread's margin card for this page (the editor passes it to the gutter). */
+  renderCommentCard: (threadId: string) => React.ReactNode;
 };
 
 const PageCommentThreadsContext = createContext<TPageCommentThreadsContext | null>(null);
@@ -134,6 +145,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [pendingQuotes, setPendingQuotes] = useState<TPagePendingQuote[]>([]);
   const [pendingSpot, setPendingSpot] = useState<TPageCommentTarget | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const collapseThreadCard = useCallback(() => setExpandedThreadId(null), []);
+  const [isGutterVisible, setGutterVisible] = useState(true);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   // refs
@@ -160,6 +174,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const revealThread = useCallback((threadId: string) => {
     if (!threadId) return;
     setActiveThreadId(threadId);
+    setExpandedThreadId(threadId);
     setIsPanelOpen(true);
     getEditor()?.revealCommentThread(threadId);
   }, []);
@@ -171,6 +186,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const openThread = useCallback((threadId: string) => {
     if (!threadId) return;
     setActiveThreadId(threadId);
+    setExpandedThreadId(threadId);
     setIsPanelOpen(true);
   }, []);
 
@@ -208,9 +224,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const closeThread = useCallback(() => {
     setActiveThreadId(null);
+    setExpandedThreadId(null);
     setPendingSpot(null);
     setIsPanelOpen(false);
   }, []);
+
+  const toggleGutter = useCallback(() => setGutterVisible((visible) => !visible), []);
 
   const startCommentOnQuote = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
     // Each selection is a distinct quote with its own thread id; a second
@@ -516,23 +535,44 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore, workspaceSlug, projectId, pageId, t]
   );
 
+  const renderCommentCard = useCallback(
+    (threadId: string) => (
+      <PageCommentGutterCard workspaceSlug={workspaceSlug} projectId={projectId} pageId={pageId} threadId={threadId} />
+    ),
+    [workspaceSlug, projectId, pageId]
+  );
+
   const selectionActions: TEditorSelectionActions = useMemo(
     () =>
       enabled
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
             onCommentSelection: ({ text, prefix, suffix }) => startCommentOnQuote({ text, prefix, suffix }),
-            // A gutter bubble or highlight click opens the thread and reveals it, without a dialog.
+            // A gutter card/marker or highlight click opens the thread and reveals it, without a dialog.
             onCommentThreadClick: (threadId) => {
               openThread(threadId);
-              revealThread(threadId);
+              getEditor()?.revealCommentThread(threadId);
             },
             onCommentThreadHover: hoverThread,
             activeCommentThreadId: activeThreadId,
+            expandedCommentThreadId: expandedThreadId,
+            isCommentGutterVisible: isGutterVisible,
+            renderCommentCard,
             getCommentThreadLabel: getThreadAuthorLabel,
           }
         : {},
-    [enabled, t, startCommentOnQuote, openThread, revealThread, hoverThread, activeThreadId, getThreadAuthorLabel]
+    [
+      enabled,
+      t,
+      startCommentOnQuote,
+      openThread,
+      hoverThread,
+      activeThreadId,
+      expandedThreadId,
+      isGutterVisible,
+      renderCommentCard,
+      getThreadAuthorLabel,
+    ]
   );
 
   const updateComment = useCallback(
@@ -566,6 +606,11 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       removePendingQuote,
       clearPendingQuotes,
       activeThreadId,
+      expandedThreadId,
+      collapseThreadCard,
+      isGutterVisible,
+      setGutterVisible,
+      toggleGutter,
       isPanelOpen,
       hoveredThreadId,
       hoverThread,
@@ -586,6 +631,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       newCommentAtCaret,
       selectionActions,
       setEditorRef,
+      renderCommentCard,
       updateComment,
       destroyComment,
     }),
@@ -596,6 +642,11 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       removePendingQuote,
       clearPendingQuotes,
       activeThreadId,
+      expandedThreadId,
+      collapseThreadCard,
+      isGutterVisible,
+      setGutterVisible,
+      toggleGutter,
       isPanelOpen,
       hoveredThreadId,
       hoverThread,
@@ -615,6 +666,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       startCommentAtCaret,
       newCommentAtCaret,
       selectionActions,
+      renderCommentCard,
       updateComment,
       destroyComment,
       setEditorRef,

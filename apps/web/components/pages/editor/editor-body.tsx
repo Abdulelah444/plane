@@ -419,6 +419,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
                 // still arriving) is a normal, empty body.
                 selectionActions={{
                   ...pageCommentThreads?.selectionActions,
+                  ...(pageCommentThreads ? { renderCommentCard: pageCommentThreads.renderCommentCard } : {}),
                   ...pageAiMenuActions,
                   // The selection bar's "Ask copilot" button and the right-click menu's row are the one
                   // hook, so the body carries neither without the other.

@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Коментар",
       "comment_by": "Коментар от {name}"
+    },
+    "gutter": {
+      "toggle": "Коментари в полето",
+      "count_label": "{count} коментара",
+      "reply_one": "1 отговор",
+      "reply_other": "{count} отговора"
     }
   },
   "page_display_error": {

@@ -5,27 +5,41 @@
  */
 
 import type { Editor } from "@tiptap/core";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 // plane imports
 import { cn } from "@plane/utils";
 // helpers
-import { collectCommentGutterItems, sortGutterBubbles } from "@/helpers/comment-gutter";
+import { collectCommentGutterItems, placeGutterCards, sortGutterBubbles } from "@/helpers/comment-gutter";
 import type { TCommentGutterBubble } from "@/helpers/comment-gutter";
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 import { setActiveCommentThread, revealCommentThread } from "@/helpers/comment-thread";
 
+/** Width of a gutter card; the narrow fallback marker is a fixed square. */
+const CARD_WIDTH = 300;
+/** Fallback card height when layout is not available (tests). */
+const CARD_HEADER_HEIGHT = 72;
+const MARKER_SIZE = 22;
 const GUTTER_GAP = 16;
+/** Horizontal room a marker needs on the right of the text before falling back to the left. */
+const MARKER_ROOM = MARKER_SIZE + 8;
 
 type Props = {
   editor: Editor;
   onCommentThreadClick?: (threadId: string) => void;
   onCommentThreadHover?: (threadId: string | null) => void;
-  /** Accessible name of a bubble (the host's translated "Comment" label). */
+  /** Accessible name of a card (the host's translated "Comment" label). */
   label?: string;
   /** Per-thread accessible name, e.g. "Comment by Ada". */
   getThreadLabel?: (threadId: string) => string | undefined;
   /** Thread currently open in the host's pane, highlighted in the margin. */
   activeThreadId?: string | null;
+  /** Thread whose card is expanded to the whole thread. */
+  expandedThreadId?: string | null;
+  /** Card body; laid out inside the gutter when the host passes it. */
+  renderCard?: (threadId: string) => ReactNode;
+  /** One switch hides the gutter (highlights stay); the host owns the state. */
+  hidden?: boolean;
 };
 
 const lineTopOf = (view: Editor["view"], pos: number): number | null => {
@@ -36,16 +50,17 @@ const lineTopOf = (view: Editor["view"], pos: number): number | null => {
   }
 };
 
+const attrEscape = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+
 /**
- * Word-style comment bubbles in the right margin of a page editor: one
- * clickable bubble per thread, aligned to the thread's first line.
- *
- * The bubble list comes from the document, so a mark or spot added, moved or
- * removed by anyone (local typing or a remote collaborator) shows up on the
- * next transaction. Positions are measured against the editor container and
- * re-measured as the page scrolls, so a bubble stays next to its line and is
- * visible while scrolling. A bubble is a plain button: clicking it tells the
- * host to open/reveal its thread and never opens a dialog or locks scrolling.
+ * Word-style comment cards in the right margin of a page editor: every open
+ * thread is a card level with the first line of its anchor; cards stack so
+ * they never overlap, and the active thread holds its exact line. Positions
+ * are measured from the anchors' live layout on every reflow (typing, resize,
+ * scroll, pane changes, Copilot docking, zoom, images loading) — nothing is
+ * stored. When there is no room for cards (narrow window, phone) the gutter
+ * falls back to small markers beside the line, never over the text, which
+ * open the thread in the host's sheet.
  */
 export function CommentGutter({
   editor,
@@ -54,12 +69,22 @@ export function CommentGutter({
   label,
   getThreadLabel,
   activeThreadId = null,
+  expandedThreadId = null,
+  renderCard,
+  hidden = false,
 }: Props) {
-  const [bubbles, setBubbles] = useState<TCommentGutterBubble[]>([]);
+  const [cards, setCards] = useState<TCommentGutterBubble[]>([]);
+  const [resolvedIds, setResolvedIds] = useState<string[]>([]);
   const [left, setLeft] = useState(0);
+  const [topBound, setTopBoundState] = useState(0);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const frameRef = useRef<number | null>(null);
   const lastSignatureRef = useRef("");
+  const lastResolvedRef = useRef<Array<[string, boolean]>>([]);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const heightsRef = useRef<Record<string, number>>({});
+  const expandedThreadIdRef = useRef<string | null>(expandedThreadId);
+  expandedThreadIdRef.current = expandedThreadId;
 
   const measure = useCallback(() => {
     if (editor.isDestroyed) return;
@@ -70,6 +95,14 @@ export function CommentGutter({
     const pmRect = dom.getBoundingClientRect();
     const container = dom.closest(".editor-container") ?? dom;
     const gutterRect = container.getBoundingClientRect();
+    const containerWidth = container.clientWidth || gutterRect.width;
+    // Short test views (happy-dom gives an 80x20 window) still have a layout
+    // box; never enlarge or shrink the window based on that stub.
+    const measuredViewport = document.documentElement.clientWidth;
+    // The viewport width decides whether there is room for cards: docking a
+    // pane (comments, Copilot, navigation) shrinks the text column, not the
+    // window, and at 1440 the margin is unchanged by the pane opening.
+    const viewportWidth = measuredViewport || window.innerWidth || containerWidth;
 
     // Where the text column ends: the page's content width when one is set,
     // the editor's own right edge otherwise.
@@ -78,32 +111,125 @@ export function CommentGutter({
     const contentRight =
       pmRect.left +
       (Number.isFinite(contentWidth) && contentWidth > 0 ? Math.min(pmRect.width, contentWidth) : pmRect.width);
-    const nextLeft = contentRight - gutterRect.left + GUTTER_GAP;
+    const contentRightInGutter = contentRight - gutterRect.left;
+    const textLeftInGutter = pmRect.left - gutterRect.left;
 
     const measured: TCommentGutterBubble[] = [];
     for (const item of items) {
       const top = lineTopOf(view, item.pos);
       if (top === null) continue;
       // Resolved state lives on the rendered anchor (the highlight and spot
-      // carry `comment-thread-resolved`), so the bubble follows it directly.
-      const anchor = dom.querySelector<HTMLElement>(
-        `[data-comment-thread-id="${item.threadId.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`
-      );
+      // carry `comment-thread-resolved`), so the card follows it directly.
+      const anchor = dom.querySelector<HTMLElement>(`[${COMMENT_MARK_ATTRIBUTE}="${attrEscape(item.threadId)}"]`);
       measured.push({
         ...item,
         resolved: anchor?.classList.contains("comment-thread-resolved") ?? item.resolved,
         top: top - gutterRect.top,
       });
     }
-    const sorted = sortGutterBubbles(measured);
-    // Scroll fires many frames in a row with the same measured values; skip
-    // the re-render when nothing moved so the bubbles never flicker.
-    const signature = `${nextLeft}|${sorted.map((bubble) => `${bubble.threadId}:${bubble.top}:${bubble.resolved}`).join(",")}`;
-    if (signature === lastSignatureRef.current) return;
+    // Resolved threads leave the margin (their highlight stays in the body
+    // and the pane lists them).
+    const open = measured;
+
+    // Card heights are read from the rendered cards so stacking follows the
+    // real content: an expanded card is taller, a collapsed one is its header
+    // plus first line. In a layout-less test environment the height is 0; a
+    // zero height still stacks overlaps (the next card moves below).
+    const heights: Record<string, number> = {};
+    gutterRef.current?.querySelectorAll<HTMLElement>("[data-gutter-thread-id]").forEach((element) => {
+      const id = element.getAttribute("data-gutter-thread-id");
+      if (!id) return;
+      const card = element.closest<HTMLElement>('[data-layout="card"]') ?? element;
+      const height = card.offsetHeight || card.getBoundingClientRect().height;
+      heights[id] = height > 0 ? height : (heightsRef.current[id] ?? CARD_HEADER_HEIGHT);
+    });
+
+    // The card sits in the margin to the right of the text column, inside the
+    // editor container: there is room when the viewport leaves that much space
+    // beyond the text column (docking a pane narrows the text column, not the
+    // window; a narrow window or phone has no margin at all).
+    const hasRoomForCards = viewportWidth - contentRightInGutter >= CARD_WIDTH + GUTTER_GAP + 8;
+    let nextLeft = contentRightInGutter + GUTTER_GAP;
+    let nextCards: TCommentGutterBubble[];
+    let nextSignature = "";
+
+    const openOnly = open.filter((item) => !item.resolved);
+    if (hasRoomForCards) {
+      nextCards = placeGutterCards(
+        openOnly.map((item) => ({ ...item, layout: "card" as const, threadCount: 1 })),
+        heights,
+        expandedThreadId
+      );
+      nextSignature = nextCards
+        .map(
+          (card) =>
+            `${card.threadId}:${Math.round(card.placedTop ?? card.top)}:${heights[card.threadId] ?? 0}:${card.resolved}`
+        )
+        .join(",");
+    } else {
+      // No room for cards: a small marker beside the line, never over text.
+      const hasRightRoom = containerWidth - contentRightInGutter >= MARKER_ROOM;
+      const markerX = hasRightRoom
+        ? Math.min(containerWidth - MARKER_SIZE, contentRightInGutter + 4)
+        : Math.max(0, Math.min(textLeftInGutter - MARKER_SIZE - 4, containerWidth - MARKER_SIZE));
+      nextLeft = markerX;
+      const markerTop = Math.max(0, pmRect.top - gutterRect.top);
+      // Group threads whose markers would touch on the same line into one
+      // marker showing a count (the active thread wins the group).
+      const sorted = sortGutterBubbles(
+        // oxlint-disable-next-line oxc/no-map-spread -- marker layout is derived per thread.
+        openOnly.map((item) => ({
+          ...item,
+          layout: "marker" as const,
+          threadCount: 1,
+          markerSide: hasRightRoom ? ("right" as const) : ("left" as const),
+        }))
+      );
+      const groups: TCommentGutterBubble[] = [];
+      for (const item of sorted) {
+        const top = Math.max(markerTop, item.top);
+        const previous = groups[groups.length - 1];
+        if (previous && top < (previous.markerTop ?? previous.top) + MARKER_SIZE + 2) {
+          const ids = previous.threadIds ?? [previous.threadId];
+          const active = activeThreadId ?? expandedThreadId;
+          const keepPrevious = previous.threadId === active || item.threadId !== active;
+          groups[groups.length - 1] = {
+            ...(keepPrevious ? previous : { ...item, top, markerTop: top, markerLeft: markerX }),
+            threadCount: ids.length + 1,
+            threadIds: [...ids, item.threadId],
+            markerTop: keepPrevious ? (previous.markerTop ?? previous.top) : top,
+          };
+        } else {
+          groups.push({ ...item, top, markerTop: top, markerLeft: markerX });
+        }
+      }
+      nextCards = groups;
+      nextSignature = nextCards
+        .map(
+          (card) =>
+            `${card.threadId}:${Math.round(card.markerTop ?? card.top)}:${Math.round(card.markerLeft ?? markerX)}:${card.threadCount ?? 1}:${card.resolved}`
+        )
+        .join(",");
+    }
+    // Markers never sit above the text column's top (the title area).
+    const nextTopBound = Math.max(0, pmRect.top - gutterRect.top);
+    const signature = `${hidden}|${Math.round(nextLeft)}|${Math.round(nextTopBound)}|${Math.round(viewportWidth)}|${nextSignature}`;
+    const resolvedState = measured.map((item): [string, boolean] => [item.threadId, item.resolved]);
+    const resolvedChanged =
+      resolvedState.length !== lastResolvedRef.current.length ||
+      resolvedState.some(
+        ([id, resolved], index) =>
+          lastResolvedRef.current[index]?.[0] !== id || lastResolvedRef.current[index]?.[1] !== resolved
+      );
+    if (signature === lastSignatureRef.current && !resolvedChanged) return;
     lastSignatureRef.current = signature;
+    lastResolvedRef.current = resolvedState;
+    heightsRef.current = heights;
+    setResolvedIds(resolvedState.filter(([, resolved]) => resolved).map(([id]) => id));
     setLeft(nextLeft);
-    setBubbles(sorted);
-  }, [editor]);
+    setTopBoundState(nextTopBound);
+    setCards(nextCards);
+  }, [editor, activeThreadId, expandedThreadId, hidden]);
 
   const scheduleMeasure = useCallback(() => {
     if (typeof requestAnimationFrame === "undefined") {
@@ -126,28 +252,41 @@ export function CommentGutter({
     [editor, onCommentThreadHover]
   );
 
+  // Re-measure after every render: expanding a card changes its height and
+  // therefore where the cards below it stack. Runs with the effect so a
+  // resolved class set between render and flush is seen.
+  useEffect(() => {
+    measure();
+  });
+
   useEffect(() => {
     measure();
     const onScroll = () => scheduleMeasure();
     const onResize = () => scheduleMeasure();
     const onTransaction = () => scheduleMeasure();
+    const onZoom = () => scheduleMeasure();
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onResize);
+    window.visualViewport?.addEventListener("resize", onZoom);
+    window.visualViewport?.addEventListener("scroll", onZoom);
     editor.on("transaction", onTransaction);
     editor.on("update", onTransaction);
     editor.on("selectionUpdate", onTransaction);
 
-    // Layout changes when the editor container resizes; observe it when the
-    // environment has ResizeObserver (happy-dom may not).
+    // Layout changes when the editor container resizes (pane opens/closes,
+    // Copilot docks, zoom); observe it when the environment supports it.
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(() => scheduleMeasure());
       observer.observe(editor.view.dom.closest(".editor-container") ?? editor.view.dom);
     }
-
-    // Hovering a highlighted range or spot in the body marks its bubble, so
-    // the margin and the text move together in both directions.
+    // Images (and anything else) loading changes line positions without a transaction.
     const dom = editor.view.dom;
+    const onLoad = () => scheduleMeasure();
+    dom.addEventListener("load", onLoad, true);
+
+    // Hovering a highlighted range or spot in the body marks its card, so the
+    // margin and the text move together in both directions.
     const onPointerOver = (event: Event) => {
       const target = event.target as HTMLElement | null;
       const anchor = target?.closest<HTMLElement>(`[${COMMENT_MARK_ATTRIBUTE}]`);
@@ -169,10 +308,13 @@ export function CommentGutter({
     return () => {
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onResize);
+      window.visualViewport?.removeEventListener("resize", onZoom);
+      window.visualViewport?.removeEventListener("scroll", onZoom);
       editor.off("transaction", onTransaction);
       editor.off("update", onTransaction);
       editor.off("selectionUpdate", onTransaction);
       observer?.disconnect();
+      dom.removeEventListener("load", onLoad, true);
       dom.removeEventListener("mouseover", onPointerOver);
       dom.removeEventListener("mouseout", onPointerOut);
       if (frameRef.current !== null && typeof cancelAnimationFrame !== "undefined") {
@@ -188,48 +330,111 @@ export function CommentGutter({
     return () => setActiveCommentThread(editor, null);
   }, [editor, hoveredThreadId, activeThreadId]);
 
+  if (hidden) return null;
+
+  const layout = cards[0]?.layout ?? "card";
+
   return (
     <div
+      ref={gutterRef}
       className="comment-gutter pointer-events-none absolute inset-0 overflow-visible"
       contentEditable={false}
       data-testid="comment-gutter"
+      data-layout={layout}
     >
-      {bubbles.map((bubble) => (
-        <button
-          key={bubble.threadId}
-          type="button"
-          className={cn(
-            "comment-gutter-bubble shadow-sm pointer-events-auto absolute grid size-6 place-items-center rounded-full border border-strong bg-surface-1 text-tertiary transition-colors hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
-            bubble.resolved && "comment-thread-resolved opacity-50",
-            (bubble.threadId === hoveredThreadId || bubble.threadId === activeThreadId) &&
-              "comment-thread-active bg-surface-2 text-primary"
-          )}
-          style={{ top: bubble.top, left }}
-          aria-label={getThreadLabel?.(bubble.threadId) ?? label}
-          aria-current={bubble.threadId === activeThreadId ? "true" : undefined}
-          data-thread-id={bubble.threadId}
-          data-kind={bubble.kind}
-          data-testid="comment-gutter-bubble"
-          onMouseEnter={() => setHovered(bubble.threadId)}
-          onMouseLeave={() => setHovered(null)}
-          onFocus={() => setHovered(bubble.threadId)}
-          onBlur={() => setHovered(null)}
-          onClick={(event) => {
-            event.stopPropagation();
-            onCommentThreadClick?.(bubble.threadId);
-            revealCommentThread(editor, bubble.threadId);
-          }}
-        >
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
-            <path
-              d="M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4 14v-2.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
-              stroke="currentColor"
-              strokeWidth="1.25"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      ))}
+      {resolvedIds.length > 0 && <span className="hidden" data-resolved-thread-ids={resolvedIds.join(" ")} />}
+      {cards.map((card) => {
+        const active = card.threadId === hoveredThreadId || card.threadId === activeThreadId;
+        // Cards keep their computed placement; markers clamp to the text top.
+        const cardTop =
+          card.layout === "marker" ? Math.max(topBound, card.markerTop ?? card.top) : (card.placedTop ?? card.top);
+        const cardLeft = card.layout === "marker" ? (card.markerLeft ?? left) : left;
+        if (card.layout === "marker") {
+          return (
+            <button
+              key={card.threadId}
+              type="button"
+              className={cn(
+                "comment-gutter-bubble comment-gutter-marker shadow-sm pointer-events-auto absolute grid place-items-center rounded-full border border-strong bg-surface-1 text-body-xs-medium text-tertiary transition-colors hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
+                active && "comment-thread-active bg-surface-2 text-primary"
+              )}
+              style={{ top: cardTop, left: cardLeft, width: MARKER_SIZE, height: MARKER_SIZE, zIndex: 30 }}
+              aria-label={getThreadLabel?.(card.threadId) ?? label}
+              aria-current={card.threadId === activeThreadId ? "true" : undefined}
+              data-thread-id={card.threadId}
+              data-kind={card.kind}
+              data-testid="comment-gutter-bubble"
+              data-gutter-thread-id={card.threadId}
+              data-layout="marker"
+              onMouseEnter={() => setHovered(card.threadId)}
+              onMouseLeave={() => setHovered(null)}
+              onFocus={() => setHovered(card.threadId)}
+              onBlur={() => setHovered(null)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onCommentThreadClick?.(card.threadId);
+                revealCommentThread(editor, card.threadId);
+              }}
+            >
+              {(card.threadCount ?? 1) > 1 ? (
+                <span className="comment-gutter-marker-count" data-testid="comment-gutter-marker-count">
+                  {card.threadCount}
+                </span>
+              ) : (
+                <svg viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7.5L4 14v-2.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+            </button>
+          );
+        }
+        return (
+          <div
+            key={card.threadId}
+            className={cn("comment-gutter-card pointer-events-auto absolute", active && "comment-thread-active")}
+            style={{ top: cardTop, left: cardLeft, width: CARD_WIDTH, zIndex: 30 }}
+            data-thread-id={card.threadId}
+            data-kind={card.kind}
+            data-testid="comment-gutter-bubble"
+            data-gutter-thread-id={card.threadId}
+            data-layout="card"
+            data-expanded={card.threadId === expandedThreadId ? "true" : "false"}
+            onMouseEnter={() => setHovered(card.threadId)}
+            onMouseLeave={() => setHovered(null)}
+          >
+            <button
+              type="button"
+              className={cn(
+                "comment-gutter-bubble shadow-sm w-full rounded-md border border-strong bg-surface-1 text-left transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
+                active && "comment-thread-active"
+              )}
+              aria-label={getThreadLabel?.(card.threadId) ?? label}
+              aria-current={card.threadId === activeThreadId ? "true" : undefined}
+              aria-expanded={card.threadId === expandedThreadId}
+              onFocus={() => setHovered(card.threadId)}
+              onBlur={() => setHovered(null)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onCommentThreadClick?.(card.threadId);
+                revealCommentThread(editor, card.threadId);
+              }}
+            >
+              {renderCard ? (
+                renderCard(card.threadId)
+              ) : (
+                <span className="flex items-center gap-2 p-2 text-body-xs-regular text-secondary">
+                  {getThreadLabel?.(card.threadId) ?? label}
+                </span>
+              )}
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

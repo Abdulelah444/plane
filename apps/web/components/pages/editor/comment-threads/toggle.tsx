@@ -22,20 +22,32 @@ export const PageCommentsToggle = observer(function PageCommentsToggle() {
   const openCount = threads.getOpenThreadCount();
   const label = t("issue.comments.thread.panel.list_title");
   return (
-    <button
-      type="button"
-      onClick={() => (threads.isPanelOpen ? threads.closeThread() : threads.openThreads())}
-      aria-label={openCount > 0 ? `${label} (${openCount})` : label}
-      aria-expanded={threads.isPanelOpen}
-      className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
-      data-testid="page-comments-toggle"
-    >
-      <span>{label}</span>
-      {openCount > 0 && (
-        <span className="text-tertiary" data-testid="page-comments-toggle-count">
-          ({openCount})
-        </span>
-      )}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => (threads.isPanelOpen ? threads.closeThread() : threads.openThreads())}
+        aria-label={openCount > 0 ? `${label} (${openCount})` : label}
+        aria-expanded={threads.isPanelOpen}
+        className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+        data-testid="page-comments-toggle"
+      >
+        <span>{label}</span>
+        {openCount > 0 && (
+          <span className="text-tertiary" data-testid="page-comments-toggle-count">
+            ({openCount})
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={() => threads.setGutterVisible(!threads.isGutterVisible)}
+        aria-label={t("page_comments.gutter.toggle")}
+        aria-pressed={threads.isGutterVisible}
+        className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+        data-testid="page-comments-gutter-toggle"
+      >
+        <span>{t("page_comments.gutter.toggle")}</span>
+      </button>
+    </>
   );
 });

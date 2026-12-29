@@ -140,6 +140,12 @@
     "aria": {
       "comment": "コメントスレッド",
       "comment_by": "{name} のコメント"
+    },
+    "gutter": {
+      "toggle": "余白のコメント",
+      "count_label": "{count} 件のコメント",
+      "reply_one": "返信 1 件",
+      "reply_other": "返信 {count} 件"
     }
   },
   "page_display_error": {

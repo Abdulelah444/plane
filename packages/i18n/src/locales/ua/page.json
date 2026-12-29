@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Гілка коментарів",
       "comment_by": "Коментар від {name}"
+    },
+    "gutter": {
+      "toggle": "Коментарі на полях",
+      "count_label": "{count} коментарів",
+      "reply_one": "1 відповідь",
+      "reply_other": "{count} відповідей"
     }
   },
   "page_display_error": {

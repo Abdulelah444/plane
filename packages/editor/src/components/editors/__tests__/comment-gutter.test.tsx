@@ -10,13 +10,16 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // local imports
 import { CommentMark, CommentSpot } from "@/extensions/comment";
-import { collectCommentGutterItems, sortGutterBubbles } from "@/helpers/comment-gutter";
+import { collectCommentGutterItems, placeGutterCards, sortGutterBubbles } from "@/helpers/comment-gutter";
 import type { TCommentGutterBubble } from "@/helpers/comment-gutter";
 import { CommentGutter } from "../comment-gutter";
 import { CommentThreadClickHandler } from "../comment-thread-click-handler";
 
 let editor: Editor | undefined;
 let container: HTMLDivElement | undefined;
+let containerWidth = 1200;
+let viewportWidth = 1440;
+let pmContentWidth = 720;
 
 const CONTENT =
   '<p><mark data-comment-thread-id="range-1">first quoted range</mark> then ' +
@@ -29,10 +32,10 @@ const createEditor = (content = CONTENT) => {
   container.getBoundingClientRect = () => ({
     top: 0,
     left: 0,
-    width: 900,
+    width: containerWidth,
     height: 400,
     bottom: 400,
-    right: 900,
+    right: containerWidth,
     x: 0,
     y: 0,
     toJSON: () => ({}),
@@ -44,6 +47,7 @@ const createEditor = (content = CONTENT) => {
     extensions: [StarterKit, CommentMark, CommentSpot],
   });
   const dom = editor.view.dom;
+  dom.style.setProperty("--editor-content-width", `${pmContentWidth}px`);
   dom.getBoundingClientRect = () => ({
     top: 10,
     left: 20,
@@ -90,6 +94,10 @@ const stubTops = (instance: Editor, tops: Record<string, number>) => {
 
 beforeEach(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  containerWidth = 1024;
+  viewportWidth = 1440;
+  pmContentWidth = 720;
+  Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => viewportWidth });
 });
 
 afterEach(() => {
@@ -137,7 +145,7 @@ describe("collectCommentGutterItems", () => {
 describe("CommentGutter", () => {
   it("labels bubbles with the per-thread accessible name when given one", () => {
     const instance = createEditor();
-    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    stubTops(instance, { "range-1": 50, "spot-1": 300, "range-2": 130 });
     render(
       <CommentGutter
         editor={instance}
@@ -148,9 +156,11 @@ describe("CommentGutter", () => {
     );
 
     const bubbles = screen.getAllByTestId("comment-gutter-bubble");
-    expect(bubbles[0].getAttribute("aria-label")).toBe("Comment by Ada");
-    expect(bubbles[1].getAttribute("aria-label")).toBe("Comment");
-    expect(bubbles[0].tagName).toBe("BUTTON");
+    const cardButton = (threadId: string) =>
+      bubbles.find((bubble) => bubble.getAttribute("data-thread-id") === threadId)!.querySelector("button")!;
+    expect(cardButton("range-1").getAttribute("aria-label")).toBe("Comment by Ada");
+    expect(cardButton("spot-1").getAttribute("aria-label")).toBe("Comment");
+    expect(cardButton("range-1").tagName).toBe("BUTTON");
   });
 
   it("syncs hover between a bubble and its text range", () => {
@@ -160,51 +170,60 @@ describe("CommentGutter", () => {
     render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} onCommentThreadHover={onHover} />);
 
     const bubbles = screen.getAllByTestId("comment-gutter-bubble");
-    fireEvent.mouseEnter(bubbles[0]);
+    fireEvent.mouseEnter(bubbles.find((bubble) => bubble.getAttribute("data-thread-id") === "range-1")!);
     const mark = instance.view.dom.querySelector('mark[data-comment-thread-id="range-1"]')!;
     expect(mark.classList.contains("comment-thread-active")).toBe(true);
-    expect(bubbles[0].classList.contains("comment-thread-active")).toBe(true);
+    expect(
+      bubbles
+        .find((bubble) => bubble.getAttribute("data-thread-id") === "range-1")!
+        .classList.contains("comment-thread-active")
+    ).toBe(true);
     expect(onHover).toHaveBeenCalledWith("range-1");
 
-    fireEvent.mouseLeave(bubbles[0]);
+    fireEvent.mouseLeave(bubbles.find((bubble) => bubble.getAttribute("data-thread-id") === "range-1")!);
     expect(mark.classList.contains("comment-thread-active")).toBe(false);
     expect(onHover).toHaveBeenCalledWith(null);
 
     // Hovering the text marks its bubble.
     fireEvent.mouseOver(mark);
-    expect(bubbles[0].classList.contains("comment-thread-active")).toBe(true);
+    expect(
+      bubbles
+        .find((bubble) => bubble.getAttribute("data-thread-id") === "range-1")!
+        .classList.contains("comment-thread-active")
+    ).toBe(true);
     expect(onHover).toHaveBeenCalledWith("range-1");
   });
 
   it("marks the thread open in the host pane as current", () => {
     const instance = createEditor();
-    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    stubTops(instance, { "range-1": 50, "spot-1": 300, "range-2": 130 });
     render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} activeThreadId="spot-1" />);
 
     const bubbles = screen.getAllByTestId("comment-gutter-bubble");
-    expect(bubbles[1].classList.contains("comment-thread-active")).toBe(true);
-    expect(bubbles[1].getAttribute("aria-current")).toBe("true");
-    expect(bubbles[0].getAttribute("aria-current")).toBeNull();
+    const spot = bubbles.find((bubble) => bubble.getAttribute("data-thread-id") === "spot-1")!;
+    expect(spot.classList.contains("comment-thread-active")).toBe(true);
+    expect(spot.querySelector("button")!.getAttribute("aria-current")).toBe("true");
+    expect(bubbles[0].querySelector("button")!.getAttribute("aria-current")).toBeNull();
   });
 
   it("renders one clickable bubble per thread for marks and spots", () => {
     const instance = createEditor();
-    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    stubTops(instance, { "range-1": 50, "spot-1": 300, "range-2": 130 });
     const onClick = vi.fn();
 
     render(<CommentGutter editor={instance} onCommentThreadClick={onClick} label="Comment" />);
     const bubbles = screen.getAllByTestId("comment-gutter-bubble");
 
-    expect(bubbles.map((bubble) => bubble.getAttribute("data-thread-id"))).toEqual(["range-1", "spot-1", "range-2"]);
+    expect(bubbles.map((bubble) => bubble.getAttribute("data-thread-id"))).toEqual(["range-1", "range-2", "spot-1"]);
     expect(screen.getByTestId("comment-gutter")).toBeTruthy();
     // Bubbles are aligned to their first line.
-    expect(bubbles.map((bubble) => (bubble as HTMLElement).style.top)).toEqual(["50px", "90px", "130px"]);
+    expect(bubbles.map((bubble) => (bubble as HTMLElement).style.top)).toEqual(["50px", "130px", "300px"]);
 
-    fireEvent.click(bubbles[1]);
+    fireEvent.click(bubbles[2].querySelector("button")!);
     expect(onClick).toHaveBeenCalledWith("spot-1");
   });
 
-  it("dims a bubble for a resolved thread", async () => {
+  it("drops a resolved thread from the margin (its highlight stays)", async () => {
     const instance = createEditor(
       '<p><mark data-comment-thread-id="t-1">a</mark> <comment-spot data-comment-thread-id="t-2"></comment-spot>b</p>'
     );
@@ -224,8 +243,7 @@ describe("CommentGutter", () => {
     });
 
     const bubbles = screen.getAllByTestId("comment-gutter-bubble");
-    expect(bubbles[0].classList.contains("comment-thread-resolved")).toBe(true);
-    expect(bubbles[1].classList.contains("comment-thread-resolved")).toBe(false);
+    expect(bubbles.map((bubble) => bubble.getAttribute("data-thread-id"))).toEqual(["t-2"]);
   });
 
   it("re-sorts the bubbles when the lines move (scroll or selection)", async () => {
@@ -254,6 +272,113 @@ describe("CommentGutter", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
     expect(ids()).toEqual(["range-2", "spot-1", "range-1"]);
+  });
+
+  it("opens threads as cards in the right margin with the collapsed card body", () => {
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    render(
+      <CommentGutter
+        editor={instance}
+        onCommentThreadClick={vi.fn()}
+        renderCard={(threadId) => <span data-testid={`card-body-${threadId}`}>{threadId}</span>}
+      />
+    );
+
+    const cards = screen.getAllByTestId("comment-gutter-bubble");
+    expect(cards.map((card) => card.getAttribute("data-layout"))).toEqual(["card", "card", "card"]);
+    expect(cards[0].style.left).toBe("756px"); // 20px pm offset + 720px content width + 16px gap
+    expect(screen.getByTestId("card-body-range-1")).toBeTruthy();
+    expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("card");
+  });
+
+  it("stacks cards so they never overlap, and the active card holds its exact line", () => {
+    const instance = createEditor(
+      '<p><mark data-comment-thread-id="t-1">one</mark> <mark data-comment-thread-id="t-2">two</mark> <mark data-comment-thread-id="t-3">three</mark></p>'
+    );
+    // Three adjacent lines, 24px apart; cards are ~72px tall in this environment.
+    stubTops(instance, { "t-1": 40, "t-2": 64, "t-3": 88 });
+    const { rerender } = render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
+
+    const topOf = (threadId: string) =>
+      parseFloat(
+        screen.getAllByTestId("comment-gutter-bubble").find((card) => card.getAttribute("data-thread-id") === threadId)!
+          .style.top
+      );
+    // Close threads stack downward in document order: none overlap.
+    const t1 = topOf("t-1");
+    const t2 = topOf("t-2");
+    const t3 = topOf("t-3");
+    expect(t1).toBe(40);
+    expect(t2).toBeGreaterThanOrEqual(t1 + 72);
+    expect(t3).toBeGreaterThanOrEqual(t2 + 72);
+
+    // Activating the last thread moves it to its exact line; the others flow around it.
+    rerender(
+      <CommentGutter editor={instance} onCommentThreadClick={vi.fn()} activeThreadId="t-2" expandedThreadId="t-2" />
+    );
+    // The active one holds its exact line, and none overlap: the others
+    // stack downward in document order from there.
+    expect(topOf("t-2")).toBe(64);
+    expect(topOf("t-1")).toBeGreaterThanOrEqual(64 + 72);
+    expect(topOf("t-3")).toBeGreaterThanOrEqual(topOf("t-1") + 72);
+  });
+
+  it("falls back to a small marker with a count when there is no room for cards", () => {
+    containerWidth = 400;
+    viewportWidth = 420;
+    const instance = createEditor();
+    // Two threads on the same line: one marker with a count of 2.
+    stubTops(instance, { "range-1": 50, "spot-1": 52, "range-2": 130 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
+
+    const markers = screen.getAllByTestId("comment-gutter-bubble");
+    expect(markers.every((marker) => marker.getAttribute("data-layout") === "marker")).toBe(true);
+    expect(markers).toHaveLength(2);
+    expect(screen.getByTestId("comment-gutter-marker-count").textContent).toBe("2");
+    expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
+  });
+
+  it("hides the whole gutter when the host switch is off, leaving highlights", () => {
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} hidden />);
+
+    expect(screen.queryByTestId("comment-gutter")).toBeNull();
+    // The document's rendered anchors are untouched.
+    expect(instance.view.dom.querySelectorAll("mark[data-comment-thread-id]").length).toBe(3);
+    expect(instance.view.dom.querySelectorAll("comment-spot").length).toBe(1);
+  });
+});
+
+describe("placeGutterCards", () => {
+  it("keeps non-overlapping lines at their line and stacks overlaps downward", () => {
+    const placed = placeGutterCards(
+      [
+        { threadId: "a", pos: 1, kind: "range", resolved: false, top: 100 },
+        { threadId: "b", pos: 2, kind: "range", resolved: false, top: 104 },
+        { threadId: "c", pos: 3, kind: "range", resolved: false, top: 300 },
+      ],
+      { a: 80, b: 60, c: 60 }
+    );
+    const byId = Object.fromEntries(placed.map((card) => [card.threadId, card.placedTop]));
+    expect(byId.a).toBe(100);
+    expect(byId.b).toBe(188);
+    expect(byId.c).toBe(300);
+  });
+
+  it("places the active card first so it holds its exact line", () => {
+    const placed = placeGutterCards(
+      [
+        { threadId: "a", pos: 1, kind: "range", resolved: false, top: 100 },
+        { threadId: "b", pos: 2, kind: "range", resolved: false, top: 110 },
+      ],
+      { a: 80, b: 80 },
+      "b"
+    );
+    const byId = Object.fromEntries(placed.map((card) => [card.threadId, card.placedTop]));
+    expect(byId.b).toBe(110);
+    expect(byId.a).toBe(110 + 80 + 8);
   });
 });
 

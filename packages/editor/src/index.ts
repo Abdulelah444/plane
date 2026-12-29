@@ -37,7 +37,12 @@ export {
   setCommentThreadOnSelection,
 } from "@/helpers/comment-thread";
 export type { TCommentThreadLocation } from "@/helpers/comment-thread";
-export { collectCommentGutterItems, sortGutterBubbles } from "@/helpers/comment-gutter";
+export {
+  collectCommentGutterItems,
+  sortGutterBubbles,
+  placeGutterCards,
+  GUTTER_CARD_GAP,
+} from "@/helpers/comment-gutter";
 export type { TCommentGutterBubble, TCommentGutterItem } from "@/helpers/comment-gutter";
 
 export { CORE_EXTENSIONS } from "@/constants/extension";

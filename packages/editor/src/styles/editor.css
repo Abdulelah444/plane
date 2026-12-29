@@ -609,3 +609,23 @@ span[data-name][data-type="emoji"] img {
 .comment-gutter-bubble.comment-thread-active {
   border-color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
 }
+
+/* Word-style margin cards (page editors): one card per open thread, stacked so
+   they never overlap. The active card and its anchor share one accent. */
+.comment-gutter-card {
+  position: absolute;
+  z-index: 30;
+}
+.comment-gutter-card.comment-thread-active > .comment-gutter-bubble,
+.comment-gutter-card.comment-thread-active .comment-gutter-bubble {
+  border-color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
+  box-shadow: 0 0 0 1px var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
+}
+.comment-gutter-marker.comment-thread-active {
+  border-color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
+  color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
+}
+.comment-gutter-marker-count {
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}

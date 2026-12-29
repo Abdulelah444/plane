@@ -5,6 +5,7 @@
  */
 
 import type { Content, Extensions, JSONContent, RawCommands } from "@tiptap/core";
+import type { ReactNode } from "react";
 import type { MarkType, NodeType } from "@tiptap/pm/model";
 import type { Selection } from "@tiptap/pm/state";
 import type { EditorProps, EditorView } from "@tiptap/pm/view";
@@ -62,8 +63,14 @@ export type TEditorSelectionActions = {
   onCommentThreadClick?: (threadId: string) => void;
   /** Called when a thread is hovered/focused in the body or margin (null on leave). */
   onCommentThreadHover?: (threadId: string | null) => void;
-  /** The thread currently open in the host's pane; its margin bubble is marked current. */
+  /** The thread currently open in the host's pane; its margin card is marked current. */
   activeCommentThreadId?: string | null;
+  /** The thread whose margin card is expanded (the active thread). */
+  expandedCommentThreadId?: string | null;
+  /** Whether the host shows the margin comment gutter (cards or markers). */
+  isCommentGutterVisible?: boolean;
+  /** Render one thread's card body inside the gutter (host owns the thread UI). */
+  renderCommentCard?: (threadId: string) => ReactNode;
   /** Accessible name of a thread's anchor/bubble (e.g. "Comment by Ada"). */
   getCommentThreadLabel?: (threadId: string) => string | undefined;
   /**

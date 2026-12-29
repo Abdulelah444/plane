@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { observer } from "mobx-react";
 // plane imports
 import { ArrowLeftOutline, CheckDoneOutline, CloseOutline, RefreshOutline } from "@makeplane/propel/icons";
@@ -33,6 +34,16 @@ type Props = {
   projectId: string;
   pageId: string;
   disabled?: boolean;
+  /** One comment of a thread rendered as a margin card (inline in the gutter). */
+  card?: {
+    threadId: string;
+    expanded: boolean;
+    active?: boolean;
+    resolved?: boolean;
+    onResolve?: () => void;
+    resolveLabel?: string;
+    onCollapse?: () => void;
+  };
 };
 
 const MOBILE_BREAKPOINT = 768;
@@ -45,7 +56,7 @@ const MOBILE_BREAKPOINT = 768;
  * count; opening one shows the same thread detail and reply composer.
  */
 export const PageCommentPanel = observer(function PageCommentPanel(props: Props) {
-  const { workspaceSlug, projectId, pageId, disabled = false } = props;
+  const { workspaceSlug, projectId, pageId, disabled = false, card } = props;
   // hooks
   const { t } = useTranslation();
   const {
@@ -93,12 +104,12 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   // touching the document selection: Escape (below) closes the pane and
   // returns focus to the thread's gutter bubble or the document.
   useEffect(() => {
-    if (!isPanelOpen) return;
+    if (!isPanelOpen || card) return;
     panelRef.current?.focus({ preventScroll: true });
-  }, [isPanelOpen, activeThreadId]);
+  }, [isPanelOpen, activeThreadId, card]);
 
   useEffect(() => {
-    if (!isPanelOpen) return;
+    if (!isPanelOpen || card) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if ((event.target as HTMLElement | null)?.closest("[data-comment-composer-input]")) return;
@@ -118,7 +129,39 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isPanelOpen, activeThreadId, closeThread]);
+  }, [isPanelOpen, activeThreadId, closeThread, card]);
+
+  if (card) {
+    return (
+      <PageCommentCard
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        pageId={pageId}
+        disabled={disabled}
+        threadId={card.threadId}
+        expanded={card.expanded}
+        active={card.active}
+        resolved={card.resolved}
+        comments={getCommentsForThread(card.threadId)}
+        selectionActions={composerSelectionActions}
+        currentUserId={currentUser?.id}
+        workspaceId={workspaceId}
+        onResolve={card.onResolve}
+        resolveLabel={card.resolveLabel}
+        onCollapse={card.onCollapse}
+        onSubmitComment={async (data) => {
+          const comment = await submitComment(data, { threadId: card.threadId });
+          return comment?.id;
+        }}
+        onUpdate={async (commentId, commentHtml) => {
+          if (updateComment) await updateComment(commentId, commentHtml);
+        }}
+        onRemove={(commentId) => {
+          if (destroyComment) void destroyComment(commentId);
+        }}
+      />
+    );
+  }
 
   if (!isPanelOpen) return null;
 
@@ -296,7 +339,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   );
 
   if (isMobile) {
-    return (
+    return createPortal(
       <div className="fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true">
         <button
           type="button"
@@ -313,7 +356,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
           {title}
           {body}
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
@@ -339,6 +383,268 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     </aside>
   );
 });
+
+/**
+ * A thread as a margin card: collapsed shows avatar, name, time, the first
+ * line of the first comment and the reply count; expanded shows the whole
+ * thread with edit, delete, resolve and the reply composer.
+ */
+function PageCommentCard(props: {
+  workspaceSlug: string;
+  projectId: string;
+  pageId: string;
+  disabled: boolean;
+  threadId: string;
+  expanded: boolean;
+  active?: boolean;
+  resolved?: boolean;
+  comments: TPageComment[];
+  selectionActions?: TEditorSelectionActions;
+  currentUserId: string | undefined;
+  workspaceId: string;
+  onResolve?: () => void;
+  resolveLabel?: string;
+  onCollapse?: () => void;
+  onSubmitComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
+  onUpdate: (commentId: string, commentHtml: string) => Promise<void>;
+  onRemove: (commentId: string) => void;
+}) {
+  const {
+    workspaceSlug,
+    projectId,
+    pageId,
+    disabled,
+    threadId,
+    expanded,
+    active,
+    resolved,
+    comments,
+    selectionActions,
+    currentUserId,
+    workspaceId,
+    onResolve,
+    resolveLabel,
+    onCollapse,
+    onSubmitComment,
+    onUpdate,
+    onRemove,
+  } = props;
+  const { t } = useTranslation();
+  const { getUserDetails } = useMember();
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const root = comments[0];
+  const member = root ? getUserDetails(root.actor) : undefined;
+  const name = member?.display_name ?? root?.actor_detail?.display_name ?? "";
+  const firstLine = (root?.comment_stripped ?? root?.comment_html ?? "").replace(/<[^>]*>/g, " ").trim();
+  const replyCount = Math.max(0, comments.length - 1);
+  const isResolved =
+    resolved ??
+    comments.some((comment) =>
+      Boolean(comment.resolved_at ?? comment.anchors?.find((a) => a.thread_id === threadId)?.resolved_at)
+    );
+  const anchor: TPageCommentAnchor | undefined = comments
+    .flatMap((comment) => comment.anchors ?? [])
+    .find((entry) => entry.thread_id === threadId);
+  const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
+
+  const header = (
+    <span className="flex items-center gap-2" data-testid="comment-card-header">
+      <Avatar
+        alt={name}
+        fallback={name?.[0]?.toUpperCase()}
+        size="2xs"
+        src={member?.avatar_url ? getFileURL(member.avatar_url) : undefined}
+      />
+      <span className="min-w-0 flex-1 truncate text-body-xs-medium text-primary">{name}</span>
+      <span className="shrink-0 text-body-xs-regular text-tertiary" data-testid="comment-card-time">
+        {calculateTimeAgo(root?.created_at ?? "")}
+      </span>
+    </span>
+  );
+
+  if (!expanded) {
+    return (
+      <span
+        className="flex flex-col gap-1 p-2.5"
+        data-testid="comment-gutter-card-collapsed"
+        data-active={active ? "true" : undefined}
+        data-resolved={isResolved ? "true" : undefined}
+      >
+        {header}
+        <span className="line-clamp-1 text-body-xs-regular text-secondary" data-testid="comment-card-first-line">
+          {firstLine}
+        </span>
+        {replyCount > 0 && (
+          <span className="text-body-xs-regular text-tertiary" data-testid="comment-card-reply-count">
+            {replyCount === 1
+              ? t("page_comments.gutter.reply_one")
+              : t("page_comments.gutter.reply_other", { count: replyCount })}
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-1 p-2.5"
+      data-testid="comment-gutter-card-expanded"
+      data-active={active ? "true" : undefined}
+      data-resolved={isResolved ? "true" : undefined}
+    >
+      <div className="flex items-start justify-between gap-2">
+        {header}
+        {onCollapse && (
+          <button
+            type="button"
+            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+            onClick={(event) => {
+              event.stopPropagation();
+              onCollapse();
+            }}
+            data-testid="comment-gutter-collapse"
+            aria-label={t("issue.comments.thread.panel.close")}
+          >
+            <CloseOutline className="size-3.5" />
+          </button>
+        )}
+        {onResolve && (
+          <button
+            type="button"
+            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+            onClick={(event) => {
+              event.stopPropagation();
+              onResolve();
+            }}
+            data-testid="comment-gutter-resolve"
+          >
+            <CheckDoneOutline className="size-3.5" />
+            {resolveLabel ?? t("issue.comments.thread.actions.resolve")}
+          </button>
+        )}
+      </div>
+      <div className="comment-gutter-card-thread flex flex-col gap-2" data-testid="comment-gutter-card-thread">
+        {comments.map((comment) => {
+          const commentAuthor = getUserDetails(comment.actor);
+          const commentName = commentAuthor?.display_name ?? comment.actor_detail?.display_name ?? "";
+          return (
+            <div key={comment.id} className="flex gap-2" data-testid="page-thread-comment">
+              <Avatar
+                alt={commentName}
+                fallback={commentName?.[0]?.toUpperCase()}
+                size="2xs"
+                src={commentAuthor?.avatar_url ? getFileURL(commentAuthor.avatar_url) : undefined}
+              />
+              <div className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className="text-body-xs-medium text-primary">{commentName}</span>
+                  <span className="text-body-xs-regular text-tertiary">
+                    {calculateTimeAgo(comment.created_at ?? "")}
+                  </span>
+                </span>
+                {editingCommentId === comment.id ? (
+                  <div className="pt-1" data-testid="page-thread-comment-edit">
+                    <CommentCreate
+                      workspaceSlug={workspaceSlug}
+                      entityId={pageId}
+                      projectId={projectId}
+                      initialHtml={comment.comment_html ?? ""}
+                      submitLabel={t("save")}
+                      onSubmit={async (data) => {
+                        await onUpdate(comment.id, data.comment_html ?? "<p></p>");
+                        setEditingCommentId(null);
+                        return comment.id;
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="mt-1 text-body-xs-regular text-tertiary hover:text-primary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setEditingCommentId(null);
+                      }}
+                      data-testid="page-thread-comment-edit-cancel"
+                    >
+                      {t("cancel")}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <LiteTextEditor
+                      editable={false}
+                      id={comment.id}
+                      initialValue={comment.comment_html ?? ""}
+                      workspaceId={workspaceId}
+                      workspaceSlug={workspaceSlug}
+                      projectId={projectId}
+                      containerClassName="p-0!"
+                      parentClassName="border-none"
+                      displayConfig={{ fontSize: "small-font" }}
+                    />
+                    {comment.actor === currentUserId && !disabled && (
+                      <span className="mt-1 flex items-center gap-2">
+                        <button
+                          type="button"
+                          className="text-body-xs-regular text-tertiary hover:text-primary"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setEditingCommentId(comment.id);
+                          }}
+                          data-testid="page-thread-comment-edit-button"
+                        >
+                          {t("common.actions.edit")}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-body-xs-regular text-tertiary hover:text-primary"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onRemove(comment.id);
+                          }}
+                          data-testid="page-thread-comment-remove"
+                        >
+                          {t("common.remove")}
+                        </button>
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {!disabled && (
+        // The composer's own controls handle clicks; keeping them inside the
+        // card's click target must not activate the card again.
+        // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- stopPropagation wrapper, not an interaction
+        <div
+          className="comment-gutter-card-composer flex flex-col gap-2 border-t border-subtle pt-2"
+          data-testid="comment-gutter-card-composer"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- stopPropagation wrapper */}
+          <div
+            className="min-w-0 overflow-hidden"
+            onKeyDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <CommentCreate
+              workspaceSlug={workspaceSlug}
+              entityId={pageId}
+              projectId={projectId}
+              quotes={quotes.length > 0 ? quotes : undefined}
+              selectionActions={selectionActions}
+              onSubmitQuote={quotes.length > 0 ? async (data) => onSubmitComment(data) : undefined}
+              onSubmit={quotes.length > 0 ? undefined : onSubmitComment}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** The one list label: quoted text for a range, "Comment" for a spot, "On this page" for legacy general. */
 function threadLabel(thread: TPageThreadSummary, t: (key: string) => string): string {

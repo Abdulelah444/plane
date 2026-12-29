@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Hilo de comentarios",
       "comment_by": "Comentario de {name}"
+    },
+    "gutter": {
+      "toggle": "Comentarios al margen",
+      "count_label": "{count} comentarios",
+      "reply_one": "1 respuesta",
+      "reply_other": "{count} respuestas"
     }
   },
   "page_display_error": {

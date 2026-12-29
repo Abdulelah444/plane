@@ -140,6 +140,12 @@
     "aria": {
       "comment": "კომენტარის თემა",
       "comment_by": "კომენტარი: {name}"
+    },
+    "gutter": {
+      "toggle": "შენიშვნები ზღვარზე",
+      "count_label": "{count} კომენტარი",
+      "reply_one": "1 პასუხი",
+      "reply_other": "{count} პასუხი"
     }
   },
   "page_display_error": {

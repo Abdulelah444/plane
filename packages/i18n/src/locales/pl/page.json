@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Wątek komentarzy",
       "comment_by": "Komentarz od {name}"
+    },
+    "gutter": {
+      "toggle": "Komentarze na marginesie",
+      "count_label": "{count} komentarzy",
+      "reply_one": "1 odpowiedź",
+      "reply_other": "{count} odpowiedzi"
     }
   },
   "page_display_error": {

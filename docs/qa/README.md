@@ -115,6 +115,29 @@ npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 \
   "file://$PWD/docs/qa/comment-thread-harness.html" docs/qa/comment-page-390.png
 ```
 
+## Word-style comment cards in the margin
+
+`comment-cards.spec.ts` drives the real app (a signed-in session + a page with
+open threads) at 1440 and 390:
+
+- 1440 — every open thread is a card in the right margin level with its first
+  line; two threads on adjacent lines stack without overlapping; opening the
+  docked comment pane keeps the cards; clicking a card activates it (accent
+  shared with its anchor) and expands the whole thread; the one switch hides
+  the whole gutter while the highlights stay.
+- 390 — no room for cards: a small marker with a count sits beside the line and
+  a tap opens the thread in the sheet.
+
+```bash
+PLAPP_SESSION_COOKIE=<session-id> \
+PLAPP_PAGE_URL=/qa-workspace/projects/<pid>/pages/<pageId> \
+npx playwright test docs/qa/comment-cards.spec.ts
+```
+
+Proof screenshots (`docs/qa/comment-cards-1440.png`, `comment-cards-pane-1440.png`):
+three open threads, two on adjacent lines, at 1440 with the pane closed and
+again with the comment pane docked open.
+
 The live server's own path (a mark written into the shared Yjs document, and two
 clients' marks merging across concurrent edits) is unit tested where it lives:
 

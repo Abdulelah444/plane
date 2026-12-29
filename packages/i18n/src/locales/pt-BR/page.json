@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Thread de comentários",
       "comment_by": "Comentário de {name}"
+    },
+    "gutter": {
+      "toggle": "Comentários na margem",
+      "count_label": "{count} comentários",
+      "reply_one": "1 resposta",
+      "reply_other": "{count} respostas"
     }
   },
   "page_display_error": {

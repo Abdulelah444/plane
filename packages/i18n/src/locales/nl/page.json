@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Commentaarthread",
       "comment_by": "Reactie van {name}"
+    },
+    "gutter": {
+      "toggle": "Kantlijnopmerkingen",
+      "count_label": "{count} opmerkingen",
+      "reply_one": "1 antwoord",
+      "reply_other": "{count} antwoorden"
     }
   },
   "page_display_error": {

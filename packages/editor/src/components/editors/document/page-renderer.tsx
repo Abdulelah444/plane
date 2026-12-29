@@ -115,6 +115,11 @@ export function PageRenderer(props: Props) {
               activeThreadId={selectionActions?.activeCommentThreadId}
               getThreadLabel={selectionActions?.getCommentThreadLabel}
               label={selectionActions?.commentLabel}
+              expandedThreadId={
+                selectionActions?.expandedCommentThreadId ?? selectionActions?.activeCommentThreadId ?? null
+              }
+              hidden={selectionActions?.isCommentGutterVisible === false}
+              renderCard={selectionActions?.renderCommentCard}
             />
             <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
             {editor.isEditable && !isTouchDevice && (

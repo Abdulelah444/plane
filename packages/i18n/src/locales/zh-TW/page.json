@@ -140,6 +140,12 @@
     "aria": {
       "comment": "留言串",
       "comment_by": "{name} 的留言"
+    },
+    "gutter": {
+      "toggle": "頁邊評論",
+      "count_label": "{count} 則評論",
+      "reply_one": "1 則回覆",
+      "reply_other": "{count} 則回覆"
     }
   },
   "page_display_error": {

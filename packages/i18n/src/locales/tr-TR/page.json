@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Yorum dizisi",
       "comment_by": "{name} yorumu"
+    },
+    "gutter": {
+      "toggle": "Kenar yorumları",
+      "count_label": "{count} yorum",
+      "reply_one": "1 yanıt",
+      "reply_other": "{count} yanıt"
     }
   },
   "page_display_error": {

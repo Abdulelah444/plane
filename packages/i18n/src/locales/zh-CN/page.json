@@ -140,6 +140,12 @@
     "aria": {
       "comment": "评论线程",
       "comment_by": "{name} 的评论"
+    },
+    "gutter": {
+      "toggle": "页边评论",
+      "count_label": "{count} 条评论",
+      "reply_one": "1 条回复",
+      "reply_other": "{count} 条回复"
     }
   },
   "page_display_error": {

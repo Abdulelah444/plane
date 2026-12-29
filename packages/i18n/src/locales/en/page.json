@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Comment thread",
       "comment_by": "Comment by {name}"
+    },
+    "gutter": {
+      "toggle": "Margin comments",
+      "count_label": "{count} comments",
+      "reply_one": "1 reply",
+      "reply_other": "{count} replies"
     }
   },
   "page_display_error": {

@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Fir comentarii",
       "comment_by": "Comentariu de la {name}"
+    },
+    "gutter": {
+      "toggle": "Comentarii în margine",
+      "count_label": "{count} comentarii",
+      "reply_one": "1 răspuns",
+      "reply_other": "{count} răspunsuri"
     }
   },
   "page_display_error": {

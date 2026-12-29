@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Chuỗi bình luận",
       "comment_by": "Bình luận bởi {name}"
+    },
+    "gutter": {
+      "toggle": "Bình luận lề",
+      "count_label": "{count} bình luận",
+      "reply_one": "1 trả lời",
+      "reply_other": "{count} trả lời"
     }
   },
   "page_display_error": {

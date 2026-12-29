@@ -140,6 +140,12 @@
     "aria": {
       "comment": "Utas komentar",
       "comment_by": "Komentar oleh {name}"
+    },
+    "gutter": {
+      "toggle": "Komentar margin",
+      "count_label": "{count} komentar",
+      "reply_one": "1 balasan",
+      "reply_other": "{count} balasan"
     }
   },
   "page_display_error": {
