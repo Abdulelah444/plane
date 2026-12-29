@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Limite de contenu atteinte et la synchronisation en direct est désactivée. Créez une nouvelle page ou utilisez des pages imbriquées pour continuer la synchronisation."
+  },
+  "page_not_found": {
+    "title": "Page introuvable",
+    "description": "La page que vous essayez d’ouvrir n’existe pas ou vous n’avez pas l’autorisation de la consulter.",
+    "cta": "Voir d’autres pages"
   }
 }

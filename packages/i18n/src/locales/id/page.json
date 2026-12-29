@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Batas konten tercapai dan sinkronisasi langsung nonaktif. Buat halaman baru atau gunakan halaman bertingkat untuk melanjutkan sinkronisasi."
+  },
+  "page_not_found": {
+    "title": "Halaman tidak ditemukan",
+    "description": "Halaman yang Anda coba buka tidak ada atau Anda tidak memiliki izin untuk melihatnya.",
+    "cta": "Lihat halaman lainnya"
   }
 }

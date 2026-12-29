@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Content limit reached and live sync is off. Create a new page or use nested pages to continue syncing."
+  },
+  "page_not_found": {
+    "title": "Page not found",
+    "description": "The page you are trying to access doesn't exist or you don't have permission to view it.",
+    "cta": "View other Pages"
   }
 }

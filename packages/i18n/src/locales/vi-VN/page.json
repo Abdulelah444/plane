@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Đã đạt giới hạn nội dung và đồng bộ trực tiếp đã tắt. Tạo trang mới hoặc dùng trang lồng nhau để tiếp tục đồng bộ."
+  },
+  "page_not_found": {
+    "title": "Không tìm thấy trang",
+    "description": "Trang bạn đang cố mở không tồn tại hoặc bạn không có quyền xem trang này.",
+    "cta": "Xem các trang khác"
   }
 }

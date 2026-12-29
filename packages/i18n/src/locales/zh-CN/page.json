@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "已达到内容上限，实时同步已关闭。请创建新页面或使用嵌套页面以继续同步。"
+  },
+  "page_not_found": {
+    "title": "页面未找到",
+    "description": "您尝试访问的页面不存在，或您没有查看该页面的权限。",
+    "cta": "查看其他页面"
   }
 }

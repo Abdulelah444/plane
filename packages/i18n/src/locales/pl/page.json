@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Osiągnięto limit treści, a synchronizacja na żywo jest wyłączona. Utwórz nową stronę lub użyj zagnieżdżonych stron, aby kontynuować synchronizację."
+  },
+  "page_not_found": {
+    "title": "Nie znaleziono strony",
+    "description": "Strona, którą próbujesz otworzyć, nie istnieje lub nie masz uprawnień, aby ją wyświetlić.",
+    "cta": "Zobacz inne strony"
   }
 }

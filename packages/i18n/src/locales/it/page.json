@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Limite di contenuto raggiunto e la sincronizzazione in tempo reale è disattivata. Crea una nuova pagina o usa pagine annidate per continuare la sincronizzazione."
+  },
+  "page_not_found": {
+    "title": "Pagina non trovata",
+    "description": "La pagina che stai cercando di aprire non esiste o non hai il permesso di visualizzarla.",
+    "cta": "Visualizza altre pagine"
   }
 }

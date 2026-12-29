@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Inhoudslimiet bereikt en live-synchronisatie staat uit. Maak een nieuwe pagina aan of gebruik geneste pagina's om te blijven synchroniseren."
+  },
+  "page_not_found": {
+    "title": "Pagina niet gevonden",
+    "description": "De pagina die je probeert te openen bestaat niet of je hebt geen toestemming om deze te bekijken.",
+    "cta": "Andere pagina's bekijken"
   }
 }

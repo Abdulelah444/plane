@@ -4,219 +4,22 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { observer } from "mobx-react";
-import Link from "next/link";
-import useSWR from "swr";
-// plane types
-import { Button } from "@makeplane/propel/elements/button";
-import type { TSearchEntityRequestPayload, TWebhookConnectionQueryParams } from "@plane/types";
-import { EFileAssetType } from "@plane/types";
-// plane ui
-// plane utils
-// components
-import { LogoSpinner } from "@/components/common/logo-spinner";
 import { PageHead } from "@/components/core/page-title";
-import { IssuePeekOverview } from "@/components/issues/peek-overview";
-import type { TPageRootConfig, TPageRootHandlers } from "@/components/pages/editor/page-root";
-import { PageCommentThreadsProvider } from "@/components/pages/editor/comment-threads/provider";
-import { PageWithComments } from "@/components/pages/editor/comment-threads/page-with-comments";
-// hooks
-import { useEditorConfig } from "@/hooks/editor";
-import { useEditorAsset } from "@/hooks/store/use-editor-asset";
-import { useWorkspace } from "@/hooks/store/use-workspace";
-import { useAppRouter } from "@/hooks/use-app-router";
-// plane web hooks
-import { EPageStoreType, usePage, usePageStore } from "@/hooks/store";
-import { useCopilotContext } from "@/hooks/store/use-copilot-context";
-import { usePageScreenContext } from "@/hooks/copilot/use-page-screen-context";
-// plane web services
-import { WorkspaceService } from "@/services/workspace.service";
-// services
-import { ProjectPageService, ProjectPageVersionService } from "@/services/page";
-// store
-import { PageCommentProvider, PageCommentStore } from "@/store/page-comments";
+import { ProjectPageDetail } from "@/components/pages/detail/project-page-detail";
+import { EPageStoreType, usePage } from "@/hooks/store";
+// local types
 import type { Route } from "./+types/page";
-const workspaceService = new WorkspaceService();
-const projectPageService = new ProjectPageService();
-const projectPageVersionService = new ProjectPageVersionService();
 
 const storeType = EPageStoreType.PROJECT;
 
-function PageDetailsPage({ params }: Route.ComponentProps) {
-  // router
-  const router = useAppRouter();
+export default function PageDetailsPage({ params }: Route.ComponentProps) {
   const { workspaceSlug, projectId, pageId } = params;
-  // store hooks
-  const { createPage, fetchPageDetails } = usePageStore(storeType);
-  const page = usePage({
-    pageId,
-    storeType,
-  });
-  // One comment store per page instance: the comments belong to the page that
-  // is mounted, not to the route forever.
-  const [pageCommentStore] = useState(() => new PageCommentStore());
-  const { getWorkspaceBySlug } = useWorkspace();
-  const { uploadEditorAsset, duplicateEditorAsset } = useEditorAsset();
-  // derived values
-  const workspaceId = workspaceSlug ? (getWorkspaceBySlug(workspaceSlug)?.id ?? "") : "";
-  const { canCurrentUserAccessPage, id, name, updateDescription } = page ?? {};
-  // register the open page as a copilot screen-context layer (only when the
-  // signed-in user can access it — nothing beyond that ever reaches the model).
-  const pageContext = usePageScreenContext(page && id && canCurrentUserAccessPage ? page : null);
-  useCopilotContext(pageContext);
-  // entity search handler
-  const fetchEntityCallback = useCallback(
-    async (payload: TSearchEntityRequestPayload) =>
-      await workspaceService.searchEntity(workspaceSlug, {
-        ...payload,
-        project_id: projectId,
-      }),
-    [projectId, workspaceSlug]
-  );
-  // editor config
-  const { getEditorFileHandlers } = useEditorConfig();
-  // fetch page details
-  const { error: pageDetailsError } = useSWR(
-    `PAGE_DETAILS_${pageId}`,
-    () => fetchPageDetails(workspaceSlug, projectId, pageId),
-    {
-      revalidateIfStale: true,
-      revalidateOnFocus: true,
-      revalidateOnReconnect: true,
-    }
-  );
-  // page root handlers
-  const pageRootHandlers: TPageRootHandlers = useMemo(
-    () => ({
-      create: createPage,
-      fetchAllVersions: async (pageIdArg) =>
-        await projectPageVersionService.fetchAllVersions(workspaceSlug, projectId, pageIdArg),
-      fetchDescriptionBinary: async () => {
-        if (!id) return;
-        return await projectPageService.fetchDescriptionBinary(workspaceSlug, projectId, id);
-      },
-      fetchEntity: fetchEntityCallback,
-      fetchVersionDetails: async (pageIdArg, versionId) =>
-        await projectPageVersionService.fetchVersionById(workspaceSlug, projectId, pageIdArg, versionId),
-      restoreVersion: async (pageIdArg, versionId) =>
-        await projectPageVersionService.restoreVersion(workspaceSlug, projectId, pageIdArg, versionId),
-      getRedirectionLink: (pageIdArg) => {
-        if (pageIdArg) {
-          return `/${workspaceSlug}/projects/${projectId}/pages/${pageIdArg}`;
-        } else {
-          return `/${workspaceSlug}/projects/${projectId}/pages`;
-        }
-      },
-      updateDescription: updateDescription ?? (async () => {}),
-    }),
-    [createPage, fetchEntityCallback, id, updateDescription, workspaceSlug, projectId]
-  );
-  // page root config
-  const pageRootConfig: TPageRootConfig = useMemo(
-    () => ({
-      fileHandler: getEditorFileHandlers({
-        projectId,
-        uploadFile: async (blockId, file) => {
-          const { asset_id } = await uploadEditorAsset({
-            blockId,
-            data: {
-              entity_identifier: id ?? "",
-              entity_type: EFileAssetType.PAGE_DESCRIPTION,
-            },
-            file,
-            projectId,
-            workspaceSlug,
-          });
-          return asset_id;
-        },
-        duplicateFile: async (assetId: string) => {
-          const { asset_id } = await duplicateEditorAsset({
-            assetId,
-            entityId: id,
-            entityType: EFileAssetType.PAGE_DESCRIPTION,
-            projectId,
-            workspaceSlug,
-          });
-          return asset_id;
-        },
-        workspaceId,
-        workspaceSlug,
-      }),
-    }),
-    [getEditorFileHandlers, projectId, workspaceId, workspaceSlug, uploadEditorAsset, id, duplicateEditorAsset]
-  );
-
-  const webhookConnectionParams: TWebhookConnectionQueryParams = useMemo(
-    () => ({
-      documentType: "project_page",
-      projectId,
-      workspaceSlug,
-    }),
-    [projectId, workspaceSlug]
-  );
-
-  useEffect(() => {
-    if (page?.deleted_at && page?.id) {
-      router.push(pageRootHandlers.getRedirectionLink());
-    }
-  }, [page?.deleted_at, page?.id, router, pageRootHandlers]);
-
-  if ((!page || !id) && !pageDetailsError)
-    return (
-      <div className="grid size-full place-items-center">
-        <LogoSpinner />
-      </div>
-    );
-
-  if (pageDetailsError || !canCurrentUserAccessPage)
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center">
-        <h3 className="text-center text-body-md-semibold">Page not found</h3>
-        <p className="mt-3 text-center text-body-xs-regular text-secondary">
-          The page you are trying to access doesn{"'"}t exist or you don{"'"}t have permission to view it.
-        </p>
-        <Button
-          variant="secondary"
-          size="sm"
-          stretch="auto"
-          render={<Link href={`/${workspaceSlug}/projects/${projectId}/pages`} className="mt-5" />}
-        >
-          View other Pages
-        </Button>
-      </div>
-    );
-
-  if (!page) return null;
+  const page = usePage({ pageId, storeType });
 
   return (
     <>
-      <PageHead title={name} />
-      <div className="flex h-full flex-col justify-between">
-        <div className="relative flex h-full w-full flex-shrink-0 flex-col overflow-hidden">
-          <PageCommentProvider value={pageCommentStore}>
-            <PageCommentThreadsProvider
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              pageId={pageId}
-              enabled={!!page?.isContentEditable}
-            >
-              <PageWithComments
-                config={pageRootConfig}
-                handlers={pageRootHandlers}
-                storeType={storeType}
-                page={page}
-                webhookConnectionParams={webhookConnectionParams}
-                workspaceSlug={workspaceSlug}
-                projectId={projectId}
-              />
-            </PageCommentThreadsProvider>
-          </PageCommentProvider>
-          <IssuePeekOverview />
-        </div>
-      </div>
+      <PageHead title={page?.name} />
+      <ProjectPageDetail workspaceSlug={workspaceSlug} projectId={projectId} pageId={pageId} />
     </>
   );
 }
-
-export default observer(PageDetailsPage);

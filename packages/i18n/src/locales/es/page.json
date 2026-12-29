@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "Se alcanzó el límite de contenido y la sincronización en vivo está desactivada. Cree una página nueva o utilice páginas anidadas para continuar sincronizando."
+  },
+  "page_not_found": {
+    "title": "Página no encontrada",
+    "description": "La página que intentas abrir no existe o no tienes permiso para verla.",
+    "cta": "Ver otras páginas"
   }
 }

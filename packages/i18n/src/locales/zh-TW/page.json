@@ -124,5 +124,10 @@
   },
   "page_content_limit_banner": {
     "message": "已達到內容上限，即時同步已關閉。請建立新頁面或使用巢狀頁面以繼續同步。"
+  },
+  "page_not_found": {
+    "title": "找不到頁面",
+    "description": "您嘗試存取的頁面不存在，或您沒有檢視此頁面的權限。",
+    "cta": "檢視其他頁面"
   }
 }
