@@ -542,3 +542,52 @@ span[data-name][data-type="emoji"] img {
 .ProseMirror mark[data-comment-thread-id].comment-thread-flash {
   animation: comment-thread-flash 1.4s ease-out;
 }
+
+/* A spot comment: a zero-width inline marker drawn as a small comment glyph at
+   the caret. The element itself takes no width, so it never shifts the text. */
+.ProseMirror comment-spot[data-comment-thread-id] {
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  position: relative;
+  vertical-align: -0.15em;
+  cursor: pointer;
+  outline: none;
+}
+.ProseMirror comment-spot[data-comment-thread-id]::after {
+  content: "";
+  position: absolute;
+  top: 0.1em;
+  left: 0.1em;
+  width: 0.85em;
+  height: 0.85em;
+  border-radius: 3px 3px 3px 1px;
+  background-color: var(--editor-colors-comment-spot, rgba(250, 204, 21, 0.9));
+  box-shadow: 0 0 0 1px var(--editor-colors-comment-spot-border, rgba(180, 130, 0, 0.5));
+  transition: background-color 0.2s ease;
+}
+.ProseMirror comment-spot[data-comment-thread-id]:hover::after {
+  background-color: var(--editor-colors-comment-spot-hover, rgba(250, 204, 21, 1));
+}
+.ProseMirror comment-spot[data-comment-thread-id].comment-thread-resolved::after {
+  opacity: 0.4;
+}
+.ProseMirror comment-spot[data-comment-thread-id].comment-thread-flash::after {
+  animation: comment-spot-flash 1.4s ease-out;
+}
+@keyframes comment-spot-flash {
+  0% {
+    box-shadow: 0 0 0 4px var(--editor-colors-comment-highlight-flash, rgba(250, 204, 21, 0.6));
+  }
+  100% {
+    box-shadow: 0 0 0 1px var(--editor-colors-comment-spot-border, rgba(180, 130, 0, 0.5));
+  }
+}
+
+/* Margin comment bubbles (page editors only). */
+.comment-gutter-bubble {
+  color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));
+}
+.comment-gutter-bubble.comment-thread-resolved {
+  opacity: 0.45;
+}

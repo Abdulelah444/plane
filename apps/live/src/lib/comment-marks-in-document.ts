@@ -21,11 +21,14 @@ import type * as Y from "yjs";
 // plane imports
 import {
   applyCommentMarkTargets,
+  applyCommentSpotTargets,
   CommentMark,
+  CommentSpot,
   CoreEditorExtensionsWithoutProps,
   DocumentEditorExtensionsWithoutProps,
 } from "@plane/editor/lib";
 import type { TPageCommentMarkRequest } from "@plane/editor/lib";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
 // Same schema the document codecs use, so a body read here has the shape the
 // editor edits.
@@ -35,6 +38,14 @@ export type TCommentMarkOutcome = {
   applied: boolean;
   reason?: "not_found" | "invalid";
 };
+
+/** Write a placed document back into the Yjs fragment in one transaction. */
+function writeDocument(document: Y.Doc, fragment: Y.XmlFragment, root: ProseMirrorNode, next: ProseMirrorNode): void {
+  if (next.eq(root)) return;
+  document.transact(() => {
+    updateYFragment(document, fragment, next, { mapping: new Map(), isOMark: new Map() });
+  });
+}
 
 /**
  * Apply one mark request to a live document.
@@ -47,6 +58,7 @@ export function applyCommentMarkToDocument(
   request: TPageCommentMarkRequest,
   fieldName = "default"
 ): TCommentMarkOutcome {
+  if (request.kind === "spot") return applyCommentSpotToDocument(document, request, fieldName);
   if (!request.thread_id || !request.quoted_text) return { applied: false, reason: "invalid" };
 
   const fragment = document.getXmlFragment(fieldName);
@@ -68,8 +80,47 @@ export function applyCommentMarkToDocument(
     return { applied: true };
   }
 
-  document.transact(() => {
-    updateYFragment(document, fragment, result.doc, { mapping: new Map(), isOMark: new Map() });
-  });
+  writeDocument(document, fragment, root, result.doc);
+  return { applied: true };
+}
+
+/**
+ * Apply one spot request to a live document: a zero-width `comment-spot` node
+ * at the gap between prefix and suffix (end-of-document fallback).
+ *
+ * Returns whether the spot is now in the document. The write happens in one Yjs
+ * transaction, so a concurrent edit from another client merges rather than
+ * fights, and a repeated request is harmless.
+ */
+export function applyCommentSpotToDocument(
+  document: Y.Doc,
+  request: TPageCommentMarkRequest,
+  fieldName = "default"
+): TCommentMarkOutcome {
+  if (!request.thread_id) return { applied: false, reason: "invalid" };
+  if (!(request.prefix ?? "").trim() && !(request.suffix ?? "").trim()) {
+    return { applied: false, reason: "invalid" };
+  }
+
+  const fragment = document.getXmlFragment(fieldName);
+  if (fragment.length === 0) return { applied: false, reason: "not_found" };
+
+  const root = yXmlFragmentToProseMirrorRootNode(fragment, bodySchema);
+  const result = applyCommentSpotTargets(
+    root,
+    bodySchema,
+    [{ threadId: request.thread_id, quotedText: "", prefix: request.prefix, suffix: request.suffix }],
+    CommentSpot.name
+  );
+
+  if (!result.applied.includes(request.thread_id)) {
+    return { applied: false, reason: "not_found" };
+  }
+  if (result.doc.eq(root)) {
+    // Already placed: the request is a repeat, and that is success.
+    return { applied: true };
+  }
+
+  writeDocument(document, fragment, root, result.doc);
   return { applied: true };
 }

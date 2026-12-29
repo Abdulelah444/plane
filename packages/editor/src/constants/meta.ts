@@ -14,4 +14,9 @@ export enum CORE_EDITOR_META {
    * the debounced body save.
    */
   SKIP_ON_CHANGE = "skipOnChange",
+  /**
+   * The transaction only changed which comment threads render as resolved
+   * (a DOM class on the anchors), so the comment gutter re-measures.
+   */
+  COMMENT_RESOLVED = "commentResolved",
 }

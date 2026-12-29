@@ -8,14 +8,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 // local imports
-import { CommentMark } from "../../extensions/comment";
+import { CommentMark, CommentSpot } from "../../extensions/comment";
+import { insertCommentSpotAtSelection, getCommentSpotFromSelection, removeCommentSpot } from "../comment-spot";
 import {
   getSelectedPlainText,
   getSelectionContext,
   getCommentThreadAtSelection,
+  getCommentThreadLocations,
   setCommentThreadOnSelection,
   removeCommentThread,
+  revealCommentThread,
   setResolvedCommentThreads,
+  commentThreadSelector,
   COMMENT_THREAD_RESOLVED_CLASS,
 } from "../comment-thread";
 
@@ -25,7 +29,7 @@ const createEditor = (content = "<p></p>") => {
   editor = new Editor({
     element: document.createElement("div"),
     content,
-    extensions: [StarterKit, CommentMark],
+    extensions: [StarterKit, CommentMark, CommentSpot],
   });
   return editor;
 };
@@ -98,5 +102,66 @@ describe("comment-thread helpers", () => {
 
     setResolvedCommentThreads(instance, []);
     expect(mark1!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(false);
+  });
+
+  it("captures prefix and suffix around a collapsed caret", () => {
+    const instance = createEditor("<p>one two three four five</p>");
+    // Position 9 is right before "three".
+    instance.commands.setTextSelection(9);
+    const { prefix, suffix } = getSelectionContext(instance, 4);
+    expect(prefix).toBe("two ");
+    expect(suffix).toBe("thre");
+  });
+
+  it("treats a spot as a thread everywhere a mark works", () => {
+    const instance = createEditor('<p>Before<comment-spot data-comment-thread-id="s-1"></comment-spot> After</p>');
+    // The selector covers both shapes.
+    expect(commentThreadSelector("s-1")).toContain('comment-spot[data-comment-thread-id="s-1"]');
+
+    // Locations list the spot.
+    expect(getCommentThreadLocations(instance).map((entry) => entry.threadId)).toEqual(["s-1"]);
+
+    // Reading the thread at the caret finds the spot (the text starts at 1:
+    // "Before" is 1..7, the spot is at 7, " After" starts at 8).
+    instance.commands.setTextSelection(8);
+    expect(getCommentThreadAtSelection(instance)).toBe("s-1");
+
+    // Resolving dims the spot with the same class.
+    expect(setResolvedCommentThreads(instance, ["s-1"])).toBe(1);
+    const spot = instance.view.dom.querySelector('comment-spot[data-comment-thread-id="s-1"]');
+    expect(spot!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(true);
+    setResolvedCommentThreads(instance, []);
+    expect(spot!.classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(false);
+
+    // Revealing finds the spot anchor.
+    expect(revealCommentThread(instance, "s-1", "instant")).toBe(true);
+
+    // Removing the thread drops the spot node.
+    removeCommentThread(instance, "s-1");
+    expect(instance.getHTML()).not.toContain("data-comment-thread-id");
+  });
+
+  it("inserts a spot at the caret and hands back its id and context", () => {
+    const instance = createEditor("<p>Hello world</p>");
+    instance.commands.setTextSelection(6);
+    const result = insertCommentSpotAtSelection(instance, "s-9");
+
+    expect(result).toEqual({ threadId: "s-9", prefix: "Hello", suffix: " world" });
+    expect(instance.getHTML()).toContain('<comment-spot data-comment-thread-id="s-9"></comment-spot>');
+    expect(instance.state.doc.textContent).toBe("Hello world");
+
+    // The caret stays next to the marker.
+    instance.commands.setTextSelection(7);
+    expect(getCommentSpotFromSelection(instance)).toBe("s-9");
+
+    expect(removeCommentSpot(instance, "s-9")).toBe(true);
+    expect(instance.getHTML()).not.toContain("data-comment-thread-id");
+  });
+
+  it("refuses a caret spot while a range is selected", () => {
+    const instance = createEditor("<p>Hello world</p>");
+    instance.commands.setTextSelection({ from: 1, to: 6 });
+    expect(insertCommentSpotAtSelection(instance, "s-1")).toBeNull();
+    expect(instance.getHTML()).not.toContain("data-comment-thread-id");
   });
 });

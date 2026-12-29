@@ -27,6 +27,30 @@ describe("page comment mark messages", () => {
     });
   });
 
+  it("round-trips a spot request with no quote", () => {
+    const payload = pageCommentMarkPayload({
+      thread_id: "s",
+      quoted_text: "",
+      prefix: "a ",
+      suffix: " b",
+      kind: "spot",
+    });
+
+    expect(parsePageCommentMarkRequest(payload)).toEqual({
+      thread_id: "s",
+      quoted_text: "",
+      prefix: "a ",
+      suffix: " b",
+      kind: "spot",
+    });
+  });
+
+  it("refuses a spot request with no context", () => {
+    expect(
+      parsePageCommentMarkRequest(JSON.stringify({ type: PAGE_COMMENT_MARK_EVENT, thread_id: "s", kind: "spot" }))
+    ).toBeNull();
+  });
+
   it("defaults the context when the client omits it", () => {
     const parsed = parsePageCommentMarkRequest(
       JSON.stringify({ type: PAGE_COMMENT_MARK_EVENT, thread_id: "t", quoted_text: "Friday" })

@@ -20,8 +20,19 @@ export const COMMENT_THREAD_FLASH_CLASS = "comment-thread-flash";
 /** Class applied to resolved threads so their highlight is dropped visually. */
 export const COMMENT_THREAD_RESOLVED_CLASS = "comment-thread-resolved";
 
-/** Selector for every rendered range belonging to a thread. */
-export const commentThreadSelector = (threadId: string) => `mark[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"]`;
+/** Selector for the zero-width spot marker belonging to a thread. */
+export const commentSpotSelector = (threadId: string) =>
+  `comment-spot[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"]`;
+
+/**
+ * Selector for every rendered piece of a thread: the quoted range mark and/or
+ * the zero-width spot marker, whichever the thread was anchored with.
+ */
+export const commentThreadSelector = (threadId: string) =>
+  `mark[${COMMENT_MARK_ATTRIBUTE}="${cssEscape(threadId)}"], ${commentSpotSelector(threadId)}`;
+
+/** Selector for every rendered comment anchor in the document (range or spot). */
+export const COMMENT_THREAD_ANY_SELECTOR = `mark[${COMMENT_MARK_ATTRIBUTE}], comment-spot[${COMMENT_MARK_ATTRIBUTE}]`;
 
 /**
  * `querySelector` needs the value escaped when it contains quotes or backslashes
@@ -45,8 +56,9 @@ export function getSelectedPlainText(editor: Editor): string {
  */
 export function getSelectionContext(editor: Editor, contextLength = 32): { prefix: string; suffix: string } {
   const { state } = editor;
-  const { from, to, empty } = state.selection;
-  if (empty) return { prefix: "", suffix: "" };
+  const { from, to } = state.selection;
+  // A collapsed caret (a spot comment) has the same context around its
+  // position: the text before it and the text after it.
   const textBefore = state.doc.textBetween(Math.max(0, from - contextLength), from, "\n", "\n");
   const textAfter = state.doc.textBetween(to, Math.min(state.doc.content.size, to + contextLength), "\n", "\n");
   return {
@@ -99,15 +111,26 @@ export function getCommentTargetAtSelection(editor: Editor): TCommentAnchorTarge
   return null;
 }
 
-/** The comment thread id of the range the selection currently sits in, if any. */
+/** The comment thread id of the range or spot the selection currently sits in, if any. */
 export function getCommentThreadAtSelection(editor: Editor): string | null {
   const { state } = editor;
   const markType = state.schema.marks.comment;
-  if (!markType) return null;
-  const { from, to } = state.selection;
+  const spotType = state.schema.nodes.commentSpot;
+  const { from, to, empty } = state.selection;
+  if (empty && spotType) {
+    // A caret right before or right after a spot belongs to that spot.
+    for (const pos of [from, from - 1]) {
+      const node = pos >= 0 ? state.doc.nodeAt(pos) : null;
+      if (node && node.type === spotType) return (node.attrs.threadId as string) ?? null;
+    }
+  }
   let threadId: string | null = null;
   state.doc.nodesBetween(from, to, (node) => {
-    if (node.isText) {
+    if (node.type === spotType) {
+      threadId = (node.attrs.threadId as string) ?? null;
+      return false;
+    }
+    if (markType && node.isText) {
       const mark = node.marks.find((candidate) => candidate.type === markType);
       if (mark) {
         threadId = (mark.attrs.threadId as string) ?? null;
@@ -139,12 +162,12 @@ export function getCommentThreadLocations(editor: Editor): TCommentThreadLocatio
   if (!editor) return [];
   const root = editor.view.dom;
   const byThread = new Map<string, TCommentThreadLocation>();
-  const marks = root.querySelectorAll<HTMLElement>("mark[data-comment-thread-id]");
-  marks.forEach((mark) => {
-    const threadId = mark.getAttribute("data-comment-thread-id");
+  const anchors = root.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR);
+  anchors.forEach((anchor) => {
+    const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE);
     if (!threadId) return;
-    const section = mark.closest<HTMLElement>("[data-section-id]");
-    const block = mark.closest<HTMLElement>("[data-block-id]");
+    const section = anchor.closest<HTMLElement>("[data-section-id]");
+    const block = anchor.closest<HTMLElement>("[data-block-id]");
     const existing = byThread.get(threadId);
     if (!existing) {
       byThread.set(threadId, {
@@ -174,13 +197,25 @@ export function setCommentThreadOnSelection(editor: Editor, threadId: string): b
   return editor.chain().setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true).focus().setCommentMark(threadId).run();
 }
 
-/** Remove one thread's comment mark from the whole document. */
+/** Remove one thread's comment mark and spot marker from the whole document. */
 export function removeCommentThread(editor: Editor, threadId: string): boolean {
   if (!threadId) return false;
   const markType = editor.state.schema.marks.comment;
-  if (!markType) return false;
-  const mark = markType.create({ threadId });
-  const tr = editor.state.tr.removeMark(0, editor.state.doc.content.size, mark);
+  const spotType = editor.state.schema.nodes.commentSpot;
+  if (!markType && !spotType) return false;
+  const tr = editor.state.tr;
+  if (markType) tr.removeMark(0, editor.state.doc.content.size, markType.create({ threadId }));
+  if (spotType) {
+    const spots: number[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type === spotType && node.attrs.threadId === threadId) spots.push(pos);
+    });
+    // Delete from the end so earlier positions stay valid.
+    for (let index = spots.length - 1; index >= 0; index -= 1) {
+      const pos = spots[index];
+      tr.delete(pos, pos + editor.state.doc.nodeAt(pos)!.nodeSize);
+    }
+  }
   tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
   editor.view.dispatch(tr);
   return true;
@@ -230,17 +265,25 @@ export function setResolvedCommentThreads(editor: Editor, threadIds: string[]): 
   if (!editor) return 0;
   const resolved = new Set(threadIds);
   let restyled = 0;
-  editor.view.dom.querySelectorAll<HTMLElement>("mark[data-comment-thread-id]").forEach((mark) => {
-    const threadId = mark.getAttribute("data-comment-thread-id") ?? "";
+  editor.view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
+    const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
     const shouldResolve = resolved.has(threadId);
-    const currentlyResolved = mark.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
+    const currentlyResolved = anchor.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
     if (shouldResolve && !currentlyResolved) {
-      mark.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
+      anchor.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
       restyled += 1;
     } else if (!shouldResolve && currentlyResolved) {
-      mark.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
+      anchor.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
       restyled += 1;
     }
   });
+  if (restyled > 0) {
+    // The classes live on DOM nodes, not in the document; a no-op transaction
+    // tells listeners (the comment gutter) that the resolved styling changed.
+    // It changes no content, so `onChange`/`onUpdate` stay silent.
+    const tr = editor.state.tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
+    tr.setMeta(CORE_EDITOR_META.COMMENT_RESOLVED, true);
+    editor.view.dispatch(tr);
+  }
   return restyled;
 }

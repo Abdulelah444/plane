@@ -194,8 +194,15 @@ export type CoreEditorRefApi = {
   getSelectionContext: () => { prefix: string; suffix: string };
   /** The comment thread id under the current selection, if any. */
   getCommentThreadAtSelection: () => string | null;
-  /** Whether any text in the document carries this comment thread id. */
+  /** Whether any text or spot in the document carries this comment thread id. */
   hasCommentThread: (threadId: string) => boolean;
+  /**
+   * Insert a zero-width comment spot at the caret (a generated thread id when
+   * none is given) and return its id plus the caret's prefix/suffix context, so
+   * the host can open a thread on it. Null when a range is selected or the
+   * editor has no spot node.
+   */
+  newCommentAtCaret: (threadId?: string) => { threadId: string; prefix: string; suffix: string } | null;
   /** Apply one comment thread's mark to the selection. */
   setCommentThreadOnSelection: (threadId: string) => boolean;
   /** Remove one comment thread's mark from the whole document. */

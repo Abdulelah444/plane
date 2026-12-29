@@ -9,15 +9,50 @@ import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it } from "vitest";
 // local imports
-import { CommentMark } from "@/extensions/comment";
-import { applyCommentMarkTargets, commentMarkRuns, documentHasThread } from "../comment-mark-doc";
+import { CommentMark, CommentSpot } from "@/extensions/comment";
+import {
+  applyCommentMarkTargets,
+  applyCommentSpotTargets,
+  commentMarkRuns,
+  documentHasSpot,
+  documentHasThread,
+  findSpotGap,
+} from "../comment-mark-doc";
 
-const schema = getSchema([StarterKit, CommentMark]);
+const schema = getSchema([StarterKit, CommentMark, CommentSpot]);
 let editor: Editor | undefined;
 
 const docFrom = (content: string) => {
-  editor = new Editor({ element: document.createElement("div"), content, extensions: [StarterKit, CommentMark] });
+  editor = new Editor({
+    element: document.createElement("div"),
+    content,
+    extensions: [StarterKit, CommentMark, CommentSpot],
+  });
   return editor.state.doc;
+};
+
+/** The visible text before the first spot for a thread, and after it. */
+const spotAround = (doc: ReturnType<typeof docFrom>, threadId: string): { before: string; after: string } | null => {
+  let result: { before: string; after: string } | null = null;
+  doc.descendants((node, pos) => {
+    if (result) return false;
+    if (node.type.name === "commentSpot" && node.attrs.threadId === threadId) {
+      result = {
+        before: doc.textBetween(0, pos, "\n", "\n"),
+        after: doc.textBetween(pos + node.nodeSize, doc.content.size, "\n", "\n"),
+      };
+    }
+    return undefined;
+  });
+  return result;
+};
+
+const spotIds = (doc: ReturnType<typeof docFrom>): string[] => {
+  const ids: string[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === "commentSpot") ids.push(node.attrs.threadId as string);
+  });
+  return ids;
 };
 
 const markedText = (doc: ReturnType<typeof docFrom>, threadId: string): string => {
@@ -120,5 +155,84 @@ describe("comment marks on a ProseMirror document", () => {
     expect(runs.map((run) => run.text)).toEqual(["ab", "cd"]);
     // One space stands in for the block boundary.
     expect(runs[1].start).toBe(3);
+  });
+});
+
+describe("comment spots on a ProseMirror document", () => {
+  const BODY = "The release train ships every Friday at noon and rolls out to canary first.";
+
+  it("places a spot at the gap between prefix and suffix", () => {
+    const result = applyCommentSpotTargets(docFrom(`<p>${BODY}</p>`), schema, [
+      { threadId: "s-1", quotedText: "", prefix: "ships every ", suffix: " and rolls" },
+    ]);
+
+    expect(result.applied).toEqual(["s-1"]);
+    expect(result.unplaced).toEqual([]);
+    expect(documentHasSpot(result.doc, "commentSpot", "s-1")).toBe(true);
+    expect(spotAround(result.doc, "s-1")).toEqual({
+      before: "The release train ships every ",
+      after: "Friday at noon and rolls out to canary first.",
+    });
+    // Zero-width: the visible text never changes.
+    expect(result.doc.textContent).toBe(BODY);
+  });
+
+  it("is harmless when the same spot request is repeated", () => {
+    const first = applyCommentSpotTargets(docFrom(`<p>${BODY}</p>`), schema, [
+      { threadId: "s-1", quotedText: "", prefix: "ships every ", suffix: " and rolls" },
+    ]);
+    const second = applyCommentSpotTargets(first.doc, schema, [
+      { threadId: "s-1", quotedText: "", prefix: "ships every ", suffix: " and rolls" },
+    ]);
+
+    expect(second.applied).toEqual(["s-1"]);
+    expect(second.doc).toBe(first.doc);
+    expect(spotIds(second.doc)).toEqual(["s-1"]);
+  });
+
+  it("falls back to the end of the document when the context is gone", () => {
+    const result = applyCommentSpotTargets(docFrom("<p>Hello world</p>"), schema, [
+      { threadId: "s-1", quotedText: "", prefix: "nowhere", suffix: "either" },
+    ]);
+
+    expect(result.applied).toEqual(["s-1"]);
+    expect(result.unplaced).toEqual([]);
+    expect(spotAround(result.doc, "s-1")).toEqual({ before: "Hello world", after: "" });
+  });
+
+  it("reports a target with no context or no id as unplaced instead of crashing", () => {
+    const doc = docFrom("<p>Hello world</p>");
+    const result = applyCommentSpotTargets(doc, schema, [
+      { threadId: "s-empty", quotedText: "", prefix: "  ", suffix: "" },
+      { threadId: "", quotedText: "", prefix: "Hello", suffix: "" },
+    ]);
+
+    expect(result.applied).toEqual([]);
+    expect(result.unplaced).toEqual(["s-empty", ""]);
+    expect(result.doc).toBe(doc);
+  });
+
+  it("uses the surrounding context to pick the right repeated spot", () => {
+    const html = "<p>alpha one two alpha one three</p>";
+    const result = applyCommentSpotTargets(docFrom(html), schema, [
+      { threadId: "s-1", quotedText: "", prefix: "alpha one ", suffix: "three" },
+    ]);
+
+    expect(spotAround(result.doc, "s-1")).toEqual({ before: "alpha one two alpha one ", after: "three" });
+  });
+
+  it("picks the best gap in the shared helper", () => {
+    // The second "alpha one " ends at 24, right before "three".
+    expect(findSpotGap("alpha one two alpha one three", "alpha one ", "three")).toBe(24);
+    expect(findSpotGap("hello", "missing", "gone")).toBeNull();
+  });
+
+  it("places a spot on a document with a single empty paragraph", () => {
+    const result = applyCommentSpotTargets(docFrom("<p></p>"), schema, [
+      { threadId: "s-1", quotedText: "", prefix: "", suffix: "anything" },
+    ]);
+
+    expect(result.applied).toEqual(["s-1"]);
+    expect(documentHasSpot(result.doc, "commentSpot", "s-1")).toBe(true);
   });
 });

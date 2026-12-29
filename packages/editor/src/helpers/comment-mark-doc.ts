@@ -69,6 +69,183 @@ export function documentHasThread(doc: ProseMirrorNode, markName: string, thread
   return found;
 }
 
+/** Whether the document already holds a `comment-spot` node for the thread id. */
+export function documentHasSpot(doc: ProseMirrorNode, spotName: string, threadId: string): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found) return false;
+    if (node.type.name === spotName && (node.attrs.threadId as string) === threadId) found = true;
+    return undefined;
+  });
+  return found;
+}
+
+/** Whether an inline `node` of this type can be inserted at `pos`. */
+function canInsertAt(doc: ProseMirrorNode, pos: number, nodeType: Schema["nodes"][string]): boolean {
+  if (pos < 0 || pos > doc.content.size) return false;
+  const $pos = doc.resolve(pos);
+  return $pos.parent.canReplaceWith($pos.index(), $pos.index(), nodeType);
+}
+
+/** Length of the common suffix of `a` and `b`. */
+function commonSuffixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let index = 0;
+  while (index < limit && a[a.length - 1 - index] === b[b.length - 1 - index]) index += 1;
+  return index;
+}
+
+/** Length of the common prefix of `a` and `b`. */
+function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let index = 0;
+  while (index < limit && a[index] === b[index]) index += 1;
+  return index;
+}
+
+/**
+ * The best gap in `visible` where `prefix` ends and `suffix` begins, or null
+ * when neither side of the context is present.
+ *
+ * Mirrors the HTML placement in the API: every occurrence of the prefix end or
+ * the suffix start is a candidate, the one with the most matching context wins,
+ * and ties pick the earlier gap.
+ */
+export function findSpotGap(visible: string, prefix = "", suffix = ""): number | null {
+  const anchors: number[] = [];
+  if (prefix) {
+    let from = 0;
+    while (from <= visible.length) {
+      const at = visible.indexOf(prefix, from);
+      if (at === -1) break;
+      anchors.push(at + prefix.length);
+      from = at + 1;
+    }
+  }
+  if (suffix) {
+    let from = 0;
+    while (from <= visible.length) {
+      const at = visible.indexOf(suffix, from);
+      if (at === -1) break;
+      anchors.push(at);
+      from = at + 1;
+    }
+  }
+  if (anchors.length === 0) return null;
+
+  const unique = Array.from(new Set(anchors));
+  const score = (position: number): number => {
+    let total = 0;
+    if (prefix) total += commonSuffixLength(visible.slice(0, position), prefix);
+    if (suffix) total += commonPrefixLength(visible.slice(position), suffix);
+    return total;
+  };
+  return unique.reduce((best, position) => (score(position) > score(best) ? position : best), unique[0]);
+}
+
+/** The text run a spot at `gap` sits in, with the offset inside that run. */
+function locateSpotGap(runs: CommentMarkRun<{ pos: number }>[], gap: number): { pos: number; offset: number } | null {
+  if (runs.length === 0) return null;
+  // A gap at a run boundary belongs to the run whose end it is (the text before
+  // the caret), matching where the caret sits in the editor.
+  for (const run of runs) {
+    if (run.start <= gap && gap < run.start + run.text.length) {
+      return { pos: run.source.pos, offset: gap - run.start };
+    }
+  }
+  const last = runs[runs.length - 1];
+  if (gap === last.start + last.text.length) {
+    return { pos: last.source.pos, offset: last.text.length };
+  }
+  return null;
+}
+
+/**
+ * Where an inline spot with no matching context goes: the end of the last
+ * textblock, so the node stays inline, or the end of the document when there
+ * is no textblock at all.
+ */
+function endOfDocPos(doc: ProseMirrorNode): number {
+  let endPos: number | null = null;
+  doc.descendants((node, pos) => {
+    if (node.isTextblock) {
+      endPos = pos + node.nodeSize - 1;
+      return false;
+    }
+    return undefined;
+  });
+  return endPos ?? doc.content.size;
+}
+
+/**
+ * Place one zero-width `comment-spot` node at the gap between prefix and suffix
+ * (or at the end of the document when neither side can be found), and report
+ * whether anything was placed.
+ *
+ * Mirrors `applyCommentSpotTargets` and the API's HTML placement: the document
+ * is left alone when the spot is already there (idempotent), and a spot request
+ * whose context is gone still lands at the end rather than vanishing.
+ */
+export function applyCommentSpotTargets(
+  doc: ProseMirrorNode,
+  schema: Schema,
+  targets: CommentMarkTarget[],
+  spotName = "commentSpot"
+): TApplyCommentMarksResult {
+  // Use the document's own schema so the node type is the one its nodes compare
+  // against (a structurally identical schema from `getSchema` is a different
+  // set of type objects).
+  const docSchema = doc.type.schema ?? schema;
+  const spotType = docSchema.nodes[spotName];
+  if (!spotType) {
+    return { doc, applied: [], unplaced: targets.map((target) => target.threadId) };
+  }
+
+  // Work on a live transaction: positions are re-read for every spot from the
+  // document as it is, so a spot placed earlier never shifts a later one.
+  const state = EditorState.create({ doc, schema: docSchema, selection: TextSelection.atStart(doc) });
+  const transaction = state.tr;
+  const applied: string[] = [];
+  const unplaced: string[] = [];
+
+  for (const target of targets) {
+    if (!target.threadId) {
+      unplaced.push(target.threadId);
+      continue;
+    }
+    if (documentHasSpot(transaction.doc, spotName, target.threadId)) {
+      applied.push(target.threadId);
+      continue;
+    }
+    // A spot needs at least one side of context, the same rule the API applies.
+    if (!(target.prefix ?? "").trim() && !(target.suffix ?? "").trim()) {
+      unplaced.push(target.threadId);
+      continue;
+    }
+
+    const runs = commentMarkRuns(transaction.doc, "comment");
+    const visible = runs.map((run) => run.text).join("");
+    const gap = findSpotGap(visible, target.prefix, target.suffix);
+    const positioned = gap === null ? null : locateSpotGap(runs, gap);
+    const spot = spotType.create({ threadId: target.threadId });
+
+    // Prefer the gap between prefix and suffix; when the context is gone (or
+    // there is no text at all), fall back to the end of the document so the
+    // thread stays visible instead of vanishing.
+    const insertPos = positioned ? positioned.pos + positioned.offset : endOfDocPos(transaction.doc);
+    if (!canInsertAt(transaction.doc, insertPos, spotType)) {
+      unplaced.push(target.threadId);
+      continue;
+    }
+    transaction.insert(insertPos, spot);
+    applied.push(target.threadId);
+  }
+
+  if (applied.length === 0) return { doc, applied, unplaced };
+  const next = transaction.doc;
+  return { doc: next.eq(doc) ? doc : next, applied, unplaced };
+}
+
 /**
  * Apply every target the document can hold and report what happened.
  *

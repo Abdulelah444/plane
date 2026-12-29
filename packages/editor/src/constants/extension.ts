@@ -13,6 +13,7 @@ export enum CORE_EXTENSIONS {
   CODE_BLOCK = "codeBlock",
   CODE_INLINE = "code",
   COMMENT_MARK = "comment",
+  COMMENT_SPOT = "commentSpot",
   CUSTOM_COLOR = "customColor",
   CUSTOM_IMAGE = "imageComponent",
   CUSTOM_LINK = "link",

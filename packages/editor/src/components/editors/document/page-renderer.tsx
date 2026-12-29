@@ -15,6 +15,7 @@ import {
   EditorContainer,
   EditorContentWrapper,
 } from "@/components/editors";
+import { CommentGutter } from "@/components/editors/comment-gutter";
 import { BlockMenu, EditorBubbleMenu, EditorWritingMenu } from "@/components/menus";
 // types
 import type { TCollabValue } from "@/contexts";
@@ -106,6 +107,12 @@ export function PageRenderer(props: Props) {
             state={state}
           >
             <EditorContentWrapper editor={editor} id={id} tabIndex={tabIndex} />
+            {/* Word-style margin bubbles, page editors only: issue descriptions stay plain. */}
+            <CommentGutter
+              editor={editor}
+              onCommentThreadClick={selectionActions?.onCommentThreadClick}
+              label={selectionActions?.commentLabel}
+            />
             <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
             {editor.isEditable && !isTouchDevice && (
               <div>

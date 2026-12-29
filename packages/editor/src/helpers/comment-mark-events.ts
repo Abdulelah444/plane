@@ -19,12 +19,17 @@
  * what lets two people anchor while they edit.
  */
 
-/** A range a page comment is anchored to; sent by a client that just posted a comment. */
+/**
+ * A range or spot a page comment is anchored to; sent by a client that just
+ * posted a comment. `kind: "spot"` carries no quote: it places a
+ * `comment-spot` node at the gap between `prefix` and `suffix`.
+ */
 export type TPageCommentMarkRequest = {
   thread_id: string;
-  quoted_text: string;
+  quoted_text?: string;
   prefix?: string;
   suffix?: string;
+  kind?: "range" | "spot";
 };
 
 export const PAGE_COMMENT_MARK_EVENT = "page_comment_mark";
@@ -94,13 +99,21 @@ export function parsePageCommentMarkRequest(payload: string): TPageCommentMarkRe
     if (message.type !== PAGE_COMMENT_MARK_EVENT) return null;
     const threadId = message.thread_id;
     const quotedText = message.quoted_text;
-    if (typeof threadId !== "string" || typeof quotedText !== "string") return null;
-    return {
+    const kind = message.kind === "spot" ? "spot" : "range";
+    // A spot has no quote; only a range requires one.
+    if (typeof threadId !== "string") return null;
+    if (kind === "range" && typeof quotedText !== "string") return null;
+    const prefix = typeof message.prefix === "string" ? message.prefix : "";
+    const suffix = typeof message.suffix === "string" ? message.suffix : "";
+    if (kind === "spot" && !prefix.trim() && !suffix.trim()) return null;
+    const request: TPageCommentMarkRequest = {
       thread_id: threadId,
-      quoted_text: quotedText,
-      prefix: typeof message.prefix === "string" ? message.prefix : "",
-      suffix: typeof message.suffix === "string" ? message.suffix : "",
+      quoted_text: typeof quotedText === "string" ? quotedText : "",
+      prefix,
+      suffix,
     };
+    if (kind === "spot") request.kind = "spot";
+    return request;
   } catch {
     return null;
   }

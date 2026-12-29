@@ -19,7 +19,10 @@ export * from "@/constants/common";
 export * from "@/helpers/common";
 export * from "@/helpers/yjs-utils";
 export {
+  COMMENT_THREAD_ANY_SELECTOR,
   COMMENT_THREAD_FLASH_CLASS,
+  COMMENT_THREAD_RESOLVED_CLASS,
+  commentSpotSelector,
   commentThreadSelector,
   flashCommentThread,
   getCommentThreadAtSelection,
@@ -30,9 +33,12 @@ export {
   removeCommentThread,
   revealCommentThread,
   scrollToCommentThread,
+  setResolvedCommentThreads,
   setCommentThreadOnSelection,
 } from "@/helpers/comment-thread";
 export type { TCommentThreadLocation } from "@/helpers/comment-thread";
+export { collectCommentGutterItems, sortGutterBubbles } from "@/helpers/comment-gutter";
+export type { TCommentGutterBubble, TCommentGutterItem } from "@/helpers/comment-gutter";
 
 export { CORE_EXTENSIONS } from "@/constants/extension";
 export { ADDITIONAL_EXTENSIONS } from "@/constants/extensions";
@@ -42,7 +48,7 @@ export * from "@/types";
 
 // additional exports
 export { TrailingNode } from "@/extensions/trailing-node";
-export { CommentMark, CommentMarkExtension, COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
+export { CommentMark, CommentMarkExtension, CommentSpot, COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 export {
   PAGE_COMMENT_MARK_EVENT,
   PAGE_COMMENT_MARK_RESULT_EVENT,
@@ -52,9 +58,19 @@ export {
   waitForPageCommentMark,
 } from "@/helpers/comment-mark-events";
 export type { TPageCommentMarkRequest, TPageCommentMarkResult } from "@/helpers/comment-mark-events";
-export { applyCommentMarkTargets, commentMarkRuns, documentHasThread } from "@/helpers/comment-mark-doc";
+export {
+  applyCommentMarkTargets,
+  applyCommentSpotTargets,
+  commentMarkRuns,
+  documentHasSpot,
+  documentHasThread,
+  findSpotGap,
+} from "@/helpers/comment-mark-doc";
 export type { TApplyCommentMarksResult } from "@/helpers/comment-mark-doc";
-export type { CommentMarkOptions } from "@/extensions/comment";
+export type { CommentMarkOptions, CommentSpotOptions } from "@/extensions/comment";
+export { CommentGutter } from "@/components/editors/comment-gutter";
+export { getCommentSpotFromSelection, insertCommentSpotAtSelection, removeCommentSpot } from "@/helpers/comment-spot";
+export type { TCommentSpotInsertResult } from "@/helpers/comment-spot";
 export { AISectionExtension, ESectionAttributeNames, ESectionLayout, ESectionStatus } from "@/extensions/ai-section";
 export { DataBlockExtension } from "@/extensions/data-block/extension";
 export type { TDataBlockCommentHandlers } from "@/extensions/data-block/extension";

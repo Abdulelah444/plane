@@ -155,3 +155,6 @@ export const CommentMark = Mark.create<CommentMarkOptions>({
 });
 
 export const CommentMarkExtension = CommentMark;
+
+export { CommentSpot } from "./spot";
+export type { CommentSpotOptions } from "./spot";

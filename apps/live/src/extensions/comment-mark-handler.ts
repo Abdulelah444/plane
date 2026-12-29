@@ -43,6 +43,7 @@ export class CommentMarkHandler implements Extension {
           quoted_text: data.quoted_text,
           prefix: data.prefix ?? "",
           suffix: data.suffix ?? "",
+          ...(data.kind === "spot" ? ({ kind: "spot" } as const) : {}),
         });
         logger.info(
           `[COMMENT_MARK_HANDLER] Applied mark ${data.thread_id} to ${data.docId}: ${String(outcome.applied)}`

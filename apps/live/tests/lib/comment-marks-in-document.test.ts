@@ -11,12 +11,14 @@ import { describe, expect, it } from "vitest";
 // plane imports
 import {
   CommentMark,
+  CommentSpot,
   CoreEditorExtensionsWithoutProps,
   DocumentEditorExtensionsWithoutProps,
   parsePageCommentMarkRequest,
   pageCommentMarkPayload,
 } from "@plane/editor/lib";
-import { applyCommentMarkToDocument } from "@/lib/comment-marks-in-document";
+import { applyCommentMarkToDocument, applyCommentSpotToDocument } from "@/lib/comment-marks-in-document";
+import { onStateless } from "@/lib/stateless";
 
 const schema = getSchema([...CoreEditorExtensionsWithoutProps, ...DocumentEditorExtensionsWithoutProps]);
 
@@ -51,6 +53,23 @@ const markedText = (doc: Y.Doc, threadId: string): string => {
     }
   });
   return text;
+};
+
+/** Whether a thread's spot node is in the document, and the text on each side of it. */
+const spotAround = (doc: Y.Doc, threadId: string): { before: string; after: string } | null => {
+  const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment("default"), schema);
+  let found: { before: string; after: string } | null = null;
+  root.descendants((node, pos) => {
+    if (found) return false;
+    if (node.type.name === CommentSpot.name && node.attrs.threadId === threadId) {
+      found = {
+        before: root.textBetween(0, pos, "\n", "\n"),
+        after: root.textBetween(pos + node.nodeSize, root.content.size, "\n", "\n"),
+      };
+    }
+    return undefined;
+  });
+  return found;
 };
 
 describe("comment marks in a collaborative document", () => {
@@ -146,5 +165,166 @@ describe("comment marks in a collaborative document", () => {
       applied: false,
       reason: "not_found",
     });
+  });
+});
+
+const spotRequest = (threadId: string) => ({
+  thread_id: threadId,
+  quoted_text: "",
+  prefix: "ships every ",
+  suffix: " and rolls",
+  kind: "spot" as const,
+});
+
+describe("comment spots in a collaborative document", () => {
+  it("places a spot between prefix and suffix in the document", () => {
+    const doc = bodyDocument("<p>The release train ships every Friday at noon and rolls out to canary first.</p>");
+
+    const outcome = applyCommentSpotToDocument(doc, spotRequest("s-1"));
+
+    expect(outcome).toEqual({ applied: true });
+    expect(spotAround(doc, "s-1")).toEqual({
+      before: "The release train ships every ",
+      after: "Friday at noon and rolls out to canary first.",
+    });
+  });
+
+  it("dispatches a spot request sent through the mark entry point", () => {
+    const doc = bodyDocument("<p>The release train ships every Friday at noon and rolls out to canary first.</p>");
+
+    const outcome = applyCommentMarkToDocument(doc, spotRequest("s-1"));
+
+    expect(outcome).toEqual({ applied: true });
+    expect(spotAround(doc, "s-1")).not.toBeNull();
+  });
+
+  it("round-trips a spot to a second client and merges under a concurrent edit", () => {
+    const server = bodyDocument("<p>The release train ships every Friday at noon and rolls out to canary first.</p>");
+    const clientA = new Y.Doc();
+    Y.applyUpdate(clientA, Y.encodeStateAsUpdate(server));
+
+    // The server places the spot while client A edits the same paragraph.
+    applyCommentSpotToDocument(server, spotRequest("s-1"));
+    const paragraph = clientA.getXmlFragment("default").get(0) as Y.XmlElement;
+    const text = paragraph.get(0) as Y.XmlText;
+    text.insert(0, "Heads up: ");
+
+    // Both sides exchange updates in either order.
+    Y.applyUpdate(clientA, Y.encodeStateAsUpdate(server));
+    Y.applyUpdate(server, Y.encodeStateAsUpdate(clientA));
+
+    for (const doc of [server, clientA]) {
+      const around = spotAround(doc, "s-1");
+      expect(around).not.toBeNull();
+      expect(around!.before.endsWith("ships every ")).toBe(true);
+      expect(around!.after.startsWith("Friday at noon and rolls")).toBe(true);
+      const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment("default"), schema);
+      expect(root.textContent).toContain("Heads up: ");
+    }
+  });
+
+  it("is harmless when the same spot request is repeated", () => {
+    const doc = bodyDocument("<p>The release train ships every Friday at noon and rolls out to canary first.</p>");
+    applyCommentSpotToDocument(doc, spotRequest("s-1"));
+    const before = Y.encodeStateVector(doc);
+
+    const again = applyCommentSpotToDocument(doc, spotRequest("s-1"));
+
+    expect(again).toEqual({ applied: true });
+    expect(Y.encodeStateVector(doc)).toEqual(before);
+  });
+
+  it("falls back to the end of the document when the context is gone", () => {
+    const doc = bodyDocument("<p>Hello world</p>");
+
+    const outcome = applyCommentSpotToDocument(doc, { ...spotRequest("s-1"), prefix: "nowhere", suffix: "either" });
+
+    expect(outcome).toEqual({ applied: true });
+    expect(spotAround(doc, "s-1")).toEqual({ before: "Hello world", after: "" });
+  });
+
+  it("refuses a spot without context or a thread id", () => {
+    const doc = bodyDocument("<p>Hello world</p>");
+    expect(applyCommentSpotToDocument(doc, { thread_id: "s-1", prefix: "", suffix: "" })).toEqual({
+      applied: false,
+      reason: "invalid",
+    });
+    expect(applyCommentSpotToDocument(doc, { thread_id: "", prefix: "Hello", suffix: "" })).toEqual({
+      applied: false,
+      reason: "invalid",
+    });
+  });
+
+  it("refuses a document with no body yet", () => {
+    const doc = new Y.Doc();
+    expect(applyCommentSpotToDocument(doc, spotRequest("s-1"))).toEqual({ applied: false, reason: "not_found" });
+  });
+
+  it("reads a spot request out of the stateless payload", () => {
+    const payload = pageCommentMarkPayload({
+      thread_id: "s-1",
+      quoted_text: "",
+      prefix: "ships every ",
+      suffix: " and rolls",
+      kind: "spot",
+    });
+
+    expect(parsePageCommentMarkRequest(payload)).toEqual({
+      thread_id: "s-1",
+      quoted_text: "",
+      prefix: "ships every ",
+      suffix: " and rolls",
+      kind: "spot",
+    });
+  });
+
+  it("refuses a spot request with no context", () => {
+    const payload = JSON.stringify({ type: "page_comment_mark", thread_id: "s-1", kind: "spot" });
+    expect(parsePageCommentMarkRequest(payload)).toBeNull();
+  });
+});
+
+describe("stateless spot requests", () => {
+  it("applies a client spot request to the shared document and answers the requester", async () => {
+    const document = bodyDocument("<p>The release train ships every Friday at noon and rolls out to canary first.</p>");
+    const sent: string[] = [];
+    const connection = {
+      readOnly: false,
+      sendStateless: (payload: string) => {
+        sent.push(payload);
+      },
+    };
+
+    await onStateless({
+      payload: pageCommentMarkPayload({
+        thread_id: "s-9",
+        quoted_text: "",
+        prefix: "ships every ",
+        suffix: " and rolls",
+        kind: "spot",
+      }),
+      document,
+      connection,
+    } as never);
+
+    expect(spotAround(document, "s-9")).not.toBeNull();
+    expect(JSON.parse(sent[0])).toEqual({
+      type: "page_comment_mark_result",
+      thread_id: "s-9",
+      applied: true,
+    });
+  });
+
+  it("does not let a read-only connection write a spot", async () => {
+    const document = bodyDocument("<p>Hello world</p>");
+    const sent: string[] = [];
+    await onStateless({
+      payload: pageCommentMarkPayload({ thread_id: "s-1", quoted_text: "", prefix: "Hello", suffix: "", kind: "spot" }),
+      document,
+      connection: { readOnly: true, sendStateless: (payload: string) => sent.push(payload) },
+    } as never);
+
+    expect(spotAround(document, "s-1")).toBeNull();
+    expect(sent).toEqual([]);
   });
 });
