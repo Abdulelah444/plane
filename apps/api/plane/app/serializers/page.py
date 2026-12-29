@@ -203,10 +203,10 @@ class PageCommentSerializer(BaseSerializer):
     The anchor travels the same way as a work item comment's anchor
     (``thread_id``/``quoted_text``/``prefix``/``suffix``/``resolved_at``) even
     though it is stored flat on the row, so the client renders both from one
-    component. ``thread_id`` is client-generated for anchored threads and
-    server-generated for general discussion threads; it is not a UUID field:
-    page threads live inside the collaborative document and never need a
-    database id.
+    component. ``thread_id`` is client-generated for range and spot threads and
+    is not a UUID field: page threads live inside the collaborative document and
+    never need a database id. Every thread is a range or a spot (the legacy
+    general kind was removed by migration 0194).
     """
 
     actor_detail = UserLiteSerializer(read_only=True, source="actor")
@@ -224,6 +224,7 @@ class PageCommentSerializer(BaseSerializer):
             "anchors",
             "anchor_kind",
             "thread_id",
+            "idempotency_key",
             "resolved_at",
             "resolved_by",
             "edited_at",
@@ -246,22 +247,19 @@ class PageCommentSerializer(BaseSerializer):
 
     @staticmethod
     def _kind(obj):
-        # Legacy general threads have no anchor_kind and no quote/context; a
-        # range anchored row predates anchor_kind and is still a range.
+        # Every thread is a range or a spot (migration 0194 removed the legacy
+        # general kind and added the check constraint): a row that predates
+        # anchor_kind but carries a quote is still a range.
         if obj.anchor_kind in ("range", "spot"):
             return obj.anchor_kind
-        if obj.quoted_text:
-            return "range"
-        return None
+        return "range" if obj.quoted_text else "spot"
 
     def get_anchors(self, obj):
         # The first anchor is the flat row (the single-anchor fast path); any
-        # further anchors live in the `extra_anchors` JSON list. A comment on an
-        # unanchored (general discussion) thread carries a thread_id but no
-        # quoted range, so it has no anchor to report.
+        # further anchors live in the `extra_anchors` JSON list.
         anchors = []
         kind = self._kind(obj)
-        if obj.thread_id and kind is not None:
+        if obj.thread_id:
             anchors.append(
                 {
                     "kind": kind,

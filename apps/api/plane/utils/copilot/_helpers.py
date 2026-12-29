@@ -34,6 +34,7 @@ from plane.db.models import (
     WorkspaceUserLink,
 )
 from plane.utils.copilot_registry import apply_issue_filters
+from plane.utils.copilot_registry import entity as _registry_entity
 
 # Used by ``get_project_context`` and the list readers to bound context size.
 MAX_CONTEXT_ITEMS = 30
@@ -1019,6 +1020,25 @@ _TARGET_KEYS = (
 # On a work item, these are the item itself — read bare ("Reading OWNIT-12").
 _WORK_ITEM_WORDS = ("identifier", "id", "name")
 
+# The keys that name one object by a machine id. A uuid is never printed: it is
+# resolved to the object's human name first (or, failing that, its noun).
+_ID_KEYS = ("id", "identifier")
+
+# How a resolved id reads in front of its name: "Reading the project \"OWNIT\"".
+# The article is already there ("the project"), so the line never repeats it.
+# The words that start a noun phrase rather than an object's name.
+_ARTICLES = frozenset({"a", "an", "the"})
+
+_NOUN_PHRASE = {
+    "work_item": "work item",
+    "page": "the page",
+    "cycle": "the cycle",
+    "view": "the view",
+    "label": "the label",
+    "state": "the state",
+    "project": "the project",
+}
+
 # Keys that head a search rather than name one item.
 _QUERY_KEYS = ("query",)
 
@@ -1059,16 +1079,20 @@ def target_phrase(entity_key, args) -> str:
     project", "work items" — never "the work items"). Resolution order:
 
     1. a human identifier or name from the arguments: "page \"Renewals\"",
-       "the OWNIT project", "work items matching \"tenancy\"", "OWNIT-12";
-    2. the entity's plain plural when only ids were given ("work items"), so a
-       UUID never reaches the panel;
-    3. ``"this item"`` when even the entity is unknown, so the line still reads.
+       "the OWNIT project", "work items matching \"tenancy\""; a work item's
+       identifier is read bare ("OWNIT-12");
+    2. only an id: it resolves to the object's human name ("the project
+       \"OWNIT\""), or to the object's noun when nothing resolves. An id is
+       never printed;
+    3. no selector at all: the entity's noun ("pages", "a page"), and
+       ``"this item"`` when even the entity is unknown.
 
-    Never raises: a malformed key or arguments object yields the fallback.
+    A ``get`` whose only selector is a project identifier is reading that
+    project, not searching inside it — the model sends ``query`` for a scope as
+    often as for a search. Never raises: a malformed key or arguments object
+    yields the fallback.
     """
     try:
-        from plane.utils.copilot_registry import entity as _registry_entity
-
         raw_key = entity_key if isinstance(entity_key, str) else ""
         spec = _registry_entity(raw_key.strip())
         # Prefer the registry key and plural; a bare or unknown key still gets a
@@ -1087,6 +1111,9 @@ def target_phrase(entity_key, args) -> str:
             singular = plural[:-1]
         else:
             singular = plural if plural and plural != "items" else "item"
+        # The phrase when nothing at all can be named ("a page", "the file").
+        article = _NOUN_ARTICLES.get(singular, "the")
+        noun = f"{article} {singular}"
 
         args = args if isinstance(args, dict) else {}
         # Filters nest the scope (project_id) and the target (query, id…).
@@ -1096,43 +1123,112 @@ def target_phrase(entity_key, args) -> str:
             filters = nested
         section = _clean_step_text(args.get("section"))
 
-        def pick(keys) -> str:
+        def raw(name):
+            """The value a key was given, filters first, as the model sent it."""
             for source in (filters, args):
-                for name in keys:
-                    found = _clean_step_text(source.get(name))
-                    if found:
-                        return found
+                value = (source or {}).get(name)
+                if value not in (None, ""):
+                    return value
+            return None
+
+        def pick(keys) -> str:
+            """The first printable value among ``keys``; an id is not printable."""
+            for name in keys:
+                found = _clean_step_text(raw(name))
+                if found:
+                    return found
             return ""
 
-        # The first key actually supplied decides how the phrase reads:
-        # a scope ("pages in OWNIT"), a search ("pages matching …") or a named
-        # target ("page \"Renewals\"").
-        first = next(
-            (name for name in _TARGET_KEYS if _clean_step_text(filters.get(name)) or _clean_step_text(args.get(name))),
+        # The first key carrying a value decides how the phrase reads, so a
+        # scope ("the OWNIT project") wins over the target it scopes, and a
+        # search ("pages matching …") over a bare entity. An id carries a value
+        # without being printable, which is why it is resolved rather than read.
+        supplied = tuple(name for name in _TARGET_KEYS if raw(name) not in (None, ""))
+        first = supplied[0] if supplied else ""
+
+        # A call that named an object by its machine id still names it: the id
+        # resolves to the object's human name, and an id is never printed.
+        id_key = next(
+            (name for name in _ID_KEYS if raw(name) not in (None, "") and _is_uuid(str(raw(name)).strip())),
             "",
         )
+        if id_key:
+            value = _reference_name(key, raw(id_key), "name")
+            if key == "work_item":
+                # A work item reads as itself: "OWNIT-12", or "the work item".
+                if value and value.split()[0] not in _ARTICLES:
+                    return _with_section(value, section)
+                return _with_section("the work item", section)
+            if value and value.split()[0] not in _ARTICLES:
+                # "Reading the project \"OWNIT\"" — the object it touched, named.
+                return _with_section(f'{_NOUN_PHRASE.get(key, "the " + singular)} "{value}"', section)
+            if len(supplied) == 1:
+                # Nothing resolved and it named nothing else: the object's noun.
+                return _with_section(noun, section)
+
         target = pick(_TARGET_KEYS)
-        if not target:  # only UUIDs were given: say the noun, never the id
-            # "Reading page", not "Reading pages": one item is named or implied.
-            phrase = plural if first in _QUERY_KEYS else ("an item" if singular == "item" else f"a {singular}")
-        elif key == "work_item" and first in _WORK_ITEM_WORDS:
+
+        # A scope is named by the project's identifier. A scope whose id did not
+        # resolve is not a name: the listing says its noun ("pages"), never
+        # "the a page project".
+        scope_name = ""
+        scoped = next((name for name in _SCOPE_KEYS if raw(name) not in (None, "")), "")
+        if scoped:
+            scope_name = _reference_name("project", raw(scoped), "name")
+            if not scope_name or scope_name.split()[0] in _ARTICLES:
+                scope_name = ""
+            elif first not in _TARGET_KEYS or first == "project_id":
+                # No target at all, so the scope is the subject ("the OWNIT
+                # project"). A call that named its target keeps it ("page
+                # \"Renewals\""), and a search keeps its words ("pages
+                # matching …").
+                first = scoped
+                target = scope_name
+            if not scope_name and first not in _QUERY_KEYS:
+                # A scope that is not a name names nothing: the listing says
+                # its noun ("pages"), never "the a page project".
+                target = ""
+                first = ""
+
+        scoped_on_a_project = (
+            first == "query"
+            and bool(filters.get("project_id") or args.get("project_id"))
+            and bool(re.fullmatch(r"[A-Z][A-Z0-9_]{1,15}", target or ""))
+        )
+
+        if not target:  # no target at all: the entity's noun, never an id
+            # A listing reads "pages"; one read reads "a page".
+            if first in _QUERY_KEYS or not first:
+                return _with_section(plural, section)
+            phrase = "an item" if singular == "item" else f"a {singular}"
+        elif key == "work_item" and (first in _WORK_ITEM_WORDS or scoped_on_a_project):
             # "Reading OWNIT-12", never "Reading work item \"OWNIT-12\"".
             phrase = target
         elif key == "project" and first != "query":
             phrase = f"the {target} project"
         elif first in _QUERY_KEYS:
-            phrase = f'{plural} matching "{target}"'
-        elif first in _SCOPE_KEYS:
-            # A scope on its own is a listing; a listing scoped to a project
-            # reads as "the OWNIT project" rather than "pages in OWNIT".
-            phrase = f"the {target} project"
+            project_in_query = (
+                key in ("project", "work_item", "module", "cycle", "page", "intake")
+                and args.get("project_id") in (None, "")
+                and re.fullmatch(r"[A-Z][A-Z0-9_]{1,15}", target or "")
+            )
+            phrase = f"the {target} project" if project_in_query else f'{plural} matching "{target}"'
+        elif first in _SCOPE_KEYS and scope_name:
+            # A scope alone is a listing; scoped to a project it reads as "the
+            # OWNIT project" — whoever listed it.
+            phrase = f"the {scope_name} project"
         else:
             phrase = f'{singular} "{target}"'
-        if section:
-            phrase = f'{phrase}, section "{section}"'
-        return _clip_step_line(phrase)
+        return _with_section(phrase, section)
     except Exception:  # noqa: BLE001 - a label must never raise
         return "this item"
+
+
+def _with_section(phrase: str, section: str) -> str:
+    """The phrase, naming the heading a read jumped to: `, section "h2"`."""
+    if section:
+        phrase = f'{phrase}, section "{section}"'
+    return _clip_step_line(phrase)
 
 
 def _step_line(text: str) -> str:
@@ -1213,7 +1309,7 @@ def _safe_path(value):
     return text or None
 
 
-def _reference_value(entity: str, kind: str, value: str, workspace) -> Optional[str]:
+def _reference_value(entity: str, kind: str, value, workspace) -> Optional[str]:
     """Look one entity up by its machine id; its display name, or ``None``.
 
     One indexed lookup on the primary key. A row is only reported when it lives
@@ -1255,10 +1351,10 @@ def _reference_value(entity: str, kind: str, value: str, workspace) -> Optional[
         name = " ".join(part for part in (member["first_name"], member["last_name"]) if part).strip()
         return name or member["email"] or ""
     if entity == "project":
-        row = Project.objects.filter(pk=value, workspace__slug=workspace).values("identifier", "name").first()
+        row = Project.objects.filter(pk=value, workspace__slug=workspace).values("identifier").first()
         if row is None:
             return None
-        return row["identifier"] or row["name"]
+        return row["identifier"]
     if entity == "page":
         # A page reaches a project through ProjectPage, not a foreign key.
         page = Page.objects.filter(pk=value).values("name", "workspace__slug").first()
@@ -1343,6 +1439,15 @@ def _prime_reference_names(user, slug: str, args) -> None:
         value = args.get(key)
         if isinstance(value, str) and _is_uuid(value.strip()):
             _reference_name(entity, value.strip(), kind)
+    # A general tool names its object through ``entity``: an id in ``id`` or
+    # ``query`` is that object's, not another entity's.
+    spec = _registry_entity(args.get("entity"))
+    if spec is not None:
+        kind = "identifier" if spec.key == "project" else "name"
+        for key in ("id", "identifier", "query"):
+            value = args.get(key)
+            if isinstance(value, str) and _is_uuid(value.strip()):
+                _reference_name(spec.key, value.strip(), kind)
 
 
 def _prime_activity_line(tool: str, args, user=None, slug: str = "", fresh: bool = True) -> None:

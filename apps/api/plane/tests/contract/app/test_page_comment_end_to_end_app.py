@@ -177,15 +177,47 @@ class TestPageCommentEndToEnd:
             data__type="page_comment_mention",
         ).exists()
 
-    def test_legacy_general_thread_still_reads(self, workspace, project, page, create_user):
-        legacy = PageComment.objects.create(
-            page=page,
-            actor=create_user,
-            comment_html="<p>Legacy discussion</p>",
-            thread_id=str(uuid.uuid4()),
-            anchor_kind=None,
-            quoted_text="",
-        )
+    def test_a_legacy_general_thread_cannot_be_created(self, workspace, project, page, create_user):
+        # The legacy general kind (anchor_kind NULL) was removed by migration
+        # 0194; the database now refuses a row that is neither range nor spot.
+        from django.db import IntegrityError, transaction
+
+        with pytest.raises(IntegrityError), transaction.atomic():
+            PageComment.objects.create(
+                page=page,
+                actor=create_user,
+                comment_html="<p>Legacy discussion</p>",
+                thread_id=str(uuid.uuid4()),
+                anchor_kind=None,
+                quoted_text="",
+            )
+
+    def test_a_range_and_a_spot_thread_both_list(self, workspace, project, page, create_user):
+        with mock.patch("plane.utils.copilot.tools.pages._sync_page_mark_with_live"):
+            execute_action(
+                create_user,
+                workspace.slug,
+                "add_page_comment",
+                {
+                    "project_id": str(project.id),
+                    "page_id": str(page.id),
+                    "comment_html": "<p>Range</p>",
+                    "quoted_text": "Friday at noon",
+                },
+            )
+            execute_action(
+                create_user,
+                workspace.slug,
+                "add_page_comment",
+                {
+                    "project_id": str(project.id),
+                    "page_id": str(page.id),
+                    "comment_html": "<p>Spot</p>",
+                    "kind": "spot",
+                    "prefix": "ships every ",
+                    "suffix": " and rolls",
+                },
+            )
         listed = run_read_tool(
             create_user,
             workspace.slug,
@@ -193,8 +225,6 @@ class TestPageCommentEndToEnd:
             {"project_id": str(project.id), "target_kind": "page", "page_id": str(page.id)},
         )
         assert "error" not in listed, listed
-        thread = next(t for t in listed["threads"] if t["thread_id"] == legacy.thread_id)
-        assert thread["anchored"] is False
-        assert thread["spot"] is False
-        assert thread["quoted_text"] is None
-        assert thread["comment_count"] == 1
+        assert len(listed["threads"]) == 2
+        assert all(t["anchored"] is True for t in listed["threads"])
+        assert sorted(t["quoted_text"] for t in listed["threads"] if t["quoted_text"]) == ["Friday at noon"]

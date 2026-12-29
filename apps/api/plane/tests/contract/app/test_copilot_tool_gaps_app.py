@@ -249,6 +249,7 @@ class TestPageComments:
                 "project_id": str(project.id),
                 "page_id": str(page.id),
                 "comment_html": "<p>A note</p>",
+                "quoted_text": "Friday at noon",
             },
         )
         assert "error" not in added, added

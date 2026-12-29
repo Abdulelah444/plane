@@ -510,11 +510,10 @@ def _create_page_thread_reply(user, slug, args, project, project_id, thread_id, 
     if not matching:
         return {"error": "Thread not found"}
     root = matching[0]
-    kind = getattr(root, "anchor_kind", None) or ("range" if (root.quoted_text or "").strip() else None)
-    anchored = kind in ("range", "spot")
+    kind = root.anchor_kind if root.anchor_kind in ("range", "spot") else ("range" if (root.quoted_text or "").strip() else "spot")
     quoted_text = root.quoted_text if kind == "range" else ""
-    prefix = root.anchor_prefix if anchored else ""
-    suffix = root.anchor_suffix if anchored else ""
+    prefix = root.anchor_prefix
+    suffix = root.anchor_suffix
 
     set_current_user(user)
     try:
@@ -694,15 +693,20 @@ def _execute_add_page_comment(user, slug, args, project, project_id):
         kind = "spot"
         _sync_page_mark_with_live(page, thread_id, "", prefix, suffix)
     else:
-        # Legacy unanchored discussion thread: kept reading (replying into an
-        # existing one is allowed), while new comments are anchored to a range
-        # or a spot. A fresh comment with no anchor is still accepted (matching
-        # the app) so callers that rely on a general thread keep working.
-        thread_id = requested_thread_id or str(uuid4())
-        if requested_thread_id:
-            existing = list(PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True))
-            if not existing or any(c.quoted_text or c.extra_anchors or c.anchor_kind for c in existing):
-                return {"error": "No unanchored thread with this id on this page."}
+        # Every thread is a range or a spot: a new comment must name one (a
+        # thread_id alone only continues an existing range/spot thread, so a
+        # reply with no anchor is refused here and goes through reply_to_thread).
+        if not requested_thread_id:
+            return {
+                "error": (
+                    "A page comment needs an anchor: a quoted range (quoted_text) or a "
+                    "caret spot (kind 'spot' with prefix and/or suffix)."
+                )
+            }
+        thread_id = requested_thread_id
+        existing = list(PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True))
+        if not existing:
+            return {"error": "Thread not found on this page"}
 
     set_current_user(user)
     try:

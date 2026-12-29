@@ -215,7 +215,7 @@ def _page_thread_entries(page):
     """Every page thread group: ``{thread_id: {comments, quoted_text, anchored, spot, resolved}}``.
 
     A thread groups every comment sharing ``thread_id`` — the flat primary
-    anchor/general thread, or one of the comment's ``extra_anchors``. Grouping
+    range/spot anchor, or one of the comment's ``extra_anchors``. Grouping
     mirrors the app's thread-resolve route (views/page/comment.py).
     """
     from plane.db.models import PageComment
@@ -229,11 +229,14 @@ def _page_thread_entries(page):
     for comment in comments:
         anchors = []
         first_kind = getattr(comment, "anchor_kind", None)
-        if comment.thread_id and (comment.quoted_text or first_kind == "spot"):
+        if comment.thread_id:
+            # Every thread is a range or a spot (the legacy general kind was
+            # removed by migration 0194).
+            kind = first_kind if first_kind in ("range", "spot") else ("range" if comment.quoted_text else "spot")
             anchors.append(
                 {
                     "thread_id": comment.thread_id,
-                    "kind": first_kind or "range",
+                    "kind": kind,
                     "quoted_text": comment.quoted_text,
                     "resolved_at": comment.resolved_at,
                 }
@@ -248,16 +251,6 @@ def _page_thread_entries(page):
                         "resolved_at": extra.get("resolved_at"),
                     }
                 )
-        if comment.thread_id and not anchors:
-            # A legacy general discussion comment: its own thread id, no anchor.
-            anchors.append(
-                {
-                    "thread_id": comment.thread_id,
-                    "kind": None,
-                    "quoted_text": "",
-                    "resolved_at": comment.resolved_at,
-                }
-            )
         for anchor in anchors:
             thread_id = str(anchor["thread_id"])
             group = groups.setdefault(

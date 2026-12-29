@@ -932,6 +932,8 @@ class TestReadPage:
             page=page,
             actor=create_user,
             comment_html="<p>first note</p>",
+            anchor_kind="range",
+            quoted_text="Friday at noon",
             created_by=create_user,
             updated_by=create_user,
         )

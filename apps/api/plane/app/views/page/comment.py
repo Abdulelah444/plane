@@ -6,7 +6,7 @@
 import uuid
 
 # Django imports
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -162,6 +162,21 @@ class PageCommentViewSet(BaseViewSet):
         if locked is not None:
             return locked
 
+        # Posting is idempotent: a double click or a retry sends the same
+        # idempotency key and gets back the comment that already exists instead
+        # of creating a second one.
+        idempotency_key = request.data.get("idempotency_key") or request.headers.get("Idempotency-Key")
+        if isinstance(idempotency_key, str):
+            idempotency_key = idempotency_key.strip()[:128] or None
+        else:
+            idempotency_key = None
+        if idempotency_key:
+            existing = PageComment.objects.filter(
+                page_id=page.id, idempotency_key=idempotency_key, deleted_at__isnull=True
+            ).first()
+            if existing is not None:
+                return Response(PageCommentSerializer(existing).data, status=status.HTTP_200_OK)
+
         # A page comment may quote several ranges or carry spot anchors; accept a
         # list, and the legacy single `anchor` shape as a one-entry list.
         anchor_payloads = request.data.get("anchors")
@@ -225,31 +240,39 @@ class PageCommentViewSet(BaseViewSet):
         if first is not None:
             thread_id = first.thread_id
         else:
-            # No anchor payload: a reply to an existing anchored/spot/general
-            # thread (`{"thread_id": ...}` with no anchor), or a legacy
-            # unanchored thread the server numbers itself (still accepted so
-            # existing callers keep working; new callers anchor to a range/spot).
+            # No anchor payload: a reply to an existing range/spot thread
+            # (`{"thread_id": ...}` with no anchor). Every thread is a range
+            # or a spot now — a brand-new unanchored thread (the legacy general
+            # kind) is refused.
             requested_thread_id = request.data.get("thread_id")
-            if requested_thread_id:
-                thread_id = str(requested_thread_id)
-                thread_comments = list(
-                    PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
+            if not requested_thread_id:
+                return Response(
+                    {"anchors": ["A page comment needs an anchor (a quoted range or a caret spot)."]},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
-                if not thread_comments or any(
-                    c.quoted_text or c.anchor_kind == "range" or c.extra_anchors
-                    for c in thread_comments
-                ):
-                    return Response(
-                        {"thread_id": ["No unanchored thread with this id on this page."]},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-            else:
-                thread_id = str(uuid.uuid4())
+            thread_id = str(requested_thread_id)
+            thread_comments = list(
+                PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True).order_by(
+                    "created_at"
+                )
+            )
+            if not thread_comments:
+                return Response(
+                    {"thread_id": ["No thread with this id on this page."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         anchor_kind = first.kind if first else None
-        quoted_text = first.quoted_text if first else None
+        quoted_text = first.quoted_text if first else ""
         prefix = first.prefix if first else ""
         suffix = first.suffix if first else ""
+        if first is None:
+            # A reply reuses the thread root's anchor (a range or a spot).
+            root = thread_comments[0]
+            anchor_kind = root.anchor_kind
+            quoted_text = root.quoted_text or ""
+            prefix = root.anchor_prefix
+            suffix = root.anchor_suffix
         extra_anchors = [
             {
                 "kind": target.kind,
@@ -270,18 +293,31 @@ class PageCommentViewSet(BaseViewSet):
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
-            comment = serializer.save(
-                page=page,
-                actor=request.user,
-                created_by=request.user,
-                updated_by=request.user,
-                thread_id=thread_id,
-                anchor_kind=anchor_kind,
-                quoted_text=quoted_text or "",
-                anchor_prefix=prefix or "",
-                anchor_suffix=suffix or "",
-                extra_anchors=extra_anchors,
-            )
+            try:
+                comment = serializer.save(
+                    page=page,
+                    actor=request.user,
+                    created_by=request.user,
+                    updated_by=request.user,
+                    thread_id=thread_id,
+                    anchor_kind=anchor_kind,
+                    quoted_text=quoted_text or "",
+                    anchor_prefix=prefix or "",
+                    anchor_suffix=suffix or "",
+                    extra_anchors=extra_anchors,
+                    idempotency_key=idempotency_key,
+                )
+            except IntegrityError:
+                # A concurrent double click won the unique (page, key) race: the
+                # other request's comment is the answer, not a second comment.
+                if not idempotency_key:
+                    raise
+                existing = PageComment.objects.filter(
+                    page_id=page.id, idempotency_key=idempotency_key, deleted_at__isnull=True
+                ).first()
+                if existing is None:
+                    raise
+                return Response(PageCommentSerializer(existing).data, status=status.HTTP_200_OK)
             # A reply to an already-resolved thread inherits the resolve state,
             # so a late reply never silently reopens the thread.
             if thread_id:
@@ -294,32 +330,6 @@ class PageCommentViewSet(BaseViewSet):
                     comment.resolved_at = resolved_sibling.resolved_at
                     comment.resolved_by = resolved_sibling.resolved_by
                     comment.save(update_fields=["resolved_at", "resolved_by", "comment_stripped"])
-                # A reply to an anchored (range/spot) thread reuses its anchor
-                # when the caller sent no new anchor of its own.
-                if first is None:
-                    root = (
-                        PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True)
-                        .exclude(pk=comment.pk)
-                        .order_by("created_at")
-                        .first()
-                    )
-                    root_kind = None
-                    if root is not None:
-                        root_kind = root.anchor_kind or ("range" if root.quoted_text else None)
-                    if root is not None and root_kind in ("range", "spot"):
-                        comment.anchor_kind = root_kind
-                        comment.quoted_text = root.quoted_text or ""
-                        comment.anchor_prefix = root.anchor_prefix
-                        comment.anchor_suffix = root.anchor_suffix
-                        comment.save(
-                            update_fields=[
-                                "anchor_kind",
-                                "quoted_text",
-                                "anchor_prefix",
-                                "anchor_suffix",
-                                "comment_stripped",
-                            ]
-                        )
 
         # Place the anchor's marker in the stored body so the thread is visible
         # even before the collaborative client writes it: a range wraps the

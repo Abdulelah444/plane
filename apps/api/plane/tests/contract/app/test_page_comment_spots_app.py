@@ -344,7 +344,7 @@ class TestSpotThreads:
 @pytest.mark.contract
 @pytest.mark.django_db
 class TestSpotThreadListing:
-    def test_list_threads_shows_range_spot_and_legacy_general(self, workspace, project, page, create_user):
+    def test_list_threads_shows_range_and_spot(self, workspace, project, page, create_user):
         from plane.utils.copilot.tools.comments import _page_thread_entries, _page_thread_summary
 
         range_id = str(uuid.uuid4())
@@ -373,41 +373,28 @@ class TestSpotThreadListing:
             format="json",
         )
         assert spot_root.status_code == status.HTTP_201_CREATED
-        # A legacy general thread: created with no anchor / no context.
-        legacy = PageComment.objects.create(
-            page=page,
-            actor=create_user,
-            comment_html="<p>Legacy</p>",
-            thread_id=str(uuid.uuid4()),
-            anchor_kind=None,
-            quoted_text="",
-        )
 
         groups = _page_thread_entries(page)
         summaries = {
             tid: _page_thread_summary(tid, group) for tid, group in groups.items()
         }
 
+        # Every thread is a range or a spot (the legacy general kind was removed).
+        assert set(summaries) == {range_id, spot_id}
+        assert all(summary["anchored"] is True for summary in summaries.values())
+
         range_summary = summaries[range_id]
-        assert range_summary["anchored"] is True
         assert range_summary["spot"] is False
         assert range_summary["quoted_text"] == "Friday at noon"
         assert range_summary["resolved"] is False
         assert range_summary["comment_count"] == 1
 
         spot_summary = summaries[spot_id]
-        assert spot_summary["anchored"] is True
         assert spot_summary["spot"] is True
         assert spot_summary["quoted_text"] is None
         assert spot_summary["resolved"] is False
         assert spot_summary["comment_count"] == 1
         assert spot_summary["participants"]
-
-        legacy_summary = summaries[legacy.thread_id]
-        assert legacy_summary["anchored"] is False
-        assert legacy_summary["spot"] is False
-        assert legacy_summary["quoted_text"] is None
-        assert legacy_summary["comment_count"] == 1
 
     def test_list_threads_tool_runs_for_page(self, workspace, project, page, create_user):
         from plane.utils.ai_copilot import execute_action, run_read_tool

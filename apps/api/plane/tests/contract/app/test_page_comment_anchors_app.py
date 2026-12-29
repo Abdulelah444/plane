@@ -153,15 +153,17 @@ class TestPageCommentAnchor:
         assert comment.thread_id == thread_a
         assert {a["thread_id"] for a in response.data["anchors"]} == {thread_a, thread_b}
 
-    def test_plain_page_comment_has_no_anchor(self, client, workspace, project, page):
+    def test_unanchored_page_comment_is_refused(self, client, workspace, project, page):
+        # Every thread is a range or a spot: the legacy general kind is gone,
+        # so a brand-new comment with no anchor is refused and writes nothing.
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
             {"comment_html": "<p>A note</p>"},
             format="json",
         )
 
-        assert response.status_code == status.HTTP_201_CREATED
-        assert response.data["anchors"] == []
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not PageComment.objects.exists()
 
     def test_comment_body_keeps_its_own_comment_marks(self, client, workspace, project, page):
         # A comment can itself be quoted, so its body keeps the same marks a
@@ -169,7 +171,10 @@ class TestPageCommentAnchor:
         inner = '<p>See <mark data-comment-thread-id="inner-thread">the rollout plan</mark> please.</p>'
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": inner},
+            {
+                "comment_html": inner,
+                "anchor": {"thread_id": str(uuid.uuid4()), "quoted_text": "Friday at noon"},
+            },
             format="json",
         )
 
@@ -301,32 +306,24 @@ class TestPageCommentThreads:
 
 @pytest.mark.contract
 @pytest.mark.django_db
-class TestPageCommentDiscussion:
-    """General discussion threads: unanchored comments with a server thread id."""
+class TestPageCommentReplies:
+    """Every thread is a range or a spot; a reply reuses the thread's anchor."""
 
-    def test_unanchored_comment_starts_a_thread(self, client, workspace, project, page):
+    def _range(self, client, workspace, project, page, thread_id=None, quoted_text="Friday at noon"):
+        thread_id = thread_id or str(uuid.uuid4())
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": "<p>Let's talk about the rollout.</p>"},
+            {
+                "comment_html": "<p>root</p>",
+                "anchor": {"thread_id": thread_id, "quoted_text": quoted_text, "prefix": "ships every "},
+            },
             format="json",
         )
-
         assert response.status_code == status.HTTP_201_CREATED, getattr(response, "data", None)
-        comment = PageComment.objects.get(id=response.data["id"])
-        assert comment.thread_id
-        assert response.data["thread_id"] == comment.thread_id
-        assert comment.quoted_text in (None, "")
-        assert comment.extra_anchors == []
-        assert response.data["anchors"] == []
+        return thread_id, response
 
-    def test_reply_to_unanchored_thread_works(self, client, workspace, project, page):
-        root = client.post(
-            comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": "<p>root</p>"},
-            format="json",
-        )
-        assert root.status_code == status.HTTP_201_CREATED
-        thread_id = root.data["thread_id"]
+    def test_thread_id_only_reply_reuses_the_range_anchor(self, client, workspace, project, page):
+        thread_id, root = self._range(client, workspace, project, page)
 
         reply = client.post(
             comments_url(workspace.slug, project.id, page.id),
@@ -337,9 +334,9 @@ class TestPageCommentDiscussion:
         assert reply.status_code == status.HTTP_201_CREATED, getattr(reply, "data", None)
         reply_comment = PageComment.objects.get(id=reply.data["id"])
         assert reply_comment.thread_id == thread_id
-        assert reply_comment.quoted_text in (None, "")
-        assert reply_comment.extra_anchors == []
-        assert reply.data["anchors"] == []
+        assert reply_comment.anchor_kind == "range"
+        assert reply_comment.quoted_text == "Friday at noon"
+        assert reply.data["anchors"][0]["kind"] == "range"
 
     def test_reply_to_another_pages_thread_is_refused(self, client, workspace, project, page, create_user):
         other_page = Page.objects.create(
@@ -350,13 +347,7 @@ class TestPageCommentDiscussion:
             description_html=BODY,
         )
         ProjectPage.objects.create(workspace=workspace, project=project, page=other_page)
-        root = client.post(
-            comments_url(workspace.slug, project.id, other_page.id),
-            {"comment_html": "<p>elsewhere</p>"},
-            format="json",
-        )
-        assert root.status_code == status.HTTP_201_CREATED
-        other_thread_id = root.data["thread_id"]
+        other_thread_id, _ = self._range(client, workspace, project, other_page)
 
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
@@ -367,26 +358,6 @@ class TestPageCommentDiscussion:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not PageComment.objects.filter(page=page).exists()
 
-    def test_thread_id_alone_cannot_reply_to_an_anchored_thread(self, client, workspace, project, page):
-        thread_id = str(uuid.uuid4())
-        root = client.post(
-            comments_url(workspace.slug, project.id, page.id),
-            {
-                "comment_html": "<p>anchored</p>",
-                "anchor": {"thread_id": thread_id, "quoted_text": "Friday at noon"},
-            },
-            format="json",
-        )
-        assert root.status_code == status.HTTP_201_CREATED
-
-        response = client.post(
-            comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": "<p>sneaky reply</p>", "thread_id": thread_id},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-
     def test_unknown_thread_id_is_refused(self, client, workspace, project, page):
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
@@ -396,13 +367,8 @@ class TestPageCommentDiscussion:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not PageComment.objects.filter(page=page).exists()
 
-    def test_resolve_and_reopen_work_on_a_general_thread(self, client, workspace, project, page):
-        root = client.post(
-            comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": "<p>root</p>"},
-            format="json",
-        )
-        thread_id = root.data["thread_id"]
+    def test_resolve_and_reopen_work_on_a_range_thread(self, client, workspace, project, page):
+        thread_id, root = self._range(client, workspace, project, page)
 
         resolved = client.post(thread_url(workspace.slug, project.id, page.id, thread_id, "resolve"))
         assert resolved.status_code == status.HTTP_200_OK, getattr(resolved, "data", None)
@@ -422,7 +388,10 @@ class TestPageCommentDiscussion:
         )
         response = client.post(
             comments_url(workspace.slug, project.id, page.id),
-            {"comment_html": html},
+            {
+                "comment_html": html,
+                "anchor": {"thread_id": str(uuid.uuid4()), "quoted_text": "Friday at noon"},
+            },
             format="json",
         )
 

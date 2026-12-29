@@ -197,7 +197,12 @@ def _comment_notifications(page, project, comment, thread_id, actor, html, old_h
 class TestCommentNotifications:
     def _comment(self, page, actor, html, thread_id=None):
         return PageComment.objects.create(
-            page=page, actor=actor, comment_html=html, thread_id=thread_id or str(uuid.uuid4())
+            page=page,
+            actor=actor,
+            comment_html=html,
+            thread_id=thread_id or str(uuid.uuid4()),
+            anchor_kind="range",
+            quoted_text="Friday at noon",
         )
 
     def test_comment_mention_notifies_mentioned_user(self, workspace, project, page, create_user):
@@ -386,7 +391,10 @@ class TestPageCommentNotificationEndpoint:
             # being a new thread notifies the page owner (create_user).
             created = client.post(
                 url,
-                {"comment_html": f"<p>Hi {_mention(second)} take a look</p>"},
+                {
+                    "comment_html": f"<p>Hi {_mention(second)} take a look</p>",
+                    "anchor": {"thread_id": str(uuid.uuid4()), "quoted_text": "Friday at noon"},
+                },
                 format="json",
             )
             assert created.status_code == status.HTTP_201_CREATED, getattr(created, "data", None)

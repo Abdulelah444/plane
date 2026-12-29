@@ -240,8 +240,8 @@ class TestGeneralActivityLines:
 
     def test_get_with_only_a_uuid_says_the_noun(self):
         line = self.line("get", {"entity": "work_item", "id": f"  {self.UUID}"})
-        # One item is named or implied: "a work item", never "work items".
-        assert line == "Reading a work item"
+        # The id did not resolve: a work item is still one item.
+        assert line == "Reading the work item"
         assert self.UUID not in line
 
     def test_list_reports_a_query_and_a_project_scope(self):
@@ -253,15 +253,56 @@ class TestGeneralActivityLines:
             "Listing the OWNIT project"
         )
 
+    def test_a_scoped_listing_searched_names_what_it_searched(self):
+        # A real turn: the model scoped a page listing and searched in it. The
+        # line must not deny the search — the person sees a search result.
+        line = self.line("list", {"entity": "page", "filters": {"project_id": "OWNIT", "query": "Key Results"}})
+        assert line == 'Listing pages matching "Key Results"'
+
+    def test_a_project_named_only_as_a_query_is_the_project(self):
+        # A real turn: the model sent the project as "query" with no project_id,
+        # and described the project as "the OWNIT project".
+        from plane.utils.copilot._helpers import target_phrase
+
+        assert target_phrase("page", {"query": "OWNIT"}) == "the OWNIT project"
+        assert target_phrase("project", {"query": "OWNIT"}) == "the OWNIT project"
+        # A genuine search keeps its words, and a real identifier is not a scope.
+        assert target_phrase("work_item", {"query": "key results"}) == 'work items matching "key results"'
+        assert target_phrase("page", {"query": "OWNIT", "project_id": "OWNIT"}) == 'pages matching "OWNIT"'
+
     def test_list_ignores_a_scoped_uuid(self):
         line = self.line("list", {"entity": "page", "filters": {"project_id": self.UUID}})
-        assert line == "Listing a page"
+        # No name to show: a listing reads as a plural, never "Listing a page".
+        assert line == "Listing pages"
         assert self.UUID not in line
 
+    def test_search_work_items_says_what_it_does(self):
+        # A real turn asked for work items ordered by date, and the line read
+        # "Reading <project id>": a search says the words, a bare call lists.
+        assert self.line("search_work_items", {"project_id": self.UUID, "filters": {"order_by": "-created_at"}}) == (
+            "Listing work items"
+        )
+        assert self.line("search_work_items", {"project_id": "OWNIT", "query": "objective"}) == (
+            'Searching work items for "objective"'
+        )
+
+    def test_a_named_scope_is_the_project_named(self):
+        # The owner's own two calls: an id and the identifier both read the
+        # project by its identifier, never as a listing of pages.
+        assert self.line("list", {"entity": "page", "project_id": "OWNIT"}) == "Listing the OWNIT project"
+        assert self.line("list", {"entity": "page", "filters": {"project_id": "OWNIT"}}) == (
+            "Listing the OWNIT project"
+        )
+
+    def test_an_unnamed_listing_is_plural(self):
+        assert self.line("list", {"entity": "page"}) == "Listing pages"
+        # The model's own spelling ("work item") resolves like the key does.
+        assert self.line("list", {"entity": "work item"}) == "Listing work items"
+
     def test_describe_reads_as_a_lookup(self):
-        assert self.line("describe", {"entity": "vault_file"}) == "Looking up a vault file"
-        # No entity at all: the helper's own noun, not a machine string.
-        assert self.line("describe", {}) == "Looking up an item"
+        assert self.line("describe", {"entity": "vault_file"}) == "Looking up vault files"
+        # No entity at all: a readable phrase, not a machine string.
+        assert self.line("describe", {}) == "Looking up an entity"
 
     def test_a_section_is_named(self):
         line = self.line("get", {"entity": "module", "id": "Tenancy", "section": "h2"})
@@ -306,9 +347,10 @@ class TestGeneralActivityLines:
         from plane.utils.copilot._helpers import target_phrase
 
         # An alias resolves to the registry entity, so the plural is right.
-        assert target_phrase("issue", {}) == "a work item"
-        assert target_phrase("quicklink", {}) == "a quick link"
-        assert target_phrase("draft_issue", {}) == "a draft work item"
+        # With no selector the phrase is the noun a listing reads against.
+        assert target_phrase("issue", {}) == "work items"
+        assert target_phrase("quicklink", {}) == "quick links"
+        assert target_phrase("draft_issue", {}) == "draft work items"
 
 
 @pytest.mark.unit
@@ -382,8 +424,9 @@ class TestHumanNamesInStepLines:
     def test_a_padded_id_is_still_an_id(self):
         # A model may pad a value; surrounding space must not turn an id into
         # something the line prints as if it were a name.
-        line = self.line("get", {"entity": "work_item", "id": self.UUID})
-        assert line == "Reading a work item"
+        line = self.line("get", {"entity": "work_item", "id": f"  {self.UUID}  "})
+        # A work item that did not resolve is still one item: "the work item".
+        assert line == "Reading the work item", line
         assert self.UUID not in line
 
     def test_document_phrase_never_raises(self):
@@ -432,6 +475,12 @@ class TestReferenceNames:
 
         return ai_copilot_module._activity_line(tool, args, index, total)
 
+    def scoped_line(self, tool, args, slug):
+        """A line built for one workspace, as a turn in that workspace builds it."""
+        from plane.utils import ai_copilot as ai_copilot_module
+
+        return ai_copilot_module._activity_line(tool, args, 1, 1, workspace=slug)
+
     def test_read_page_names_the_real_page(self, workspace, create_user, project):
         from plane.db.models import Page, ProjectPage
         from plane.utils.copilot._helpers import _active_scope
@@ -442,6 +491,35 @@ class TestReferenceNames:
         assert self.line("read_page", {"project_id": "REN", "page_id": str(page.id)}) == (
             'Reading the page "Renewals policy"'
         )
+
+    def test_a_general_get_names_the_project_it_was_given_by_id(self, workspace, project):
+        # Real turn: "Listing all work items in Ownit" read a project as
+        # ``{"entity": "project", "id": <uuid>}``. The line must name the
+        # project, never print the id ("Reading 58de4f71-…").
+        from plane.utils.copilot._helpers import _active_scope
+
+        _active_scope.clear()
+        workspace.slug = "resolver-workspace"
+        workspace.save(update_fields=["slug"])
+        line = self.scoped_line("get", {"entity": "project", "id": str(project.id)}, workspace.slug)
+        assert line == 'Reading the project "REN"', line
+        assert str(project.id) not in line
+
+    def test_a_general_list_scoped_to_a_project_reads_its_identifier(self, workspace, project):
+        # Real turn: a page listing scoped to a project read "Listing a page".
+        # The scope is named by its identifier, never the project's name.
+        from plane.utils.copilot._helpers import _active_scope
+
+        _active_scope.clear()
+        workspace.slug = "resolver-workspace"
+        workspace.save(update_fields=["slug"])
+        for args in (
+            {"entity": "page", "project_id": str(project.id)},
+            {"entity": "page", "filters": {"project_id": str(project.id)}},
+        ):
+            line = self.scoped_line("list", args, workspace.slug)
+            print("DEBUG", workspace.slug, args, line)
+            assert line == "Listing the REN project", line
 
     def test_the_same_id_is_resolved_once_within_a_call(self, workspace, create_user, project):
         from plane.db.models import Page, ProjectPage

@@ -67,6 +67,8 @@ def page_comment(page, create_user):
         actor=create_user,
         comment_html="<p>Original note</p>",
         comment_stripped="Original note",
+        anchor_kind="range",
+        quoted_text="Friday at noon",
     )
 
 
@@ -353,9 +355,9 @@ class TestResolvePageCommentThread:
     def test_resolve_writes_every_comment_of_the_thread(self, project, page, create_user):
         thread = str(uuid.uuid4())
         first = PageComment.objects.create(
-            page=page, actor=create_user, comment_html="<p>a</p>", thread_id=thread, quoted_text="text"
+            page=page, actor=create_user, comment_html="<p>a</p>", thread_id=thread, anchor_kind="range", quoted_text="text"
         )
-        second = PageComment.objects.create(page=page, actor=create_user, comment_html="<p>b</p>", thread_id=thread)
+        second = PageComment.objects.create(page=page, actor=create_user, comment_html="<p>b</p>", thread_id=thread, anchor_kind="range", quoted_text="text")
 
         result = execute_action(
             create_user,
@@ -635,7 +637,7 @@ class TestUndo:
     @pytest.mark.django_db
     def test_undoing_a_thread_resolve_reopens_it(self, project, page, create_user):
         thread = str(uuid.uuid4())
-        comment = PageComment.objects.create(page=page, actor=create_user, comment_html="<p>a</p>", thread_id=thread)
+        comment = PageComment.objects.create(page=page, actor=create_user, comment_html="<p>a</p>", thread_id=thread, anchor_kind="range", quoted_text="Friday at noon")
         args = {"project_id": str(project.id), "page_id": str(page.id), "thread_id": thread}
         before = copilot_undo.capture(create_user, project.workspace.slug, "set_page_comment_resolved", args)
         result = execute_action(create_user, project.workspace.slug, "set_page_comment_resolved", args)

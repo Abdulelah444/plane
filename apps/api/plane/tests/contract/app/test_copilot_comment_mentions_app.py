@@ -127,6 +127,7 @@ class TestPageCommentMentions:
                     "page_id": str(page.id),
                     "comment_html": "<p>Please review</p>",
                     "mentions": ["Carol"],
+                    "quoted_text": "Friday at noon",
                 },
             )
         assert "error" not in result, result
@@ -189,7 +190,8 @@ class TestPageThreads:
         assert f'<mark data-comment-thread-id="{result["thread_id"]}">Friday at noon</mark>' in page.description_html
 
     @pytest.mark.django_db
-    def test_a_general_discussion_thread_is_unached(self, workspace, project, page, create_user):
+    def test_an_unanchored_page_comment_is_refused(self, workspace, project, page, create_user):
+        # Every thread is a range or a spot: the legacy general kind is gone.
         result = execute_action(
             create_user,
             workspace.slug,
@@ -200,9 +202,8 @@ class TestPageThreads:
                 "comment_html": "<p>Let's talk about it</p>",
             },
         )
-        assert "error" not in result, result
-        assert result["anchored"] is False
-        assert result["thread_id"]
+        assert "error" in result, result
+        assert not PageComment.objects.filter(page=page).exists()
 
     @pytest.mark.django_db
     def test_list_threads_and_reply_on_a_page(self, workspace, project, page, create_user):

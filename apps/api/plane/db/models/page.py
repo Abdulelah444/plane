@@ -98,9 +98,15 @@ class PageComment(BaseModel):
     comment_html = models.TextField(blank=True)
     comment_stripped = models.TextField(blank=True, null=True)
     thread_id = models.TextField(null=True, blank=True, db_index=True)
-    # What the anchor points at: a quoted range, a zero-width spot (the caret
-    # position, no selection), or NULL for a legacy general-discussion thread.
-    anchor_kind = models.CharField(max_length=16, null=True, blank=True)
+    # What the anchor points at: a quoted range or a zero-width spot (the caret
+    # position, no selection). Every thread is one of the two: the legacy
+    # general kind (NULL) was removed by migration 0194, and the column is NOT
+    # NULL with a check constraint so a row can only ever be a range or a spot.
+    anchor_kind = models.CharField(max_length=16)
+    # Client-supplied idempotency key: a double click or retry of the same post
+    # carries the same key and returns the comment that already exists instead
+    # of creating a second one.
+    idempotency_key = models.CharField(max_length=128, null=True, blank=True)
     quoted_text = models.TextField(blank=True, default="")
     anchor_prefix = models.TextField(blank=True, default="")
     anchor_suffix = models.TextField(blank=True, default="")
@@ -125,6 +131,17 @@ class PageComment(BaseModel):
         verbose_name_plural = "Page Comments"
         db_table = "page_comments"
         ordering = ("created_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["page", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False, deleted_at__isnull=True),
+                name="page_comment_unique_idempotency_key_per_page",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(anchor_kind__in=["range", "spot"]),
+                name="page_comment_anchor_kind_range_or_spot",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.page_id} {self.actor_id} {self.thread_id or 'comment'}"

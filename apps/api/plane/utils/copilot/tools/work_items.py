@@ -1651,16 +1651,26 @@ def _describe_create_work_items_from_table(user, slug, args):
 
 
 def _activity_search_work_items(args, index, total):
-    target = args.get("identifier") or args.get("project_id") or "work items"
-    return f"Reading {target}" + (f", part {index} of {total}" if total > 1 else "")
+    """Searching or listing work items, whichever the call actually does.
+
+    A real turn asked for work items ordered by date (``search_work_items`` with
+    no query) and the line read "Reading <project id>". A search says the words
+    ("Searching work items for \"objective\""); a call with no query lists them.
+    """
+    args = args if isinstance(args, dict) else {}
+    filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
+    query = _clean_step_text(args.get("query") or filters.get("query"))
+    line = f'Searching work items for "{query}"' if query else "Listing work items"
+    return line + (f", part {index} of {total}" if total > 1 else "")
 
 
 def _work_item_target(args):
-    """The work item as a line reads it: its identifier, never its UUID."""
-    identifier = args.get("identifier")
+    """The work item as a line reads it: its identifier, never its UUID or project."""
+    args = args if isinstance(args, dict) else {}
+    identifier = _clean_step_text(args.get("identifier")) or _clean_step_text(args.get("id"))
     if _is_uuid(identifier):
         return _reference_name("work_item", identifier, "identifier")
-    return _clean_step_text(identifier) or "a work item"
+    return identifier or "a work item"
 
 
 def _activity_get_work_item(args, index, total):
