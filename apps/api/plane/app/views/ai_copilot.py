@@ -95,7 +95,9 @@ def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
     Only user/assistant turns are accepted; the system prompt and tool messages
     are built server-side by the worker. The whole transcript is kept (bounded at
     ``MAX_TURN_MESSAGES``) so the worker can budget and summarise it rather than
-    silently losing the older turns.
+    silently losing the older turns. A message is never cut mid-word: it is kept
+    whole, and a user message too large for the model's input is turned into a
+    chat attachment (see :func:`_attachment_for_oversized_message`) instead.
     """
     if not isinstance(raw, list) or not raw:
         return None, "messages is required"
@@ -107,8 +109,114 @@ def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
         content = message.get("content")
         if role not in ("user", "assistant") or not isinstance(content, str):
             return None, "Invalid message"
-        sanitized.append({"role": role, "content": content[:8000]})
+        sanitized.append({"role": role, "content": content})
     return sanitized, None
+
+
+def _message_fits(content: str, provider) -> bool:
+    """Whether one user message fits the model's input budget whole.
+
+    The budget is the provider's context window minus the reserve for the system
+    prompt, tool schemas and the completion (see ``copilot_context``). A message
+    that fits is sent verbatim; one that does not becomes an attachment.
+    """
+    from plane.utils.copilot_context import conversation_budget, estimate_tokens
+
+    return estimate_tokens(content) <= conversation_budget(provider)
+
+
+def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | None:
+    """Store an oversized pasted message as a chat attachment, or ``None``.
+
+    The pasted text is written as a ``FileAsset`` (``COPILOT_ATTACHMENT``) on the
+    user's active session, exactly like a dropped file, so ``session_attachments``
+    lists it on every turn and the model reads it through ``read_attachment``
+    (paged). Returns the compact ``{id, name, type, size, characters}`` entry the
+    client shows as a "Pasted text, N characters" chip; ``None`` when storage
+    fails, so the caller can fall back to sending the text inline.
+    """
+    from uuid import uuid4
+
+    from django.core.files.base import ContentFile
+
+    from plane.utils.path_validator import sanitize_filename
+
+    workspace = Workspace.objects.filter(slug=slug).first()
+    if workspace is None:
+        return None
+    session = CopilotSession.objects.filter(
+        user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
+    ).first()
+    if session is None:
+        session = CopilotSession.objects.create(workspace=workspace, user=user)
+
+    name = "Pasted text"
+    data = content.encode("utf-8")
+    asset = FileAsset.objects.create(
+        attributes={"name": name, "type": "text/plain", "size": len(data)},
+        asset=f"{uuid4().hex}-pasted-text",
+        size=len(data),
+        user=user,
+        created_by=user,
+        updated_by=user,
+        entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+        workspace=workspace,
+        session=session,
+    )
+    try:
+        asset.asset.save(sanitize_filename(name) or "pasted-text", ContentFile(data), save=False)
+        asset.is_uploaded = True
+        asset.save(update_fields=["asset", "is_uploaded"])
+    except Exception as exc:  # noqa: BLE001 - storage failure falls back to inline
+        log_exception(exc)
+        asset.delete()
+        return None
+    return {
+        "id": str(asset.id),
+        "name": name,
+        "type": "text/plain",
+        "size": len(data),
+        "characters": len(content),
+    }
+
+
+def _convert_oversized_messages(user, slug: str, messages: list[dict], provider) -> tuple[list[dict], list[dict]]:
+    """Turn any user message too large for the model into a chat attachment.
+
+    Each oversized user message is stored as a ``FileAsset`` and its content is
+    replaced with a one-line note naming the attachment, so the model reads the
+    full text through ``read_attachment`` instead of receiving a silent cut. The
+    returned attachment entries are what the client shows as "Pasted text, N
+    characters" chips. A message that cannot be stored (storage failure) is left
+    whole, so the user's words are never dropped.
+    """
+    converted: list[dict] = []
+    pasted: list[dict] = []
+    for message in messages:
+        if message.get("role") != "user" or not isinstance(message.get("content"), str):
+            converted.append(message)
+            continue
+        content = message["content"]
+        if _message_fits(content, provider):
+            converted.append(message)
+            continue
+        attachment = _attachment_for_oversized_message(user, slug, content)
+        if attachment is None:
+            # Storage failed: keep the text whole rather than dropping it.
+            converted.append(message)
+            continue
+        pasted.append(attachment)
+        converted.append(
+            {
+                "role": "user",
+                "content": (
+                    f"I pasted a long text ({len(content):,} characters). It is attached to this chat as "
+                    f"\"{attachment['name']}\" (attachment id: {attachment['id']}). Read it with "
+                    f"`read_attachment` before answering."
+                ),
+            }
+        )
+    return converted, pasted
 
 
 def _enqueue_turn(request, slug, kind, payload) -> CopilotTurn:
@@ -276,9 +384,14 @@ class CopilotStreamEndpoint(BaseAPIView):
         # to the instance key. A user without a personal provider gets a distinct
         # code the panel turns into a setup prompt instead of an error mid-chat.
         try:
-            require_personal_provider(request.user, task="chat")
+            provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        # A user message too large for the model's input is never cut: it becomes
+        # a chat attachment the model reads through ``read_attachment``. The
+        # message content is replaced with a one-line note naming the attachment.
+        messages, pasted_attachments = _convert_oversized_messages(request.user, slug, messages, provider)
 
         # Refuse a turn that would spend the day's token budget before enqueuing,
         # so the user sees the clear error immediately instead of a dead turn.
@@ -311,7 +424,10 @@ class CopilotStreamEndpoint(BaseAPIView):
                 "imported_visuals": _sanitize_imported_visuals(request.data.get("imported_visuals")),
             },
         )
-        return Response({"turn_id": str(turn.id)}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"turn_id": str(turn.id), "pasted_attachments": pasted_attachments},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class CopilotInlineEditEndpoint(BaseAPIView):
@@ -751,12 +867,12 @@ class CopilotResumeEndpoint(BaseAPIView):
             return Response({"error": "messages is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         sanitized = []
-        for message in messages[-20:]:
+        for message in messages[-MAX_TURN_MESSAGES:]:
             role = message.get("role")
             content = message.get("content")
             if role not in ("user", "assistant") or not isinstance(content, str):
                 return Response({"error": "Invalid message"}, status=status.HTTP_400_BAD_REQUEST)
-            sanitized.append({"role": role, "content": content[:8000]})
+            sanitized.append({"role": role, "content": content})
 
         turn = request.data.get("turn") if isinstance(request.data.get("turn"), dict) else None
         decision = request.data.get("decision") if isinstance(request.data.get("decision"), dict) else None
@@ -772,6 +888,10 @@ class CopilotResumeEndpoint(BaseAPIView):
             provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        # A user message too large for the model's input is never cut: it becomes
+        # a chat attachment the model reads through ``read_attachment``.
+        sanitized, _pasted = _convert_oversized_messages(request.user, slug, sanitized, provider)
 
         context = request.data.get("context") if isinstance(request.data.get("context"), dict) else None
         user = request.user
