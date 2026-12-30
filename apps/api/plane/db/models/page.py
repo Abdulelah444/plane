@@ -14,6 +14,7 @@ from django.db import models
 from plane.utils.html_processor import strip_tags
 
 from .base import BaseModel
+from .project import ProjectBaseModel
 
 
 def get_view_props():
@@ -171,6 +172,43 @@ class PageComment(BaseModel):
     def save(self, *args, **kwargs):
         self.comment_stripped = strip_tags(self.comment_html or "")
         super(PageComment, self).save(*args, **kwargs)
+
+
+class PageCommentReaction(ProjectBaseModel):
+    """A reaction to a page comment, one emoji per user per comment.
+
+    ``reaction`` stores the emoji code points joined by ``-`` (for example
+    ``128077`` for 👍), the same encoding the issue-comment reaction uses.
+    """
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="page_comment_reactions",
+    )
+    comment = models.ForeignKey(
+        PageComment,
+        on_delete=models.CASCADE,
+        related_name="reactions",
+    )
+    reaction = models.TextField()
+
+    class Meta:
+        unique_together = ["comment", "actor", "reaction", "deleted_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["comment", "actor", "reaction"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="page_comment_reaction_unique_comment_actor_reaction_when_deleted_at_null",
+            )
+        ]
+        verbose_name = "Page Comment Reaction"
+        verbose_name_plural = "Page Comment Reactions"
+        db_table = "page_comment_reactions"
+        ordering = ("-created_at",)
+
+    def __str__(self):
+        return f"{self.comment_id} {self.actor_id} {self.reaction}"
 
 
 class PageLog(BaseModel):

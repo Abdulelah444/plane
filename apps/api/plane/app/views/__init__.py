@@ -198,6 +198,7 @@ from .page.comment import (
     PageCommentMarkEndpoint,
     PageCommentUnreadEndpoint,
     PageCommentCopilotEndpoint,
+    PageCommentReactionViewSet,
     IssueDescriptionCommentViewSet,
     IssueDescriptionCommentThreadResolveEndpoint,
     IssueDescriptionCommentThreadDeleteEndpoint,

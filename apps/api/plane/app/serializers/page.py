@@ -12,10 +12,12 @@ from .user import UserLiteSerializer
 from plane.utils.content_validator import (
     validate_binary_data,
     validate_html_content,
+    validate_reaction_value,
 )
 from plane.db.models import (
     Page,
     PageComment,
+    PageCommentReaction,
     PageLabel,
     Label,
     ProjectPage,
@@ -197,6 +199,31 @@ class PageVersionDetailSerializer(BaseSerializer):
         read_only_fields = ["workspace", "page"]
 
 
+class PageCommentReactionSerializer(BaseSerializer):
+    display_name = serializers.CharField(source="actor.display_name", read_only=True)
+
+    class Meta:
+        model = PageCommentReaction
+        fields = [
+            "id",
+            "actor",
+            "comment",
+            "reaction",
+            "display_name",
+            "deleted_at",
+            "workspace",
+            "project",
+            "created_at",
+            "updated_at",
+            "created_by",
+            "updated_by",
+        ]
+        read_only_fields = ["workspace", "project", "comment", "actor", "deleted_at", "created_by", "updated_by"]
+
+    def validate_reaction(self, value):
+        return validate_reaction_value(value)
+
+
 class PageCommentSerializer(BaseSerializer):
     """A page comment, with its anchor expressed in the shape the editor uses.
 
@@ -211,6 +238,7 @@ class PageCommentSerializer(BaseSerializer):
 
     actor_detail = UserLiteSerializer(read_only=True, source="actor")
     anchors = serializers.SerializerMethodField()
+    reactions = PageCommentReactionSerializer(read_only=True, many=True)
 
     class Meta:
         model = PageComment
@@ -223,6 +251,7 @@ class PageCommentSerializer(BaseSerializer):
             "comment_html",
             "comment_stripped",
             "anchors",
+            "reactions",
             "anchor_kind",
             "thread_id",
             "idempotency_key",

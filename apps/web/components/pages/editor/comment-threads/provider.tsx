@@ -141,6 +141,10 @@ export type TPageCommentThreadsContext = {
   updateComment: (commentId: string, commentHtml: string) => Promise<void>;
   /** Delete one comment (its author, the page owner or an admin). */
   destroyComment: (commentId: string) => Promise<void>;
+  /** Whether this document's comments support emoji reactions (pages only). */
+  supportsCommentReactions: boolean;
+  /** Toggle the current user's reaction on a comment (`reaction` is the emoji code string). */
+  reactToComment: (commentId: string, reaction: string, currentUserId: string) => Promise<void>;
   selectionActions: TEditorSelectionActions;
   setEditorRef: (ref: React.RefObject<EditorRefApi | null>) => void;
   /** Render one thread's margin card for this page (the editor passes it to the gutter). */
@@ -976,6 +980,22 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore, workspaceSlug, projectId, pageId]
   );
 
+  const reactToComment = useCallback(
+    async (commentId: string, reaction: string, currentUserId: string) => {
+      if (!commentStore || !currentUserId) return;
+      try {
+        await commentStore.reactToComment(workspaceSlug, projectId, pageId, commentId, reaction, currentUserId);
+      } catch {
+        setToast({
+          title: t("common.error.label"),
+          type: "error",
+          message: t("common.something_went_wrong"),
+        });
+      }
+    },
+    [commentStore, workspaceSlug, projectId, pageId, t]
+  );
+
   const destroyComment = useCallback(
     async (commentId: string) => {
       if (!commentStore) return;
@@ -1052,6 +1072,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       renderCommentCard,
       updateComment,
       destroyComment,
+      supportsCommentReactions: kind === "page",
+      reactToComment,
       isSheet: compact,
       getCopilotRunsForThread,
       decideThreadCard,
@@ -1099,6 +1121,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       renderCommentCard,
       updateComment,
       destroyComment,
+      reactToComment,
+      kind,
       setEditorRef,
       compact,
       getCopilotRunsForThread,

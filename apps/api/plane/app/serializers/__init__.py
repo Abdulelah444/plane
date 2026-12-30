@@ -102,6 +102,7 @@ from .page import (
     PageSerializer,
     PageDetailSerializer,
     PageCommentSerializer,
+    PageCommentReactionSerializer,
     PageVersionSerializer,
     PageBinaryUpdateSerializer,
     PageVersionDetailSerializer,

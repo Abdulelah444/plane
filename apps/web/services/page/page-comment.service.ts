@@ -10,6 +10,7 @@ import type {
   TCommentTargetKind,
   TPageComment,
   TPageCommentMark,
+  TPageCommentReaction,
   TThreadCopilotCard,
   TThreadCopilotDecision,
   TThreadCopilotRun,
@@ -187,6 +188,54 @@ export class PageCommentService extends APIService {
       ...(note ? { note } : {}),
     })
       .then((response) => response?.data as TThreadCopilotDecision)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** The reactions on one page comment. */
+  async fetchCommentReactions(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string
+  ): Promise<TPageCommentReaction[]> {
+    return this.get(`${this.baseUrl(workspaceSlug, projectId, pageId, "page")}/comments/${commentId}/reactions/`)
+      .then((response) => response?.data ?? [])
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Add the current user's reaction to a page comment (`reaction` is the emoji code string). */
+  async createCommentReaction(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string,
+    reaction: string
+  ): Promise<TPageCommentReaction> {
+    return this.post(`${this.baseUrl(workspaceSlug, projectId, pageId, "page")}/comments/${commentId}/reactions/`, {
+      reaction,
+    })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Remove the current user's reaction to a page comment. */
+  async deleteCommentReaction(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string,
+    reaction: string
+  ): Promise<void> {
+    return this.delete(
+      `${this.baseUrl(workspaceSlug, projectId, pageId, "page")}/comments/${commentId}/reactions/${reaction}/`
+    )
+      .then(() => undefined)
       .catch((error) => {
         throw error?.response?.data;
       });

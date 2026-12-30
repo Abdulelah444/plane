@@ -69,6 +69,8 @@ const panel = vi.hoisted(() => ({
   newCommentAtCaret: vi.fn(),
   destroyComment: vi.fn(),
   updateComment: vi.fn(),
+  supportsCommentReactions: true,
+  reactToComment: vi.fn(),
   copyThreadLink: vi.fn(),
   markThreadUnread: vi.fn(),
   deleteThread: vi.fn(),
@@ -765,6 +767,80 @@ describe("PageCommentPanel", () => {
     await user.click(screen.getByTestId("page-thread-menu"));
     await user.click(screen.getByText("Mark unread"));
     expect(panel.markThreadUnread).toHaveBeenCalledWith("r1");
+  });
+
+  it("renders emoji reactions on a comment in the pane and toggles one on click", async () => {
+    panel.activeThreadId = "r1";
+    panel.threads = [
+      {
+        threadId: "r1",
+        kind: "range",
+        quotedText: "Friday at noon",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    panel.comments = {
+      r1: [
+        makeComment("c1", "r1", "Move it", {
+          reactions: [{ id: "x1", actor: "u1", reaction: "128077", display_name: "Ada" }],
+        }),
+      ],
+    };
+    panel.reactToComment.mockReset();
+    const user = userEvent.setup();
+    renderPanel();
+
+    const reactions = screen.getByTestId("page-comment-reactions");
+    expect(reactions.getAttribute("data-comment-id")).toBe("c1");
+    // The thumbs-up button carries the count and the current user's reacted state.
+    const thumbsUp = within(reactions).getByRole("button", { name: /128077|👍/ });
+    expect(thumbsUp.getAttribute("aria-pressed")).toBe("true");
+    expect(thumbsUp.textContent).toContain("👍");
+    // The add-reaction picker is offered on every comment row.
+    expect(within(reactions).getByRole("button", { name: "Add reaction" })).toBeTruthy();
+
+    await user.click(thumbsUp);
+    expect(panel.reactToComment).toHaveBeenCalledWith("c1", "128077", "u1");
+  });
+
+  it("renders emoji reactions on a comment in the margin card variant", () => {
+    panel.comments = {
+      r1: [
+        makeComment("c1", "r1", "Move it", {
+          reactions: [
+            { id: "x1", actor: "u1", reaction: "128077", display_name: "Ada" },
+            { id: "x2", actor: "u2", reaction: "128077", display_name: "Grace" },
+          ],
+        }),
+      ],
+    };
+    render(
+      <PageCommentPanel workspaceSlug="acme" projectId="p1" pageId="page-1" card={{ threadId: "r1", expanded: true }} />
+    );
+
+    const reactions = screen.getByTestId("page-comment-reactions");
+    // Two people reacted with the same emoji: one button showing the count.
+    const thumbsUp = within(reactions).getByRole("button", { name: /128077|👍/ });
+    expect(thumbsUp.textContent).toContain("👍");
+    expect(thumbsUp.textContent).toContain("2");
+  });
+
+  it("hides emoji reactions when the provider does not support them", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = {
+      r1: [
+        makeComment("c1", "r1", "Move it", {
+          reactions: [{ id: "x1", actor: "u1", reaction: "128077", display_name: "Ada" }],
+        }),
+      ],
+    };
+    panel.supportsCommentReactions = false;
+    renderPanel();
+    expect(screen.queryByTestId("page-comment-reactions")).toBeNull();
+    panel.supportsCommentReactions = true;
   });
 });
 

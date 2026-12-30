@@ -19,9 +19,18 @@ from plane.app.permissions import (
     allow_permission,
     issue_hidden_from_guest,
 )
-from plane.app.serializers import PageCommentSerializer
+from plane.app.serializers import PageCommentReactionSerializer, PageCommentSerializer
 from plane.bgtasks.page_notification_task import page_comment_notifications, page_comment_resolved_notifications
-from plane.db.models import CopilotProposal, CopilotThreadRun, Issue, Notification, Page, PageComment, ProjectMember
+from plane.db.models import (
+    CopilotProposal,
+    CopilotThreadRun,
+    Issue,
+    Notification,
+    Page,
+    PageComment,
+    PageCommentReaction,
+    ProjectMember,
+)
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
 from plane.utils.host import base_host
@@ -213,7 +222,11 @@ class _TargetCommentViewMixin:
                 target.save(update_fields=["description_html", "description_stripped", "updated_at"])
 
     def queryset_for_target(self, target):
-        return PageComment.objects.filter(**self.target_filter(target), deleted_at__isnull=True).select_related("actor")
+        return (
+            PageComment.objects.filter(**self.target_filter(target), deleted_at__isnull=True)
+            .select_related("actor")
+            .prefetch_related("reactions__actor")
+        )
 
     # -- shared endpoints ---------------------------------------------------
     def list(self, request, slug, project_id, **kwargs):
@@ -609,7 +622,11 @@ class PageCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
         # The page is already resolved inside its workspace and project by the
         # permission class and `_visible_page_for_editing`, so only its id is
         # needed here.
-        return PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True).select_related("actor")
+        return (
+            PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True)
+            .select_related("actor")
+            .prefetch_related("reactions__actor")
+        )
 
     def list(self, request, slug, project_id, page_id):
         return super().list(request, slug, project_id, page_id=page_id)
@@ -622,6 +639,94 @@ class PageCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
 
     def create(self, request, slug, project_id, page_id):
         return super().create(request, slug, project_id, page_id=page_id)
+
+
+class PageCommentReactionViewSet(BaseViewSet):
+    """Emoji reactions on a page comment: list, add and remove the caller's own.
+
+    Permission is the same as commenting on the page: anyone who can see a
+    public page (including a project GUEST) may react, and a non-member gets no
+    further than the page permission check. A reaction is keyed by the URL
+    comment and must target a comment on the URL page.
+    """
+
+    serializer_class = PageCommentReactionSerializer
+    model = PageCommentReaction
+    permission_classes = [ProjectPageCommentPermission]
+
+    def _comment(self, request, slug, project_id, page_id, comment_id):
+        """The live comment on the URL page, plus the page it belongs to."""
+        page = _visible_page_for_editing(request, slug, project_id, page_id)
+        if page is None:
+            return None, None, Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+        comment = PageComment.objects.filter(pk=comment_id, page=page, deleted_at__isnull=True).first()
+        if comment is None:
+            return None, None, Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
+        return page, comment, None
+
+    def get_queryset(self):
+        # A page is shared across every project it is linked to, so a reaction
+        # follows the comment, not the project the page happened to be opened in.
+        return (
+            super()
+            .get_queryset()
+            .filter(workspace__slug=self.kwargs.get("slug"))
+            .filter(comment_id=self.kwargs.get("pk"))
+            .filter(comment__page_id=self.kwargs.get("page_id"))
+            .select_related("actor")
+            .order_by("-created_at")
+        )
+
+    def list(self, request, slug, project_id, page_id, pk):
+        _, _, error = self._comment(request, slug, project_id, page_id, pk)
+        if error is not None:
+            return error
+        reactions = self.get_queryset()
+        return Response(PageCommentReactionSerializer(reactions, many=True).data, status=status.HTTP_200_OK)
+
+    def create(self, request, slug, project_id, page_id, pk):
+        page, comment, error = self._comment(request, slug, project_id, page_id, pk)
+        if error is not None:
+            return error
+        locked = _page_locked_response(page)
+        if locked is not None:
+            return locked
+        if comment.is_deleted:
+            return Response({"error": "This comment has been deleted"}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = PageCommentReactionSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            with transaction.atomic():
+                reaction = serializer.save(
+                    project_id=project_id,
+                    actor=request.user,
+                    comment=comment,
+                )
+        except IntegrityError:
+            return Response(
+                {"error": "Reaction already exists for the user"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(PageCommentReactionSerializer(reaction).data, status=status.HTTP_201_CREATED)
+
+    def destroy(self, request, slug, project_id, page_id, pk, reaction_code):
+        page, comment, error = self._comment(request, slug, project_id, page_id, pk)
+        if error is not None:
+            return error
+        locked = _page_locked_response(page)
+        if locked is not None:
+            return locked
+        reaction = PageCommentReaction.objects.filter(
+            workspace__slug=slug,
+            comment=comment,
+            reaction=reaction_code,
+            actor=request.user,
+        ).first()
+        if reaction is None:
+            return Response({"error": "Reaction not found"}, status=status.HTTP_404_NOT_FOUND)
+        reaction.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class IssueDescriptionCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
@@ -640,7 +745,11 @@ class IssueDescriptionCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
 
     def get_queryset(self):
         issue_id = self.kwargs.get("issue_id")
-        return PageComment.objects.filter(issue_id=issue_id, deleted_at__isnull=True).select_related("actor")
+        return (
+            PageComment.objects.filter(issue_id=issue_id, deleted_at__isnull=True)
+            .select_related("actor")
+            .prefetch_related("reactions__actor")
+        )
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
     def list(self, request, slug, project_id, issue_id):

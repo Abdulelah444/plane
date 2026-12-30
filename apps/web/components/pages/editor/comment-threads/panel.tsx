@@ -44,6 +44,7 @@ import { useUserPermissions } from "@/hooks/store/user";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import useSize from "@/hooks/use-window-size";
 // local imports
+import { PageCommentReactions } from "./comment-reactions";
 import { useOptionalPageCommentThreads, usePageCommentThreads } from "./provider";
 import type { TPageThreadSummary } from "./provider";
 
@@ -721,6 +722,14 @@ function PageThreadComments(props: {
                 displayConfig={{ fontSize: "small-font" }}
               />
               {run && run.cards.length > 0 && <ThreadCopilotCards cards={run.cards} />}
+              {threads?.supportsCommentReactions && threads.reactToComment && (
+                <PageCommentReactions
+                  comment={comment}
+                  currentUserId={currentUserId}
+                  disabled={disabled}
+                  onReact={(commentId, reaction) => threads.reactToComment(commentId, reaction, currentUserId ?? "")}
+                />
+              )}
               {comment.actor === currentUserId && !disabled && (
                 <span className="mt-1 flex items-center gap-2">
                   <button

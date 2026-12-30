@@ -25,6 +25,18 @@ export type TPageCommentAnchor = {
   resolved_by: string | null;
 };
 
+/** A reaction to a page comment. `reaction` is the emoji's code points joined by `-`. */
+export type TPageCommentReaction = {
+  id: string;
+  comment?: string;
+  actor: string;
+  actor_detail?: IUserLite;
+  display_name?: string;
+  reaction: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
 /** A comment on a page. */
 export type TPageComment = {
   id: string;
@@ -35,6 +47,8 @@ export type TPageComment = {
   comment_stripped: string | null;
   /** The quoted ranges this comment is anchored to (several highlights, one comment). */
   anchors: TPageCommentAnchor[];
+  /** Emoji reactions on this comment (one per user per emoji). */
+  reactions?: TPageCommentReaction[];
   /** The thread this comment belongs to; set for general (unanchored) discussion too. */
   thread_id?: string | null;
   resolved_at: string | null;

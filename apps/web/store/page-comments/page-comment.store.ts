@@ -6,7 +6,7 @@
 
 import { action, makeObservable, observable, runInAction } from "mobx";
 // plane imports
-import type { TCommentTargetKind, TPageComment, TPageCommentMark } from "@plane/types";
+import type { TCommentTargetKind, TPageComment, TPageCommentMark, TPageCommentReaction } from "@plane/types";
 // services
 import { PageCommentService } from "@/services/page";
 
@@ -41,6 +41,7 @@ export class PageCommentStore {
       updateComment: action,
       removeComment: action,
       deleteThread: action,
+      reactToComment: action,
       clear: action,
     });
   }
@@ -136,6 +137,37 @@ export class PageCommentStore {
     // A thread can be an extra anchor on a comment that stays in another
     // thread, so read back what the server kept.
     await this.fetchComments(workspaceSlug, projectId, pageId);
+  };
+
+  /**
+   * Toggle the current user's reaction on a comment: add it when absent, remove
+   * it when present. Reactions live on the comment row, so only that comment is
+   * replaced once the server confirms.
+   */
+  reactToComment = async (
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string,
+    reaction: string,
+    currentUserId: string
+  ): Promise<void> => {
+    const comment = this.comments[commentId];
+    if (!comment) return;
+    const existing = comment.reactions ?? [];
+    const mine = existing.find((entry) => entry.actor === currentUserId && entry.reaction === reaction);
+    let next: TPageCommentReaction[];
+    if (mine) {
+      await this.service.deleteCommentReaction(workspaceSlug, projectId, pageId, commentId, reaction);
+      next = existing.filter((entry) => entry.id !== mine.id);
+    } else {
+      const created = await this.service.createCommentReaction(workspaceSlug, projectId, pageId, commentId, reaction);
+      next = [...existing, created];
+    }
+    runInAction(() => {
+      const latest = this.comments[commentId];
+      if (latest) this.comments[commentId] = { ...latest, reactions: next };
+    });
   };
 
   /** Throw the page's comments away (the page is gone or switched). */
