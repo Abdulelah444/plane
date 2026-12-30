@@ -5,6 +5,7 @@
 """Long-text Markdown rendering, outline/section lookup and cursor paging."""
 
 import json
+import math
 
 import pytest
 
@@ -649,3 +650,101 @@ class TestCopilotPaging:
         assert 0 < len(parsed["work_items"]) < 500
         # No "too large" envelope replaced the list.
         assert "This result was larger" not in raw
+
+
+@pytest.mark.unit
+class TestOutlinePagingWithManyHeadings:
+    """A document with many headings is fully readable through serialize_tool_result.
+
+    The outline on a page is bounded to a share of the cap so the text keeps a
+    useful share of every page; the rest of the outline is reached through
+    ``outline_cursor``, and ``outline_total`` states how many headings there are.
+    """
+
+    def _doc(self, headings, body=400):
+        return (
+            "\n\n".join(
+                f"## Heading number {i}\n\nBODY{i:05d}# " + "w " * (body // 2) for i in range(headings)
+            )
+            + "\nLASTLINE"
+        )
+
+    def _cap(self, window):
+        from plane.utils.ai_provider import ResolvedAIProvider
+        from plane.utils.copilot_text import current_result_cap
+
+        provider = ResolvedAIProvider(
+            api_key="k", base_url="https://x/v1", model="m", label="l", source="user", context_window=window
+        )
+        return current_result_cap(provider)
+
+    def _read_all(self, text, cap):
+        """Page the text through serialize_tool_result; return the text and page count."""
+        got = []
+        pages = 0
+        cursor = None
+        while True:
+            pages += 1
+            assert pages < 1000, "paging never ended"
+            result = page_into({"name": "f.md"}, text, "text", cursor=cursor, cap=cap)
+            sent = json.loads(serialize_tool_result(result, cap))
+            assert sent.get("error") is None, sent.get("error")
+            assert len(json.dumps(sent)) <= cap
+            got.append(sent.get("text") or "")
+            cursor = sent.get("cursor")
+            if not cursor:
+                break
+        return "".join(got), pages
+
+    @pytest.mark.parametrize(
+        "window,headings",
+        [
+            (8_192, 25),
+            (8_192, 50),
+            (16_000, 100),
+            (32_000, 250),
+            (128_000, 1_000),
+            (200_000, 1_000),
+            (8_192, 1_000),
+            (16_000, 1_000),
+            (32_000, 1_000),
+        ],
+    )
+    def test_every_heading_is_readable_to_the_last_line(self, window, headings):
+        cap = self._cap(window)
+        text = self._doc(headings)
+        full, pages = self._read_all(text, cap)
+
+        reached = sum(f"BODY{i:05d}#" in full for i in range(headings))
+        assert reached == headings
+        assert "LASTLINE" in full
+        # A useful share of text per page: at most two pages per cap of text.
+        limit = math.ceil(len(text) / (cap / 2)) + 2
+        assert pages <= limit, (pages, limit)
+
+    def test_the_outline_states_the_total_and_outline_cursor_reaches_every_heading(self):
+        cap = self._cap(8_192)
+        text = self._doc(1_000)
+
+        def fetch(cursor=None):
+            result = page_into({"name": "f.md"}, text, "text", cursor=cursor, cap=cap)
+            return json.loads(serialize_tool_result(result, cap))
+
+        first = fetch()
+        assert first["outline_total"] == 1_000
+        assert first["outline_truncated"] is True
+        assert first["outline_cursor"]
+        ids = [entry["id"] for entry in first["outline"]]
+
+        cursor = first["outline_cursor"]
+        pages = 0
+        while cursor:
+            pages += 1
+            assert pages < 500, "outline paging never ended"
+            page = fetch(cursor)
+            assert page.get("error") is None, page.get("error")
+            assert page["outline_total"] == 1_000
+            ids.extend(entry["id"] for entry in page["outline"])
+            cursor = page.get("outline_cursor")
+        # Every heading, in document order, reached through the outline cursor.
+        assert ids == [f"h{i + 1}" for i in range(1_000)]

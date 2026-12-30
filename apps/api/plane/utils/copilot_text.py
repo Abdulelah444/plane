@@ -42,6 +42,11 @@ MIN_RESULT_CHARS = 1
 RESULT_CAP_WINDOW_FRACTION = 1.0 / 8.0
 CHARS_PER_TOKEN = 4
 
+# How much of a page's result cap the ``outline`` may use. The rest goes to the
+# text, so a document with many headings still gets a useful share of text per
+# page; the rest of the outline is reachable through ``outline_cursor``.
+OUTLINE_BUDGET_SHARE = 0.25
+
 _CAP_ENV_NAMES = (
     "COPILOT_MAX_RESULT_CHARS",
     "AI_COPILOT_MAX_RESULT_CHARS",
@@ -1135,6 +1140,12 @@ def _encode_cursor(section_id: Optional[str], offset: int) -> str:
     return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
 
 
+def _encode_outline_cursor(offset: int) -> str:
+    """A cursor that reads the next slice of the outline (not the text)."""
+    data = json.dumps({"ol": offset}, separators=(",", ":"))
+    return base64.urlsafe_b64encode(data.encode("utf-8")).decode("ascii").rstrip("=")
+
+
 def _decode_cursor(cursor: str) -> Optional[dict]:
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -1142,13 +1153,18 @@ def _decode_cursor(cursor: str) -> Optional[dict]:
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             return None
+        outline_offset = data.get("ol")
+        if outline_offset is not None:
+            if not isinstance(outline_offset, int) or outline_offset < 0:
+                return None
+            return {"section_id": None, "offset": 0, "outline": True, "outline_offset": outline_offset}
         offset = data.get("o", 0)
         if not isinstance(offset, int) or offset < 0:
             return None
         section_id = data.get("s")
         if section_id is not None and not isinstance(section_id, str):
             return None
-        return {"section_id": section_id, "offset": offset}
+        return {"section_id": section_id, "offset": offset, "outline": False}
     except Exception:
         return None
 
@@ -1173,6 +1189,77 @@ def _match_shapes(items: list[dict]) -> list[dict]:
         }
         for item in items
     ]
+
+
+def _fit_outline(outline: list[dict], offset: int, budget: int) -> tuple[list[dict], int]:
+    """The outline entries from ``offset`` that fit ``budget`` JSON characters.
+
+    Returns ``(entries, next_offset)``. Always takes at least one entry when
+    there is one at ``offset``, so paging the outline always makes progress.
+    """
+    taken: list[dict] = []
+    used = 2  # "[]"
+    index = offset
+    while index < len(outline):
+        encoded = len(json.dumps(outline[index], default=str))
+        addition = encoded + (2 if taken else 0)
+        if taken and used + addition > budget:
+            break
+        taken.append(outline[index])
+        used += addition
+        index += 1
+    return taken, index
+
+
+def _outline_page_slice(
+    public_outline: list[dict], limit: int
+) -> tuple[list[dict], bool, Optional[str]]:
+    """The outline a page shows: the whole outline when it fits the outline share
+    of the cap, otherwise its first slice plus a cursor for the rest.
+
+    Returns ``(entries, truncated, outline_cursor)``. The outline never uses
+    more than ``OUTLINE_BUDGET_SHARE`` of the cap so the page keeps a useful
+    share of text, and every heading stays reachable by following
+    ``outline_cursor``.
+    """
+    total = len(public_outline)
+    if total == 0:
+        return [], False, None
+    budget = max(int(limit * OUTLINE_BUDGET_SHARE), 1)
+    if len(json.dumps(public_outline, default=str)) <= budget:
+        return public_outline, False, None
+    taken, next_offset = _fit_outline(public_outline, 0, budget)
+    if next_offset >= total:
+        return taken, False, None
+    return taken, True, _encode_outline_cursor(next_offset)
+
+
+def _outline_page(
+    public_outline: list[dict], payload: dict, text: str, offset: int, limit: int, content_key: str
+) -> dict:
+    """The next slice of the outline, for a cursor that came from ``outline_cursor``.
+
+    Returns the outline slice (with ``outline_total`` and the next
+    ``outline_cursor`` when more remain) and no text; the text is paged by the
+    normal cursor.
+    """
+    total = len(public_outline)
+    offset = min(max(0, offset), total)
+    budget = max(int(limit * OUTLINE_BUDGET_SHARE), 1)
+    taken, next_offset = _fit_outline(public_outline, offset, budget) if offset < total else ([], total)
+    more = next_offset < total
+    return {
+        **payload,
+        "outline": taken,
+        "outline_total": total,
+        "outline_offset": offset,
+        "outline_truncated": more,
+        "outline_cursor": _encode_outline_cursor(next_offset) if more else None,
+        "total_size": len(text),
+        "truncated": False,
+        "cursor": None,
+        content_key: "",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1215,16 +1302,32 @@ def page_into(
     blanks = html_blanks_of(html) if html is not None else None
     public_outline = outline_of(text, blanks=blanks)
 
+    def outline_fields() -> dict:
+        """Outline fields for a result that is not a text page (an error or an
+        outline slice): a slice that fits the outline share, plus the total."""
+        entries, truncated, outline_cursor = _outline_page_slice(public_outline, limit)
+        fields: dict = {"outline": entries, "outline_total": len(public_outline)}
+        if truncated:
+            fields["outline_truncated"] = True
+            fields["outline_cursor"] = outline_cursor
+        return fields
+
     decoded = _decode_cursor(cursor) if cursor else None
     if cursor and decoded is None:
         return {
-            "outline": public_outline,
+            **outline_fields(),
             **payload,
             "total_size": len(text),
             "truncated": False,
             "cursor": None,
             "error": "Invalid cursor. Start again without a cursor.",
         }
+
+    if decoded and decoded.get("outline"):
+        # The cursor came from ``outline_cursor``: return the next outline slice.
+        return _outline_page(
+            public_outline, payload, text, decoded["outline_offset"], limit, content_key
+        )
 
     if decoded:
         section_id = decoded["section_id"]
@@ -1234,7 +1337,7 @@ def page_into(
             # The cursor names a heading that no longer exists (the document
             # was edited). Ask for a fresh read rather than paging wrong text.
             return {
-                "outline": public_outline,
+                **outline_fields(),
                 **payload,
                 "total_size": len(text),
                 "truncated": False,
@@ -1248,7 +1351,7 @@ def page_into(
             match, ambiguous = _resolve_section(sections, str(section))
             if ambiguous is not None:
                 return {
-                    "outline": public_outline,
+                    **outline_fields(),
                     **payload,
                     "total_size": len(text),
                     "truncated": False,
@@ -1262,7 +1365,7 @@ def page_into(
             if match is None:
                 names = ", ".join(f"{item['name']} ({item['id']})" for item in sections) or "none"
                 return {
-                    "outline": public_outline,
+                    **outline_fields(),
                     **payload,
                     "total_size": len(text),
                     "truncated": False,
@@ -1289,7 +1392,12 @@ def page_into(
         next_cursor = (
             _encode_cursor(section_id, start + take) if truncated else None
         )
-        candidate = {"outline": public_outline, **payload}
+        entries, outline_truncated, outline_cursor = _outline_page_slice(public_outline, limit)
+        candidate = {"outline": entries, **payload}
+        candidate["outline_total"] = len(public_outline)
+        if outline_truncated:
+            candidate["outline_truncated"] = True
+            candidate["outline_cursor"] = outline_cursor
         candidate["total_size"] = len(text)
         candidate["total_chars"] = len(text)
         if match is not None:
@@ -1304,9 +1412,10 @@ def page_into(
         candidate["next_offset"] = start + take if truncated else None
         candidate[content_key] = selected[start : start + take]
         if truncated and blanks is not None:
-            candidate["outline"] = _outline_for_slice(
+            adjusted = _outline_for_slice(
                 public_outline, text, sections, blanks, section_id, start, start + take
             )
+            candidate["outline"] = adjusted[: len(entries)]
         return candidate
 
     full = build(remaining)
