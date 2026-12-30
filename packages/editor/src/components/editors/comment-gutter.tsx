@@ -463,6 +463,18 @@ export function CommentGutter({
                 onBlur={() => setHovered(null)}
                 onClick={(event) => {
                   event.stopPropagation();
+                  // Typing a space inside the reply composer (a contenteditable
+                  // inside this button) makes the browser activate the button;
+                  // that is the user typing, never a click on the card.
+                  const focused = typeof document !== "undefined" ? document.activeElement : null;
+                  if (
+                    focused &&
+                    focused !== event.currentTarget &&
+                    event.currentTarget.contains(focused) &&
+                    (focused as HTMLElement).isContentEditable
+                  ) {
+                    return;
+                  }
                   onCommentThreadClick?.(card.threadId);
                   revealCommentThread(editor, card.threadId);
                 }}

@@ -65,6 +65,9 @@ export const MentionsListDropdown = forwardRef(function MentionsListDropdown(pro
       if (!DROPDOWN_NAVIGATION_KEYS.includes(event.key)) return false;
 
       if (event.key === "Enter") {
+        // No match to pick (e.g. a typed "@copilot" that is not a member): let
+        // the editor handle Enter, so the comment still submits.
+        if (!sections?.length) return false;
         selectItem(selectedIndex.section, selectedIndex.item);
         return true;
       }
@@ -91,6 +94,7 @@ export const MentionsListDropdown = forwardRef(function MentionsListDropdown(pro
   }, [sections]);
 
   // debounced search callback
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- debounce() returns a stable fn
   const debouncedSearchCallback = useCallback(
     debounce(async (searchQuery: string) => {
       try {
@@ -155,10 +159,12 @@ export const MentionsListDropdown = forwardRef(function MentionsListDropdown(pro
       <SuggestionMenu
         width="fit"
         render={
+          // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a stopPropagation wrapper, not an interaction
           <div
             ref={dropdownContainer}
             className="relative"
             style={{ zIndex: 100 }}
+            // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- a stopPropagation wrapper, not an interaction
             onClick={(e) => {
               e.stopPropagation();
             }}

@@ -12,7 +12,6 @@ import { CORE_EXTENSIONS } from "@/constants/extension";
 // helpers
 import { updateFloatingUIFloaterPosition } from "@/helpers/floating-ui";
 import type { CommandListInstance } from "@/helpers/tippy";
-import { DROPDOWN_NAVIGATION_KEYS } from "@/helpers/tippy";
 // types
 import type { TMentionHandler } from "@/types";
 // local components
@@ -24,6 +23,7 @@ export const renderMentionsDropdown =
   () => {
     const { searchCallback } = args;
     let component: ReactRenderer<CommandListInstance, MentionsListDropdownProps> | null = null;
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- reassigned in onStart/onUpdate
     let cleanup: () => void = () => {};
     let editorRef: Editor | null = null;
 
@@ -60,17 +60,23 @@ export const renderMentionsDropdown =
         cleanup = updateFloatingUIFloaterPosition(props.editor, component.element as HTMLElement).cleanup;
       },
       onKeyDown: ({ event }) => {
-        if ([...DROPDOWN_NAVIGATION_KEYS, "Escape"].includes(event.key)) {
+        if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
-        }
-
-        if (event.key === "Escape") {
           handleClose();
           return true;
         }
 
-        return component?.ref?.onKeyDown({ event }) ?? false;
+        // Delegate first: the dropdown only claims a key it actually handled
+        // (a navigation key with an item to move to, or Enter with a match to
+        // pick). An Enter with no match falls through to the editor, so a typed
+        // "@copilot" that is not a member still submits the comment.
+        const handled = component?.ref?.onKeyDown({ event }) ?? false;
+        if (handled) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return handled;
       },
       onExit: ({ editor }) => {
         component?.element.remove();

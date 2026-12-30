@@ -397,6 +397,40 @@ describe("CommentGutter", () => {
     expect(posted.querySelector("button")).toBeTruthy();
   });
 
+  it("ignores a space typed in the card's composer (the browser's button click)", () => {
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    const onClick = vi.fn();
+    render(
+      <CommentGutter
+        editor={instance}
+        onCommentThreadClick={onClick}
+        expandedThreadId="range-1"
+        renderCard={(threadId) => (
+          <div data-testid={`composer-${threadId}`} contentEditable tabIndex={0} suppressContentEditableWarning />
+        )}
+      />
+    );
+
+    const card = screen
+      .getAllByTestId("comment-gutter-bubble")
+      .find((candidate) => candidate.getAttribute("data-thread-id") === "range-1")!;
+    const button = card.querySelector("button")!;
+    const composer = screen.getByTestId("composer-range-1");
+
+    // A real click on the bubble opens the thread.
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledWith("range-1");
+    onClick.mockClear();
+
+    // The space the user typed in the composer activates the button in a
+    // browser; while the composer holds focus that is not a card click.
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it("hides the whole gutter when the host switch is off, leaving highlights", () => {
     const instance = createEditor();
     stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
