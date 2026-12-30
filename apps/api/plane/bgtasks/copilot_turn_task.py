@@ -34,6 +34,7 @@ from plane.utils.copilot_context import (
     fold_new_messages,
     plan_context,
     summarise_conversation,
+    summary_char_budget,
 )
 from plane.utils.exception_logger import log_exception
 
@@ -124,6 +125,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 provider.model,
                 new_turns,
                 existing_summary=session.summary or "",
+                max_chars=summary_char_budget(provider),
             )
             session.summary_message_count = plan.summary_count
             session.save(update_fields=["summary", "summary_message_count", "updated_at"])

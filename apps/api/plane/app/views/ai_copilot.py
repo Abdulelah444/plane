@@ -44,13 +44,6 @@ from .template_generation import AlwaysEventStream, ServerSentEventRenderer
 # How many prior read results the client may hand back for the model to recall.
 MAX_READ_MEMORY_ENTRIES = 20
 
-# How many transcript messages the stream endpoint keeps for a background turn.
-# The client sends the full conversation; keeping the whole transcript here (up
-# to the same ceiling as the session snapshot) lets the worker budget it against
-# the provider's context window and summarise the older turns, instead of blindly
-# dropping everything past the first 20.
-MAX_TURN_MESSAGES = 200
-
 
 def _sanitize_read_memory(raw) -> list[dict]:
     """Turn the client's ``read_memory`` into a bounded list of memory records.
@@ -90,19 +83,20 @@ def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=
 
 
 def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
-    """Validate and trim the client's ``messages`` for a background turn.
+    """Validate the client's ``messages`` for a background turn.
 
     Only user/assistant turns are accepted; the system prompt and tool messages
-    are built server-side by the worker. The whole transcript is kept (bounded at
-    ``MAX_TURN_MESSAGES``) so the worker can budget and summarise it rather than
-    silently losing the older turns. A message is never cut mid-word: it is kept
-    whole, and a user message too large for the model's input is turned into a
-    chat attachment (see :func:`_attachment_for_oversized_message`) instead.
+    are built server-side by the worker. The whole transcript is kept — there is
+    no fixed message cap — so the worker can budget it against the provider's
+    context window and summarise the older turns, instead of silently dropping
+    them. A message is never cut mid-word: it is kept whole, and a user message
+    too large for the model's input is turned into a chat attachment (see
+    :func:`_attachment_for_oversized_message`) instead.
     """
     if not isinstance(raw, list) or not raw:
         return None, "messages is required"
     sanitized = []
-    for message in raw[-MAX_TURN_MESSAGES:]:
+    for message in raw:
         if not isinstance(message, dict):
             return None, "Invalid message"
         role = message.get("role")
@@ -153,7 +147,7 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
     name = "Pasted text"
     data = content.encode("utf-8")
     asset = FileAsset.objects.create(
-        attributes={"name": name, "type": "text/plain", "size": len(data)},
+        attributes={"name": name, "type": "text/plain", "size": len(data), "pasted_text": True},
         asset=f"{uuid4().hex}-pasted-text",
         size=len(data),
         user=user,
@@ -867,7 +861,7 @@ class CopilotResumeEndpoint(BaseAPIView):
             return Response({"error": "messages is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         sanitized = []
-        for message in messages[-MAX_TURN_MESSAGES:]:
+        for message in messages:
             role = message.get("role")
             content = message.get("content")
             if role not in ("user", "assistant") or not isinstance(content, str):
@@ -918,6 +912,21 @@ class CopilotResumeEndpoint(BaseAPIView):
         # turns even though the resume only re-sends the recent transcript.
         session = active_copilot_session(user, slug)
         summary = session.summary if session is not None else ""
+
+        # Budget the transcript against the model's context window, keeping the
+        # largest verbatim tail that fits and folding the older turns into the
+        # running summary — never a fixed message cap. The summary is already
+        # built (the resume never regenerates it), so only the tail is kept.
+        if sanitized:
+            from plane.utils.copilot_context import conversation_budget, plan_context
+
+            plan = plan_context(
+                sanitized,
+                summary=summary,
+                summary_count=session.summary_message_count if session is not None else 0,
+                budget=conversation_budget(provider),
+            )
+            sanitized = plan.messages
 
         card_status_events: list[dict] = []
         reconstructed_actions: list[dict] = []

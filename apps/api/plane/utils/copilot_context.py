@@ -42,8 +42,11 @@ DEFAULT_CONTEXT_WINDOW = 128_000
 CONTEXT_RESERVE_TOKENS = 12_000
 
 # The running summary is itself bounded, so it can never eat the budget it was
-# created to protect. Kept at the same order as the read-memory cap.
-SUMMARY_MAX_CHARS = 12_000
+# created to protect. The bound is a *fraction* of the conversation budget (not
+# a fixed character count): a summary may use at most this share of the tokens
+# the conversation itself may spend, so a small model gets a small summary and a
+# large model a large one.
+SUMMARY_BUDGET_FRACTION = 0.5
 
 # A rough per-message overhead for the role framing the providers add around
 # each message (the ``<im_start>``/role markers and separators).
@@ -154,6 +157,18 @@ def conversation_budget(provider) -> int:
     (system prompt, tools, context message and the completion).
     """
     return max(context_window_for(provider) - CONTEXT_RESERVE_TOKENS, 1)
+
+
+def summary_char_budget(provider) -> int:
+    """The character cap for the running summary, derived from the model's budget.
+
+    The summary may use at most ``SUMMARY_BUDGET_FRACTION`` of the conversation's
+    token budget, converted to a rough character count (four ASCII characters per
+    token, matching :func:`estimate_tokens`). A small model gets a small summary
+    and a large model a large one — never a fixed constant.
+    """
+    token_budget = max(int(conversation_budget(provider) * SUMMARY_BUDGET_FRACTION), 1)
+    return token_budget * 4
 
 
 @dataclass(frozen=True)
@@ -274,13 +289,15 @@ def summarise_conversation(
     model: str,
     messages,
     existing_summary: str = "",
-    max_chars: int = SUMMARY_MAX_CHARS,
+    max_chars: Optional[int] = None,
 ) -> str:
     """Fold ``messages`` into the running summary, keeping identifiers.
 
     ``messages`` are the turns not yet covered by ``existing_summary``; the model
     returns the complete updated summary (existing summary folded in), which is
     then bounded to ``max_chars`` so a runaway summary can never eat the budget.
+    ``max_chars`` is derived from the model's budget by the caller
+    (:func:`summary_char_budget`); when omitted, the summary is not truncated.
     A non-streaming call — the only provider call in this module, and the one the
     stub model in tests keys off (``stream=False``).
     """
@@ -306,7 +323,9 @@ def summarise_conversation(
     summary = (content or "").strip()
     if existing_summary.strip() and not summary:
         summary = existing_summary
-    return summary[:max_chars]
+    if max_chars is not None:
+        summary = summary[:max_chars]
+    return summary
 
 
 def fold_new_messages(messages, summary_count: int, folded_count: int):
