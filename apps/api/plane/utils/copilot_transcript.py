@@ -77,14 +77,20 @@ MAX_PAYLOAD_CHARS = 4000
 
 
 def _json_block(value) -> str:
-    """A compact, readable JSON rendering, truncated so one huge result cannot swamp the file."""
+    """A compact, readable JSON rendering, never cut mid-word.
+
+    A huge result is kept whole inside a collapsible ``<details>`` section, so the
+    export contains the full text while staying readable: the summary line states
+    the size, and the body holds every character. Titles are never truncated.
+    """
     try:
         text = json.dumps(value, indent=2, sort_keys=True, default=str, ensure_ascii=False)
     except (TypeError, ValueError):
         text = str(value)
-    if len(text) > MAX_PAYLOAD_CHARS:
-        text = f"{text[:MAX_PAYLOAD_CHARS]}\n… (truncated, {len(text) - MAX_PAYLOAD_CHARS} more characters)"
-    return text
+    if len(text) <= MAX_PAYLOAD_CHARS:
+        return text
+    summary = f"Full result ({len(text):,} characters) — click to expand"
+    return f"<details>\n<summary>{summary}</summary>\n\n{text}\n\n</details>"
 
 
 def _fenced(body: str, language: str = "") -> str:
