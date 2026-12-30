@@ -283,11 +283,12 @@ def _template_markdown(view: dict) -> str:
 
 
 def _template_summary(view: dict) -> dict:
-    """The template's stable identity and section keys, without the long prompts.
+    """The template's identity and per-section metadata, without the long prompts.
 
-    The full prompts and blocks are paged as ``template_text``; the payload keeps
-    only what the model needs to act (ids, keys, headings) so the payload itself
-    never exceeds the result cap and the paging can reach the last section.
+    Every section keeps its small fields (id, key, heading, placeholder, source,
+    collector, rules, order) so the model can act on it; the long ``prompt`` and
+    ``blocks`` are paged as ``template_text`` so the payload itself never exceeds
+    the result cap and the paging can reach the last section.
     """
     return {
         "id": view.get("id"),
@@ -298,7 +299,16 @@ def _template_summary(view: dict) -> dict:
         "is_default": view.get("is_default"),
         "section_count": view.get("section_count"),
         "sections": [
-            {"id": s.get("id"), "key": s.get("key"), "heading": s.get("heading")}
+            {
+                "id": s.get("id"),
+                "key": s.get("key"),
+                "heading": s.get("heading"),
+                "placeholder": s.get("placeholder"),
+                "source": s.get("source"),
+                "collector": s.get("collector"),
+                "rules": s.get("rules"),
+                "order": s.get("order"),
+            }
             for s in view.get("sections") or []
         ],
     }
@@ -310,15 +320,28 @@ def template_detail_paged(
     """``template_detail`` paged: the full view, with an outline and cursor.
 
     A template with many sections (or long prompts) is returned whole when it
-    fits the result cap; otherwise the first page plus an outline, so the model
-    reads the rest by ``section`` or ``cursor`` — never a blind cut.
+    fits the result cap; otherwise the summary plus an outline and the markdown
+    text to page through by ``section`` or ``cursor`` — never a blind cut.
     """
     from plane.utils.copilot_text import current_result_cap, page_into
 
     view = template_detail(project, ref)
     if "error" in view:
         return view
+    # When the whole view fits the cap, return it unchanged (with every section's
+    # prompt and blocks); only page when it does not.
+    cap = current_result_cap()
+    if len(json.dumps(view, default=str)) <= cap and not section and not cursor:
+        return view
     text = _template_markdown(view)
+    return page_into(
+        _template_summary(view),
+        text,
+        "template_text",
+        section=section,
+        cursor=cursor,
+        cap=cap,
+    )
     return page_into(
         _template_summary(view),
         text,
