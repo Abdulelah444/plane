@@ -1,0 +1,85 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""No cutoffs: an oversized paste becomes a chat attachment, never a silent cut.
+
+A user message that fits the model's input budget is sent whole; one that does
+not is stored as a ``FileAsset`` (``COPILOT_ATTACHMENT``) and its content is
+replaced with a one-line note naming the attachment, so the model reads the full
+text through ``read_attachment``. Two providers with different context windows
+get different budgets.
+"""
+
+import pytest
+
+from plane.app.views.ai_copilot import _convert_oversized_messages
+from plane.db.models import FileAsset, UserAIProvider
+from plane.utils.ai_provider import ResolvedAIProvider
+
+
+def _provider(user, *, context_window, model="gpt-4o", label="stub"):
+    from plane.license.utils.encryption import encrypt_data
+
+    UserAIProvider.objects.create(
+        user=user,
+        label=label,
+        kind=UserAIProvider.KIND_OPENAI_COMPATIBLE,
+        base_url="https://api.openai.com/v1",
+        model=model,
+        api_key_encrypted=encrypt_data("sk-test"),
+        is_default=True,
+    )
+    return ResolvedAIProvider(
+        base_url="https://api.openai.com/v1",
+        model=model,
+        api_key="sk-test",
+        label=label,
+        source="user",
+        context_window=context_window,
+    )
+
+
+@pytest.mark.contract
+class TestOversizedPasteBecomesAttachment:
+    @pytest.mark.django_db
+    def test_a_message_that_fits_is_sent_whole(self, create_user, workspace):
+        provider = _provider(create_user, context_window=128_000)
+        content = "x" * 12_000
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], provider
+        )
+        assert pasted == []
+        assert messages[0]["content"] == content
+
+    @pytest.mark.django_db
+    def test_an_oversized_message_becomes_an_attachment(self, create_user, workspace):
+        provider = _provider(create_user, context_window=1_000)
+        content = "x" * 200_000
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], provider
+        )
+        assert len(pasted) == 1
+        assert pasted[0]["characters"] == len(content)
+        # The message content is replaced with a note naming the attachment.
+        assert "read_attachment" in messages[0]["content"]
+        assert str(pasted[0]["id"]) in messages[0]["content"]
+        # The attachment is a real FileAsset the model can read.
+        asset = FileAsset.objects.get(pk=pasted[0]["id"])
+        assert asset.entity_type == FileAsset.EntityTypeContext.COPILOT_ATTACHMENT
+
+    @pytest.mark.django_db
+    def test_two_models_get_different_budgets(self, create_user, workspace):
+        small = _provider(create_user, context_window=4_096, model="gpt-4", label="small")
+        content = "x" * 20_000  # ~5,000 tokens: fits 200k, not 4k
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], small
+        )
+        assert len(pasted) == 1
+
+        large = _provider(create_user, context_window=200_000, model="claude", label="large")
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], large
+        )
+        assert pasted == []
+        assert messages[0]["content"] == content

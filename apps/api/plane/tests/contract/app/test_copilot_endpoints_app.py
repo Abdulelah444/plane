@@ -17,7 +17,54 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from plane.app.views.ai_copilot import _sanitize_read_memory
+from plane.app.views.ai_copilot import _message_fits, _sanitize_messages, _sanitize_read_memory
+
+
+@pytest.mark.unit
+class TestMessageFits:
+    def test_a_small_message_fits(self):
+        from types import SimpleNamespace
+
+        provider = SimpleNamespace(context_window=128_000, model="gpt-4o")
+        assert _message_fits("hello", provider) is True
+
+    def test_a_message_larger_than_the_budget_does_not_fit(self):
+        from types import SimpleNamespace
+
+        # A tiny context window: 12,000 characters (~3,000 tokens) cannot fit.
+        provider = SimpleNamespace(context_window=1_000, model="gpt-4o")
+        assert _message_fits("x" * 12_000, provider) is False
+
+    def test_two_models_get_different_budgets(self):
+        from types import SimpleNamespace
+
+        small = SimpleNamespace(context_window=4_096, model="gpt-4")
+        large = SimpleNamespace(context_window=200_000, model="claude")
+        # A message that fits the large model's budget but not the small one's.
+        content = "x" * 20_000  # ~5,000 tokens
+        assert _message_fits(content, small) is False
+        assert _message_fits(content, large) is True
+
+
+@pytest.mark.unit
+class TestSanitizeMessages:
+    def test_a_long_message_is_never_cut(self):
+        content = "x" * 20_000
+        messages, error = _sanitize_messages([{"role": "user", "content": content}])
+        assert error is None
+        assert messages[0]["content"] == content
+
+    def test_only_user_and_assistant_are_accepted(self):
+        messages, error = _sanitize_messages([{"role": "system", "content": "nope"}])
+        assert error == "Invalid message"
+
+    def test_a_non_string_content_is_rejected(self):
+        messages, error = _sanitize_messages([{"role": "user", "content": {"a": 1}}])
+        assert error == "Invalid message"
+
+    def test_an_empty_list_is_required(self):
+        messages, error = _sanitize_messages([])
+        assert error == "messages is required"
 
 
 @pytest.mark.unit

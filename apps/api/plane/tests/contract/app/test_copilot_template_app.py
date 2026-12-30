@@ -163,6 +163,28 @@ class TestTemplateReads:
         result = run_read_tool(stranger, project.workspace.slug, "list_templates", {"project_id": str(project.id)})
         assert "error" in result
 
+    @pytest.mark.django_db
+    def test_get_template_pages_a_long_template(self, project, create_user, template):
+        # A section with a very long prompt pushes the rendered template past the
+        # result cap, so the read is paged with an outline and cursor — never a
+        # blind cut.
+        section = template.sections.get(key="needs")
+        section.prompt = "x" * 20_000
+        section.save(update_fields=["prompt"])
+
+        result = run_read_tool(
+            create_user,
+            project.workspace.slug,
+            "get_template",
+            {"project_id": str(project.id), "template_id": str(template.id)},
+        )
+        # The structured view is still present, and the text is paged.
+        assert result["name"] == "Design doc"
+        assert "outline" in result
+        assert "total_size" in result
+        # The full text is reachable: the outline names every section.
+        assert {s["name"] for s in result["outline"]} >= {"Needs", "Notes"}
+
 
 @pytest.mark.contract
 class TestCreateDocument:
