@@ -147,6 +147,15 @@ def _execute_into_comment(user, slug, args, project, project_id, block: str) -> 
     page_ref = args.get("page_id")
     if page_ref and not args.get("identifier"):
         page_args = {"project_id": project_id, "page_id": page_ref, "comment_html": body}
+        # Every page thread is a range or a spot: a visual has no caret context
+        # of its own, so anchor it as a spot at the start of the page (unless
+        # the caller named an anchor).
+        if not any(args.get(key) for key in ("quoted_text", "prefix", "suffix", "spot")) and args.get("kind") != "spot":
+            page = _resolve_page(user, slug, project_id, page_ref)
+            if page is not None:
+                context = (page.description_stripped or "").strip()
+                if context:
+                    page_args.update({"kind": "spot", "prefix": "", "suffix": context[:32]})
         return _execute_add_page_comment(user, slug, page_args, project, project_id)
     comment_args = {
         "project_id": project_id,

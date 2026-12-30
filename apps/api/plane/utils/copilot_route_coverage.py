@@ -161,6 +161,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "page-comment": "entity:page",
     "page-comment-marks": "entity:page",
     "page-comment-thread-resolve": "entity:page",
+    "page-comment-thread-delete": "entity:page",
     "page-duplicate": "entity:page",
     "page-live-access": "entity:page",
     "project-pages-access": "entity:page",
