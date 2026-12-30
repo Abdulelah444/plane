@@ -14,6 +14,7 @@ from .ai import (
     CopilotSelectionPick,
     CopilotSession,
     CopilotSuggestionState,
+    CopilotThreadRun,
     CopilotTurn,
     CopilotUsage,
     CopilotUserMemory,

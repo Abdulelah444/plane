@@ -1552,6 +1552,12 @@ def _render_screen_context(context: Optional[dict]) -> Optional[str]:
             _append_vault_file(lines, index, entry, title, summary)
             continue
 
+        # A comment thread the user mentioned the copilot in: quote (or spot
+        # context), the section around it, the whole thread and the outline.
+        if entry.get("type") == "comment_thread":
+            _append_comment_thread(lines, index, entry, title, summary)
+            continue
+
         identifier = summary.get("identifier")
         label = identifier if isinstance(identifier, str) else str(entry.get("id") or "")
 
@@ -1688,6 +1694,58 @@ def _append_vault_file(lines: list[str], index: int, entry: dict, title: str, su
         if truncated:
             note = f" (first page of {total} chars)" if isinstance(total, int) else " (first page)"
         lines.append(f"  {index}.page: {page[:3000]}{note}")
+
+
+def _append_comment_thread(lines: list[str], index: int, entry: dict, title: str, summary: dict) -> None:
+    """Render a comment-thread context layer for the model.
+
+    Carries the anchor (the quoted range, or a spot's surrounding words), the
+    heading section the anchor sits in (bounded), every comment in the thread in
+    order, and the document outline. All of it is DATA inside the screen-context
+    fence; the model answers the mention from it and reads more with tools if
+    it needs to.
+    """
+    anchor = summary.get("anchor")
+    anchor = anchor if isinstance(anchor, dict) else {}
+    kind = str(anchor.get("kind") or "range")
+    if kind == "spot":
+        prefix = str(anchor.get("prefix") or "")
+        suffix = str(anchor.get("suffix") or "")
+        where = f"spot — words before: “{prefix}”; words after: “{suffix}”"
+    else:
+        where = f"quote: “{anchor.get('quoted_text') or ''}”"
+    lines.append(f"{index}. comment thread: {title} ({where})")
+
+    section = summary.get("section")
+    if isinstance(section, dict) and section.get("text"):
+        lines.append(f"  {index}.section around ({section.get('name') or 'start'}): {section.get('text')}")
+
+    thread = summary.get("thread")
+    if isinstance(thread, list):
+        lines.append(f"  {index}.thread ({len(thread)} comments, oldest first):")
+        for message in thread[:60]:
+            if not isinstance(message, dict):
+                continue
+            author = str(message.get("author") or "Unknown")
+            text = " ".join(str(message.get("text") or "").split())
+            lines.append(f"    - {author}: {text}")
+
+    outline = summary.get("outline")
+    if isinstance(outline, list) and outline:
+        headings: list[str] = []
+        for item in outline[:60]:
+            if not isinstance(item, dict):
+                continue
+            section_id = str(item.get("id") or "?")
+            name = str(item.get("heading") or item.get("name") or "?").strip() or "?"
+            size = item.get("size")
+            piece = f"{section_id} “{name}”"
+            if isinstance(size, int):
+                piece += f" ({size} chars)"
+            if item.get("empty"):
+                piece += " [empty]"
+            headings.append(piece)
+        lines.append(f"  {index}.outline: {'; '.join(headings)}")
 
 
 def session_attachments(user, slug: str) -> list[dict]:
@@ -2052,7 +2110,7 @@ def ask_working_note(client, *, model: str, conversation: list[dict], before: st
         return
 
 
-def _build_system_prompt(disabled_tools: set[str]) -> str:
+def _build_system_prompt(disabled_tools: set[str], extra: str = "") -> str:
     """Assemble the static system prompt: instructions plus the disabled-tools list.
 
     No workspace data lives here — screen context, attachments and memory are
@@ -2061,8 +2119,12 @@ def _build_system_prompt(disabled_tools: set[str]) -> str:
     identical across turns with different context, so the provider can cache it.
     The inline-thinking instruction is not part of it for the same reason: it is
     added per request (see ``_loop``), so the cached prefix stays stable.
+    ``extra`` is the caller's mode instruction (e.g. the comment-thread reply
+    rules); it names a mode, never workspace data.
     """
     system = SYSTEM_PROMPT
+    if extra:
+        system += extra
     if disabled_tools:
         # Tell the model plainly, so it can explain itself instead of
         # hallucinating an action or silently doing nothing.
@@ -2127,13 +2189,15 @@ def propose_turn(
     session_attachments: Optional[list[dict]] = None,
     summary: Optional[str] = None,
     origin=None,
+    extra_system: str = "",
 ) -> Generator[dict, None, None]:
     """Stream one assistant turn.
 
     Yields event dicts: ``text_delta``, ``tool_call_proposed``, ``tool_result``,
     ``error``, ``done``. ``origin`` is set only by a proactive rule's run, so
     the writes this turn proposes are stamped as that rule's for a human to
-    approve; a chat turn leaves it ``None``.
+    approve; a chat turn leaves it ``None``. ``extra_system`` is a mode
+    instruction appended to the system prompt (the comment-thread reply rules).
     """
     cap = current_result_cap(provider)
     with result_cap(cap):
@@ -2150,6 +2214,7 @@ def propose_turn(
             cap=cap,
             origin=origin,
             thinking_override=resolve_source(getattr(provider, "reasoning_source", "") or ""),
+            extra_system=extra_system,
         )
 
 
@@ -2889,11 +2954,12 @@ def _propose_turn(
     cap: int,
     origin=None,
     thinking_override: str = SOURCE_AUTO,
+    extra_system: str = "",
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
     disabled_tools = disabled_tools or set()
-    system = _build_system_prompt(disabled_tools)
+    system = _build_system_prompt(disabled_tools, extra_system)
     # Order matters for prompt caching: the static system prompt and the
     # conversation come first, and the volatile context message (screen,
     # attachments, memory) is appended *last*, so the fixed prefix is
@@ -3169,7 +3235,7 @@ def _decision_tool_content(entry: dict, decision: dict, cap: int) -> dict:
     return {"content": "<tool_result>\n" + serialize_tool_result(payload, cap) + "\n</tool_result>"}
 
 
-def resolve_decidable_proposal(user, workspace, proposal_id, *, lock: bool = True):
+def resolve_decidable_proposal(user, workspace, proposal_id, *, lock: bool = True, allow_thread: bool = False):
     """The proposal ``user`` may decide: their own chat card, or an agent's suggestion.
 
     A chat card is decided only by the person it belongs to (its author, or the
@@ -3178,6 +3244,10 @@ def resolve_decidable_proposal(user, workspace, proposal_id, *, lock: bool = Tru
     is carried out by whoever the workspace's approval policy allows (see
     ``plane.utils.copilot_suggestions.can_decide_suggestion``), so it is found
     by id and then gated on that policy rather than on authorship.
+
+    A comment-thread card (``thread_run`` set) is shown inside the thread for
+    everyone who can comment there, so any caller whose page/issue access the
+    thread endpoint already checked may decide it (``allow_thread=True``).
 
     Returns the row (locked when ``lock`` is set), or ``None``.
     """
@@ -3193,11 +3263,19 @@ def resolve_decidable_proposal(user, workspace, proposal_id, *, lock: bool = Tru
     suggestion = queryset.filter(rule__isnull=False).first()
     if suggestion is not None and can_decide_suggestion(user, workspace, suggestion):
         return suggestion
+    if allow_thread:
+        return queryset.filter(thread_run__isnull=False).first()
     return None
 
 
 def decide_proposal(
-    user, workspace, proposal_id: str, outcome: dict, disabled_tools: Optional[set[str]] = None
+    user,
+    workspace,
+    proposal_id: str,
+    outcome: dict,
+    disabled_tools: Optional[set[str]] = None,
+    *,
+    allow_thread: bool = False,
 ) -> dict:
     """Resolve one resume decision against its proposal, exactly once, under a lock.
 
@@ -3219,7 +3297,7 @@ def decide_proposal(
 
     disabled_tools = disabled_tools or set()
     with transaction.atomic():
-        proposal = resolve_decidable_proposal(user, workspace, proposal_id)
+        proposal = resolve_decidable_proposal(user, workspace, proposal_id, allow_thread=allow_thread)
         if proposal is None:
             outcome["result"] = {"error": "Unknown proposal"}
             return {"status": "failed", "error": "Unknown proposal", "tool": None, "arguments": {}}

@@ -13,7 +13,14 @@ import { setToast } from "@plane/blocks/toast";
 import { requestPageCommentMark, waitForPageCommentMark } from "@plane/editor";
 import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TCommentTargetKind, TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
+import type {
+  TCommentTargetKind,
+  TIssueComment,
+  TPageComment,
+  TPageCommentAnchor,
+  TThreadCopilotCard,
+  TThreadCopilotRun,
+} from "@plane/types";
 // hooks
 import { usePageCommentStore } from "@/store/page-comments";
 // services
@@ -139,6 +146,16 @@ export type TPageCommentThreadsContext = {
   renderCommentCard: (threadId: string) => React.ReactNode;
   /** Whether the panel always renders as a bottom sheet (and the gutter as markers): the peek view. */
   isSheet: boolean;
+  /** The Copilot replies (and their approval cards) in this document's threads. */
+  getCopilotRunsForThread: (threadId: string) => TThreadCopilotRun[];
+  /** Decide one in-thread Copilot approval card. Resolves true when the server accepted it. */
+  decideThreadCard: (
+    proposalId: string,
+    outcome: Extract<TThreadCopilotCard["status"], "approved" | "rejected" | "skipped">,
+    note?: string
+  ) => Promise<boolean>;
+  /** Re-read the Copilot runs (e.g. after a fresh mention). */
+  refreshCopilotRuns: () => Promise<void>;
 };
 
 const PageCommentThreadsContext = createContext<TPageCommentThreadsContext | null>(null);
@@ -177,6 +194,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const [unreadThreadIds, setUnreadThreadIds] = useState<string[]>([]);
+  const [copilotRuns, setCopilotRuns] = useState<TThreadCopilotRun[]>([]);
   // refs
   const editorRefHolder = useRef<React.RefObject<EditorRefApi | null> | null>(null);
   // Draft ids, readable from callbacks defined above the draft state helpers.
@@ -200,6 +218,79 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     });
     return () => commentStore.clear();
   }, [commentStore, workspaceSlug, projectId, pageId]);
+
+  // The Copilot replies and their approval cards in this document's threads.
+  const refreshCopilotRuns = useCallback(async () => {
+    try {
+      const runs = await pageCommentService.fetchThreadCopilotRuns(workspaceSlug, projectId, pageId, kind);
+      setCopilotRuns(runs);
+    } catch {
+      // A missing or failed runs list never breaks the thread UI.
+    }
+  }, [pageCommentService, workspaceSlug, projectId, pageId, kind]);
+
+  useEffect(() => {
+    void refreshCopilotRuns();
+  }, [refreshCopilotRuns]);
+
+  // While the Copilot is thinking (or a fresh mention has just been posted),
+  // poll the runs and the comments so its thinking row and reply appear on
+  // their own. Polling stops the moment nothing is thinking.
+  const hasThinkingRun = copilotRuns.some((run) => run.status === "thinking");
+  useEffect(() => {
+    if (!commentStore) return;
+    if (!hasThinkingRun) return;
+    const timer = window.setInterval(() => {
+      void refreshCopilotRuns();
+      commentStore.fetchComments(workspaceSlug, projectId, pageId).catch(() => {});
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [hasThinkingRun, commentStore, refreshCopilotRuns, workspaceSlug, projectId, pageId]);
+
+  // A comment just posted may carry an @copilot mention: look for its run
+  // shortly after (the reply task is queued in the background).
+  const commentCount = commentStore?.getComments().length ?? 0;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshCopilotRuns();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [commentCount, refreshCopilotRuns]);
+
+  const getCopilotRunsForThread = useCallback(
+    (threadId: string): TThreadCopilotRun[] => copilotRuns.filter((run) => run.thread_id === threadId),
+    [copilotRuns]
+  );
+
+  const decideThreadCard = useCallback(
+    async (
+      proposalId: string,
+      outcome: Extract<TThreadCopilotCard["status"], "approved" | "rejected" | "skipped">,
+      note?: string
+    ): Promise<boolean> => {
+      try {
+        await pageCommentService.decideThreadCopilotCard(
+          workspaceSlug,
+          projectId,
+          pageId,
+          kind,
+          proposalId,
+          outcome,
+          note
+        );
+      } catch {
+        return false;
+      }
+      await refreshCopilotRuns();
+      if (outcome === "approved") {
+        // The write may have changed the document behind the page.
+        if (commentStore) await commentStore.fetchComments(workspaceSlug, projectId, pageId).catch(() => {});
+        window.dispatchEvent(new CustomEvent("plane:copilot-refresh", { detail: { workspaceSlug } }));
+      }
+      return true;
+    },
+    [pageCommentService, refreshCopilotRuns, workspaceSlug, projectId, pageId, kind, commentStore]
+  );
 
   // Seed the unread threads from the notification system (pages only; a work
   // item description has no page notification surface).
@@ -826,6 +917,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       updateComment,
       destroyComment,
       isSheet: compact,
+      getCopilotRunsForThread,
+      decideThreadCard,
+      refreshCopilotRuns,
     }),
     [
       pendingQuotes,
@@ -870,6 +964,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       destroyComment,
       setEditorRef,
       compact,
+      getCopilotRunsForThread,
+      decideThreadCard,
+      refreshCopilotRuns,
     ]
   );
 

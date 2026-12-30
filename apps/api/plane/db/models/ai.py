@@ -472,6 +472,17 @@ class CopilotProposal(BaseModel):
         blank=True,
         related_name="proposals",
     )
+    # The comment-thread reply this write was proposed in (``source="thread"``).
+    # Null for every chat, rule and inbox proposal; the in-thread approval card
+    # reads its proposals through this link, and approving runs the very same
+    # locked ``decide_proposal`` path the chat resume uses.
+    thread_run = models.ForeignKey(
+        "db.CopilotThreadRun",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="proposals",
+    )
     # The assistant message whose card the proposal was shown on. Null until the
     # transcript snapshot that carries the card is saved (the proposal row is
     # written a beat before the message exists).
@@ -704,6 +715,81 @@ class CopilotTurn(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.workspace_id} <{self.kind}:{self.status}> by {self.user_id}"
+
+
+class CopilotThreadRun(BaseModel):
+    """One Copilot reply inside a comment thread, started by an @copilot mention.
+
+    A mention in a comment (page body or work item description) creates a row
+    here keyed on the mention comment: the unique constraint is what makes
+    "one reply per mention" hold even when the trigger is delivered twice or
+    two workers race on it. The bot's ``PageComment`` is created with an empty
+    body while the run is ``thinking`` (the reader sees the thinking state from
+    that server-stamped row), then filled with the answer, or with the error
+    message when the run could not finish. Any write the model proposes during
+    the run is stored as a ``CopilotProposal`` linked through ``thread_run``
+    and shown as an approval card inside the thread — the run itself never
+    touches the document.
+    """
+
+    STATUS_THINKING = "thinking"
+    STATUS_DONE = "done"
+    STATUS_ERROR = "error"
+    STATUS_CHOICES = (
+        (STATUS_THINKING, "Thinking"),
+        (STATUS_DONE, "Done"),
+        (STATUS_ERROR, "Error"),
+    )
+
+    workspace = models.ForeignKey("db.WorkSpace", on_delete=models.CASCADE, related_name="copilot_thread_runs")
+    project = models.ForeignKey("db.Project", on_delete=models.CASCADE, related_name="copilot_thread_runs")
+    # Exactly one of the two targets, mirroring PageComment.
+    page = models.ForeignKey("db.Page", on_delete=models.CASCADE, null=True, blank=True, related_name="copilot_thread_runs")
+    issue = models.ForeignKey("db.Issue", on_delete=models.CASCADE, null=True, blank=True, related_name="copilot_thread_runs")
+    thread_id = models.TextField()
+    # The comment that carried the mention. Unique: one reply per mention.
+    trigger_comment = models.ForeignKey(
+        "db.PageComment",
+        on_delete=models.CASCADE,
+        related_name="copilot_thread_runs",
+    )
+    # The person whose Copilot provider runs the reply.
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="copilot_thread_runs",
+    )
+    # The bot author's reply comment (also its thinking placeholder while running).
+    reply_comment = models.ForeignKey(
+        "db.PageComment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="copilot_reply_runs",
+    )
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_THINKING)
+    error = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Copilot Thread Run"
+        verbose_name_plural = "Copilot Thread Runs"
+        db_table = "copilot_thread_runs"
+        ordering = ("-created_at",)
+        constraints = [
+            models.UniqueConstraint(fields=["trigger_comment"], name="uniq_copilot_thread_run_per_mention"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(page__isnull=False, issue__isnull=True) | models.Q(page__isnull=True, issue__isnull=False)
+                ),
+                name="copilot_thread_run_target_page_or_issue",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["workspace", "thread_id"], name="cothrun_ws_thread_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.thread_id} <{self.status}>"
 
 
 class CopilotUsage(BaseModel):

@@ -197,9 +197,11 @@ from .page.comment import (
     PageCommentThreadDeleteEndpoint,
     PageCommentMarkEndpoint,
     PageCommentUnreadEndpoint,
+    PageCommentCopilotEndpoint,
     IssueDescriptionCommentViewSet,
     IssueDescriptionCommentThreadResolveEndpoint,
     IssueDescriptionCommentThreadDeleteEndpoint,
+    IssueDescriptionCommentCopilotEndpoint,
 )
 
 from .search.base import GlobalSearchEndpoint, SearchEndpoint

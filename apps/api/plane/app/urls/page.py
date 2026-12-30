@@ -17,6 +17,7 @@ from plane.app.views import (
     PageCommentThreadDeleteEndpoint,
     PageCommentMarkEndpoint,
     PageCommentUnreadEndpoint,
+    PageCommentCopilotEndpoint,
 )
 
 urlpatterns = [
@@ -110,6 +111,12 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-threads/<str:thread_id>/",
         PageCommentThreadDeleteEndpoint.as_view(),
         name="page-comment-thread-delete",
+    ),
+    # Copilot replies inside comment threads: read runs/cards, decide a card
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-copilot/",
+        PageCommentCopilotEndpoint.as_view(),
+        name="page-comment-copilot",
     ),
     # live server per-connection access check
     path(

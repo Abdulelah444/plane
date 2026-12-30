@@ -29,7 +29,7 @@ import { EUserProjectRoles } from "@plane/types";
 import { EUserPermissionsLevel } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import type { TEditorSelectionActions } from "@plane/editor";
-import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
+import type { TIssueComment, TPageComment, TPageCommentAnchor, TThreadCopilotCard } from "@plane/types";
 import { calculateTimeAgo, getFileURL, renderFormattedDate, renderFormattedTime } from "@plane/utils";
 // components
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
@@ -44,7 +44,7 @@ import { useUserPermissions } from "@/hooks/store/user";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import useSize from "@/hooks/use-window-size";
 // local imports
-import { usePageCommentThreads } from "./provider";
+import { useOptionalPageCommentThreads, usePageCommentThreads } from "./provider";
 import type { TPageThreadSummary } from "./provider";
 
 type Props = {
@@ -590,6 +590,7 @@ function PageThreadComments(props: {
   onRemove: (commentId: string) => void;
 }) {
   const {
+    threadId,
     comments,
     currentUserId,
     workspaceId,
@@ -608,10 +609,43 @@ function PageThreadComments(props: {
   const { visible, hiddenCount } = visibleThreadComments(comments, showAll);
   const rowClassName = variant === "pane" ? "flex gap-2 py-2" : "flex gap-2";
   const hiddenGap = hiddenCount > 0 && !showAll;
+  const threads = useOptionalPageCommentThreads();
+  const runs = threads?.getCopilotRunsForThread?.(threadId) ?? [];
 
   const renderComment = (comment: TPageComment) => {
     const commentAuthor = getUserDetails(comment.actor);
     const commentName = commentAuthor?.display_name ?? comment.actor_detail?.display_name ?? "";
+    const isBot = Boolean(comment.actor_detail?.is_bot);
+    // A bot reply with no body yet is the Copilot still working on its answer:
+    // the server-stamped comment row is the thinking state.
+    if (isBot && !comment.is_deleted && !(comment.comment_html ?? "").trim()) {
+      return (
+        <div
+          key={comment.id}
+          className={rowClassName}
+          data-testid="page-thread-comment"
+          data-thinking="true"
+          data-comment-id={comment.id}
+        >
+          <Avatar alt={commentName} fallback={commentName?.[0]?.toUpperCase()} size="2xs" />
+          <div className="min-w-0 flex-1">
+            <span className="flex items-baseline gap-2">
+              <span className="text-body-xs-medium text-primary">{commentName}</span>
+              <CommentTime iso={comment.created_at} />
+            </span>
+            <span
+              className="flex items-center gap-1.5 text-body-xs-regular text-tertiary"
+              data-testid="page-thread-copilot-thinking"
+              role="status"
+            >
+              <span className="inline-block size-1.5 animate-pulse rounded-full bg-accent-primary" aria-hidden />
+              {t("copilot.thinking")}
+            </span>
+          </div>
+        </div>
+      );
+    }
+    const run = isBot ? runs.find((candidate) => candidate.reply_comment_id === comment.id) : undefined;
     if (comment.is_deleted) {
       return (
         <div key={comment.id} className={rowClassName} data-testid="page-thread-comment" data-deleted="true">
@@ -674,6 +708,7 @@ function PageThreadComments(props: {
                 parentClassName="border-none"
                 displayConfig={{ fontSize: "small-font" }}
               />
+              {run && run.cards.length > 0 && <ThreadCopilotCards cards={run.cards} />}
               {comment.actor === currentUserId && !disabled && (
                 <span className="mt-1 flex items-center gap-2">
                   <button
@@ -745,6 +780,93 @@ function PageThreadComments(props: {
           {t("page_comments.thread.show_less")}
         </button>
       )}
+    </div>
+  );
+}
+
+/** The status label of an in-thread Copilot approval card. */
+const CARD_STATUS_KEY: Record<TThreadCopilotCard["status"], string> = {
+  waiting: "copilot.actions.waiting",
+  pending: "copilot.actions.waiting",
+  approved: "copilot.actions.approved",
+  rejected: "copilot.actions.rejected_short",
+  skipped: "copilot.inbox.status_skipped",
+  failed: "copilot.inbox.status_failed",
+  expired: "copilot.inbox.status_expired",
+};
+
+/**
+ * The approval cards a Copilot reply carries, rendered inside the thread.
+ * A change the Copilot proposed is never applied by the reply itself: a
+ * person approves or rejects it here, and the server runs (or declines) the
+ * write through the same locked decision path the chat cards use.
+ */
+function ThreadCopilotCards(props: { cards: TThreadCopilotCard[] }) {
+  const { cards } = props;
+  const { t } = useTranslation();
+  const threads = useOptionalPageCommentThreads();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const decide = async (cardId: string, outcome: "approved" | "rejected") => {
+    if (!threads || busyId) return;
+    setBusyId(cardId);
+    try {
+      await threads.decideThreadCard(cardId, outcome);
+    } finally {
+      setBusyId(null);
+    }
+  };
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5" data-testid="thread-copilot-cards">
+      {cards.map((card) => {
+        const waiting = card.status === "waiting";
+        const busy = busyId === card.id;
+        return (
+          <div
+            key={card.id}
+            className="rounded-sm border border-subtle bg-layer-1 px-2 py-1.5"
+            data-testid="thread-copilot-card"
+            data-status={card.status}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 text-body-xs-medium text-primary">{card.description}</span>
+              <span className="shrink-0 text-body-xs-regular text-tertiary" data-testid="thread-copilot-card-status">
+                {t(CARD_STATUS_KEY[card.status] ?? "copilot.actions.waiting")}
+              </span>
+            </div>
+            {card.status === "failed" && card.error && (
+              <p className="mt-1 text-body-xs-regular text-danger-primary">{card.error}</p>
+            )}
+            {waiting && threads && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void decide(card.id, "approved");
+                  }}
+                  className="rounded-sm bg-accent-primary px-2 py-0.5 text-body-xs-medium text-white hover:opacity-90 disabled:opacity-50"
+                  data-testid="thread-copilot-approve"
+                >
+                  {t("copilot.actions.approve")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void decide(card.id, "rejected");
+                  }}
+                  className="rounded-sm px-2 py-0.5 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary disabled:opacity-50"
+                  data-testid="thread-copilot-reject"
+                >
+                  {t("copilot.actions.reject")}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

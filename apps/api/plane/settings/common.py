@@ -428,6 +428,8 @@ CELERY_IMPORTS = (
     # copilot: background turns run on their own queue so a long model call
     # never stalls email, webhook or other background work.
     "plane.bgtasks.copilot_turn_task",
+    # copilot: a thread reply makes a model call too, on the same queue.
+    "plane.bgtasks.copilot_thread_task",
     # embedding model download/remove (search by meaning).
     "plane.bgtasks.embedding_model_task",
     # background tasks
@@ -439,6 +441,7 @@ CELERY_IMPORTS = (
 # separate worker, so they cannot block the ordinary background queue.
 CELERY_TASK_ROUTES = {
     "plane.copilot.turn": {"queue": "copilot"},
+    "plane.copilot.thread_reply": {"queue": "copilot"},
     # Model downloads are long and CPU/IO heavy; keep them off the default queue
     # so they cannot stall email, webhooks or exports.
     "plane.embedding.download": {"queue": "copilot"},

@@ -1,0 +1,13 @@
+# Copilot in a comment thread — scripted proof (C7)
+Page: Release plan
+Quote: "ships every Friday at noon" (range anchor, section "Release plan")
+Mention: @copilot typed in a comment in the thread
+
+--- thread as text ---
+test: Should the canary gate the release?
+test: @copilot can you check the Rollback section and suggest the change?
+Copilot (bot): The Rollback section says to flip the feature flag back. I suggest renaming the page.
+[approval card] update_page — pending
+--- end ---
+The bot reply is authored by the workspace Copilot bot user; the proposed
+change is a pending approval card inside the thread, never an edit.

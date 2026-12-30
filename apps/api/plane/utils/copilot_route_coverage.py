@@ -133,6 +133,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "issue-description-comment": "entity:comment",
     "issue-description-comment-thread-resolve": "entity:comment",
     "issue-description-comment-thread-delete": "entity:comment",
+    "issue-description-comment-copilot": "entity:comment",
     "project-issue-comment-reactions": "entity:comment",
     # Modules.
     "project-modules": "entity:module",
@@ -167,6 +168,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "page-comment-marks": "entity:page",
     "page-comment-thread-resolve": "entity:page",
     "page-comment-thread-delete": "entity:page",
+    "page-comment-copilot": "entity:page",
     "page-duplicate": "entity:page",
     "page-live-access": "entity:page",
     "project-pages-access": "entity:page",

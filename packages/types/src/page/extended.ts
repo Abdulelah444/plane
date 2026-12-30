@@ -66,3 +66,44 @@ export type TPageCommentMarksResponse = {
   placed: string[];
   unplaced: string[];
 };
+
+/** One change the Copilot proposed inside a comment thread, as the thread card shows it. */
+export type TThreadCopilotCard = {
+  id: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+  /** Human one-liner shown on the card. */
+  description: string;
+  /** `waiting` until decided; `approved` means applied. */
+  status: "waiting" | "pending" | "approved" | "rejected" | "skipped" | "failed" | "expired";
+  preview_diff?: Record<string, unknown>;
+  result?: Record<string, unknown>;
+  error?: string;
+  undoable?: boolean;
+  /** Server-stamped proposal time. */
+  proposed_at: string;
+  /** Server-stamped expiry time of the proposal. */
+  expires_at: string;
+};
+
+/** One Copilot reply in a comment thread (started by an @copilot mention). */
+export type TThreadCopilotRun = {
+  id: string;
+  thread_id: string;
+  trigger_comment_id: string | null;
+  reply_comment_id: string | null;
+  status: "thinking" | "done" | "error";
+  error: string;
+  /** Server-stamped run start. */
+  created_at: string;
+  cards: TThreadCopilotCard[];
+};
+
+/** What a thread card decision endpoint answers. */
+export type TThreadCopilotDecision = {
+  id: string;
+  status: TThreadCopilotCard["status"];
+  result?: Record<string, unknown>;
+  error?: string;
+  undoable?: boolean;
+};

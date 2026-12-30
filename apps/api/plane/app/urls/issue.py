@@ -19,6 +19,7 @@ from plane.app.views import (
     IssueDescriptionCommentViewSet,
     IssueDescriptionCommentThreadResolveEndpoint,
     IssueDescriptionCommentThreadDeleteEndpoint,
+    IssueDescriptionCommentCopilotEndpoint,
     IssueListEndpoint,
     IssueReactionViewSet,
     IssueRelationViewSet,
@@ -222,6 +223,12 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/threads/<str:thread_id>/",
         IssueDescriptionCommentThreadDeleteEndpoint.as_view(),
         name="issue-description-comment-thread-delete",
+    ),
+    # Copilot replies inside description-comment threads: read runs/cards, decide a card
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/copilot/",
+        IssueDescriptionCommentCopilotEndpoint.as_view(),
+        name="issue-description-comment-copilot",
     ),
     # Issue Subscribers
     path(

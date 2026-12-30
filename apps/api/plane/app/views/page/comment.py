@@ -21,7 +21,7 @@ from plane.app.permissions import (
 )
 from plane.app.serializers import PageCommentSerializer
 from plane.bgtasks.page_notification_task import page_comment_notifications, page_comment_resolved_notifications
-from plane.db.models import Issue, Notification, Page, PageComment, ProjectMember
+from plane.db.models import CopilotProposal, CopilotThreadRun, Issue, Notification, Page, PageComment, ProjectMember
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
 from plane.utils.host import base_host
@@ -168,6 +168,35 @@ class _TargetCommentViewMixin:
             actor_id=str(request.user.id),
         )
 
+    def trigger_copilot(self, request, project_id, target, comment, thread_id, old_html=None):
+        """Queue the Copilot reply when a comment names ``@copilot`` in a thread.
+
+        Only a new mention asks for a reply: an edit that keeps an existing
+        mention, a bot-authored comment, and a comment with no thread to answer
+        in are ignored. The task itself claims the mention idempotently (one
+        reply per mention comment) and never starts a new thread.
+        """
+        if getattr(request.user, "is_bot", False) or not thread_id:
+            return
+        from plane.bgtasks.copilot_thread_task import copilot_thread_reply
+        from plane.utils.copilot_thread import mention_text, mentions_copilot
+
+        if not mentions_copilot(mention_text(comment)):
+            return
+        if old_html is not None:
+            import re
+
+            if mentions_copilot(re.sub(r"<[^>]+>", " ", old_html)):
+                return
+        copilot_thread_reply.delay(
+            trigger_comment_id=str(comment.id),
+            target_kind=self.target_kind,
+            target_id=str(target.id),
+            project_id=str(project_id),
+            thread_id=str(thread_id),
+            actor_id=str(request.user.id),
+        )
+
     def place_marks(self, target, marks):
         """Write the anchors' wrappers into the stored body (idempotent)."""
         changed = False
@@ -228,6 +257,8 @@ class _TargetCommentViewMixin:
         comment.save(update_fields=["comment_html", "comment_stripped", "edited_at", "updated_at"])
 
         self.notify(request, project_id, target, comment, comment.thread_id, old_html=old_html, is_edit=True)
+        if comment.thread_id:
+            self.trigger_copilot(request, project_id, target, comment, comment.thread_id, old_html=old_html)
         return Response(PageCommentSerializer(comment).data, status=status.HTTP_200_OK)
 
     def destroy(self, request, slug, project_id, pk, **kwargs):
@@ -466,6 +497,8 @@ class _TargetCommentViewMixin:
 
         # Mentions and replies are told in the background, never in the request.
         self.notify(request, project_id, target, comment, thread_id)
+        # An @copilot mention in the thread queues the Copilot's one reply.
+        self.trigger_copilot(request, project_id, target, comment, thread_id)
 
         return Response(PageCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 
@@ -747,6 +780,166 @@ class PageCommentUnreadEndpoint(BaseAPIView):
             unread = unread.filter(data__thread_id=str(thread_id))
         unread.update(read_at=timezone.now())
         return Response({"message": "Successful"}, status=status.HTTP_200_OK)
+
+
+class _TargetCommentCopilotEndpoint(BaseAPIView):
+    """The Copilot replies in a document's comment threads: read runs/cards, decide a card.
+
+    A ``@copilot`` mention in a thread posts the bot's reply there (see
+    ``copilot_thread_task``) and any change the model proposed during the run
+    is returned here as cards with the proposal's server-side status. Deciding
+    a card goes through the same locked ``decide_proposal`` path the chat
+    resume uses: a card can run once, a double approve replays the stored
+    result, and the approver's own permissions apply.
+    """
+
+    target_kind = "page"
+
+    def resolve_target(self, request, slug, project_id):
+        raise NotImplementedError
+
+    def target_filter(self, target):
+        return {"page_id": target.id} if self.target_kind == "page" else {"issue_id": target.id}
+
+    def run_filter(self, target):
+        key = "thread_run__page_id" if self.target_kind == "page" else "thread_run__issue_id"
+        return {key: target.id}
+
+    def _card_payload(self, request, slug, proposal):
+        from plane.utils import ai_copilot
+
+        arguments = proposal.arguments if isinstance(proposal.arguments, dict) else {}
+        result = proposal.result if isinstance(proposal.result, dict) else {}
+        undo_plan = proposal.undo_plan if isinstance(proposal.undo_plan, dict) else {}
+        try:
+            description = ai_copilot.describe_action(request.user, slug, proposal.tool, arguments)
+        except Exception:  # noqa: BLE001 - a label must never break the card list
+            description = proposal.tool
+        return {
+            "id": str(proposal.id),
+            "tool": proposal.tool,
+            "arguments": arguments,
+            "description": description,
+            "status": ai_copilot._CARD_STATUS_BY_PROPOSAL_STATUS.get(proposal.status, proposal.status),
+            "preview_diff": proposal.preview_diff if isinstance(proposal.preview_diff, dict) else {},
+            "result": result,
+            "error": result.get("error") or "",
+            "undoable": undo_plan.get("undoable") is True,
+            "proposed_at": proposal.created_at.isoformat(),
+            "expires_at": proposal.expires_at.isoformat(),
+        }
+
+    def get(self, request, slug, project_id, **kwargs):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        runs = CopilotThreadRun.objects.filter(
+            deleted_at__isnull=True, workspace_id=target.workspace_id, **self.target_filter(target)
+        ).order_by("created_at")
+        thread_id = request.query_params.get("thread_id")
+        if thread_id:
+            runs = runs.filter(thread_id=str(thread_id))
+        payload = []
+        for run in runs:
+            proposals = CopilotProposal.objects.filter(thread_run=run, deleted_at__isnull=True).order_by("created_at")
+            payload.append(
+                {
+                    "id": str(run.id),
+                    "thread_id": run.thread_id,
+                    "trigger_comment_id": str(run.trigger_comment_id) if run.trigger_comment_id else None,
+                    "reply_comment_id": str(run.reply_comment_id) if run.reply_comment_id else None,
+                    "status": run.status,
+                    "error": run.error or "",
+                    "created_at": run.created_at.isoformat(),
+                    "cards": [self._card_payload(request, slug, proposal) for proposal in proposals],
+                }
+            )
+        return Response({"runs": payload}, status=status.HTTP_200_OK)
+
+    def post(self, request, slug, project_id, **kwargs):
+        from plane.utils.ai_copilot import _CARD_STATUS_BY_PROPOSAL_STATUS, decide_proposal, disabled_tools_for
+
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        proposal_id = request.data.get("proposal_id")
+        outcome = request.data.get("outcome")
+        if not proposal_id or outcome not in ("approved", "rejected", "skipped"):
+            return Response(
+                {"error": "proposal_id and outcome ('approved', 'rejected' or 'skipped') are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        proposal = CopilotProposal.objects.filter(
+            pk=proposal_id,
+            workspace_id=target.workspace_id,
+            deleted_at__isnull=True,
+            thread_run__isnull=False,
+            **self.run_filter(target),
+        ).first()
+        if proposal is None:
+            return Response({"error": "Proposal not found on this document"}, status=status.HTTP_404_NOT_FOUND)
+
+        workspace = target.workspace
+        if outcome == "approved":
+            ruling = {"approved": True}
+        elif outcome == "rejected":
+            ruling = {"rejected": True}
+            note = request.data.get("note")
+            if isinstance(note, str) and note.strip():
+                ruling["note"] = note.strip()[:500]
+        else:
+            ruling = {"skipped": True}
+        decided = decide_proposal(
+            request.user,
+            workspace,
+            str(proposal.pk),
+            ruling,
+            disabled_tools_for(workspace),
+            allow_thread=True,
+        )
+        return Response(
+            {
+                "id": str(proposal.pk),
+                "status": _CARD_STATUS_BY_PROPOSAL_STATUS.get(decided.get("status"), decided.get("status")),
+                "result": decided.get("result") or ruling.get("result") or {},
+                "error": decided.get("error") or "",
+                "undoable": decided.get("undoable") is True,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PageCommentCopilotEndpoint(_TargetCommentCopilotEndpoint):
+    """Copilot thread replies and approval cards on a page."""
+
+    permission_classes = [ProjectPageCommentPermission]
+    target_kind = "page"
+
+    def resolve_target(self, request, slug, project_id):
+        page = _visible_page_for_editing(request, slug, project_id, self.kwargs.get("page_id"))
+        if page is None:
+            return None, Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+        return page, None
+
+
+class IssueDescriptionCommentCopilotEndpoint(_TargetCommentCopilotEndpoint):
+    """Copilot thread replies and approval cards on a work item description."""
+
+    target_kind = "issue"
+
+    def resolve_target(self, request, slug, project_id):
+        issue = _visible_issue_for_editing(request, slug, project_id, self.kwargs.get("issue_id"))
+        if issue is None:
+            return None, Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
+        return issue, None
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def get(self, request, slug, project_id, **kwargs):
+        return super().get(request, slug, project_id, **kwargs)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id, **kwargs):
+        return super().post(request, slug, project_id, **kwargs)
 
 
 class PageCommentMarkEndpoint(BaseAPIView):

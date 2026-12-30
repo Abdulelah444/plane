@@ -6,7 +6,14 @@
 
 // types
 import { API_BASE_URL } from "@plane/constants";
-import type { TCommentTargetKind, TPageComment, TPageCommentMark } from "@plane/types";
+import type {
+  TCommentTargetKind,
+  TPageComment,
+  TPageCommentMark,
+  TThreadCopilotCard,
+  TThreadCopilotDecision,
+  TThreadCopilotRun,
+} from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
 
@@ -45,6 +52,10 @@ export class PageCommentService extends APIService {
 
   private threadsPath(kind: TCommentTargetKind): string {
     return kind === "issue" ? "description-comments/threads" : "comment-threads";
+  }
+
+  private copilotPath(kind: TCommentTargetKind): string {
+    return kind === "issue" ? "description-comments/copilot" : "comment-copilot";
   }
 
   async fetchComments(
@@ -139,6 +150,43 @@ export class PageCommentService extends APIService {
       `${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.threadsPath(kind)}/${threadId}/${action}/`
     )
       .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Copilot replies (and their approval cards) in a page's or description's threads. */
+  async fetchThreadCopilotRuns(
+    workspaceSlug: string,
+    projectId: string,
+    targetId: string,
+    kind: TCommentTargetKind = "page",
+    threadId?: string
+  ): Promise<TThreadCopilotRun[]> {
+    const query = threadId ? `?thread_id=${encodeURIComponent(threadId)}` : "";
+    return this.get(`${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.copilotPath(kind)}/${query}`)
+      .then((response) => (response?.data?.runs ?? []) as TThreadCopilotRun[])
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Approve, reject or skip one in-thread Copilot approval card. */
+  async decideThreadCopilotCard(
+    workspaceSlug: string,
+    projectId: string,
+    targetId: string,
+    kind: TCommentTargetKind,
+    proposalId: string,
+    outcome: Extract<TThreadCopilotCard["status"], "approved" | "rejected" | "skipped">,
+    note?: string
+  ): Promise<TThreadCopilotDecision> {
+    return this.post(`${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.copilotPath(kind)}/`, {
+      proposal_id: proposalId,
+      outcome,
+      ...(note ? { note } : {}),
+    })
+      .then((response) => response?.data as TThreadCopilotDecision)
       .catch((error) => {
         throw error?.response?.data;
       });
