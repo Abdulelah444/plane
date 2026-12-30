@@ -159,6 +159,8 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
 
     import hashlib
 
+    from plane.utils.copilot_attachment import read_bytes
+
     name = "Pasted text"
     data = content.encode("utf-8")
     pasted_hash = hashlib.sha256(data).hexdigest()
@@ -174,14 +176,29 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
         is_uploaded=True,
     ).order_by("created_at"):
         existing_attrs = existing.attributes or {}
-        if existing_attrs.get("pasted_text") and existing_attrs.get("pasted_hash") == pasted_hash:
-            return {
-                "id": str(existing.id),
-                "name": existing_attrs.get("name") or name,
-                "type": "text/plain",
-                "size": existing_attrs.get("size") or len(data),
-                "characters": len(content),
-            }
+        if not existing_attrs.get("pasted_text"):
+            continue
+        # Match only on the content hash. A legacy row saved before the hash
+        # existed is hashed from its stored bytes and matched only if equal —
+        # never by size, which would let a different text of the same size be
+        # replaced by the old one.
+        existing_hash = existing_attrs.get("pasted_hash")
+        if not existing_hash:
+            stored = read_bytes(existing) if existing.asset else None
+            if stored is None:
+                continue
+            existing_hash = hashlib.sha256(stored).hexdigest()
+            existing.attributes = {**existing_attrs, "pasted_hash": existing_hash}
+            existing.save(update_fields=["attributes"])
+        if existing_hash != pasted_hash:
+            continue
+        return {
+            "id": str(existing.id),
+            "name": existing_attrs.get("name") or name,
+            "type": "text/plain",
+            "size": existing_attrs.get("size") or len(data),
+            "characters": len(content),
+        }
 
     asset = FileAsset.objects.create(
         attributes={
@@ -190,6 +207,7 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
             "size": len(data),
             "pasted_text": True,
             "pasted_hash": pasted_hash,
+            "characters": len(content),
         },
         asset=f"{uuid4().hex}-pasted-text",
         size=len(data),

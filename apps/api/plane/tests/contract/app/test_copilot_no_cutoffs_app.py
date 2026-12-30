@@ -138,3 +138,37 @@ class TestPastedTextIsNotDuplicatedAcrossTurns:
         assert first_pasted[0]["id"] == second_pasted[0]["id"]
         assert first_messages[0]["content"] == second_messages[0]["content"]
         assert FileAsset.objects.filter(workspace=workspace, attributes__pasted_text=True).count() == 1
+
+    @pytest.mark.django_db
+    def test_a_legacy_row_without_hash_is_only_reused_when_its_content_matches(
+        self, create_user, workspace, monkeypatch
+    ):
+        from plane.db.models import FileAsset
+        from plane.utils import copilot_attachment
+
+        # A legacy pasted row: no stored hash, content "a" * 200,000.
+        legacy = FileAsset.objects.create(
+            attributes={"name": "Pasted text", "type": "text/plain", "size": 200_000, "pasted_text": True},
+            asset="legacy-pasted-text",
+            size=200_000,
+            user=create_user,
+            created_by=create_user,
+            updated_by=create_user,
+            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+            workspace=workspace,
+            is_uploaded=True,
+        )
+        monkeypatch.setattr(copilot_attachment, "read_bytes", lambda asset: b"a" * 200_000)
+
+        provider = _provider(create_user, context_window=1_000)
+        # A DIFFERENT text of the same byte size.
+        content = "b" * 200_000
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], provider
+        )
+
+        assert len(pasted) == 1
+        assert pasted[0]["id"] != str(legacy.id)
+        asset = FileAsset.objects.get(pk=pasted[0]["id"])
+        assert asset.attributes.get("pasted_text") is True
+        assert asset.attributes.get("pasted_hash") != legacy.attributes.get("pasted_hash")

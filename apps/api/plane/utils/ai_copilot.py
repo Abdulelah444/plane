@@ -1774,14 +1774,15 @@ def session_attachments(user, slug: str) -> list[dict]:
     entries = []
     for asset in assets:
         attributes = asset.attributes or {}
-        entries.append(
-            {
-                "id": str(asset.id),
-                "name": attributes.get("name") or "attachment",
-                "type": attributes.get("type") or "",
-                "size": asset.size or 0,
-            }
-        )
+        entry = {
+            "id": str(asset.id),
+            "name": attributes.get("name") or "attachment",
+            "type": attributes.get("type") or "",
+            "size": asset.size or 0,
+        }
+        if attributes.get("characters") is not None:
+            entry["characters"] = attributes["characters"]
+        entries.append(entry)
     return entries
 
 
