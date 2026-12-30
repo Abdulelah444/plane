@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Opmerking",
       "general": "Op deze pagina",
-      "general_comment": "Opmerking over deze pagina"
+      "general_comment": "Opmerking over deze pagina",
+      "comment_deleted": "Opmerking verwijderd"
     },
     "aria": {
       "comment": "Commentaarthread",
@@ -146,6 +147,12 @@
       "count_label": "{count} opmerkingen",
       "reply_one": "1 antwoord",
       "reply_other": "{count} antwoorden"
+    },
+    "thread": {
+      "show_more": "Nog {count} meer weergeven",
+      "show_less": "Minder weergeven",
+      "resolved_by": "Opgelost door {name}",
+      "unread": "Ongelezen"
     }
   },
   "page_display_error": {

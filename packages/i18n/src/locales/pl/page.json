@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Komentarz",
       "general": "Na tej stronie",
-      "general_comment": "Komentarz do tej strony"
+      "general_comment": "Komentarz do tej strony",
+      "comment_deleted": "Komentarz usunięty"
     },
     "aria": {
       "comment": "Wątek komentarzy",
@@ -146,6 +147,12 @@
       "count_label": "{count} komentarzy",
       "reply_one": "1 odpowiedź",
       "reply_other": "{count} odpowiedzi"
+    },
+    "thread": {
+      "show_more": "Pokaż jeszcze {count}",
+      "show_less": "Pokaż mniej",
+      "resolved_by": "Rozwiązane przez: {name}",
+      "unread": "Nieprzeczytane"
     }
   },
   "page_display_error": {

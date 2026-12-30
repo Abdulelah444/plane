@@ -22,15 +22,19 @@ vi.mock("@plane/i18n", async () => {
       }
       if (typeof node === "string") return node;
     }
-    // `common.<key>` lives in common.json under `common`; try there too.
-    const commonKeys = (common.default as { common?: Record<string, unknown> }).common ?? {};
-    let node: unknown = commonKeys;
+    // `common.<key>` is a top-level key in common.json; try the bare key there too.
+    let node: unknown = common.default;
     for (const part of key.replace(/^common\./, "").split(".")) {
       node = node && typeof node === "object" ? (node as Record<string, unknown>)[part] : undefined;
     }
     return typeof node === "string" ? node : key;
   };
-  return { useTranslation: () => ({ t: (key: string) => lookup(key) }) };
+  const t = (key: string, params?: Record<string, unknown>) => {
+    const value = lookup(key);
+    if (!params) return value;
+    return Object.entries(params).reduce((text, [name, param]) => text.replaceAll(`{${name}}`, String(param)), value);
+  };
+  return { useTranslation: () => ({ t }) };
 });
 
 const panel = vi.hoisted(() => ({
@@ -64,6 +68,9 @@ const panel = vi.hoisted(() => ({
   destroyComment: vi.fn(),
   updateComment: vi.fn(),
   copyThreadLink: vi.fn(),
+  markThreadUnread: vi.fn(),
+  deleteThread: vi.fn(),
+  isThreadUnread: (_threadId: string): boolean => false,
   setEditorRef: vi.fn(),
 }));
 
@@ -104,7 +111,8 @@ vi.mock("@/hooks/store/use-member", () => ({
   useMember: () => ({ getUserDetails: () => ({ display_name: "Ada", avatar_url: "" }) }),
 }));
 vi.mock("@/hooks/store/user", () => ({
-  useUser: () => ({ data: { id: "u1" } }),
+  useUser: () => ({ data: { id: "u1", display_name: "Ada" } }),
+  useUserPermissions: () => ({ allowPermissions: () => false }),
 }));
 vi.mock("@/hooks/store/use-workspace", () => ({
   useWorkspace: () => ({ getWorkspaceBySlug: () => ({ id: "w1" }) }),
@@ -376,6 +384,132 @@ describe("PageCommentPanel", () => {
 
     expect(screen.getByTestId("page-thread-panel-quote")).toBeTruthy();
     expect(screen.getByTestId("page-thread-panel-composer")).toBeTruthy();
+  });
+
+  it("shows the exact date and time on hover over a comment's relative time, and 'edited' when changed", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = {
+      r1: [
+        {
+          ...makeComment("c1", "r1", "First"),
+          edited_at: "2026-12-29T01:00:00Z",
+          anchors: [
+            {
+              thread_id: "r1",
+              kind: "range",
+              quoted_text: "Friday at noon",
+              prefix: "",
+              suffix: "",
+              resolved_at: null,
+              resolved_by: null,
+            },
+          ],
+        },
+      ],
+    };
+    renderPanel();
+
+    const time = screen.getByTestId("page-thread-comment-time");
+    expect(time.getAttribute("title")).toMatch(/Dec 29, 2026/);
+    expect(time.getAttribute("title")).toMatch(/ at /);
+    expect(screen.getByTestId("page-thread-comment-edited").textContent).toBe("edited");
+  });
+
+  it("does not mark an unchanged comment as edited", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = { r1: [makeComment("c1", "r1", "First")] };
+    renderPanel();
+
+    expect(screen.queryByTestId("page-thread-comment-edited")).toBeNull();
+  });
+
+  it("shows 'comment deleted' in place of a tombstoned first comment and offers no edit or delete", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = {
+      r1: [
+        { ...makeComment("c1", "r1", ""), comment_html: "", comment_stripped: "", is_deleted: true },
+        makeComment("c2", "r1", "Still here"),
+      ],
+    };
+    renderPanel();
+
+    expect(screen.getByTestId("page-thread-comment-deleted").textContent).toBe("Comment deleted");
+    // Only the remaining reply offers edit/remove.
+    expect(screen.getAllByTestId("page-thread-comment-edit-button")).toHaveLength(1);
+    expect(screen.getAllByTestId("page-thread-comment-remove")).toHaveLength(1);
+  });
+
+  it("collapses a long thread to the first comment and the last two, with 'show 4 more'", async () => {
+    panel.activeThreadId = "r1";
+    const comments = Array.from({ length: 7 }, (_, index) => makeComment(`c${index + 1}`, "r1", `Body ${index + 1}`));
+    panel.comments = { r1: comments };
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(screen.getAllByTestId("page-thread-comment")).toHaveLength(3);
+    const showMore = screen.getByTestId("page-thread-show-more");
+    expect(showMore.textContent).toBe("Show 4 more");
+
+    await user.click(showMore);
+    expect(screen.getAllByTestId("page-thread-comment")).toHaveLength(7);
+    expect(screen.queryByTestId("page-thread-show-more")).toBeNull();
+
+    await user.click(screen.getByTestId("page-thread-show-less"));
+    expect(screen.getAllByTestId("page-thread-comment")).toHaveLength(3);
+  });
+
+  it("records who and when resolved a thread", () => {
+    panel.activeThreadId = "r1";
+    panel.resolved = { r1: true };
+    panel.comments = {
+      r1: [
+        {
+          ...makeComment("c1", "r1", "First"),
+          resolved_at: "2026-12-29T02:00:00Z",
+          resolved_by: "u1",
+          anchors: [
+            {
+              thread_id: "r1",
+              kind: "range",
+              quoted_text: "Friday at noon",
+              prefix: "",
+              suffix: "",
+              resolved_at: "2026-12-29T02:00:00Z",
+              resolved_by: "u1",
+            },
+          ],
+        },
+      ],
+    };
+    renderPanel();
+
+    expect(screen.getByTestId("page-thread-resolved-info").textContent).toMatch(/Resolved by Ada/);
+    expect(screen.getByTestId("page-thread-resolved-time").getAttribute("title")).toMatch(/Dec 29, 2026/);
+    // Reopen is offered on a resolved thread.
+    expect(screen.getByTestId("page-thread-reopen")).toBeTruthy();
+  });
+
+  it("offers copy link, mark unread and delete thread in the thread's '...' menu", async () => {
+    panel.activeThreadId = "r1";
+    panel.comments = { r1: [makeComment("c1", "r1", "First")] };
+    panel.copyThreadLink.mockReset();
+    panel.markThreadUnread.mockReset();
+    const user = userEvent.setup();
+    const { unmount } = renderPanel();
+
+    await user.click(screen.getByTestId("page-thread-menu"));
+    expect(screen.getByText("Copy link")).toBeTruthy();
+    expect(screen.getByText("Mark unread")).toBeTruthy();
+    // The starter (u1, the current user) sees delete thread.
+    expect(screen.getByText("Delete thread")).toBeTruthy();
+    await user.click(screen.getByText("Copy link"));
+    expect(panel.copyThreadLink).toHaveBeenCalledWith("r1");
+    unmount();
+
+    renderPanel();
+    await user.click(screen.getByTestId("page-thread-menu"));
+    await user.click(screen.getByText("Mark unread"));
+    expect(panel.markThreadUnread).toHaveBeenCalledWith("r1");
   });
 });
 

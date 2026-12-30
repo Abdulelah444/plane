@@ -194,6 +194,7 @@ from .page.live import PageLiveAccessEndpoint
 from .page.comment import (
     PageCommentViewSet,
     PageCommentThreadResolveEndpoint,
+    PageCommentThreadDeleteEndpoint,
     PageCommentMarkEndpoint,
 )
 

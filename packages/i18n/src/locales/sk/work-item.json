@@ -158,7 +158,9 @@
           "comment": "Komentovať",
           "copy_link": "Kopírovať odkaz",
           "resolve": "Vyriešiť",
-          "reopen": "Znova otvoriť"
+          "reopen": "Znova otvoriť",
+          "mark_unread": "Označiť ako neprečítané",
+          "delete_thread": "Vymazať vlákno"
         },
         "quote": {
           "remove": "Odstrániť citáciu"

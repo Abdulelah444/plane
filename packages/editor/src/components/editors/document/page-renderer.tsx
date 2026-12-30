@@ -120,6 +120,7 @@ export function PageRenderer(props: Props) {
               }
               hidden={selectionActions?.isCommentGutterVisible === false}
               renderCard={selectionActions?.renderCommentCard}
+              isDraftThread={selectionActions?.isDraftCommentThread}
             />
             <EditorWritingMenu editor={editor} selectionActions={selectionActions} />
             {editor.isEditable && !isTouchDevice && (

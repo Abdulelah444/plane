@@ -158,7 +158,9 @@
           "comment": "Yorum",
           "copy_link": "Bağlantıyı kopyala",
           "resolve": "Çöz",
-          "reopen": "Yeniden aç"
+          "reopen": "Yeniden aç",
+          "mark_unread": "Okunmamış olarak işaretle",
+          "delete_thread": "Konuyu sil"
         },
         "quote": {
           "remove": "Alıntıyı kaldır"

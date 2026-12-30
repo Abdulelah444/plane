@@ -2,9 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-# Python imports
-import uuid
-
 # Django imports
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -15,7 +12,7 @@ from rest_framework import status
 from rest_framework.response import Response
 
 # Module imports
-from plane.app.permissions import ROLE, ProjectPagePermission
+from plane.app.permissions import ROLE, ProjectPageCommentPermission, ProjectPagePermission
 from plane.app.serializers import PageCommentSerializer
 from plane.bgtasks.page_notification_task import page_comment_notifications
 from plane.db.models import Page, PageComment, ProjectMember
@@ -53,6 +50,23 @@ def _page_locked_response(page):
     return None
 
 
+def _thread_ids_of(comment):
+    """Every thread a comment belongs to: its primary thread and any extra anchors."""
+    thread_ids = []
+    if comment.thread_id:
+        thread_ids.append(comment.thread_id)
+    for extra in comment.extra_anchors or []:
+        if isinstance(extra, dict) and extra.get("thread_id") and extra["thread_id"] not in thread_ids:
+            thread_ids.append(extra["thread_id"])
+    return thread_ids
+
+
+def _live_thread_comments(page_id, thread_id):
+    """The live comments of one thread, earliest first (the first is its starter)."""
+    comments = PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True).order_by("created_at", "id")
+    return [comment for comment in comments if thread_id in _thread_ids_of(comment)]
+
+
 class PageCommentViewSet(BaseViewSet):
     """Comments on a page, plus their threads.
 
@@ -66,7 +80,7 @@ class PageCommentViewSet(BaseViewSet):
 
     serializer_class = PageCommentSerializer
     model = PageComment
-    permission_classes = [ProjectPagePermission]
+    permission_classes = [ProjectPageCommentPermission]
 
     def get_queryset(self):
         page_id = self.kwargs.get("page_id")
@@ -94,10 +108,14 @@ class PageCommentViewSet(BaseViewSet):
         comment = PageComment.objects.filter(id=pk, page_id=page.id, deleted_at__isnull=True).first()
         if comment is None:
             return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
+        if comment.is_deleted:
+            return Response({"error": "This comment has been deleted"}, status=status.HTTP_400_BAD_REQUEST)
         # The author, the page owner and an admin may edit a comment.
-        role = ProjectMember.objects.filter(
-            project_id=project_id, member=request.user, is_active=True
-        ).values_list("role", flat=True).first()
+        role = (
+            ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
+            .values_list("role", flat=True)
+            .first()
+        )
         if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
             return Response({"error": "You cannot edit this comment"}, status=status.HTTP_403_FORBIDDEN)
 
@@ -145,11 +163,28 @@ class PageCommentViewSet(BaseViewSet):
         if comment is None:
             return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
         # The author, the page owner and an admin may remove a comment.
-        role = ProjectMember.objects.filter(
-            project_id=project_id, member=request.user, is_active=True
-        ).values_list("role", flat=True).first()
+        role = (
+            ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
+            .values_list("role", flat=True)
+            .first()
+        )
         if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
             return Response({"error": "You cannot remove this comment"}, status=status.HTTP_403_FORBIDDEN)
+
+        if comment.is_deleted:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+
+        # Deleting the starter of a thread that still has replies leaves a
+        # tombstone in place ("comment deleted") so the thread keeps its
+        # anchor and order; any other comment is simply removed.
+        for thread_id in _thread_ids_of(comment):
+            thread_comments = _live_thread_comments(page.id, thread_id)
+            if thread_comments and thread_comments[0].pk == comment.pk and len(thread_comments) > 1:
+                comment.is_deleted = True
+                comment.comment_html = ""
+                comment.comment_stripped = ""
+                comment.save(update_fields=["is_deleted", "comment_html", "comment_stripped", "updated_at"])
+                return Response(PageCommentSerializer(comment).data, status=status.HTTP_200_OK)
 
         comment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -215,9 +250,9 @@ class PageCommentViewSet(BaseViewSet):
                 # A spot thread id is scoped to the page it belongs to: a thread
                 # that exists on another page (but not on this one) must not be
                 # silently re-created here as a new spot.
-                elsewhere = PageComment.objects.filter(
-                    thread_id=target.thread_id, deleted_at__isnull=True
-                ).exclude(page_id=page.id)
+                elsewhere = PageComment.objects.filter(thread_id=target.thread_id, deleted_at__isnull=True).exclude(
+                    page_id=page.id
+                )
                 if elsewhere.exists() and not existing.exists():
                     return Response(
                         {"anchors": [f"Thread {target.thread_id} belongs to another page."]},
@@ -369,7 +404,7 @@ class PageCommentViewSet(BaseViewSet):
 class PageCommentThreadResolveEndpoint(BaseAPIView):
     """Resolve or reopen a page comment thread (every comment sharing ``thread_id``)."""
 
-    permission_classes = [ProjectPagePermission]
+    permission_classes = [ProjectPageCommentPermission]
 
     def _apply(self, request, slug, project_id, page_id, thread_id, resolved):
         page = _visible_page_for_editing(request, slug, project_id, page_id)
@@ -420,6 +455,50 @@ class PageCommentThreadResolveEndpoint(BaseAPIView):
     def post(self, request, slug, project_id, page_id, thread_id, action=None):
         # `action` is "resolve" or "reopen"; anything but an explicit reopen resolves.
         return self._apply(request, slug, project_id, page_id, thread_id, action != "reopen")
+
+
+class PageCommentThreadDeleteEndpoint(BaseAPIView):
+    """Delete a whole page comment thread (its starter and page admins only)."""
+
+    permission_classes = [ProjectPageCommentPermission]
+
+    def delete(self, request, slug, project_id, page_id, thread_id):
+        page = _visible_page_for_editing(request, slug, project_id, page_id)
+        if page is None:
+            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+        locked = _page_locked_response(page)
+        if locked is not None:
+            return locked
+
+        thread_comments = _live_thread_comments(page.id, thread_id)
+        if not thread_comments:
+            return Response({"error": "Thread not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        role = (
+            ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
+            .values_list("role", flat=True)
+            .first()
+        )
+        starter = thread_comments[0]
+        if starter.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+            return Response({"error": "You cannot delete this thread"}, status=status.HTTP_403_FORBIDDEN)
+
+        with transaction.atomic():
+            for comment in thread_comments:
+                if comment.thread_id == thread_id:
+                    comment.delete()
+                    continue
+                # The thread is an extra anchor on a comment that also belongs
+                # to another thread: drop just this anchor, keep the comment.
+                extras = [
+                    extra
+                    for extra in (comment.extra_anchors or [])
+                    if not (isinstance(extra, dict) and extra.get("thread_id") == thread_id)
+                ]
+                comment.extra_anchors = extras
+                comment.save(update_fields=["extra_anchors", "updated_at"])
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class PageCommentMarkEndpoint(BaseAPIView):

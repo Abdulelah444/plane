@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Коментар",
       "general": "На тази страница",
-      "general_comment": "Коментар към тази страница"
+      "general_comment": "Коментар към тази страница",
+      "comment_deleted": "Коментарът е изтрит"
     },
     "aria": {
       "comment": "Коментар",
@@ -146,6 +147,12 @@
       "count_label": "{count} коментара",
       "reply_one": "1 отговор",
       "reply_other": "{count} отговора"
+    },
+    "thread": {
+      "show_more": "Покажи още {count}",
+      "show_less": "Скрий",
+      "resolved_by": "Разрешено от {name}",
+      "unread": "Непрочетено"
     }
   },
   "page_display_error": {

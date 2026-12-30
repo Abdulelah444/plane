@@ -135,7 +135,8 @@
     "labels": {
       "comment": "評論",
       "general": "此頁面",
-      "general_comment": "關於此頁面的評論"
+      "general_comment": "關於此頁面的評論",
+      "comment_deleted": "評論已刪除"
     },
     "aria": {
       "comment": "留言串",
@@ -146,6 +147,12 @@
       "count_label": "{count} 則評論",
       "reply_one": "1 則回覆",
       "reply_other": "{count} 則回覆"
+    },
+    "thread": {
+      "show_more": "再顯示 {count} 則",
+      "show_less": "收合",
+      "resolved_by": "由 {name} 解決",
+      "unread": "未讀"
     }
   },
   "page_display_error": {

@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Bình luận",
       "general": "Trên trang này",
-      "general_comment": "Bình luận về trang này"
+      "general_comment": "Bình luận về trang này",
+      "comment_deleted": "Đã xóa bình luận"
     },
     "aria": {
       "comment": "Chuỗi bình luận",
@@ -146,6 +147,12 @@
       "count_label": "{count} bình luận",
       "reply_one": "1 trả lời",
       "reply_other": "{count} trả lời"
+    },
+    "thread": {
+      "show_more": "Hiển thị thêm {count}",
+      "show_less": "Hiển thị ít hơn",
+      "resolved_by": "Đã giải quyết bởi {name}",
+      "unread": "Chưa đọc"
     }
   },
   "page_display_error": {

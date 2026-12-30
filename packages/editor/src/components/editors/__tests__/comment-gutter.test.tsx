@@ -339,6 +339,31 @@ describe("CommentGutter", () => {
     expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
   });
 
+  it("renders a draft thread as a composer card without the clickable button shell", () => {
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    const onClick = vi.fn();
+    render(
+      <CommentGutter
+        editor={instance}
+        onCommentThreadClick={onClick}
+        renderCard={(threadId) => <span data-testid={`card-body-${threadId}`}>{threadId}</span>}
+        isDraftThread={(threadId) => threadId === "spot-1"}
+        expandedThreadId="spot-1"
+      />
+    );
+
+    const cards = screen.getAllByTestId("comment-gutter-bubble");
+    const draft = cards.find((card) => card.getAttribute("data-thread-id") === "spot-1")!;
+    expect(draft.getAttribute("data-draft")).toBe("true");
+    expect(draft.querySelector("button")).toBeNull();
+    expect(screen.getByTestId("comment-gutter-draft-card")).toBeTruthy();
+    expect(screen.getByTestId("card-body-spot-1")).toBeTruthy();
+    // A posted thread's card keeps its button.
+    const posted = cards.find((card) => card.getAttribute("data-thread-id") === "range-1")!;
+    expect(posted.querySelector("button")).toBeTruthy();
+  });
+
   it("hides the whole gutter when the host switch is off, leaving highlights", () => {
     const instance = createEditor();
     stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });

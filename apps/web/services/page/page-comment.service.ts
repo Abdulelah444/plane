@@ -69,8 +69,23 @@ export class PageCommentService extends APIService {
       });
   }
 
-  async deleteComment(workspaceSlug: string, projectId: string, pageId: string, commentId: string): Promise<void> {
+  async deleteComment(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string,
+    commentId: string
+  ): Promise<TPageComment | null> {
+    // Deleting the first comment of a thread with replies leaves a tombstone
+    // (comment deleted) and answers with it; anything else is removed (204).
     return this.delete(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/${commentId}/`)
+      .then((response) => (response?.data as TPageComment | undefined) ?? null)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  async deleteThread(workspaceSlug: string, projectId: string, pageId: string, threadId: string): Promise<void> {
+    return this.delete(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comment-threads/${threadId}/`)
       .then(() => undefined)
       .catch((error) => {
         throw error?.response?.data;

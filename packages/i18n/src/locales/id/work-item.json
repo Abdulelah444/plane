@@ -158,7 +158,9 @@
           "comment": "Komentar",
           "copy_link": "Salin tautan",
           "resolve": "Selesaikan",
-          "reopen": "Buka kembali"
+          "reopen": "Buka kembali",
+          "mark_unread": "Tandai sebagai tidak dibaca",
+          "delete_thread": "Hapus utas"
         },
         "quote": {
           "remove": "Hapus kutipan"

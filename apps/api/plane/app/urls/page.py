@@ -14,6 +14,7 @@ from plane.app.views import (
     PageLiveAccessEndpoint,
     PageCommentViewSet,
     PageCommentThreadResolveEndpoint,
+    PageCommentThreadDeleteEndpoint,
     PageCommentMarkEndpoint,
 )
 
@@ -98,6 +99,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-threads/<str:thread_id>/<str:action>/",
         PageCommentThreadResolveEndpoint.as_view(),
         name="page-comment-thread-resolve",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comment-threads/<str:thread_id>/",
+        PageCommentThreadDeleteEndpoint.as_view(),
+        name="page-comment-thread-delete",
     ),
     # live server per-connection access check
     path(

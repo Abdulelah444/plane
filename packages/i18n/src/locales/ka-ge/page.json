@@ -135,7 +135,8 @@
     "labels": {
       "comment": "კომენტარი",
       "general": "ამ გვერდზე",
-      "general_comment": "კომენტარი ამ გვერდზე"
+      "general_comment": "კომენტარი ამ გვერდზე",
+      "comment_deleted": "კომენტარი წაშლილია"
     },
     "aria": {
       "comment": "კომენტარის თემა",
@@ -146,6 +147,12 @@
       "count_label": "{count} კომენტარი",
       "reply_one": "1 პასუხი",
       "reply_other": "{count} პასუხი"
+    },
+    "thread": {
+      "show_more": "კიდევ {count}-ის ჩვენება",
+      "show_less": "ნაკლების ჩვენება",
+      "resolved_by": "გადაჭრა {name}-მა",
+      "unread": "წაუკითხავი"
     }
   },
   "page_display_error": {

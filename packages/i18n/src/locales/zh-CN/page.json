@@ -135,7 +135,8 @@
     "labels": {
       "comment": "评论",
       "general": "此页面",
-      "general_comment": "关于此页面的评论"
+      "general_comment": "关于此页面的评论",
+      "comment_deleted": "评论已删除"
     },
     "aria": {
       "comment": "评论线程",
@@ -146,6 +147,12 @@
       "count_label": "{count} 条评论",
       "reply_one": "1 条回复",
       "reply_other": "{count} 条回复"
+    },
+    "thread": {
+      "show_more": "再显示 {count} 条",
+      "show_less": "收起",
+      "resolved_by": "由 {name} 解决",
+      "unread": "未读"
     }
   },
   "page_display_error": {

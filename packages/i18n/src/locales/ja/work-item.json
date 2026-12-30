@@ -158,7 +158,9 @@
           "comment": "コメント",
           "copy_link": "リンクをコピー",
           "resolve": "解決する",
-          "reopen": "再度開く"
+          "reopen": "再度開く",
+          "mark_unread": "未読にする",
+          "delete_thread": "スレッドを削除"
         },
         "quote": {
           "remove": "引用を削除"

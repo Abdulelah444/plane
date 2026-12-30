@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Комментарий",
       "general": "На этой странице",
-      "general_comment": "Комментарий к этой странице"
+      "general_comment": "Комментарий к этой странице",
+      "comment_deleted": "Комментарий удалён"
     },
     "aria": {
       "comment": "Комментарий",
@@ -146,6 +147,12 @@
       "count_label": "{count} комментариев",
       "reply_one": "1 ответ",
       "reply_other": "{count} ответов"
+    },
+    "thread": {
+      "show_more": "Показать ещё {count}",
+      "show_less": "Свернуть",
+      "resolved_by": "Разрешил {name}",
+      "unread": "Непрочитано"
     }
   },
   "page_display_error": {

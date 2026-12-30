@@ -63,6 +63,16 @@ export type TPageCommentThreadsContext = {
   startCommentOnQuote: (quote: Omit<TPagePendingQuote, "threadId">) => void;
   removePendingQuote: (threadId: string) => void;
   clearPendingQuotes: () => void;
+  /** Whether a thread id is an un-posted draft (a draft card in the margin). */
+  isDraftThread: (threadId: string) => boolean;
+  /** Drop a draft and remove its mark from the page body. */
+  cancelDraft: (threadId: string) => void;
+  /** Threads marked unread from the "..." menu (cleared once opened). */
+  unreadThreadIds: string[];
+  isThreadUnread: (threadId: string) => boolean;
+  markThreadUnread: (threadId: string) => void;
+  /** Delete a whole thread (its starter and page admins only). */
+  deleteThread: (threadId: string) => Promise<void>;
   activeThreadId: string | null;
   /** The thread whose card is expanded in the margin gutter. */
   expandedThreadId: string | null;
@@ -75,6 +85,7 @@ export type TPageCommentThreadsContext = {
   isPanelOpen: boolean;
   /** The thread hovered in the body or margin; the pane follows it when one is open. */
   hoveredThreadId: string | null;
+  /** ProseMirror position of each anchored thread's first mark or spot, for document-order sorting. */
   /** Mark a thread as hovered (mirrors its highlight in the body and margin). */
   hoverThread: (threadId: string | null) => void;
   openThread: (threadId: string) => void;
@@ -150,11 +161,19 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [isGutterVisible, setGutterVisible] = useState(true);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+  const [unreadThreadIds, setUnreadThreadIds] = useState<string[]>([]);
   // refs
   const editorRefHolder = useRef<React.RefObject<EditorRefApi | null> | null>(null);
+  // Draft ids, readable from callbacks defined above the draft state helpers.
+  const draftIdsRef = useRef<string[]>([]);
   // hooks
   const { t } = useTranslation();
   const commentStore = usePageCommentStore();
+
+  draftIdsRef.current = [
+    ...pendingQuotes.map((quote) => quote.threadId),
+    ...(pendingSpot?.threadId ? [pendingSpot.threadId] : []),
+  ];
 
   // Load the page's comments once per page.
   useEffect(() => {
@@ -171,24 +190,53 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const getEditor = () => editorRefHolder.current?.current ?? null;
 
-  const revealThread = useCallback((threadId: string) => {
-    if (!threadId) return;
-    setActiveThreadId(threadId);
-    setExpandedThreadId(threadId);
-    setIsPanelOpen(true);
-    getEditor()?.revealCommentThread(threadId);
+  const markThreadRead = useCallback((threadId: string) => {
+    setUnreadThreadIds((current) => (current.includes(threadId) ? current.filter((id) => id !== threadId) : current));
   }, []);
+
+  const revealThread = useCallback(
+    (threadId: string) => {
+      if (!threadId) return;
+      setActiveThreadId(threadId);
+      setExpandedThreadId(threadId);
+      setIsPanelOpen(true);
+      markThreadRead(threadId);
+      getEditor()?.revealCommentThread(threadId);
+    },
+    [markThreadRead]
+  );
 
   const hoverThread = useCallback((threadId: string | null) => {
     setHoveredThreadId(threadId);
   }, []);
 
-  const openThread = useCallback((threadId: string) => {
+  const openThread = useCallback(
+    (threadId: string) => {
+      if (!threadId) return;
+      if (draftIdsRef.current.includes(threadId)) {
+        // A draft has no posted comments yet: open the panel on its composer.
+        setActiveThreadId(null);
+        setExpandedThreadId(threadId);
+        setIsPanelOpen(true);
+        return;
+      }
+      setActiveThreadId(threadId);
+      setExpandedThreadId(threadId);
+      setIsPanelOpen(true);
+      markThreadRead(threadId);
+    },
+    [markThreadRead]
+  );
+
+  const markThreadUnread = useCallback((threadId: string) => {
     if (!threadId) return;
-    setActiveThreadId(threadId);
-    setExpandedThreadId(threadId);
-    setIsPanelOpen(true);
+    setUnreadThreadIds((current) => (current.includes(threadId) ? current : [...current, threadId]));
+    setActiveThreadId((current) => (current === threadId ? null : current));
+    setExpandedThreadId((current) => (current === threadId ? null : current));
+    setIsPanelOpen(false);
   }, []);
+
+  const isThreadUnread = useCallback((threadId: string) => unreadThreadIds.includes(threadId), [unreadThreadIds]);
 
   // Deep link: `?thread=<id>` opens the panel on that thread and reveals it.
   // An anchored thread has a highlight in the document, which is revealed once
@@ -199,7 +247,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   useEffect(() => {
     if (!linkedThreadId) return;
     setActiveThreadId(linkedThreadId);
+    setExpandedThreadId(linkedThreadId);
     setIsPanelOpen(true);
+    setUnreadThreadIds((current) => current.filter((id) => id !== linkedThreadId));
     // The editor ref arrives after mount; retry on animation frames until the
     // highlight is found, so a deep link still reveals it once the document loads.
     let cancelled = false;
@@ -233,12 +283,20 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const startCommentOnQuote = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
     // Each selection is a distinct quote with its own thread id; a second
-    // selection must not replace the first. Open the panel so the composer (with
-    // a chip per quote) is where the reader types.
+    // selection must not replace the first. The selection is marked right away
+    // (a draft mark), so the gutter places a draft card at that line with the
+    // composer focused; dropping the draft removes the mark again.
+    const threadId = generateThreadId();
+    const marked = getEditor()?.setCommentThreadOnSelection?.(threadId) ?? false;
     setPendingSpot(null);
-    setPendingQuotes((current) => [...current, { threadId: generateThreadId(), ...quote }]);
+    setPendingQuotes((current) => [...current, { threadId, ...quote }]);
     setActiveThreadId(null);
-    setIsPanelOpen(true);
+    if (marked) {
+      setExpandedThreadId(threadId);
+      setIsPanelOpen(false);
+    } else {
+      setIsPanelOpen(true);
+    }
   }, []);
 
   /** Insert a spot at the caret in the live editor; null when there is no live editor or caret. */
@@ -252,27 +310,55 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const startCommentAtCaret = useCallback(() => {
     const spot = insertSpotAtCaret();
     setPendingQuotes([]);
+    setActiveThreadId(null);
     if (spot) {
+      // The spot node is already in the body, so the gutter shows a draft card
+      // at that line with the composer focused.
       setPendingSpot({ kind: "spot", threadId: spot.threadId, prefix: spot.prefix, suffix: spot.suffix });
+      setExpandedThreadId(spot.threadId);
+      setIsPanelOpen(false);
     } else {
       // No live caret to insert a spot at: fall back to the caret's text
-      // context so the composer below can still anchor the thread.
+      // context so the panel composer can still anchor the thread.
       const context = getEditor()?.getSelectionContext?.();
       setPendingSpot(
         context ? { kind: "spot", threadId: generateThreadId(), prefix: context.prefix, suffix: context.suffix } : null
       );
+      setIsPanelOpen(true);
     }
-    setActiveThreadId(null);
-    setIsPanelOpen(true);
   }, [insertSpotAtCaret]);
 
   const newCommentAtCaret = useCallback(() => insertSpotAtCaret(), [insertSpotAtCaret]);
 
   const removePendingQuote = useCallback((threadId: string) => {
+    // Dropping a pending quote also drops its (not yet committed) mark.
+    getEditor()?.removeCommentThread?.(threadId);
     setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
+    setExpandedThreadId((current) => (current === threadId ? null : current));
   }, []);
 
-  const clearPendingQuotes = useCallback(() => setPendingQuotes([]), []);
+  const clearPendingQuotes = useCallback(() => {
+    setPendingQuotes((current) => {
+      for (const quote of current) getEditor()?.removeCommentThread?.(quote.threadId);
+      setExpandedThreadId((expanded) => (current.some((quote) => quote.threadId === expanded) ? null : expanded));
+      return [];
+    });
+  }, []);
+
+  const isDraftThread = useCallback(
+    (threadId: string) =>
+      pendingQuotes.some((quote) => quote.threadId === threadId) || pendingSpot?.threadId === threadId,
+    [pendingQuotes, pendingSpot]
+  );
+
+  /** Drop a draft (Esc, empty post): remove the draft state and its mark from the body. */
+  const cancelDraft = useCallback((threadId: string) => {
+    getEditor()?.removeCommentThread?.(threadId);
+    setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
+    setPendingSpot((current) => (current && current.threadId === threadId ? null : current));
+    setExpandedThreadId((current) => (current === threadId ? null : current));
+    setActiveThreadId((current) => (current === threadId ? null : current));
+  }, []);
 
   const getCommentsForThread = useCallback(
     (threadId: string): TPageComment[] =>
@@ -284,6 +370,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const getThreads = useCallback((): TPageThreadSummary[] => {
     const byThread = new Map<string, Array<{ comment: TPageComment; anchor?: TPageCommentAnchor }>>();
+    // Comments come back in the store's fetch order (oldest first from the
+    // server); keep it so a reply stays after the comment it answered.
     for (const comment of commentStore?.getComments() ?? []) {
       const anchors = comment.anchors ?? [];
       if (anchors.length > 0) {
@@ -423,10 +511,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const copyThreadLink = useCallback(
     (threadId: string) => {
       if (!threadId) return;
-      // The page URL plus the thread hash opens the page on that comment.
-      const url = `${window.location.origin}${window.location.pathname}#page-comment-thread-${threadId}`;
+      // The existing `?thread=<id>` deep link opens the page on that thread
+      // (the same link notifications use); other query params are kept.
+      const url = new URL(window.location.href);
+      url.searchParams.set("thread", threadId);
       navigator.clipboard
-        ?.writeText(url)
+        ?.writeText(url.toString())
         .then(() =>
           setToast({ title: t("common.success"), type: "success", message: t("issue.comments.copy_link.success") })
         )
@@ -530,6 +620,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       }
       setPendingQuotes([]);
       setPendingSpot(null);
+      // The posted thread's card is the expanded one from now on.
+      setExpandedThreadId(anchor.thread_id);
       return comment;
     },
     [commentStore, workspaceSlug, projectId, pageId, t]
@@ -558,6 +650,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
             expandedCommentThreadId: expandedThreadId,
             isCommentGutterVisible: isGutterVisible,
             renderCommentCard,
+            isDraftCommentThread: isDraftThread,
             getCommentThreadLabel: getThreadAuthorLabel,
           }
         : {},
@@ -571,6 +664,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       expandedThreadId,
       isGutterVisible,
       renderCommentCard,
+      isDraftThread,
       getThreadAuthorLabel,
     ]
   );
@@ -598,6 +692,24 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore, workspaceSlug, projectId, pageId, getCommentsForThread]
   );
 
+  const deleteThread = useCallback(
+    async (threadId: string) => {
+      if (!commentStore || !threadId) return;
+      try {
+        await commentStore.deleteThread(workspaceSlug, projectId, pageId, threadId);
+      } catch {
+        setToast({ title: t("common.error.label"), type: "error", message: t("issue.comments.thread.resolve.error") });
+        return;
+      }
+      // A deleted thread leaves no highlight or spot marker behind.
+      getEditor()?.removeCommentThread(threadId);
+      setActiveThreadId((current) => (current === threadId ? null : current));
+      setExpandedThreadId((current) => (current === threadId ? null : current));
+      setUnreadThreadIds((current) => current.filter((id) => id !== threadId));
+    },
+    [commentStore, workspaceSlug, projectId, pageId, t]
+  );
+
   const value = useMemo<TPageCommentThreadsContext>(
     () => ({
       pendingQuotes,
@@ -605,6 +717,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       startCommentOnQuote,
       removePendingQuote,
       clearPendingQuotes,
+      isDraftThread,
+      cancelDraft,
+      unreadThreadIds,
+      isThreadUnread,
+      markThreadUnread,
+      deleteThread,
       activeThreadId,
       expandedThreadId,
       collapseThreadCard,
@@ -641,6 +759,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       startCommentOnQuote,
       removePendingQuote,
       clearPendingQuotes,
+      isDraftThread,
+      cancelDraft,
+      unreadThreadIds,
+      isThreadUnread,
+      markThreadUnread,
+      deleteThread,
       activeThreadId,
       expandedThreadId,
       collapseThreadCard,

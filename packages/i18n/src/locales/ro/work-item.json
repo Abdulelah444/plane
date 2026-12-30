@@ -158,7 +158,9 @@
           "comment": "Comentează",
           "copy_link": "Copiază linkul",
           "resolve": "Rezolvă",
-          "reopen": "Redeschide"
+          "reopen": "Redeschide",
+          "mark_unread": "Marchează ca necitit",
+          "delete_thread": "Șterge firul"
         },
         "quote": {
           "remove": "Elimină citatul"

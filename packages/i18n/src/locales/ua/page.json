@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Коментар",
       "general": "На цій сторінці",
-      "general_comment": "Коментар до цієї сторінки"
+      "general_comment": "Коментар до цієї сторінки",
+      "comment_deleted": "Коментар видалено"
     },
     "aria": {
       "comment": "Гілка коментарів",
@@ -146,6 +147,12 @@
       "count_label": "{count} коментарів",
       "reply_one": "1 відповідь",
       "reply_other": "{count} відповідей"
+    },
+    "thread": {
+      "show_more": "Показати ще {count}",
+      "show_less": "Згорнути",
+      "resolved_by": "Вирішив {name}",
+      "unread": "Непрочитано"
     }
   },
   "page_display_error": {

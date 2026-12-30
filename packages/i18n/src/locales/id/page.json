@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Komentar",
       "general": "Di halaman ini",
-      "general_comment": "Komentar tentang halaman ini"
+      "general_comment": "Komentar tentang halaman ini",
+      "comment_deleted": "Komentar dihapus"
     },
     "aria": {
       "comment": "Utas komentar",
@@ -146,6 +147,12 @@
       "count_label": "{count} komentar",
       "reply_one": "1 balasan",
       "reply_other": "{count} balasan"
+    },
+    "thread": {
+      "show_more": "Tampilkan {count} lainnya",
+      "show_less": "Tampilkan lebih sedikit",
+      "resolved_by": "Diselesaikan oleh {name}",
+      "unread": "Belum dibaca"
     }
   },
   "page_display_error": {

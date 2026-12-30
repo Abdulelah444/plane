@@ -38,6 +38,8 @@ type Props = {
   expandedThreadId?: string | null;
   /** Card body; laid out inside the gutter when the host passes it. */
   renderCard?: (threadId: string) => ReactNode;
+  /** Un-posted drafts render their card without the clickable button shell. */
+  isDraftThread?: (threadId: string) => boolean;
   /** One switch hides the gutter (highlights stay); the host owns the state. */
   hidden?: boolean;
 };
@@ -71,6 +73,7 @@ export function CommentGutter({
   activeThreadId = null,
   expandedThreadId = null,
   renderCard,
+  isDraftThread,
   hidden = false,
 }: Props) {
   const [cards, setCards] = useState<TCommentGutterBubble[]>([]);
@@ -393,6 +396,7 @@ export function CommentGutter({
             </button>
           );
         }
+        const isDraft = isDraftThread?.(card.threadId) ?? false;
         return (
           <div
             key={card.threadId}
@@ -403,35 +407,48 @@ export function CommentGutter({
             data-testid="comment-gutter-bubble"
             data-gutter-thread-id={card.threadId}
             data-layout="card"
+            data-draft={isDraft ? "true" : undefined}
             data-expanded={card.threadId === expandedThreadId ? "true" : "false"}
             onMouseEnter={() => setHovered(card.threadId)}
             onMouseLeave={() => setHovered(null)}
           >
-            <button
-              type="button"
-              className={cn(
-                "comment-gutter-bubble shadow-sm w-full rounded-md border border-strong bg-surface-1 text-left transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
-                active && "comment-thread-active"
-              )}
-              aria-label={getThreadLabel?.(card.threadId) ?? label}
-              aria-current={card.threadId === activeThreadId ? "true" : undefined}
-              aria-expanded={card.threadId === expandedThreadId}
-              onFocus={() => setHovered(card.threadId)}
-              onBlur={() => setHovered(null)}
-              onClick={(event) => {
-                event.stopPropagation();
-                onCommentThreadClick?.(card.threadId);
-                revealCommentThread(editor, card.threadId);
-              }}
-            >
-              {renderCard ? (
-                renderCard(card.threadId)
-              ) : (
-                <span className="flex items-center gap-2 p-2 text-body-xs-regular text-secondary">
-                  {getThreadLabel?.(card.threadId) ?? label}
-                </span>
-              )}
-            </button>
+            {isDraft ? (
+              // A draft card is the composer itself: no button shell around its editor.
+              <div
+                className={cn(
+                  "comment-gutter-bubble comment-gutter-draft shadow-sm w-full rounded-md border border-strong bg-surface-1 text-left"
+                )}
+                data-testid="comment-gutter-draft-card"
+              >
+                {renderCard ? renderCard(card.threadId) : null}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className={cn(
+                  "comment-gutter-bubble shadow-sm w-full rounded-md border border-strong bg-surface-1 text-left transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1",
+                  active && "comment-thread-active"
+                )}
+                aria-label={getThreadLabel?.(card.threadId) ?? label}
+                aria-current={card.threadId === activeThreadId ? "true" : undefined}
+                aria-expanded={card.threadId === expandedThreadId}
+                onFocus={() => setHovered(card.threadId)}
+                onBlur={() => setHovered(null)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onCommentThreadClick?.(card.threadId);
+                  revealCommentThread(editor, card.threadId);
+                }}
+              >
+                {renderCard ? (
+                  renderCard(card.threadId)
+                ) : (
+                  <span className="flex items-center gap-2 p-2 text-body-xs-regular text-secondary">
+                    {getThreadLabel?.(card.threadId) ?? label}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
         );
       })}

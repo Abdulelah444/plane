@@ -55,6 +55,10 @@ type TCommentCreate = {
   initialHtml?: string;
   /** Label of the submit button (defaults to "Comment"). */
   submitLabel?: string;
+  /** Esc (or an empty post) dismisses the composer; used by a draft margin card. */
+  onCancel?: () => void;
+  /** Focus the editor on mount (a draft card opens ready to type). */
+  autoFocus?: boolean;
   /** Dismiss one quote chip (by its thread id) without submitting. */
   onClearQuote?: (threadId: string) => void;
   /**
@@ -89,6 +93,8 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     onSubmit: onSubmitComment,
     initialHtml,
     submitLabel,
+    onCancel,
+    autoFocus,
     onClearQuote,
     selectionActions,
   } = props;
@@ -190,6 +196,12 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
     <div
       className="sticky bottom-0 z-[4] bg-surface-1 sm:static"
       onKeyDown={(e) => {
+        if (e.key === "Escape" && onCancel) {
+          e.preventDefault();
+          e.stopPropagation();
+          onCancel();
+          return;
+        }
         if (
           e.key === "Enter" &&
           !e.shiftKey &&
@@ -270,8 +282,14 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     value={initialHtml ?? "<p></p>"}
                     workspaceSlug={workspaceSlug}
                     projectId={projectId}
+                    autofocus={autoFocus}
                     onEnterKeyPress={(e) => {
-                      if (!isEmpty && !isSubmitting) {
+                      if (isEmpty) {
+                        // An empty post dismisses the draft instead of sending nothing.
+                        if (onCancel) onCancel();
+                        return;
+                      }
+                      if (!isSubmitting) {
                         handleSubmit(onSubmit)(e);
                       }
                     }}

@@ -125,6 +125,10 @@ class PageComment(BaseModel):
     )
     # Set when the body is edited after posting; NULL while the comment is new.
     edited_at = models.DateTimeField(null=True, blank=True)
+    # A tombstone: the first comment of a thread was deleted while replies
+    # remained, so the row stays in place (anchor and author intact) with its
+    # body cleared, and the thread reads "comment deleted" where it started.
+    is_deleted = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = "Page Comment"

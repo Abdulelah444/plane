@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Comentariu",
       "general": "Pe această pagină",
-      "general_comment": "Comentariu la această pagină"
+      "general_comment": "Comentariu la această pagină",
+      "comment_deleted": "Comentariu șters"
     },
     "aria": {
       "comment": "Fir comentarii",
@@ -146,6 +147,12 @@
       "count_label": "{count} comentarii",
       "reply_one": "1 răspuns",
       "reply_other": "{count} răspunsuri"
+    },
+    "thread": {
+      "show_more": "Afișează încă {count}",
+      "show_less": "Afișează mai puțin",
+      "resolved_by": "Rezolvat de {name}",
+      "unread": "Necitit"
     }
   },
   "page_display_error": {

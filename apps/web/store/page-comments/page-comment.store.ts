@@ -37,6 +37,7 @@ export class PageCommentStore {
       setThreadResolved: action,
       updateComment: action,
       removeComment: action,
+      deleteThread: action,
       clear: action,
     });
   }
@@ -108,11 +109,23 @@ export class PageCommentStore {
     pageId: string,
     commentId: string
   ): Promise<void> => {
-    await this.service.deleteComment(workspaceSlug, projectId, pageId, commentId);
+    const tombstone = await this.service.deleteComment(workspaceSlug, projectId, pageId, commentId);
     runInAction(() => {
+      if (tombstone) {
+        // The first comment of a thread with replies stays as "comment deleted".
+        this.comments[commentId] = tombstone;
+        return;
+      }
       delete this.comments[commentId];
       this.commentIds = this.commentIds.filter((id) => id !== commentId);
     });
+  };
+
+  deleteThread = async (workspaceSlug: string, projectId: string, pageId: string, threadId: string): Promise<void> => {
+    await this.service.deleteThread(workspaceSlug, projectId, pageId, threadId);
+    // A thread can be an extra anchor on a comment that stays in another
+    // thread, so read back what the server kept.
+    await this.fetchComments(workspaceSlug, projectId, pageId);
   };
 
   /** Throw the page's comments away (the page is gone or switched). */

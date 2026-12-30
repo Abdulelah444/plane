@@ -228,6 +228,7 @@ class PageCommentSerializer(BaseSerializer):
             "resolved_at",
             "resolved_by",
             "edited_at",
+            "is_deleted",
             "created_at",
             "updated_at",
         ]
@@ -241,6 +242,7 @@ class PageCommentSerializer(BaseSerializer):
             "resolved_at",
             "resolved_by",
             "edited_at",
+            "is_deleted",
             "created_at",
             "updated_at",
         ]

@@ -158,7 +158,9 @@
           "comment": "댓글",
           "copy_link": "링크 복사",
           "resolve": "해결",
-          "reopen": "다시 열기"
+          "reopen": "다시 열기",
+          "mark_unread": "읽지 않음으로 표시",
+          "delete_thread": "스레드 삭제"
         },
         "quote": {
           "remove": "인용 제거"

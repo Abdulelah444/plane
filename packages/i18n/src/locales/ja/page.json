@@ -135,7 +135,8 @@
     "labels": {
       "comment": "コメント",
       "general": "このページ",
-      "general_comment": "このページへのコメント"
+      "general_comment": "このページへのコメント",
+      "comment_deleted": "コメントを削除しました"
     },
     "aria": {
       "comment": "コメントスレッド",
@@ -146,6 +147,12 @@
       "count_label": "{count} 件のコメント",
       "reply_one": "返信 1 件",
       "reply_other": "返信 {count} 件"
+    },
+    "thread": {
+      "show_more": "残り {count} 件を表示",
+      "show_less": "折りたたむ",
+      "resolved_by": "{name} が解決しました",
+      "unread": "未読"
     }
   },
   "page_display_error": {

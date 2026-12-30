@@ -158,7 +158,9 @@
           "comment": "Bình luận",
           "copy_link": "Sao chép liên kết",
           "resolve": "Giải quyết",
-          "reopen": "Mở lại"
+          "reopen": "Mở lại",
+          "mark_unread": "Đánh dấu chưa đọc",
+          "delete_thread": "Xóa chủ đề"
         },
         "quote": {
           "remove": "Xóa trích dẫn"

@@ -158,7 +158,9 @@
           "comment": "Commenta",
           "copy_link": "Copia link",
           "resolve": "Risolvi",
-          "reopen": "Riapri"
+          "reopen": "Riapri",
+          "mark_unread": "Segna come non letto",
+          "delete_thread": "Elimina thread"
         },
         "quote": {
           "remove": "Rimuovi citazione"

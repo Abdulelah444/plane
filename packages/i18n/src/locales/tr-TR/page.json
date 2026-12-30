@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Yorum",
       "general": "Bu sayfada",
-      "general_comment": "Bu sayfa hakkında yorum"
+      "general_comment": "Bu sayfa hakkında yorum",
+      "comment_deleted": "Yorum silindi"
     },
     "aria": {
       "comment": "Yorum dizisi",
@@ -146,6 +147,12 @@
       "count_label": "{count} yorum",
       "reply_one": "1 yanıt",
       "reply_other": "{count} yanıt"
+    },
+    "thread": {
+      "show_more": "{count} daha göster",
+      "show_less": "Daha az göster",
+      "resolved_by": "{name} tarafından çözüldü",
+      "unread": "Okunmamış"
     }
   },
   "page_display_error": {

@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Komentář",
       "general": "Na této stránce",
-      "general_comment": "Komentář k této stránce"
+      "general_comment": "Komentář k této stránce",
+      "comment_deleted": "Komentář smazán"
     },
     "aria": {
       "comment": "Vlákno komentářů",
@@ -146,6 +147,12 @@
       "count_label": "{count} komentářů",
       "reply_one": "1 odpověď",
       "reply_other": "{count} odpovědí"
+    },
+    "thread": {
+      "show_more": "Zobrazit další {count}",
+      "show_less": "Zobrazit méně",
+      "resolved_by": "Vyřešil {name}",
+      "unread": "Nepřečtené"
     }
   },
   "page_display_error": {

@@ -158,7 +158,9 @@
           "comment": "评论",
           "copy_link": "复制链接",
           "resolve": "解决",
-          "reopen": "重新打开"
+          "reopen": "重新打开",
+          "mark_unread": "标记为未读",
+          "delete_thread": "删除主题"
         },
         "quote": {
           "remove": "移除引用"

@@ -580,8 +580,12 @@ span[data-name][data-type="emoji"] img {
 .ProseMirror comment-spot[data-comment-thread-id]:hover::after {
   background-color: var(--editor-colors-comment-spot-hover, rgba(250, 204, 21, 1));
 }
+/* A resolved thread loses its spot marker too (the node keeps its zero width,
+   so the text does not move). */
 .ProseMirror comment-spot[data-comment-thread-id].comment-thread-resolved::after {
-  opacity: 0.4;
+  opacity: 0;
+  box-shadow: none;
+  pointer-events: none;
 }
 .ProseMirror comment-spot[data-comment-thread-id].comment-thread-flash::after {
   animation: comment-spot-flash 1.4s ease-out;

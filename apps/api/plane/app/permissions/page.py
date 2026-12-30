@@ -141,3 +141,14 @@ class ProjectPagePermission(BasePermission):
         if not project_member_exists:
             return False
         return True
+
+
+class ProjectPageCommentPermission(ProjectPagePermission):
+    """Page comments: anyone who can comment on a public page may also edit and
+    delete their own comment (the view itself enforces who owns which comment).
+    Deleting a whole page stays admin-only through ProjectPagePermission."""
+
+    def _check_project_action_access(self, request, role):
+        if request.method == "DELETE" and role in [ADMIN, MEMBER]:
+            return True
+        return super()._check_project_action_access(request, role)

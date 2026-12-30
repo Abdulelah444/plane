@@ -20,6 +20,17 @@ stubElementMethod("releasePointerCapture", () => undefined);
 stubElementMethod("scrollIntoView", () => undefined);
 // jsdom implements neither Element.scrollTo nor window.matchMedia.
 stubElementMethod("scrollTo", () => undefined);
+stubElementMethod("getAnimations", () => []);
+// jsdom has no ResizeObserver (floating menus observe their anchor with it).
+if (typeof window !== "undefined" && typeof window.ResizeObserver === "undefined") {
+  class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.defineProperty(window, "ResizeObserver", { writable: true, value: ResizeObserverStub });
+  Object.defineProperty(globalThis, "ResizeObserver", { writable: true, value: ResizeObserverStub });
+}
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
   Object.defineProperty(window, "matchMedia", {
     writable: true,

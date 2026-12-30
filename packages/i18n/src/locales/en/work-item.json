@@ -102,7 +102,9 @@
           "comment": "Comment",
           "copy_link": "Copy link",
           "resolve": "Resolve",
-          "reopen": "Reopen"
+          "reopen": "Reopen",
+          "mark_unread": "Mark unread",
+          "delete_thread": "Delete thread"
         },
         "quote": {
           "remove": "Remove quote"

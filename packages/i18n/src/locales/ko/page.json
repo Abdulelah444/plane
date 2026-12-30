@@ -135,7 +135,8 @@
     "labels": {
       "comment": "댓글",
       "general": "이 페이지",
-      "general_comment": "이 페이지에 대한 댓글"
+      "general_comment": "이 페이지에 대한 댓글",
+      "comment_deleted": "댓글이 삭제되었습니다"
     },
     "aria": {
       "comment": "댓글 스레드",
@@ -146,6 +147,12 @@
       "count_label": "댓글 {count}개",
       "reply_one": "답글 1개",
       "reply_other": "답글 {count}개"
+    },
+    "thread": {
+      "show_more": "{count}개 더 보기",
+      "show_less": "접기",
+      "resolved_by": "{name}님이 해결했습니다",
+      "unread": "읽지 않음"
     }
   },
   "page_display_error": {

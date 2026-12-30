@@ -41,6 +41,8 @@ export type TPageComment = {
   resolved_by: string | null;
   /** Set when the body was edited after posting; null while the comment is new. */
   edited_at?: string | null;
+  /** A tombstone: the thread's first comment was deleted while replies remain. */
+  is_deleted?: boolean;
   created_at: string;
   updated_at: string;
 };

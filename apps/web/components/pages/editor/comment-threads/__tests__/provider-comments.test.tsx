@@ -19,6 +19,7 @@ const { storeState, editorState } = vi.hoisted(() => {
     setThreadResolved: vi.fn(async () => []),
     createComment: vi.fn(async (..._args: unknown[]) => ({ id: "new", anchors: [] })),
     removeComment: vi.fn(async () => undefined),
+    deleteThread: vi.fn(async () => undefined),
   };
   const editor = {
     insertSpotResult: { threadId: "spot-1", prefix: "before", suffix: "after" } as {
@@ -31,6 +32,7 @@ const { storeState, editorState } = vi.hoisted(() => {
     setResolvedCommentThreads: vi.fn(),
     setCommentThreadAriaLabels: vi.fn(),
     setActiveCommentThread: vi.fn(),
+    setCommentThreadOnSelection: vi.fn(() => true),
     emitRealTimeUpdate: vi.fn(),
     hasCommentThread: vi.fn(() => true),
     removeCommentThread: vi.fn(),
@@ -158,14 +160,37 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(requestPageCommentMark).not.toHaveBeenCalled();
   });
 
-  it("inserts a spot at the caret and opens its pending composer", async () => {
+  it("inserts a spot at the caret and opens a draft card in the margin", async () => {
     renderProvider();
     act(() => ctx.startCommentAtCaret());
 
     expect(editorState.newCommentAtCaret).toHaveBeenCalled();
-    expect(ctx.isPanelOpen).toBe(true);
+    // The spot node is in the body, so the gutter shows a draft card at that
+    // line with the composer focused; the panel stays closed.
+    expect(ctx.isPanelOpen).toBe(false);
     expect(ctx.activeThreadId).toBeNull();
+    expect(ctx.expandedThreadId).toBe("spot-1");
+    expect(ctx.isDraftThread("spot-1")).toBe(true);
     expect(ctx.pendingSpot).toEqual({ kind: "spot", threadId: "spot-1", prefix: "before", suffix: "after" });
+  });
+
+  it("marks a selected quote as a range draft card in the margin and cancels it with its mark", async () => {
+    renderProvider();
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({ text: "Friday", prefix: "a", suffix: "b" });
+    });
+
+    expect(editorState.setCommentThreadOnSelection).toHaveBeenCalledTimes(1);
+    const draftId = ctx.pendingQuotes[0]?.threadId;
+    expect(draftId).toBeTruthy();
+    expect(ctx.isDraftThread(draftId)).toBe(true);
+    expect(ctx.expandedThreadId).toBe(draftId);
+    expect(ctx.isPanelOpen).toBe(false);
+
+    act(() => ctx.cancelDraft(draftId));
+    expect(editorState.removeCommentThread).toHaveBeenCalledWith(draftId);
+    expect(ctx.pendingQuotes).toHaveLength(0);
+    expect(ctx.isDraftThread(draftId)).toBe(false);
   });
 
   it("groups range, spot and legacy general threads into one list with their kind", async () => {
@@ -261,5 +286,44 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(editorState.setActiveCommentThread).toHaveBeenLastCalledWith("s1");
     act(() => ctx.hoverThread(null));
     expect(editorState.setActiveCommentThread).toHaveBeenLastCalledWith(null);
+  });
+
+  it("copies the existing ?thread=<id> link for a thread", () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    renderProvider();
+
+    act(() => ctx.copyThreadLink("thread-9"));
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const copied = new URL(writeText.mock.calls[0][0] as string);
+    expect(copied.searchParams.get("thread")).toBe("thread-9");
+  });
+
+  it("marks a thread unread and clears the unread dot once it is opened", () => {
+    renderProvider();
+    act(() => ctx.markThreadUnread("r1"));
+    expect(ctx.unreadThreadIds).toContain("r1");
+    expect(ctx.isThreadUnread("r1")).toBe(true);
+    expect(ctx.isPanelOpen).toBe(false);
+
+    act(() => ctx.openThread("r1"));
+    expect(ctx.isThreadUnread("r1")).toBe(false);
+    expect(ctx.activeThreadId).toBe("r1");
+  });
+
+  it("deletes a thread through the store and drops its highlight", async () => {
+    storeState.deleteThread.mockReset();
+    storeState.deleteThread.mockResolvedValue(undefined);
+    renderProvider();
+    act(() => ctx.openThread("r1"));
+
+    await act(async () => {
+      await ctx.deleteThread("r1");
+    });
+
+    expect(storeState.deleteThread).toHaveBeenCalledWith("acme", "p1", "page-1", "r1");
+    expect(editorState.removeCommentThread).toHaveBeenCalledWith("r1");
+    expect(ctx.activeThreadId).toBeNull();
   });
 });

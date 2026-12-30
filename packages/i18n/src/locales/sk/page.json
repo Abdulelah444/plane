@@ -135,7 +135,8 @@
     "labels": {
       "comment": "Komentár",
       "general": "Na tejto stránke",
-      "general_comment": "Komentár k tejto stránke"
+      "general_comment": "Komentár k tejto stránke",
+      "comment_deleted": "Komentár vymazaný"
     },
     "aria": {
       "comment": "Vlákno komentárov",
@@ -146,6 +147,12 @@
       "count_label": "{count} komentárov",
       "reply_one": "1 odpoveď",
       "reply_other": "{count} odpovedí"
+    },
+    "thread": {
+      "show_more": "Zobraziť ďalšie {count}",
+      "show_less": "Zobraziť menej",
+      "resolved_by": "Vyriešil {name}",
+      "unread": "Neprečítané"
     }
   },
   "page_display_error": {

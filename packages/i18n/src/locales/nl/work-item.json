@@ -158,7 +158,9 @@
           "comment": "Opmerking",
           "copy_link": "Link kopiëren",
           "resolve": "Oplossen",
-          "reopen": "Opnieuw openen"
+          "reopen": "Opnieuw openen",
+          "mark_unread": "Markeren als ongelezen",
+          "delete_thread": "Thread verwijderen"
         },
         "quote": {
           "remove": "Citaat verwijderen"

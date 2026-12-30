@@ -158,7 +158,9 @@
           "comment": "Komentář",
           "copy_link": "Kopírovat odkaz",
           "resolve": "Vyřešit",
-          "reopen": "Znovu otevřít"
+          "reopen": "Znovu otevřít",
+          "mark_unread": "Označit jako nepřečtené",
+          "delete_thread": "Smazat vlákno"
         },
         "quote": {
           "remove": "Odebrat citaci"

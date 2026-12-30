@@ -71,6 +71,8 @@ export type TEditorSelectionActions = {
   isCommentGutterVisible?: boolean;
   /** Render one thread's card body inside the gutter (host owns the thread UI). */
   renderCommentCard?: (threadId: string) => ReactNode;
+  /** Whether a thread id is an un-posted draft (its margin card is the draft composer). */
+  isDraftCommentThread?: (threadId: string) => boolean;
   /** Accessible name of a thread's anchor/bubble (e.g. "Comment by Ada"). */
   getCommentThreadLabel?: (threadId: string) => string | undefined;
   /**

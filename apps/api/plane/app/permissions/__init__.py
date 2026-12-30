@@ -27,4 +27,4 @@ from .base import (
     visible_relation_prefetches,
     ROLE,
 )
-from .page import ProjectPagePermission
+from .page import ProjectPageCommentPermission, ProjectPagePermission
