@@ -7,6 +7,7 @@
 import { forwardRef, useCallback } from "react";
 // components
 import { CommentThreadClickHandler, EditorWrapper } from "@/components/editors";
+import { CommentGutter } from "@/components/editors/comment-gutter";
 import { BlockMenu, EditorBubbleMenu, EditorWritingMenu } from "@/components/menus";
 // extensions
 import { SideMenuExtension } from "@/extensions";
@@ -80,6 +81,26 @@ function RichTextEditor(props: IRichTextEditorProps) {
           />
           {editor && selectionActions?.onCommentThreadClick && (
             <CommentThreadClickHandler editor={editor} onCommentThreadClick={selectionActions.onCommentThreadClick} />
+          )}
+          {editor && selectionActions?.renderCommentCard && (
+            // Word-style margin comments on work item descriptions: the same
+            // gutter as the page editor (cards on a wide window, markers when
+            // there is no room or the host asks for them).
+            <CommentGutter
+              editor={editor}
+              onCommentThreadClick={selectionActions.onCommentThreadClick}
+              onCommentThreadHover={selectionActions.onCommentThreadHover}
+              activeThreadId={selectionActions.activeCommentThreadId}
+              getThreadLabel={selectionActions.getCommentThreadLabel}
+              label={selectionActions.commentLabel}
+              expandedThreadId={
+                selectionActions.expandedCommentThreadId ?? selectionActions.activeCommentThreadId ?? null
+              }
+              hidden={selectionActions.isCommentGutterVisible === false}
+              markerOnly={selectionActions.markerOnlyGutter}
+              renderCard={selectionActions.renderCommentCard}
+              isDraftThread={selectionActions.isDraftCommentThread}
+            />
           )}
         </>
       )}

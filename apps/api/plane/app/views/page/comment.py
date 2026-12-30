@@ -12,16 +12,23 @@ from rest_framework import status
 from rest_framework.response import Response
 
 # Module imports
-from plane.app.permissions import ROLE, ProjectPageCommentPermission, ProjectPagePermission
+from plane.app.permissions import (
+    ROLE,
+    ProjectPageCommentPermission,
+    ProjectPagePermission,
+    allow_permission,
+    issue_hidden_from_guest,
+)
 from plane.app.serializers import PageCommentSerializer
 from plane.bgtasks.page_notification_task import page_comment_notifications
-from plane.db.models import Page, PageComment, ProjectMember
+from plane.db.models import Issue, Page, PageComment, ProjectMember
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
 from plane.utils.host import base_host
 
 # Local imports
 from ..base import BaseAPIView, BaseViewSet
+from ..issue.relation import issue_in_project
 
 
 def _visible_page_for_editing(request, slug, project_id, page_id):
@@ -44,6 +51,20 @@ def _visible_page_for_editing(request, slug, project_id, page_id):
     )
 
 
+def _visible_issue_for_editing(request, slug, project_id, issue_id):
+    """The work item, when the user may comment on its description.
+
+    A restricted guest only sees issues they created (the same rule every
+    issue sub-resource endpoint applies); a missing issue answers 404 so the
+    API never confirms an issue in another project exists.
+    """
+    if not issue_in_project(issue_id, slug, project_id, include_archived=True):
+        return None
+    if issue_hidden_from_guest(request, slug, project_id, issue_id):
+        return None
+    return Issue.objects.filter(pk=issue_id, workspace__slug=slug, project_id=project_id).first()
+
+
 def _page_locked_response(page):
     if page.is_locked:
         return Response({"error": "Page is locked"}, status=status.HTTP_400_BAD_REQUEST)
@@ -61,62 +82,122 @@ def _thread_ids_of(comment):
     return thread_ids
 
 
-def _live_thread_comments(page_id, thread_id):
+def _live_thread_comments(target_filter, thread_id):
     """The live comments of one thread, earliest first (the first is its starter)."""
-    comments = PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True).order_by("created_at", "id")
+    comments = PageComment.objects.filter(**target_filter, deleted_at__isnull=True).order_by("created_at", "id")
     return [comment for comment in comments if thread_id in _thread_ids_of(comment)]
 
 
-class PageCommentViewSet(BaseViewSet):
-    """Comments on a page, plus their threads.
+class _TargetCommentViewMixin:
+    """Anchored comments and their threads, shared by pages and work item descriptions.
 
-    A page comment is one thing: an ordinary comment body anchored to the page
-    body, either to a quoted range (``anchor_kind="range"``) or to a caret spot
-    (``anchor_kind="spot"``), naming the ``thread_id`` written into the body as
-    a comment mark. Threads group comments that share a ``thread_id``;
-    resolve/reopen is thread-level and is written to every comment in the
-    thread, the same rule work item anchors use.
+    The same contract on both surfaces: a comment is stored on its own row and
+    is anchored to a quoted range (``anchor_kind="range"``) or a caret spot
+    (``anchor_kind="spot"``), named by the ``thread_id`` written into the body
+    as a comment mark. The only difference between a page and a work item
+    description is how the target is resolved, who may edit it, and where the
+    mark is written.
     """
 
-    serializer_class = PageCommentSerializer
-    model = PageComment
-    permission_classes = [ProjectPageCommentPermission]
+    target_kind = "page"
 
-    def get_queryset(self):
-        page_id = self.kwargs.get("page_id")
-        # The page is already resolved inside its workspace and project by the
-        # permission class and `_visible_page_for_editing`, so only its id is
-        # needed here.
-        return PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True).select_related("actor")
+    # -- target resolution (implemented per target) -------------------------
+    def resolve_target(self, request, slug, project_id):
+        """Return ``(target, error_response)`` for the URL target."""
+        raise NotImplementedError
 
-    def list(self, request, slug, project_id, page_id):
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        comments = self.get_queryset().filter(page_id=page.id).order_by("created_at")
-        return Response(PageCommentSerializer(comments, many=True).data, status=status.HTTP_200_OK)
+    def target_field(self):
+        return "page" if self.target_kind == "page" else "issue"
 
-    def partial_update(self, request, slug, project_id, page_id, pk):
-        """Edit a comment's body. The anchors and thread are never changed."""
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        locked = _page_locked_response(page)
-        if locked is not None:
-            return locked
+    def target_filter(self, target):
+        return {"page_id": target.id} if self.target_kind == "page" else {"issue_id": target.id}
 
-        comment = PageComment.objects.filter(id=pk, page_id=page.id, deleted_at__isnull=True).first()
-        if comment is None:
-            return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
-        if comment.is_deleted:
-            return Response({"error": "This comment has been deleted"}, status=status.HTTP_400_BAD_REQUEST)
-        # The author, the page owner and an admin may edit a comment.
+    def target_create_kwargs(self, target):
+        return {"page": target} if self.target_kind == "page" else {"issue": target}
+
+    def target_content_html(self, target):
+        return target.description_html or ""
+
+    def target_not_found(self):
+        return Response(
+            {"error": "Page not found" if self.target_kind == "page" else "Issue not found"},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    # -- rules (overridden where they differ) -------------------------------
+    def locked_response(self, target):
+        return None
+
+    def can_modify(self, request, project_id, target, comment, action):
+        """Whether the caller may edit (``action="edit"``) or remove a comment."""
         role = (
             ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
             .values_list("role", flat=True)
             .first()
         )
-        if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+        if comment.actor_id == request.user.id or role == ROLE.ADMIN.value:
+            return True
+        if self.target_kind == "page":
+            return getattr(target, "owned_by_id", None) == request.user.id
+        return False
+
+    def notify(self, request, project_id, target, comment, thread_id, old_html=None, is_edit=False):
+        """Page comments tell mentions/replies in the background; descriptions do not yet."""
+        if self.target_kind != "page":
+            return
+        page_comment_notifications.delay(
+            page_id=str(target.id),
+            project_id=str(project_id),
+            comment_id=str(comment.id),
+            thread_id=str(thread_id) if thread_id else None,
+            actor_id=str(request.user.id),
+            comment_html=comment.comment_html,
+            old_comment_html=old_html,
+            is_edit=is_edit,
+            origin=base_host(request=request, is_app=True),
+        )
+
+    def place_marks(self, target, marks):
+        """Write the anchors' wrappers into the stored body (idempotent)."""
+        changed = False
+        for mark in marks:
+            result = resolve_mark_update(target.description_html, {"marks": [mark]})
+            if not result.is_error and result.html is not None and result.html != target.description_html:
+                target.description_html = result.html
+                changed = True
+        if changed:
+            target.description_stripped = stripped_text(target.description_html) or None
+            if self.target_kind == "page":
+                target.save(update_fields=["description_html", "description_stripped", "updated_at"])
+            else:
+                target.save(update_fields=["description_html", "description_stripped", "updated_at"])
+
+    def queryset_for_target(self, target):
+        return PageComment.objects.filter(**self.target_filter(target), deleted_at__isnull=True).select_related("actor")
+
+    # -- shared endpoints ---------------------------------------------------
+    def list(self, request, slug, project_id, **kwargs):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        comments = self.get_queryset().filter(**self.target_filter(target)).order_by("created_at")
+        return Response(PageCommentSerializer(comments, many=True).data, status=status.HTTP_200_OK)
+
+    def partial_update(self, request, slug, project_id, pk, **kwargs):
+        """Edit a comment's body. The anchors and thread are never changed."""
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        locked = self.locked_response(target)
+        if locked is not None:
+            return locked
+
+        comment = PageComment.objects.filter(id=pk, **self.target_filter(target), deleted_at__isnull=True).first()
+        if comment is None:
+            return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
+        if comment.is_deleted:
+            return Response({"error": "This comment has been deleted"}, status=status.HTTP_400_BAD_REQUEST)
+        if not self.can_modify(request, project_id, target, comment, "edit"):
             return Response({"error": "You cannot edit this comment"}, status=status.HTTP_403_FORBIDDEN)
 
         if "comment_html" not in request.data:
@@ -135,40 +216,21 @@ class PageCommentViewSet(BaseViewSet):
         comment.edited_at = timezone.now()
         comment.save(update_fields=["comment_html", "comment_stripped", "edited_at", "updated_at"])
 
-        from django.conf import settings
-
-        origin = getattr(settings, "APP_BASE_URL", None) or getattr(settings, "WEB_URL", None)
-        page_comment_notifications.delay(
-            page_id=str(page.id),
-            project_id=str(project_id),
-            comment_id=str(comment.id),
-            thread_id=str(comment.thread_id) if comment.thread_id else None,
-            actor_id=str(request.user.id),
-            comment_html=new_html,
-            old_comment_html=old_html,
-            is_edit=True,
-            origin=origin,
-        )
+        self.notify(request, project_id, target, comment, comment.thread_id, old_html=old_html, is_edit=True)
         return Response(PageCommentSerializer(comment).data, status=status.HTTP_200_OK)
 
-    def destroy(self, request, slug, project_id, page_id, pk):
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        locked = _page_locked_response(page)
+    def destroy(self, request, slug, project_id, pk, **kwargs):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        locked = self.locked_response(target)
         if locked is not None:
             return locked
 
-        comment = PageComment.objects.filter(id=pk, page_id=page.id, deleted_at__isnull=True).first()
+        comment = PageComment.objects.filter(id=pk, **self.target_filter(target), deleted_at__isnull=True).first()
         if comment is None:
             return Response({"error": "Comment not found"}, status=status.HTTP_404_NOT_FOUND)
-        # The author, the page owner and an admin may remove a comment.
-        role = (
-            ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
-            .values_list("role", flat=True)
-            .first()
-        )
-        if comment.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+        if not self.can_modify(request, project_id, target, comment, "delete"):
             return Response({"error": "You cannot remove this comment"}, status=status.HTTP_403_FORBIDDEN)
 
         if comment.is_deleted:
@@ -178,7 +240,7 @@ class PageCommentViewSet(BaseViewSet):
         # tombstone in place ("comment deleted") so the thread keeps its
         # anchor and order; any other comment is simply removed.
         for thread_id in _thread_ids_of(comment):
-            thread_comments = _live_thread_comments(page.id, thread_id)
+            thread_comments = _live_thread_comments(self.target_filter(target), thread_id)
             if thread_comments and thread_comments[0].pk == comment.pk and len(thread_comments) > 1:
                 comment.is_deleted = True
                 comment.comment_html = ""
@@ -189,11 +251,11 @@ class PageCommentViewSet(BaseViewSet):
         comment.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    def create(self, request, slug, project_id, page_id):
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        locked = _page_locked_response(page)
+    def create(self, request, slug, project_id, **kwargs):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        locked = self.locked_response(target)
         if locked is not None:
             return locked
 
@@ -207,12 +269,12 @@ class PageCommentViewSet(BaseViewSet):
             idempotency_key = None
         if idempotency_key:
             existing = PageComment.objects.filter(
-                page_id=page.id, idempotency_key=idempotency_key, deleted_at__isnull=True
+                **self.target_filter(target), idempotency_key=idempotency_key, deleted_at__isnull=True
             ).first()
             if existing is not None:
                 return Response(PageCommentSerializer(existing).data, status=status.HTTP_200_OK)
 
-        # A page comment may quote several ranges or carry spot anchors; accept a
+        # A comment may quote several ranges or carry spot anchors; accept a
         # list, and the legacy single `anchor` shape as a one-entry list.
         anchor_payloads = request.data.get("anchors")
         if anchor_payloads is None and request.data.get("anchor") is not None:
@@ -234,39 +296,40 @@ class PageCommentViewSet(BaseViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:
-                (target,) = parse_mark_targets([payload])
-            except MarkTargetError as error:
-                return Response({"anchors": [str(error)]}, status=status.HTTP_400_BAD_REQUEST)
-            if target.kind == "spot" and target.thread_id in seen_threads:
+                (mark_target,) = parse_mark_targets([payload])
+            except MarkTargetError as error_msg:
+                return Response({"anchors": [str(error_msg)]}, status=status.HTTP_400_BAD_REQUEST)
+            if mark_target.kind == "spot" and mark_target.thread_id in seen_threads:
                 return Response(
                     {"anchors": ["marks[].thread_id is repeated."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            seen_threads.add(target.thread_id)
-            if target.kind == "spot":
+            seen_threads.add(mark_target.thread_id)
+            if mark_target.kind == "spot":
+                filter_kwargs = self.target_filter(target)
                 existing = PageComment.objects.filter(
-                    page_id=page.id, thread_id=target.thread_id, deleted_at__isnull=True
+                    **filter_kwargs, thread_id=mark_target.thread_id, deleted_at__isnull=True
                 )
-                # A spot thread id is scoped to the page it belongs to: a thread
-                # that exists on another page (but not on this one) must not be
+                # A spot thread id is scoped to the document it belongs to: a
+                # thread that exists on another page (or work item) must not be
                 # silently re-created here as a new spot.
-                elsewhere = PageComment.objects.filter(thread_id=target.thread_id, deleted_at__isnull=True).exclude(
-                    page_id=page.id
-                )
+                elsewhere = PageComment.objects.filter(
+                    thread_id=mark_target.thread_id, deleted_at__isnull=True
+                ).exclude(**filter_kwargs)
                 if elsewhere.exists() and not existing.exists():
                     return Response(
-                        {"anchors": [f"Thread {target.thread_id} belongs to another page."]},
+                        {"anchors": [f"Thread {mark_target.thread_id} belongs to another document."]},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 if existing.exclude(anchor_kind="spot").exists():
                     return Response(
-                        {"anchors": [f"Thread {target.thread_id} is not a spot thread on this page."]},
+                        {"anchors": [f"Thread {mark_target.thread_id} is not a spot thread on this document."]},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 # A reply to an existing spot thread reuses its anchor (the
                 # marker placement below is idempotent, so no second marker is
                 # ever written for the same thread).
-            targets.append(target)
+            targets.append(mark_target)
 
         # The first anchor lives in the flat fields (single-anchor fast path);
         # any further anchors go in `extra_anchors`.
@@ -282,18 +345,18 @@ class PageCommentViewSet(BaseViewSet):
             requested_thread_id = request.data.get("thread_id")
             if not requested_thread_id:
                 return Response(
-                    {"anchors": ["A page comment needs an anchor (a quoted range or a caret spot)."]},
+                    {"anchors": ["A comment needs an anchor (a quoted range or a caret spot)."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             thread_id = str(requested_thread_id)
             thread_comments = list(
-                PageComment.objects.filter(page_id=page.id, thread_id=thread_id, deleted_at__isnull=True).order_by(
-                    "created_at"
-                )
+                PageComment.objects.filter(
+                    **self.target_filter(target), thread_id=thread_id, deleted_at__isnull=True
+                ).order_by("created_at")
             )
             if not thread_comments:
                 return Response(
-                    {"thread_id": ["No thread with this id on this page."]},
+                    {"thread_id": ["No thread with this id on this document."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -310,19 +373,23 @@ class PageCommentViewSet(BaseViewSet):
             suffix = root.anchor_suffix
         extra_anchors = [
             {
-                "kind": target.kind,
-                "thread_id": target.thread_id,
-                "quoted_text": target.quoted_text,
-                "prefix": target.prefix,
-                "suffix": target.suffix,
+                "kind": target_mark.kind,
+                "thread_id": target_mark.thread_id,
+                "quoted_text": target_mark.quoted_text,
+                "prefix": target_mark.prefix,
+                "suffix": target_mark.suffix,
                 "resolved_at": None,
                 "resolved_by": None,
             }
-            for target in targets[1:]
+            for target_mark in targets[1:]
         ]
 
         serializer = PageCommentSerializer(
-            data={"comment_html": request.data.get("comment_html", ""), "page": page.id, "actor": request.user.id}
+            data={
+                "comment_html": request.data.get("comment_html", ""),
+                "actor": request.user.id,
+                **{self.target_field(): target.id},
+            }
         )
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -330,7 +397,7 @@ class PageCommentViewSet(BaseViewSet):
         with transaction.atomic():
             try:
                 comment = serializer.save(
-                    page=page,
+                    **self.target_create_kwargs(target),
                     actor=request.user,
                     created_by=request.user,
                     updated_by=request.user,
@@ -343,12 +410,12 @@ class PageCommentViewSet(BaseViewSet):
                     idempotency_key=idempotency_key,
                 )
             except IntegrityError:
-                # A concurrent double click won the unique (page, key) race: the
+                # A concurrent double click won the unique target/key race: the
                 # other request's comment is the answer, not a second comment.
                 if not idempotency_key:
                     raise
                 existing = PageComment.objects.filter(
-                    page_id=page.id, idempotency_key=idempotency_key, deleted_at__isnull=True
+                    **self.target_filter(target), idempotency_key=idempotency_key, deleted_at__isnull=True
                 ).first()
                 if existing is None:
                     raise
@@ -357,7 +424,9 @@ class PageCommentViewSet(BaseViewSet):
             # so a late reply never silently reopens the thread.
             if thread_id:
                 resolved_sibling = (
-                    PageComment.objects.filter(page_id=page.id, thread_id=thread_id, resolved_at__isnull=False)
+                    PageComment.objects.filter(
+                        **self.target_filter(target), thread_id=thread_id, resolved_at__isnull=False
+                    )
                     .order_by("resolved_at")
                     .first()
                 )
@@ -367,54 +436,38 @@ class PageCommentViewSet(BaseViewSet):
                     comment.save(update_fields=["resolved_at", "resolved_by", "comment_stripped"])
 
         # Place the anchor's marker in the stored body so the thread is visible
-        # even before the collaborative client writes it: a range wraps the
-        # quoted text in <mark>, a spot drops a zero-width <comment-spot> at
-        # the gap between prefix and suffix. This is idempotent, and a reply
-        # to an existing thread reuses the root's anchor (no second marker).
-        for target in targets:
-            mark = {
-                "thread_id": target.thread_id,
-                "kind": target.kind,
-                "quoted_text": target.quoted_text,
-                "prefix": target.prefix,
-                "suffix": target.suffix,
+        # even before a client writes it: a range wraps the quoted text in
+        # <mark>, a spot drops a zero-width <comment-spot> at the gap between
+        # prefix and suffix. This is idempotent, and a reply to an existing
+        # thread reuses the root's anchor (no second marker).
+        marks = [
+            {
+                "thread_id": target_mark.thread_id,
+                "kind": target_mark.kind,
+                "quoted_text": target_mark.quoted_text,
+                "prefix": target_mark.prefix,
+                "suffix": target_mark.suffix,
             }
-            result = resolve_mark_update(page.description_html, {"marks": [mark]})
-            if not result.is_error and result.html is not None and result.html != page.description_html:
-                page.description_html = result.html
-                page.description_stripped = stripped_text(result.html) or None
-                page.save(update_fields=["description_html", "description_stripped", "updated_at"])
+            for target_mark in targets
+        ]
+        if marks:
+            self.place_marks(target, marks)
 
         # Mentions and replies are told in the background, never in the request.
-        page_comment_notifications.delay(
-            page_id=str(page.id),
-            project_id=str(project_id),
-            comment_id=str(comment.id),
-            thread_id=str(thread_id) if thread_id else None,
-            actor_id=str(request.user.id),
-            comment_html=comment.comment_html,
-            old_comment_html=None,
-            is_edit=False,
-            origin=base_host(request=request, is_app=True),
-        )
+        self.notify(request, project_id, target, comment, thread_id)
 
         return Response(PageCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 
-
-class PageCommentThreadResolveEndpoint(BaseAPIView):
-    """Resolve or reopen a page comment thread (every comment sharing ``thread_id``)."""
-
-    permission_classes = [ProjectPageCommentPermission]
-
-    def _apply(self, request, slug, project_id, page_id, thread_id, resolved):
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        locked = _page_locked_response(page)
+    # -- thread endpoints ---------------------------------------------------
+    def _thread_resolve(self, request, slug, project_id, thread_id, resolved):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        locked = self.locked_response(target)
         if locked is not None:
             return locked
 
-        comments = list(PageComment.objects.filter(page_id=page.id, deleted_at__isnull=True))
+        comments = list(PageComment.objects.filter(**self.target_filter(target), deleted_at__isnull=True))
         updated_at = timezone.now()
         resolved_by_id = request.user.id if (resolved and request.user.is_authenticated) else None
 
@@ -452,35 +505,20 @@ class PageCommentThreadResolveEndpoint(BaseAPIView):
 
         return Response(PageCommentSerializer(matching, many=True).data, status=status.HTTP_200_OK)
 
-    def post(self, request, slug, project_id, page_id, thread_id, action=None):
-        # `action` is "resolve" or "reopen"; anything but an explicit reopen resolves.
-        return self._apply(request, slug, project_id, page_id, thread_id, action != "reopen")
-
-
-class PageCommentThreadDeleteEndpoint(BaseAPIView):
-    """Delete a whole page comment thread (its starter and page admins only)."""
-
-    permission_classes = [ProjectPageCommentPermission]
-
-    def delete(self, request, slug, project_id, page_id, thread_id):
-        page = _visible_page_for_editing(request, slug, project_id, page_id)
-        if page is None:
-            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
-        locked = _page_locked_response(page)
+    def _thread_delete(self, request, slug, project_id, thread_id):
+        target, error = self.resolve_target(request, slug, project_id)
+        if error is not None:
+            return error
+        locked = self.locked_response(target)
         if locked is not None:
             return locked
 
-        thread_comments = _live_thread_comments(page.id, thread_id)
+        thread_comments = _live_thread_comments(self.target_filter(target), thread_id)
         if not thread_comments:
             return Response({"error": "Thread not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        role = (
-            ProjectMember.objects.filter(project_id=project_id, member=request.user, is_active=True)
-            .values_list("role", flat=True)
-            .first()
-        )
         starter = thread_comments[0]
-        if starter.actor_id != request.user.id and page.owned_by_id != request.user.id and role != ROLE.ADMIN.value:
+        if not self.can_modify(request, project_id, target, starter, "delete"):
             return Response({"error": "You cannot delete this thread"}, status=status.HTTP_403_FORBIDDEN)
 
         with transaction.atomic():
@@ -499,6 +537,150 @@ class PageCommentThreadDeleteEndpoint(BaseAPIView):
                 comment.save(update_fields=["extra_anchors", "updated_at"])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PageCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
+    """Comments on a page, plus their threads."""
+
+    serializer_class = PageCommentSerializer
+    model = PageComment
+    permission_classes = [ProjectPageCommentPermission]
+    target_kind = "page"
+
+    def resolve_target(self, request, slug, project_id):
+        page_id = self.kwargs.get("page_id")
+        page = _visible_page_for_editing(request, slug, project_id, page_id)
+        if page is None:
+            return None, self.target_not_found()
+        return page, None
+
+    def locked_response(self, target):
+        return _page_locked_response(target)
+
+    def get_queryset(self):
+        page_id = self.kwargs.get("page_id")
+        # The page is already resolved inside its workspace and project by the
+        # permission class and `_visible_page_for_editing`, so only its id is
+        # needed here.
+        return PageComment.objects.filter(page_id=page_id, deleted_at__isnull=True).select_related("actor")
+
+    def list(self, request, slug, project_id, page_id):
+        return super().list(request, slug, project_id, page_id=page_id)
+
+    def partial_update(self, request, slug, project_id, page_id, pk):
+        return super().partial_update(request, slug, project_id, pk=pk, page_id=page_id)
+
+    def destroy(self, request, slug, project_id, page_id, pk):
+        return super().destroy(request, slug, project_id, pk=pk, page_id=page_id)
+
+    def create(self, request, slug, project_id, page_id):
+        return super().create(request, slug, project_id, page_id=page_id)
+
+
+class IssueDescriptionCommentViewSet(_TargetCommentViewMixin, BaseViewSet):
+    """Comments on a work item description, using the same model as page comments."""
+
+    serializer_class = PageCommentSerializer
+    model = PageComment
+    target_kind = "issue"
+
+    def resolve_target(self, request, slug, project_id):
+        issue_id = self.kwargs.get("issue_id")
+        issue = _visible_issue_for_editing(request, slug, project_id, issue_id)
+        if issue is None:
+            return None, self.target_not_found()
+        return issue, None
+
+    def get_queryset(self):
+        issue_id = self.kwargs.get("issue_id")
+        return PageComment.objects.filter(issue_id=issue_id, deleted_at__isnull=True).select_related("actor")
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def list(self, request, slug, project_id, issue_id):
+        return super().list(request, slug, project_id, issue_id=issue_id)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def partial_update(self, request, slug, project_id, issue_id, pk):
+        return super().partial_update(request, slug, project_id, pk=pk, issue_id=issue_id)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def destroy(self, request, slug, project_id, issue_id, pk):
+        return super().destroy(request, slug, project_id, pk=pk, issue_id=issue_id)
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def create(self, request, slug, project_id, issue_id):
+        return super().create(request, slug, project_id, issue_id=issue_id)
+
+
+class PageCommentThreadResolveEndpoint(_TargetCommentViewMixin, BaseAPIView):
+    """Resolve or reopen a page comment thread (every comment sharing ``thread_id``)."""
+
+    permission_classes = [ProjectPageCommentPermission]
+    target_kind = "page"
+
+    def resolve_target(self, request, slug, project_id):
+        page = _visible_page_for_editing(request, slug, project_id, self.kwargs.get("page_id"))
+        if page is None:
+            return None, self.target_not_found()
+        return page, None
+
+    def locked_response(self, target):
+        return _page_locked_response(target)
+
+    def post(self, request, slug, project_id, page_id, thread_id, action=None):
+        # `action` is "resolve" or "reopen"; anything but an explicit reopen resolves.
+        return self._thread_resolve(request, slug, project_id, thread_id, action != "reopen")
+
+
+class IssueDescriptionCommentThreadResolveEndpoint(_TargetCommentViewMixin, BaseAPIView):
+    """Resolve or reopen a work item description comment thread."""
+
+    target_kind = "issue"
+
+    def resolve_target(self, request, slug, project_id):
+        issue = _visible_issue_for_editing(request, slug, project_id, self.kwargs.get("issue_id"))
+        if issue is None:
+            return None, self.target_not_found()
+        return issue, None
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def post(self, request, slug, project_id, issue_id, thread_id, action=None):
+        return self._thread_resolve(request, slug, project_id, thread_id, action != "reopen")
+
+
+class PageCommentThreadDeleteEndpoint(_TargetCommentViewMixin, BaseAPIView):
+    """Delete a whole page comment thread (its starter and page admins only)."""
+
+    permission_classes = [ProjectPageCommentPermission]
+    target_kind = "page"
+
+    def resolve_target(self, request, slug, project_id):
+        page = _visible_page_for_editing(request, slug, project_id, self.kwargs.get("page_id"))
+        if page is None:
+            return None, self.target_not_found()
+        return page, None
+
+    def locked_response(self, target):
+        return _page_locked_response(target)
+
+    def delete(self, request, slug, project_id, page_id, thread_id):
+        return self._thread_delete(request, slug, project_id, thread_id)
+
+
+class IssueDescriptionCommentThreadDeleteEndpoint(_TargetCommentViewMixin, BaseAPIView):
+    """Delete a whole work item description comment thread."""
+
+    target_kind = "issue"
+
+    def resolve_target(self, request, slug, project_id):
+        issue = _visible_issue_for_editing(request, slug, project_id, self.kwargs.get("issue_id"))
+        if issue is None:
+            return None, self.target_not_found()
+        return issue, None
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
+    def delete(self, request, slug, project_id, issue_id, thread_id):
+        return self._thread_delete(request, slug, project_id, thread_id)
 
 
 class PageCommentMarkEndpoint(BaseAPIView):

@@ -134,4 +134,32 @@ export class IssueCommentService extends APIService {
         throw error?.response?.data;
       });
   }
+
+  /**
+   * Place the anchors named by `marks` (a range or a caret spot) into the stored
+   * description. The server only writes the wrappers — the content is untouched —
+   * and reports which anchors it found (`placed`) and which it could not
+   * (`unplaced`).
+   */
+  async placeDescriptionCommentMarks(
+    workspaceSlug: string,
+    projectId: string,
+    issueId: string,
+    marks: Array<{ thread_id: string; kind?: "range" | "spot"; quoted_text?: string; prefix?: string; suffix?: string }>
+  ): Promise<{
+    id: string;
+    description_html: string;
+    description_stripped?: string;
+    placed: string[];
+    unplaced: string[];
+  }> {
+    return this.patch(
+      `/api/workspaces/${workspaceSlug}/projects/${projectId}/${this.serviceType}/${issueId}/comment-marks/`,
+      { marks }
+    )
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
 }

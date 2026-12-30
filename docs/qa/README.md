@@ -145,6 +145,27 @@ clients' marks merging across concurrent edits) is unit tested where it lives:
 cd apps/live && pnpm exec vitest run tests/lib/comment-marks-in-document.test.ts
 ```
 
+## Work item description comments (C5)
+
+The same comment system on work item descriptions (detail page + peek), and one
+feed entry per description thread in the work item activity.
+
+Checked in the real app on the QA workspace (`QA-2` with one range thread):
+
+- detail 1440 — margin card in the gutter, highlight on the quote, and one
+  `description-thread-activity` entry in the feed with the quote chip and the
+  root comment (replies not repeated);
+- detail 390 — gutter falls back to the marker beside the line; tapping it
+  opens the thread in the bottom sheet (`data-variant="sheet"`);
+- peek (list → click `QA-2`) at 1440 and 390 — marker-only gutter and the sheet
+  on tap; ordinary work item comments keep their old cards.
+
+Unit coverage: `apps/api/plane/tests/contract/app/test_issue_description_comments_app.py`,
+`apps/web/components/pages/editor/comment-threads/__tests__/provider-issue-kind.test.tsx`,
+`apps/web/components/issues/issue-detail/issue-activity/__tests__/description-thread-entry.test.tsx`,
+and the `markerOnly` / narrow-column cases in
+`packages/editor/src/components/editors/__tests__/comment-gutter.test.tsx`.
+
 ## Data-block anchors (cards / rows / fields) and regenerate survival
 
 `comment-thread-data-block.spec.ts` covers the three things only a rendered

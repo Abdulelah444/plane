@@ -6,7 +6,7 @@
 
 import { action, makeObservable, observable, runInAction } from "mobx";
 // plane imports
-import type { TPageComment, TPageCommentMark } from "@plane/types";
+import type { TCommentTargetKind, TPageComment, TPageCommentMark } from "@plane/types";
 // services
 import { PageCommentService } from "@/services/page";
 
@@ -26,8 +26,11 @@ export class PageCommentStore {
   loader: "fetch" | "create" | "mutate" | undefined;
   // services
   private service = new PageCommentService();
+  /** What the store's comments belong to: a page body or a work item description. */
+  private kind: TCommentTargetKind;
 
-  constructor() {
+  constructor(kind: TCommentTargetKind = "page") {
+    this.kind = kind;
     makeObservable(this, {
       comments: observable,
       commentIds: observable.ref,
@@ -47,7 +50,7 @@ export class PageCommentStore {
       this.loader = "fetch";
     });
     try {
-      const comments = await this.service.fetchComments(workspaceSlug, projectId, pageId);
+      const comments = await this.service.fetchComments(workspaceSlug, projectId, pageId, this.kind);
       runInAction(() => {
         this.comments = Object.fromEntries(comments.map((comment) => [comment.id, comment]));
         this.commentIds = comments.map((comment) => comment.id);
@@ -66,7 +69,7 @@ export class PageCommentStore {
     pageId: string,
     data: { comment_html: string; anchors?: TPageCommentMark[]; thread_id?: string }
   ): Promise<TPageComment> => {
-    const comment = await this.service.createComment(workspaceSlug, projectId, pageId, data);
+    const comment = await this.service.createComment(workspaceSlug, projectId, pageId, data, this.kind);
     runInAction(() => {
       this.comments[comment.id] = comment;
       this.commentIds = [...this.commentIds, comment.id];
@@ -81,7 +84,14 @@ export class PageCommentStore {
     threadId: string,
     resolved: boolean
   ): Promise<void> => {
-    const updated = await this.service.setThreadResolved(workspaceSlug, projectId, pageId, threadId, resolved);
+    const updated = await this.service.setThreadResolved(
+      workspaceSlug,
+      projectId,
+      pageId,
+      threadId,
+      resolved,
+      this.kind
+    );
     runInAction(() => {
       updated.forEach((comment) => {
         this.comments[comment.id] = comment;
@@ -96,7 +106,7 @@ export class PageCommentStore {
     commentId: string,
     data: { comment_html: string }
   ): Promise<TPageComment> => {
-    const updated = await this.service.updateComment(workspaceSlug, projectId, pageId, commentId, data);
+    const updated = await this.service.updateComment(workspaceSlug, projectId, pageId, commentId, data, this.kind);
     runInAction(() => {
       this.comments[commentId] = updated;
     });
@@ -109,7 +119,7 @@ export class PageCommentStore {
     pageId: string,
     commentId: string
   ): Promise<void> => {
-    const tombstone = await this.service.deleteComment(workspaceSlug, projectId, pageId, commentId);
+    const tombstone = await this.service.deleteComment(workspaceSlug, projectId, pageId, commentId, this.kind);
     runInAction(() => {
       if (tombstone) {
         // The first comment of a thread with replies stays as "comment deleted".
@@ -122,7 +132,7 @@ export class PageCommentStore {
   };
 
   deleteThread = async (workspaceSlug: string, projectId: string, pageId: string, threadId: string): Promise<void> => {
-    await this.service.deleteThread(workspaceSlug, projectId, pageId, threadId);
+    await this.service.deleteThread(workspaceSlug, projectId, pageId, threadId, this.kind);
     // A thread can be an extra anchor on a comment that stays in another
     // thread, so read back what the server kept.
     await this.fetchComments(workspaceSlug, projectId, pageId);

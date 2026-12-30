@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { createPortal } from "react-dom";
 // plane imports
@@ -21,6 +21,11 @@ import { cn } from "@plane/utils";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import useKeypress from "@/hooks/use-keypress";
 import usePeekOverviewOutsideClickDetector from "@/hooks/use-peek-overview-outside-click";
+// components
+import { PageCommentThreadsProvider, usePageCommentThreads } from "@/components/pages/editor/comment-threads/provider";
+import { PageCommentPanel } from "@/components/pages/editor/comment-threads/panel";
+// store
+import { PageCommentProvider, PageCommentStore } from "@/store/page-comments";
 // local imports
 import type { TIssueOperations } from "../issue-detail";
 import { IssueActivity } from "../issue-detail/issue-activity";
@@ -70,6 +75,9 @@ export const IssueView = observer(function IssueView(props: IIssueView) {
   // ref
   const issuePeekOverviewRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorRefApi>(null);
+  // The peek's description comments: same contract as the page, in compact
+  // mode (margin markers and a bottom sheet — the peek has no margin for cards).
+  const [descriptionCommentStore] = useState(() => new PageCommentStore("issue"));
   // store hooks
   const {
     setPeekIssue,
@@ -141,140 +149,117 @@ export const IssueView = observer(function IssueView(props: IIssueView) {
   const portalContainer = document.getElementById("full-screen-portal") as HTMLElement;
 
   const content = (
-    <div className="w-full text-body-sm-regular">
-      {/* Modal mode dims the page behind the peek; a press on it closes the peek like any outside click. */}
-      {issueId && !embedIssue && peekMode === "modal" && (
-        <div aria-hidden className="absolute inset-0 z-[25] bg-backdrop transition-opacity duration-300" />
-      )}
-      {issueId && (
-        <div
-          ref={issuePeekOverviewRef}
-          className={peekOverviewIssueClassName}
-          style={{
-            boxShadow:
-              "0px 4px 8px 0px rgba(0, 0, 0, 0.12), 0px 6px 12px 0px rgba(16, 24, 40, 0.12), 0px 1px 16px 0px rgba(16, 24, 40, 0.12)",
-          }}
-        >
-          {isError ? (
-            <div className="relative h-screen w-full overflow-hidden">
-              <IssuePeekOverviewError removeRoutePeekId={removeRoutePeekId} />
-            </div>
-          ) : (
-            isLoading && <IssuePeekOverviewLoader removeRoutePeekId={removeRoutePeekId} />
+    <PageCommentProvider value={descriptionCommentStore}>
+      <PageCommentThreadsProvider
+        workspaceSlug={workspaceSlug}
+        projectId={projectId}
+        pageId={issueId}
+        kind="issue"
+        compact
+        enabled={!is_archived && !disabled}
+      >
+        <PeekDescriptionCommentBridge editorRef={editorRef} />
+        <div className="w-full text-body-sm-regular">
+          {/* Modal mode dims the page behind the peek; a press on it closes the peek like any outside click. */}
+          {issueId && !embedIssue && peekMode === "modal" && (
+            <div aria-hidden className="absolute inset-0 z-[25] bg-backdrop transition-opacity duration-300" />
           )}
-          {!isLoading && !isError && issue && (
-            <>
-              {/* header */}
-              <IssuePeekOverviewHeader
-                peekMode={peekMode}
-                setPeekMode={(value) => setPeekMode(value)}
-                removeRoutePeekId={removeRoutePeekId}
-                toggleDeleteIssueModal={toggleDeleteIssueModal}
-                toggleArchiveIssueModal={toggleArchiveIssueModal}
-                toggleDuplicateIssueModal={toggleDuplicateIssueModal}
-                toggleEditIssueModal={toggleEditIssueModal}
-                handleRestoreIssue={handleRestore}
-                isArchived={is_archived}
-                issueId={issueId}
-                workspaceSlug={workspaceSlug}
-                projectId={projectId}
-                isSubmitting={isSubmitting}
-                disabled={disabled}
-                embedIssue={embedIssue}
-              />
-              {is_archived && (
-                <Banner
-                  variant="warning"
-                  placement="page"
-                  icon={<Icon icon={ArchiveOutline} />}
-                  title={t("issue.archived_banner")}
-                  actions={
-                    !disabled && issueOperations.restore ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="xs"
-                        stretch="auto"
-                        label={t("restore")}
-                        onClick={() => void handleRestore()}
-                      />
-                    ) : undefined
-                  }
-                />
+          {issueId && (
+            <div
+              ref={issuePeekOverviewRef}
+              className={peekOverviewIssueClassName}
+              style={{
+                boxShadow:
+                  "0px 4px 8px 0px rgba(0, 0, 0, 0.12), 0px 6px 12px 0px rgba(16, 24, 40, 0.12), 0px 1px 16px 0px rgba(16, 24, 40, 0.12)",
+              }}
+            >
+              {isError ? (
+                <div className="relative h-screen w-full overflow-hidden">
+                  <IssuePeekOverviewError removeRoutePeekId={removeRoutePeekId} />
+                </div>
+              ) : (
+                isLoading && <IssuePeekOverviewLoader removeRoutePeekId={removeRoutePeekId} />
               )}
-              {/* content */}
-              <div
-                className={cn(
-                  "vertical-scrollbar relative scrollbar-md h-full w-full overflow-hidden overflow-y-auto",
-                  {
-                    "opacity-75": is_archived,
-                  }
-                )}
-              >
-                {["side-peek", "modal"].includes(peekMode) ? (
-                  <div className="relative flex flex-col px-8 py-5">
-                    <div className="pb-6">
-                      <PeekOverviewIssueDetails
-                        editorRef={editorRef}
-                        workspaceSlug={workspaceSlug}
-                        projectId={projectId}
-                        issueId={issueId}
-                        issueOperations={issueOperations}
-                        disabled={disabled}
-                        isArchived={is_archived}
-                        isSubmitting={isSubmitting}
-                        setIsSubmitting={(value) => setIsSubmitting(value)}
-                      />
-                    </div>
-
-                    <IssueDetailWidgets
-                      workspaceSlug={workspaceSlug}
-                      projectId={projectId}
-                      issueId={issueId}
-                      disabled={disabled || is_archived}
-                      issueServiceType={EIssueServiceType.ISSUES}
+              {!isLoading && !isError && issue && (
+                <>
+                  {/* header */}
+                  <IssuePeekOverviewHeader
+                    peekMode={peekMode}
+                    setPeekMode={(value) => setPeekMode(value)}
+                    removeRoutePeekId={removeRoutePeekId}
+                    toggleDeleteIssueModal={toggleDeleteIssueModal}
+                    toggleArchiveIssueModal={toggleArchiveIssueModal}
+                    toggleDuplicateIssueModal={toggleDuplicateIssueModal}
+                    toggleEditIssueModal={toggleEditIssueModal}
+                    handleRestoreIssue={handleRestore}
+                    isArchived={is_archived}
+                    issueId={issueId}
+                    workspaceSlug={workspaceSlug}
+                    projectId={projectId}
+                    isSubmitting={isSubmitting}
+                    disabled={disabled}
+                    embedIssue={embedIssue}
+                  />
+                  {is_archived && (
+                    <Banner
+                      variant="warning"
+                      placement="page"
+                      icon={<Icon icon={ArchiveOutline} />}
+                      title={t("issue.archived_banner")}
+                      actions={
+                        !disabled && issueOperations.restore ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            stretch="auto"
+                            label={t("restore")}
+                            onClick={() => void handleRestore()}
+                          />
+                        ) : undefined
+                      }
                     />
+                  )}
+                  {/* content */}
+                  <div
+                    className={cn(
+                      "vertical-scrollbar relative scrollbar-md h-full w-full overflow-hidden overflow-y-auto",
+                      {
+                        "opacity-75": is_archived,
+                      }
+                    )}
+                  >
+                    {["side-peek", "modal"].includes(peekMode) ? (
+                      <div className="relative flex flex-col px-8 py-5">
+                        <div className="pb-6">
+                          <PeekOverviewIssueDetails
+                            editorRef={editorRef}
+                            workspaceSlug={workspaceSlug}
+                            projectId={projectId}
+                            issueId={issueId}
+                            issueOperations={issueOperations}
+                            disabled={disabled}
+                            isArchived={is_archived}
+                            isSubmitting={isSubmitting}
+                            setIsSubmitting={(value) => setIsSubmitting(value)}
+                          />
+                        </div>
 
-                    <PeekOverviewProperties
-                      workspaceSlug={workspaceSlug}
-                      projectId={projectId}
-                      issueId={issueId}
-                      issueOperations={issueOperations}
-                      disabled={disabled || is_archived}
-                    />
+                        <IssueDetailWidgets
+                          workspaceSlug={workspaceSlug}
+                          projectId={projectId}
+                          issueId={issueId}
+                          disabled={disabled || is_archived}
+                          issueServiceType={EIssueServiceType.ISSUES}
+                        />
 
-                    <IssueActivity
-                      workspaceSlug={workspaceSlug}
-                      projectId={projectId}
-                      issueId={issueId}
-                      disabled={is_archived}
-                    />
-                  </div>
-                ) : (
-                  <div className="vertical-scrollbar scrollbar-sm flex h-full w-full overflow-auto">
-                    <div className="relative h-full min-w-0 flex-1 space-y-6 overflow-auto p-4 py-5">
-                      <div className="space-y-3">
-                        <PeekOverviewIssueDetails
-                          editorRef={editorRef}
+                        <PeekOverviewProperties
                           workspaceSlug={workspaceSlug}
                           projectId={projectId}
                           issueId={issueId}
                           issueOperations={issueOperations}
-                          disabled={disabled}
-                          isArchived={is_archived}
-                          isSubmitting={isSubmitting}
-                          setIsSubmitting={(value) => setIsSubmitting(value)}
+                          disabled={disabled || is_archived}
                         />
-
-                        <div className="py-2">
-                          <IssueDetailWidgets
-                            workspaceSlug={workspaceSlug}
-                            projectId={projectId}
-                            issueId={issueId}
-                            disabled={disabled}
-                            issueServiceType={EIssueServiceType.ISSUES}
-                          />
-                        </div>
 
                         <IssueActivity
                           workspaceSlug={workspaceSlug}
@@ -283,30 +268,80 @@ export const IssueView = observer(function IssueView(props: IIssueView) {
                           disabled={is_archived}
                         />
                       </div>
-                    </div>
-                    <div
-                      className={cn(
-                        "vertical-scrollbar scrollbar-sm h-full w-[400px] shrink-0 overflow-y-auto border-l border-subtle p-4 py-5",
-                        { "pointer-events-none": is_archived }
-                      )}
-                    >
-                      <PeekOverviewProperties
-                        workspaceSlug={workspaceSlug}
-                        projectId={projectId}
-                        issueId={issueId}
-                        issueOperations={issueOperations}
-                        disabled={disabled || is_archived}
-                      />
-                    </div>
+                    ) : (
+                      <div className="vertical-scrollbar scrollbar-sm flex h-full w-full overflow-auto">
+                        <div className="relative h-full min-w-0 flex-1 space-y-6 overflow-auto p-4 py-5">
+                          <div className="space-y-3">
+                            <PeekOverviewIssueDetails
+                              editorRef={editorRef}
+                              workspaceSlug={workspaceSlug}
+                              projectId={projectId}
+                              issueId={issueId}
+                              issueOperations={issueOperations}
+                              disabled={disabled}
+                              isArchived={is_archived}
+                              isSubmitting={isSubmitting}
+                              setIsSubmitting={(value) => setIsSubmitting(value)}
+                            />
+
+                            <div className="py-2">
+                              <IssueDetailWidgets
+                                workspaceSlug={workspaceSlug}
+                                projectId={projectId}
+                                issueId={issueId}
+                                disabled={disabled}
+                                issueServiceType={EIssueServiceType.ISSUES}
+                              />
+                            </div>
+
+                            <IssueActivity
+                              workspaceSlug={workspaceSlug}
+                              projectId={projectId}
+                              issueId={issueId}
+                              disabled={is_archived}
+                            />
+                          </div>
+                        </div>
+                        <div
+                          className={cn(
+                            "vertical-scrollbar scrollbar-sm h-full w-[400px] shrink-0 overflow-y-auto border-l border-subtle p-4 py-5",
+                            { "pointer-events-none": is_archived }
+                          )}
+                        >
+                          <PeekOverviewProperties
+                            workspaceSlug={workspaceSlug}
+                            projectId={projectId}
+                            issueId={issueId}
+                            issueOperations={issueOperations}
+                            disabled={disabled || is_archived}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </>
+                </>
+              )}
+            </div>
           )}
         </div>
-      )}
-    </div>
+        <PageCommentPanel
+          workspaceSlug={workspaceSlug}
+          projectId={projectId}
+          pageId={issueId}
+          disabled={disabled || is_archived}
+        />
+      </PageCommentThreadsProvider>
+    </PageCommentProvider>
   );
 
   return <>{shouldUsePortal && portalContainer ? createPortal(content, portalContainer) : content}</>;
 });
+
+/** Hands the peek's description editor to the description comment provider (one ref, both scopes). */
+function PeekDescriptionCommentBridge({ editorRef }: { editorRef: React.RefObject<EditorRefApi | null> }) {
+  const { setEditorRef } = usePageCommentThreads();
+  useEffect(() => {
+    setEditorRef(editorRef);
+  }, [editorRef, setEditorRef]);
+  return null;
+}

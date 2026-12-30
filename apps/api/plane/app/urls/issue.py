@@ -16,6 +16,9 @@ from plane.app.views import (
     IssueCommentViewSet,
     IssueCommentThreadResolveEndpoint,
     IssueDescriptionCommentMarkEndpoint,
+    IssueDescriptionCommentViewSet,
+    IssueDescriptionCommentThreadResolveEndpoint,
+    IssueDescriptionCommentThreadDeleteEndpoint,
     IssueListEndpoint,
     IssueReactionViewSet,
     IssueRelationViewSet,
@@ -198,6 +201,27 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/comment-marks/",
         IssueDescriptionCommentMarkEndpoint.as_view(),
         name="issue-comment-marks",
+    ),
+    # Anchored comments on the work item description (the page comment contract)
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/",
+        IssueDescriptionCommentViewSet.as_view({"get": "list", "post": "create"}),
+        name="issue-description-comments",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/<uuid:pk>/",
+        IssueDescriptionCommentViewSet.as_view({"delete": "destroy", "patch": "partial_update"}),
+        name="issue-description-comment",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/threads/<str:thread_id>/<str:action>/",
+        IssueDescriptionCommentThreadResolveEndpoint.as_view(),
+        name="issue-description-comment-thread-resolve",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/issues/<uuid:issue_id>/description-comments/threads/<str:thread_id>/",
+        IssueDescriptionCommentThreadDeleteEndpoint.as_view(),
+        name="issue-description-comment-thread-delete",
     ),
     # Issue Subscribers
     path(

@@ -93,7 +93,13 @@ class PageComment(BaseModel):
     never need to be a database key.
     """
 
-    page = models.ForeignKey("db.Page", on_delete=models.CASCADE, related_name="page_comments")
+    page = models.ForeignKey("db.Page", on_delete=models.CASCADE, related_name="page_comments", null=True, blank=True)
+    # A comment on a work item description shares this model (one anchored
+    # comment contract for pages and work items). Exactly one of `page` and
+    # `issue` is set; see the check constraint below.
+    issue = models.ForeignKey(
+        "db.Issue", on_delete=models.CASCADE, related_name="description_comments", null=True, blank=True
+    )
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="page_comments")
     comment_html = models.TextField(blank=True)
     comment_stripped = models.TextField(blank=True, null=True)
@@ -141,14 +147,26 @@ class PageComment(BaseModel):
                 condition=models.Q(idempotency_key__isnull=False, deleted_at__isnull=True),
                 name="page_comment_unique_idempotency_key_per_page",
             ),
+            models.UniqueConstraint(
+                fields=["issue", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False, deleted_at__isnull=True),
+                name="page_comment_unique_idempotency_key_per_issue",
+            ),
             models.CheckConstraint(
                 condition=models.Q(anchor_kind__in=["range", "spot"]),
                 name="page_comment_anchor_kind_range_or_spot",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(page__isnull=False, issue__isnull=True)
+                    | models.Q(page__isnull=True, issue__isnull=False)
+                ),
+                name="page_comment_target_page_or_issue",
+            ),
         ]
 
     def __str__(self):
-        return f"{self.page_id} {self.actor_id} {self.thread_id or 'comment'}"
+        return f"{self.page_id or self.issue_id} {self.actor_id} {self.thread_id or 'comment'}"
 
     def save(self, *args, **kwargs):
         self.comment_stripped = strip_tags(self.comment_html or "")

@@ -25,8 +25,11 @@ import {
 import { IssueDescriptionVersionHistoryPane } from "@/components/issues/issue-detail/description-version-history/pane";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
-import { CommentThreadsProvider, useCommentThreads } from "@/components/issues/issue-detail/comment-threads/provider";
+import { CommentThreadsProvider } from "@/components/issues/issue-detail/comment-threads/provider";
 import { CommentThreadPanel } from "@/components/issues/issue-detail/comment-threads/panel";
+import { usePageCommentThreads } from "@/components/pages/editor/comment-threads/provider";
+import { PageNewCommentButton } from "@/components/pages/editor/comment-threads/new-comment";
+import { PageCommentsToggle } from "@/components/pages/editor/comment-threads/toggle";
 import { useWorkItemCommentOperations } from "@/components/issues/issue-detail/issue-activity/helper";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -91,7 +94,9 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { data: currentUser } = useUser();
   const { getProjectById } = useProject();
   const { getStateById } = useProjectState();
-  const { selectionActions, setEditorRef } = useCommentThreads();
+  // The description uses the page comment contract (range/spot anchors,
+  // margin cards, docked pane) through the provider mounted by the detail root.
+  const { selectionActions, setEditorRef } = usePageCommentThreads();
   const { isActive: isDescriptionHistoryOpen } = useDescriptionVersionHistory();
   // The description joins the thread actions with "Ask copilot" over the selection, through both the
   // selection bar's button and the right-click menu's row.
@@ -297,16 +302,20 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
         <InlineEditDialog {...descriptionInlineDialogProps} />
 
         <div className="flex items-center justify-between gap-2">
-          {currentUser && (
-            <IssueReaction
-              className="mt-0 shrink-0"
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              issueId={issueId}
-              currentUser={currentUser}
-              disabled={isArchived}
-            />
-          )}
+          <div className="flex items-center gap-2">
+            {currentUser && (
+              <IssueReaction
+                className="mt-0 shrink-0"
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                issueId={issueId}
+                currentUser={currentUser}
+                disabled={isArchived}
+              />
+            )}
+            <PageNewCommentButton />
+            <PageCommentsToggle />
+          </div>
         </div>
       </div>
 

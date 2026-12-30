@@ -42,6 +42,8 @@ type Props = {
   isDraftThread?: (threadId: string) => boolean;
   /** One switch hides the gutter (highlights stay); the host owns the state. */
   hidden?: boolean;
+  /** No room for cards at all (the peek view): always the small margin marker. */
+  markerOnly?: boolean;
 };
 
 const lineTopOf = (view: Editor["view"], pos: number): number | null => {
@@ -75,6 +77,7 @@ export function CommentGutter({
   renderCard,
   isDraftThread,
   hidden = false,
+  markerOnly = false,
 }: Props) {
   const [cards, setCards] = useState<TCommentGutterBubble[]>([]);
   const [resolvedIds, setResolvedIds] = useState<string[]>([]);
@@ -117,6 +120,8 @@ export function CommentGutter({
     // the editor's own right edge otherwise.
     const css = getComputedStyle(dom);
     const contentWidth = parseFloat(css.getPropertyValue("--editor-content-width"));
+    // A width clamp never widens the column: on a narrow screen the clamped
+    // ProseMirror can be squeezed narrower than `--editor-content-width`.
     const contentRight =
       pmRect.left +
       (Number.isFinite(contentWidth) && contentWidth > 0 ? Math.min(pmRect.width, contentWidth) : pmRect.width);
@@ -164,11 +169,14 @@ export function CommentGutter({
       return;
     }
 
-    // The card sits in the margin to the right of the text column, inside the
-    // editor container: there is room when the viewport leaves that much space
-    // beyond the text column (docking a pane narrows the text column, not the
-    // window; a narrow window or phone has no margin at all).
-    const hasRoomForCards = viewportWidth - contentRightInGutter >= CARD_WIDTH + GUTTER_GAP + 8;
+    // The card sits in the margin to the right of the text column, bleeding
+    // past the editor container: there is room when the viewport leaves that
+    // much space beyond the text column (docking a pane narrows the text
+    // column, not the window; a narrow window or phone has no margin at all).
+    // Compare in viewport coordinates: the container can sit inside a page
+    // column that doesn't span the window (issue description, peek).
+    const contentRightInViewport = gutterRect.left + contentRightInGutter;
+    const hasRoomForCards = !markerOnly && viewportWidth - contentRightInViewport >= CARD_WIDTH + GUTTER_GAP + 8;
     let nextLeft = contentRightInGutter + GUTTER_GAP;
     let nextCards: TCommentGutterBubble[];
     let nextSignature = "";
@@ -251,7 +259,7 @@ export function CommentGutter({
     setLeft(nextLeft);
     setTopBoundState(nextTopBound);
     setCards(nextCards);
-  }, [editor, activeThreadId, expandedThreadId, hidden]);
+  }, [editor, activeThreadId, expandedThreadId, hidden, markerOnly]);
 
   const scheduleMeasure = useCallback(() => {
     if (typeof requestAnimationFrame === "undefined") {

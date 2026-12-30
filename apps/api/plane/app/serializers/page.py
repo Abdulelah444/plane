@@ -217,6 +217,7 @@ class PageCommentSerializer(BaseSerializer):
         fields = [
             "id",
             "page",
+            "issue",
             "actor",
             "actor_detail",
             "comment_html",
@@ -235,6 +236,7 @@ class PageCommentSerializer(BaseSerializer):
         read_only_fields = [
             "id",
             "page",
+            "issue",
             "actor",
             "comment_stripped",
             "anchor_kind",

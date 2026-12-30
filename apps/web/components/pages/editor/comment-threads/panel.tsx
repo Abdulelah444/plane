@@ -182,6 +182,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     updateComment,
     destroyComment,
     selectionActions,
+    isSheet,
   } = usePageCommentThreads();
   // A selection inside these composers carries the page body's own actions: Comment (quote it into
   // the composer, anchored on the page) and "Ask copilot" from the selection bar.
@@ -200,7 +201,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   // Follows live resizes, like the work item panel: full-height aside above
   // 768px, bottom sheet below.
   const windowSize = useSize();
-  const isMobile = windowSize[0] < MOBILE_BREAKPOINT;
+  // The peek view asks for the sheet at any width (its description has no margin).
+  const isMobile = isSheet || windowSize[0] < MOBILE_BREAKPOINT;
   const [filter, setFilter] = useState<ThreadFilter>("open");
   const [sort, setSort] = useState<ThreadSort>("position");
   const [query, setQuery] = useState("");

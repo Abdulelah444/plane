@@ -119,6 +119,7 @@ export function PageRenderer(props: Props) {
                 selectionActions?.expandedCommentThreadId ?? selectionActions?.activeCommentThreadId ?? null
               }
               hidden={selectionActions?.isCommentGutterVisible === false}
+              markerOnly={selectionActions?.markerOnlyGutter}
               renderCard={selectionActions?.renderCommentCard}
               isDraftThread={selectionActions?.isDraftCommentThread}
             />

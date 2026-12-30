@@ -129,6 +129,10 @@ REGISTERED_ROUTES: dict[str, str] = {
     "issue-comment-marks": "entity:comment",
     "issue-comment-thread-resolve": "entity:comment",
     "issue-description-comment-marks": "entity:comment",
+    "issue-description-comments": "entity:comment",
+    "issue-description-comment": "entity:comment",
+    "issue-description-comment-thread-resolve": "entity:comment",
+    "issue-description-comment-thread-delete": "entity:comment",
     "project-issue-comment-reactions": "entity:comment",
     # Modules.
     "project-modules": "entity:module",

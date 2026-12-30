@@ -16,6 +16,9 @@ import { useWritingSelectionActions } from "@/components/copilot/writing-selecti
 import { InlineEditDialog } from "@/components/copilot/inline-edit-dialog";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
+import { useOptionalPageCommentThreads } from "@/components/pages/editor/comment-threads/provider";
+import { PageNewCommentButton } from "@/components/pages/editor/comment-threads/new-comment";
+import { PageCommentsToggle } from "@/components/pages/editor/comment-threads/toggle";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useProject } from "@/hooks/store/use-project";
@@ -57,6 +60,9 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
     props;
   // The peeked description's right-click menu offers "Ask copilot" about the text it opened on.
   const writingSelectionActions = useWritingSelectionActions();
+  // The peeks's description gets the same comment contract as the detail page
+  // (range/spot anchors); markers open the sheet.
+  const commentSelectionActions = useOptionalPageCommentThreads()?.selectionActions;
   // The peek's description gets the same inline AI review dialog as every other
   // writing surface, from its selection bar and its right-click menu.
   const {
@@ -179,7 +185,12 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
           key={issue.id}
           selectionActions={
             !disabled && !isArchived
-              ? { ...writingSelectionActions, ...descriptionAiSelectionActions, ...descriptionAiMenuActions }
+              ? {
+                  ...commentSelectionActions,
+                  ...writingSelectionActions,
+                  ...descriptionAiSelectionActions,
+                  ...descriptionAiMenuActions,
+                }
               : undefined
           }
           aiHandler={descriptionAiHandler}
@@ -197,16 +208,20 @@ export const PeekOverviewIssueDetails = observer(function PeekOverviewIssueDetai
       </DescriptionOverflow>
 
       <div className="flex items-center justify-between gap-2">
-        {currentUser && (
-          <IssueReaction
-            workspaceSlug={workspaceSlug}
-            projectId={issue.project_id}
-            issueId={issueId}
-            currentUser={currentUser}
-            disabled={isArchived}
-            className="mt-0 shrink-0"
-          />
-        )}
+        <div className="flex items-center gap-2">
+          {currentUser && (
+            <IssueReaction
+              workspaceSlug={workspaceSlug}
+              projectId={issue.project_id}
+              issueId={issueId}
+              currentUser={currentUser}
+              disabled={isArchived}
+              className="mt-0 shrink-0"
+            />
+          )}
+          <PageNewCommentButton />
+          <PageCommentsToggle />
+        </div>
         {!disabled && (
           <DescriptionVersionsRoot
             className="shrink-0"

@@ -202,16 +202,18 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
           onCancel();
           return;
         }
-        if (
-          e.key === "Enter" &&
-          !e.shiftKey &&
-          !e.ctrlKey &&
-          !e.metaKey &&
-          !isEmpty &&
-          !isSubmitting &&
-          editorRef.current?.isEditorReadyToDiscard()
-        )
-          handleSubmit(onSubmit)(e);
+        if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey) return;
+        if (isEmpty) {
+          // An empty post dismisses the draft instead of sending nothing. This is read
+          // here rather than in the editor's Enter callback: that callback is captured
+          // when the editor is created and would keep the initial, empty value.
+          if (onCancel) {
+            e.preventDefault();
+            onCancel();
+          }
+          return;
+        }
+        if (!isSubmitting && editorRef.current?.isEditorReadyToDiscard()) handleSubmit(onSubmit)(e);
       }}
     >
       {quotes && quotes.length > 0 && (
@@ -284,12 +286,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
                     projectId={projectId}
                     autofocus={autoFocus}
                     onEnterKeyPress={(e) => {
-                      if (isEmpty) {
-                        // An empty post dismisses the draft instead of sending nothing.
-                        if (onCancel) onCancel();
-                        return;
-                      }
-                      if (!isSubmitting) {
+                      if (!isEmpty && !isSubmitting) {
                         handleSubmit(onSubmit)(e);
                       }
                     }}

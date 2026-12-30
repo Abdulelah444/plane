@@ -69,6 +69,12 @@ export type TEditorSelectionActions = {
   expandedCommentThreadId?: string | null;
   /** Whether the host shows the margin comment gutter (cards or markers). */
   isCommentGutterVisible?: boolean;
+  /**
+   * Force the narrow-window fallback (a small margin marker, never a card)
+   * even when the viewport has room for cards. The peek view has no margin
+   * beside its description, so its markers open the sheet.
+   */
+  markerOnlyGutter?: boolean;
   /** Render one thread's card body inside the gutter (host owns the thread UI). */
   renderCommentCard?: (threadId: string) => ReactNode;
   /** Whether a thread id is an un-posted draft (its margin card is the draft composer). */

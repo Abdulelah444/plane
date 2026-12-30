@@ -6,7 +6,7 @@
 
 // types
 import { API_BASE_URL } from "@plane/constants";
-import type { TPageComment, TPageCommentMark } from "@plane/types";
+import type { TCommentTargetKind, TPageComment, TPageCommentMark } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
 
@@ -14,28 +14,46 @@ import { APIService } from "@/services/api.service";
 export type TPageCommentCreate = {
   comment_html: string;
   anchors?: TPageCommentMark[];
-  /** Reply to an existing thread on the same page (anchored, spot or legacy general). */
+  /** Reply to an existing thread on the same document (anchored or spot). */
   thread_id?: string;
 };
 
 /**
- * Comments on a page, and their thread state.
+ * Comments on a page, or on a work item description, and their thread state.
  *
- * The page body is a Yjs document the live server owns; its highlight is put
- * there by the live server (see the `page_comment_mark` stateless message), so
- * nothing here writes the body. This service only stores the comments.
+ * Both surfaces share the same contract (one anchored comment model, thread
+ * ids, resolve/reopen, tombstones); only the URL segment differs. A page body
+ * is a Yjs document the live server owns, so nothing here writes the body for
+ * a page; a work item description is plain HTML and its marks are placed by
+ * the comment-marks endpoint.
  */
 export class PageCommentService extends APIService {
   constructor() {
     super(API_BASE_URL);
   }
 
-  private baseUrl(workspaceSlug: string, projectId: string, pageId: string): string {
-    return `/api/workspaces/${workspaceSlug}/projects/${projectId}/pages/${pageId}`;
+  private baseUrl(workspaceSlug: string, projectId: string, targetId: string, kind: TCommentTargetKind): string {
+    if (kind === "issue") {
+      return `/api/workspaces/${workspaceSlug}/projects/${projectId}/issues/${targetId}`;
+    }
+    return `/api/workspaces/${workspaceSlug}/projects/${projectId}/pages/${targetId}`;
   }
 
-  async fetchComments(workspaceSlug: string, projectId: string, pageId: string): Promise<TPageComment[]> {
-    return this.get(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/`)
+  private commentsPath(kind: TCommentTargetKind): string {
+    return kind === "issue" ? "description-comments" : "comments";
+  }
+
+  private threadsPath(kind: TCommentTargetKind): string {
+    return kind === "issue" ? "description-comments/threads" : "comment-threads";
+  }
+
+  async fetchComments(
+    workspaceSlug: string,
+    projectId: string,
+    targetId: string,
+    kind: TCommentTargetKind = "page"
+  ): Promise<TPageComment[]> {
+    return this.get(`${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.commentsPath(kind)}/`)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
@@ -45,10 +63,11 @@ export class PageCommentService extends APIService {
   async createComment(
     workspaceSlug: string,
     projectId: string,
-    pageId: string,
-    data: TPageCommentCreate
+    targetId: string,
+    data: TPageCommentCreate,
+    kind: TCommentTargetKind = "page"
   ): Promise<TPageComment> {
-    return this.post(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/`, data)
+    return this.post(`${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.commentsPath(kind)}/`, data)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
@@ -58,11 +77,15 @@ export class PageCommentService extends APIService {
   async updateComment(
     workspaceSlug: string,
     projectId: string,
-    pageId: string,
+    targetId: string,
     commentId: string,
-    data: { comment_html: string }
+    data: { comment_html: string },
+    kind: TCommentTargetKind = "page"
   ): Promise<TPageComment> {
-    return this.patch(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/${commentId}/`, data)
+    return this.patch(
+      `${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.commentsPath(kind)}/${commentId}/`,
+      data
+    )
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;
@@ -72,20 +95,31 @@ export class PageCommentService extends APIService {
   async deleteComment(
     workspaceSlug: string,
     projectId: string,
-    pageId: string,
-    commentId: string
+    targetId: string,
+    commentId: string,
+    kind: TCommentTargetKind = "page"
   ): Promise<TPageComment | null> {
     // Deleting the first comment of a thread with replies leaves a tombstone
     // (comment deleted) and answers with it; anything else is removed (204).
-    return this.delete(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comments/${commentId}/`)
+    return this.delete(
+      `${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.commentsPath(kind)}/${commentId}/`
+    )
       .then((response) => (response?.data as TPageComment | undefined) ?? null)
       .catch((error) => {
         throw error?.response?.data;
       });
   }
 
-  async deleteThread(workspaceSlug: string, projectId: string, pageId: string, threadId: string): Promise<void> {
-    return this.delete(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comment-threads/${threadId}/`)
+  async deleteThread(
+    workspaceSlug: string,
+    projectId: string,
+    targetId: string,
+    threadId: string,
+    kind: TCommentTargetKind = "page"
+  ): Promise<void> {
+    return this.delete(
+      `${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.threadsPath(kind)}/${threadId}/`
+    )
       .then(() => undefined)
       .catch((error) => {
         throw error?.response?.data;
@@ -95,12 +129,15 @@ export class PageCommentService extends APIService {
   async setThreadResolved(
     workspaceSlug: string,
     projectId: string,
-    pageId: string,
+    targetId: string,
     threadId: string,
-    resolved: boolean
+    resolved: boolean,
+    kind: TCommentTargetKind = "page"
   ): Promise<TPageComment[]> {
     const action = resolved ? "resolve" : "reopen";
-    return this.post(`${this.baseUrl(workspaceSlug, projectId, pageId)}/comment-threads/${threadId}/${action}/`)
+    return this.post(
+      `${this.baseUrl(workspaceSlug, projectId, targetId, kind)}/${this.threadsPath(kind)}/${threadId}/${action}/`
+    )
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

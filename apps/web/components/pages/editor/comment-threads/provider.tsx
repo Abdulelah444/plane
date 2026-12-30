@@ -13,9 +13,11 @@ import { setToast } from "@plane/blocks/toast";
 import { requestPageCommentMark, waitForPageCommentMark } from "@plane/editor";
 import type { EditorRefApi, TEditorSelectionActions } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
-import type { TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
+import type { TCommentTargetKind, TIssueComment, TPageComment, TPageCommentAnchor } from "@plane/types";
 // hooks
 import { usePageCommentStore } from "@/store/page-comments";
+// services
+import { IssueCommentService } from "@/services/issue";
 // local imports
 import type { TCommentThreadSummary } from "@/components/issues/issue-detail/comment-threads/provider";
 import { PageCommentGutterCard } from "./gutter-card";
@@ -134,6 +136,8 @@ export type TPageCommentThreadsContext = {
   setEditorRef: (ref: React.RefObject<EditorRefApi | null>) => void;
   /** Render one thread's margin card for this page (the editor passes it to the gutter). */
   renderCommentCard: (threadId: string) => React.ReactNode;
+  /** Whether the panel always renders as a bottom sheet (and the gutter as markers): the peek view. */
+  isSheet: boolean;
 };
 
 const PageCommentThreadsContext = createContext<TPageCommentThreadsContext | null>(null);
@@ -150,13 +154,18 @@ export const useOptionalPageCommentThreads = (): TPageCommentThreadsContext | nu
 type Props = {
   workspaceSlug: string;
   projectId: string;
+  /** The page id, or the work item id when `kind="issue"`. */
   pageId: string;
+  /** Whether the target is a page body or a work item description (default page). */
+  kind?: TCommentTargetKind;
+  /** Compact host (the peek view): margin markers and a bottom sheet, never cards. */
+  compact?: boolean;
   enabled?: boolean;
   children: React.ReactNode;
 };
 
 export const PageCommentThreadsProvider = observer(function PageCommentThreadsProvider(props: Props) {
-  const { workspaceSlug, projectId, pageId, enabled = true, children } = props;
+  const { workspaceSlug, projectId, pageId, kind = "page", compact = false, enabled = true, children } = props;
   // state
   const [pendingQuotes, setPendingQuotes] = useState<TPagePendingQuote[]>([]);
   const [pendingSpot, setPendingSpot] = useState<TPageCommentTarget | null>(null);
@@ -174,6 +183,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   // hooks
   const { t } = useTranslation();
   const commentStore = usePageCommentStore();
+  const issueCommentService = useMemo(() => new IssueCommentService(), []);
 
   draftIdsRef.current = [
     ...pendingQuotes.map((quote) => quote.threadId),
@@ -393,15 +403,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     return Array.from(byThread.entries()).map(([threadId, entries]) => {
       const root = entries[0];
       const anchor = entries.find((entry) => entry.anchor)?.anchor;
-      const kind: TPageThreadKind = anchor
+      const threadKind: TPageThreadKind = anchor
         ? anchor.kind === "spot" || !anchor.quoted_text
           ? "spot"
           : "range"
         : "general";
       return {
         threadId,
-        kind,
-        quotedText: kind === "range" ? (anchor?.quoted_text ?? "") : "",
+        kind: threadKind,
+        quotedText: threadKind === "range" ? (anchor?.quoted_text ?? "") : "",
         authorId: root?.comment?.actor ?? "",
         commentCount: entries.length,
         resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
@@ -428,8 +438,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   // Page tab's badge (which reads it through SWR) in step with this page.
   const openThreadCount = getOpenThreadCount();
   useEffect(() => {
+    // The module Page tab's badge reads the page key; a work item has no such badge.
+    if (kind !== "page") return;
     void mutate(pageOpenThreadCountKey(workspaceSlug, projectId, pageId), openThreadCount, false);
-  }, [workspaceSlug, projectId, pageId, openThreadCount]);
+  }, [workspaceSlug, projectId, pageId, openThreadCount, kind]);
 
   // A page body is collaborative, so whether the quote still exists is decided
   // by the live document; the server reports it when the comment is created.
@@ -598,41 +610,60 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         comment_html,
         anchors: [anchor],
       });
-      // The body belongs to the live server, and its Yjs document is the only
-      // copy that survives the next save. Ask it to place the mark in that
-      // document; every editor then receives it through normal document sync,
-      // so a concurrent edit merges instead of overwriting the highlight.
-      const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
-      const requested = requestPageCommentMark(
-        emit,
-        anchor.kind === "spot"
-          ? {
-              thread_id: anchor.thread_id,
-              kind: "spot",
-              quoted_text: "",
-              prefix: anchor.prefix ?? "",
-              suffix: anchor.suffix ?? "",
-            }
-          : {
-              thread_id: anchor.thread_id,
-              quoted_text: anchor.quoted_text ?? "",
-              prefix: anchor.prefix ?? "",
-              suffix: anchor.suffix ?? "",
-            }
-      );
-      if (!requested) {
-        setToast({ title: t("common.error.label"), type: "error", message: t("issue.comments.thread.resolve.error") });
-      } else {
-        // The highlight lands through the collaboration connection, a moment
-        // after the request. Waiting for it means the reader finds out here
-        // rather than noticing later that a quote was never highlighted.
-        const placed = await waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)));
-        if (!placed) {
+      const mark = {
+        thread_id: anchor.thread_id,
+        ...(anchor.kind === "spot"
+          ? { kind: "spot" as const, quoted_text: "", prefix: anchor.prefix ?? "", suffix: anchor.suffix ?? "" }
+          : { quoted_text: anchor.quoted_text ?? "", prefix: anchor.prefix ?? "", suffix: anchor.suffix ?? "" }),
+      };
+      if (kind === "issue") {
+        // A work item description is plain HTML: the mark endpoint places the
+        // wrapper in the stored body (creating the comment already asked the
+        // server to do so; this reports back whether the quote was found, and
+        // keeps the editor's copy and the stored one in step).
+        try {
+          const result = await issueCommentService.placeDescriptionCommentMarks(workspaceSlug, projectId, pageId, [
+            mark,
+          ]);
+          if (result?.unplaced?.includes(anchor.thread_id)) {
+            setToast({
+              title: t("common.error.label"),
+              type: "warning",
+              message: t("issue.comments.thread.panel.orphaned"),
+            });
+          }
+        } catch {
           setToast({
             title: t("common.error.label"),
-            type: "warning",
-            message: t("issue.comments.thread.panel.orphaned"),
+            type: "error",
+            message: t("issue.comments.thread.resolve.error"),
           });
+        }
+      } else {
+        // The body belongs to the live server, and its Yjs document is the only
+        // copy that survives the next save. Ask it to place the mark in that
+        // document; every editor then receives it through normal document sync,
+        // so a concurrent edit merges instead of overwriting the highlight.
+        const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
+        const requested = requestPageCommentMark(emit, mark);
+        if (!requested) {
+          setToast({
+            title: t("common.error.label"),
+            type: "error",
+            message: t("issue.comments.thread.resolve.error"),
+          });
+        } else {
+          // The highlight lands through the collaboration connection, a moment
+          // after the request. Waiting for it means the reader finds out here
+          // rather than noticing later that a quote was never highlighted.
+          const placed = await waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)));
+          if (!placed) {
+            setToast({
+              title: t("common.error.label"),
+              type: "warning",
+              message: t("issue.comments.thread.panel.orphaned"),
+            });
+          }
         }
       }
       setPendingQuotes([]);
@@ -641,7 +672,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       setExpandedThreadId(anchor.thread_id);
       return comment;
     },
-    [commentStore, workspaceSlug, projectId, pageId, t]
+    [commentStore, workspaceSlug, projectId, pageId, t, kind, issueCommentService]
   );
 
   const renderCommentCard = useCallback(
@@ -668,6 +699,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
             // While the docked pane is open the margin cards/markers hide so a
             // thread never shows twice; the highlights in the body stay.
             isCommentGutterVisible: isGutterVisible && !isPanelOpen,
+            // The peek view has no room for cards: margin markers open the sheet.
+            markerOnlyGutter: compact,
             renderCommentCard,
             isDraftCommentThread: isDraftThread,
             getCommentThreadLabel: getThreadAuthorLabel,
@@ -683,6 +716,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       expandedThreadId,
       isGutterVisible,
       isPanelOpen,
+      compact,
       renderCommentCard,
       isDraftThread,
       getThreadAuthorLabel,
@@ -773,6 +807,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       renderCommentCard,
       updateComment,
       destroyComment,
+      isSheet: compact,
     }),
     [
       pendingQuotes,
@@ -816,6 +851,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       updateComment,
       destroyComment,
       setEditorRef,
+      compact,
     ]
   );
 

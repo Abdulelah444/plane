@@ -4,7 +4,11 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo } from "react";
+// The `issueOperations` object below forwards `workspaceSlug`/`projectId`/`issueId`
+// by the same names the component destructures from props, so the shadowing is the
+// plain props-drilling pattern this file has always used.
+/* oxlint-disable no-shadow */
+import { useMemo, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -24,6 +28,11 @@ import { useUserPermissions } from "@/hooks/store/user";
 import { useAppRouter } from "@/hooks/use-app-router";
 import { useCopilotContext } from "@/hooks/store/use-copilot-context";
 import { useWorkItemScreenContext } from "@/hooks/copilot/use-work-item-screen-context";
+// components
+import { PageCommentThreadsProvider } from "@/components/pages/editor/comment-threads/provider";
+import { PageCommentPanel } from "@/components/pages/editor/comment-threads/panel";
+// store
+import { PageCommentProvider, PageCommentStore } from "@/store/page-comments";
 // local components
 import { IssuePeekOverview } from "../peek-overview";
 import { IssueMainContent } from "./main-content";
@@ -83,6 +92,9 @@ export const IssueDetailRoot = observer(function IssueDetailRoot(props: TIssueDe
   } = useIssues(EIssuesStoreType.ARCHIVED);
   const { allowPermissions } = useUserPermissions();
   const { issueDetailSidebarCollapsed } = useAppTheme();
+  // One description-comment store per mounted work item: the description
+  // comments use the page comment contract (anchored comments + threads).
+  const [descriptionCommentStore] = useState(() => new PageCommentStore("issue"));
 
   const issueOperations: TIssueOperations = useMemo(
     () => ({
@@ -243,30 +255,46 @@ export const IssueDetailRoot = observer(function IssueDetailRoot(props: TIssueDe
           }}
         />
       ) : (
-        <div className="relative flex h-full w-full overflow-hidden">
-          <div className="h-full min-w-0 flex-1 overflow-y-auto px-8 py-6">
-            <IssueMainContent
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              issueId={issueId}
-              issueOperations={issueOperations}
-              isEditable={isEditable}
-              isArchived={is_archived}
-            />
-          </div>
-          <div
-            className="fixed right-0 z-[5] h-full w-full min-w-[300px] shrink-0 border-l border-subtle bg-surface-1 sm:w-1/2 md:relative md:w-80"
-            style={issueDetailSidebarCollapsed ? { right: "-100vw" } : {}}
+        <PageCommentProvider value={descriptionCommentStore}>
+          <PageCommentThreadsProvider
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            pageId={issueId}
+            kind="issue"
+            enabled={!is_archived && isEditable}
           >
-            <IssueDetailsSidebar
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              issueId={issueId}
-              issueOperations={issueOperations}
-              isEditable={!is_archived && isEditable}
-            />
-          </div>
-        </div>
+            <div className="relative flex h-full w-full overflow-hidden">
+              <div className="h-full min-w-0 flex-1 overflow-y-auto px-8 py-6">
+                <IssueMainContent
+                  workspaceSlug={workspaceSlug}
+                  projectId={projectId}
+                  issueId={issueId}
+                  issueOperations={issueOperations}
+                  isEditable={isEditable}
+                  isArchived={is_archived}
+                />
+              </div>
+              <PageCommentPanel
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                pageId={issueId}
+                disabled={is_archived || !isEditable}
+              />
+              <div
+                className="fixed right-0 z-[5] h-full w-full min-w-[300px] shrink-0 border-l border-subtle bg-surface-1 sm:w-1/2 md:relative md:w-80"
+                style={issueDetailSidebarCollapsed ? { right: "-100vw" } : {}}
+              >
+                <IssueDetailsSidebar
+                  workspaceSlug={workspaceSlug}
+                  projectId={projectId}
+                  issueId={issueId}
+                  issueOperations={issueOperations}
+                  isEditable={!is_archived && isEditable}
+                />
+              </div>
+            </div>
+          </PageCommentThreadsProvider>
+        </PageCommentProvider>
       )}
 
       {/* peek overview */}

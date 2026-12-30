@@ -47,6 +47,9 @@ export type TPageComment = {
   updated_at: string;
 };
 
+/** What a page comment targets: a page body or a work item description. */
+export type TCommentTargetKind = "page" | "issue";
+
 /** A range (or a caret `spot`) the server should anchor in the stored page body. */
 export type TPageCommentMark = {
   thread_id: string;

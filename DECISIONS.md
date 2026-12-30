@@ -315,6 +315,58 @@ screenshots `docs/qa/comment-page-1440.png` and `comment-page-390.png`. The live
 server's document path is unit tested in `apps/live/tests/lib/comment-marks-in-document.test.ts`,
 including two clients' marks merging across concurrent edits.
 
+## Comment threads — work item descriptions (C5)
+
+The page comment system (anchored ranges and spots, replies, resolve/reopen,
+margin cards / markers) now also covers work item descriptions, in the detail
+page and in the peek overview.
+
+- **One comment model, two targets.** `PageComment` keeps its name but gains a
+  nullable `issue` FK and a nullable `page` FK with a check constraint: exactly
+  one of the two is set. `PageCommentAnchor` is unchanged (keyed by comment),
+  and the per-target `thread_id` uniqueness check becomes per page or per issue
+  (`thread_id` still unique inside one target).
+- **Same view code, target kind switch.** `PageCommentViewSet` is now a thin
+  subclass of `_TargetCommentViewMixin`; `IssueDescriptionCommentViewSet`
+  mounts the same actions under
+  `/api/workspaces/<slug>/projects/<pid>/issues/<issue_id>/description-comments/`
+  (plus `/<pk>/`, `.../threads/<thread_id>/`, `.../threads/<thread_id>/<action>/`).
+  Access: `issue_in_project` plus `issue_hidden_from_guest` (guests get 404 on
+  hidden or cross-project issues); `can_modify` is the actor or a project ADMIN
+  (pages also allow the page owner). Notifications for the issue kind are a
+  no-op here — C6 owns them.
+- **Marks on the description reuse the existing issue description mark
+  endpoint.** A work item description is not collaborative: after
+  `createComment`, the provider calls `IssueCommentService.placeDescriptionCommentMarks`
+  (`PATCH .../issues/<id>/comment-marks/` with the `marks` shape) instead of the
+  page's Yjs `page_comment_mark` request; an unplaced thread id warns like a
+  page orphan.
+- **Frontend: the same provider with `kind` and `compact`.** `PageCommentStore(kind)`
+  and `PageCommentThreadsProvider` take `kind: "page" | "issue"`; the issue
+  detail wraps its layout in the provider (docked panel is a flex sibling of the
+  content) and the peek wraps its content with `compact` — the peek always asks
+  for markers (`markerOnlyGutter`) and a bottom sheet (`isSheet`). `CommentGutter`
+  gained `markerOnly`; the gutter also measures "room for cards" in viewport
+  coordinates now, because a description's `.editor-container` sits inside a
+  narrower page column than the window (at 390 this previously picked cards and
+  clipped them; it now falls back to the marker and opens the sheet).
+- **One feed entry per description thread.** The work item activity feed merges
+  `DescriptionThreadEntry` (one per thread, from the provider's `getThreads()`,
+  sorted by the root comment's server `created_at`) with the ordinary activity:
+  it shows the root comment, a clickable `QuoteChip` that calls `revealThread`
+  (opens the thread and scrolls to the anchor), and a reply count; replies are
+  not repeated as feed entries. Ordinary work item comments are untouched and
+  the COMMENT filter includes these entries.
+
+Verification: real app (`localhost:3001`, session on the QA workspace, issue
+`QA-2` with one real range thread): detail 1440 shows the margin card, 390
+shows the marker and the bottom sheet (`data-variant="sheet"`); the peek view
+(list → click row) shows the marker at 1440 and 390 and the sheet on click;
+the activity feed shows the thread once with its quote and root comment. Unit
+tests: API `test_issue_description_comments_app.py`, web
+`provider-issue-kind.test.tsx` + `description-thread-entry.test.tsx`, editor
+gutter `markerOnly` and narrow-column cases.
+
 ## Comment threads — replies, resolve/reopen, filters, orphans (Task 4)
 
 Task 4 of the anchoring cards, on top of Task 3's text-selection → anchored-comment

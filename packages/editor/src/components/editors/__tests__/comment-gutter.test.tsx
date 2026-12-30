@@ -18,6 +18,7 @@ import { CommentThreadClickHandler } from "../comment-thread-click-handler";
 let editor: Editor | undefined;
 let container: HTMLDivElement | undefined;
 let containerWidth = 1200;
+let containerLeft = 0;
 let viewportWidth = 1440;
 let pmContentWidth = 720;
 
@@ -31,12 +32,12 @@ const createEditor = (content = CONTENT) => {
   container.className = "editor-container";
   container.getBoundingClientRect = () => ({
     top: 0,
-    left: 0,
+    left: containerLeft,
     width: containerWidth,
     height: 400,
     bottom: 400,
-    right: containerWidth,
-    x: 0,
+    right: containerLeft + containerWidth,
+    x: containerLeft,
     y: 0,
     toJSON: () => ({}),
   });
@@ -50,12 +51,12 @@ const createEditor = (content = CONTENT) => {
   dom.style.setProperty("--editor-content-width", `${pmContentWidth}px`);
   dom.getBoundingClientRect = () => ({
     top: 10,
-    left: 20,
+    left: containerLeft + 20,
     width: 900,
     height: 400,
     bottom: 410,
-    right: 920,
-    x: 20,
+    right: containerLeft + 920,
+    x: containerLeft + 20,
     y: 10,
     toJSON: () => ({}),
   });
@@ -95,6 +96,7 @@ const stubTops = (instance: Editor, tops: Record<string, number>) => {
 beforeEach(() => {
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   containerWidth = 1024;
+  containerLeft = 0;
   viewportWidth = 1440;
   pmContentWidth = 720;
   Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => viewportWidth });
@@ -336,6 +338,37 @@ describe("CommentGutter", () => {
     expect(markers.every((marker) => marker.getAttribute("data-layout") === "marker")).toBe(true);
     expect(markers).toHaveLength(2);
     expect(screen.getByTestId("comment-gutter-marker-count").textContent).toBe("2");
+    expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
+  });
+
+  it("always uses markers in marker-only mode, even with a wide viewport", () => {
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} markerOnly />);
+
+    const bubbles = screen.getAllByTestId("comment-gutter-bubble");
+    expect(bubbles.every((bubble) => bubble.getAttribute("data-layout") === "marker")).toBe(true);
+    expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
+  });
+
+  it("measures room in viewport coordinates when the editor sits inside a narrow column", () => {
+    // A work item description occupies a column in the middle of a wide window:
+    // the container is narrow, and the window's right edge is what the card
+    // would have to overflow into. Here the card still fits.
+    containerLeft = 200;
+    containerWidth = 800;
+    viewportWidth = 1440;
+    const instance = createEditor();
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
+    expect(screen.getAllByTestId("comment-gutter-bubble").every((b) => b.getAttribute("data-layout") === "card")).toBe(
+      true
+    );
+
+    // Shrink the window so the content's right edge leaves no room: markers.
+    cleanup();
+    viewportWidth = 900;
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
     expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
   });
 
