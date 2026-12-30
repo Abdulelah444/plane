@@ -188,6 +188,7 @@ describe("PageCommentPanel", () => {
     panel.revealThread.mockReset();
     panel.closeThread.mockReset();
     panel.anchorPositions = {};
+    panel.isThreadUnread = () => false;
   });
 
   it("renders as a docked pane with no backdrop and no aria-modal", () => {
@@ -433,6 +434,30 @@ describe("PageCommentPanel", () => {
     panel.isThreadUnread = (threadId: string) => threadId === "u";
     renderPanel();
     expect(screen.getByTestId("page-thread-unread-dot")).toBeTruthy();
+    panel.isThreadUnread = () => false;
+  });
+
+  it("shows the unread dot on a margin card header, collapsed and expanded", () => {
+    panel.comments = { u: [makeComment("c1", "u", "Ping", { anchors: [makeRangeAnchor("u", "Quoted range")] })] };
+    panel.isThreadUnread = (threadId: string) => threadId === "u";
+    const renderCard = (expanded: boolean) =>
+      render(
+        <PageCommentPanel
+          workspaceSlug="acme"
+          projectId="p1"
+          pageId="page-1"
+          card={{ threadId: "u", expanded, active: false, resolved: false }}
+        />
+      );
+
+    const { unmount } = renderCard(false);
+    expect(screen.getByTestId("comment-gutter-card-collapsed")).toBeTruthy();
+    expect(within(screen.getByTestId("comment-card-header")).getByTestId("page-thread-unread-dot")).toBeTruthy();
+    unmount();
+
+    renderCard(true);
+    expect(screen.getByTestId("comment-gutter-card-expanded")).toBeTruthy();
+    expect(within(screen.getByTestId("comment-card-header")).getByTestId("page-thread-unread-dot")).toBeTruthy();
     panel.isThreadUnread = () => false;
   });
 

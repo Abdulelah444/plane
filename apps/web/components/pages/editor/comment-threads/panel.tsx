@@ -931,6 +931,7 @@ function PageCommentCard(props: {
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
   const canDeleteThread = useCanDeleteThread(threadId, workspaceSlug, projectId);
+  const unread = useOptionalPageCommentThreads()?.isThreadUnread?.(threadId) ?? false;
   const root = comments[0];
   const member = root ? getUserDetails(root.actor) : undefined;
   const name = member?.display_name ?? root?.actor_detail?.display_name ?? "";
@@ -950,6 +951,13 @@ function PageCommentCard(props: {
 
   const header = (
     <span className="flex items-center gap-2" data-testid="comment-card-header">
+      {unread && (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-accent-primary"
+          data-testid="page-thread-unread-dot"
+          aria-label={t("page_comments.thread.unread")}
+        />
+      )}
       <Avatar
         alt={name}
         fallback={name?.[0]?.toUpperCase()}
