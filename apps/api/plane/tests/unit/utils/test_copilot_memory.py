@@ -132,3 +132,43 @@ class TestRender:
             ]
         )
         assert "h1" in rendered
+
+
+@pytest.mark.unit
+class TestTrimmedMemorySaysSo:
+    def _record(self, identifier, text=None, outline=None):
+        record = {"identifier": identifier, "outline": outline or [], "name": ""}
+        if text:
+            record["text"] = text
+        return record
+
+    def test_dropped_records_are_named_in_the_rendered_memory(self):
+        memory = [
+            self._record("OLD-1", "x" * 2_000),
+            self._record("OLD-2", "y" * 2_000),
+            self._record("NEW-3", "z" * 100),
+        ]
+        # A budget that fits the newest record only.
+        fit_one = memory_size([memory[-1]])
+        trimmed = trim_memory(memory, fit_one)
+        rendered = render_memory(trimmed)
+        assert "trimmed" in rendered.lower()
+        assert "OLD-1" in rendered
+        assert "OLD-2" in rendered
+        assert "re-read" in rendered.lower()
+
+    def test_omitted_text_is_named_in_the_rendered_memory(self):
+        memory = [
+            self._record("OWNIT-1", "a" * 2_000, [{"id": "h1", "name": "Tasks", "size": 9, "empty": False}]),
+            self._record("OWNIT-2", "b" * 2_000, [{"id": "h2", "name": "Notes", "size": 9, "empty": False}]),
+        ]
+        trimmed = trim_memory(memory, 3_000)
+        rendered = render_memory(trimmed)
+        # Text was dropped for at least one record, and the memory says so.
+        assert "omitted" in rendered.lower()
+        assert "trimmed" in rendered.lower()
+
+    def test_untrimmed_memory_has_no_trim_notice(self):
+        memory = [self._record("OWNIT-1", "short text")]
+        rendered = render_memory(memory)
+        assert "trimmed" not in rendered.lower()

@@ -21,9 +21,14 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
-# How much conversation memory a turn may carry, in characters of the compact
-# JSON. A generous fraction of the result cap — outlines compress well.
-DEFAULT_MEMORY_CHARS = 12_000
+# How much conversation memory a turn may carry is derived from the model's
+# budget (``copilot_context.memory_char_budget``) — never a fixed constant.
+# Trimming is safe: a trimmed item can always be read again.
+#
+# Marker fields carried inside the kept records so the rendered memory can tell
+# the model plainly that it was trimmed (and therefore to re-read):
+TEXT_OMITTED_KEY = "_text_omitted"
+DROPPED_KEY = "_dropped"
 
 # The content keys that hold a read page, in priority order.
 _TEXT_KEYS = ("description_text", "text", "content")
@@ -78,24 +83,35 @@ def memory_size(memory: list[dict]) -> int:
     return len(json.dumps(memory, ensure_ascii=False, default=str))
 
 
+def _record_id(record: dict) -> str:
+    return str(record.get("identifier") or record.get("name") or "")
+
+
 def trim_memory(memory: list[dict], cap: int) -> list[dict]:
     """Bound ``memory`` to ``cap`` chars, keeping outlines longest.
 
     Drop full page text oldest-first, then drop the oldest records, and only
     finally truncate the newest record's own text. Never mutates its input.
+
+    Marks what was trimmed inside the kept records so :func:`render_memory` can
+    tell the model plainly that memory was trimmed (and therefore to re-read):
+    a record whose text was dropped carries ``_text_omitted``; the newest kept
+    record carries ``_dropped`` with the identifiers that were removed.
     """
     memory = [dict(record) for record in memory if isinstance(record, dict)]
     cap = max(cap, 1)
+    dropped: list[str] = []
 
     # 1. Drop page text (oldest first), keeping every outline.
     for record in memory:
         if memory_size(memory) <= cap:
-            return memory
-        record.pop("text", None)
+            break
+        if record.pop("text", None) is not None:
+            record[TEXT_OMITTED_KEY] = True
 
     # 2. Drop the oldest records entirely.
     while len(memory) > 1 and memory_size(memory) > cap:
-        memory.pop(0)
+        dropped.append(_record_id(memory.pop(0)))
 
     # 3. Last resort: shrink the newest record's own text to what fits.
     if memory and memory_size(memory) > cap:
@@ -106,19 +122,37 @@ def trim_memory(memory: list[dict], cap: int) -> list[dict]:
             keep = len(text) - over - 64
             if keep > 20:
                 last["text"] = text[:keep] + "…"
+                last[TEXT_OMITTED_KEY] = True
             else:
                 last.pop("text", None)
+                last[TEXT_OMITTED_KEY] = True
         if memory_size(memory) > cap:
-            memory.pop()
+            dropped.append(_record_id(memory.pop()))
 
+    if dropped and memory:
+        existing = list(memory[-1].get(DROPPED_KEY) or [])
+        memory[-1][DROPPED_KEY] = [*dropped, *existing]
+    if dropped:
+        # Make sure the dropped note fits too: drop the dropped note's overflow
+        # from the text of the newest record if the marker pushed it over.
+        while memory and memory_size(memory) > cap:
+            last = memory[-1]
+            text = last.get("text")
+            if isinstance(text, str) and len(text) > 20:
+                last["text"] = text[: max(20, len(text) // 2)] + "…"
+                last[TEXT_OMITTED_KEY] = True
+            else:
+                break
     return memory
 
 
-def remember(memory: list[dict], result: Any, cap: int = DEFAULT_MEMORY_CHARS) -> list[dict]:
-    """Append a read result to memory and trim it to ``cap``."""
+def remember(memory: list[dict], result: Any, cap: Optional[int] = None) -> list[dict]:
+    """Append a read result to memory, trimming it to ``cap`` when one is given."""
     record = compact_result(result)
     if record is None:
         return list(memory)
+    if cap is None:
+        return [*memory, record]
     return trim_memory([*memory, record], cap)
 
 
@@ -151,4 +185,19 @@ def render_memory(memory: list[dict]) -> str:
         if isinstance(text, str) and text.strip():
             lines.append("Text already read:")
             lines.append(text)
+        elif record.get(TEXT_OMITTED_KEY):
+            lines.append("Text already read: omitted to fit the memory budget — re-read it if you need it.")
+    # Say plainly when memory was trimmed, so the model knows to re-read.
+    dropped: list[str] = []
+    for record in memory:
+        dropped.extend(str(item) for item in (record.get(DROPPED_KEY) or []))
+    omitted = [str(r.get("identifier") or r.get("name") or "") for r in memory if r.get(TEXT_OMITTED_KEY)]
+    if dropped or omitted:
+        lines.append("")
+        lines.append("Memory was trimmed to fit the model's context:")
+        if omitted:
+            lines.append("- Text was omitted for: " + ", ".join(sorted(set(omitted))) + ".")
+        if dropped:
+            lines.append("- These earlier reads were dropped: " + ", ".join(sorted(set(dropped))) + ".")
+        lines.append("Re-read an item if you need its full content.")
     return "\n".join(lines)

@@ -21,6 +21,24 @@ def project(workspace, create_user):
     return project
 
 
+@pytest.fixture(autouse=True)
+def _reset_default_storage():
+    """Drop Django's cached ``default_storage`` after a test replaces S3Storage.
+
+    ``TestSaveAttachmentToVault`` monkeypatches ``plane.settings.storage.S3Storage``.
+    Django's lazy ``default_storage`` resolves the backend class on first use and
+    caches it (both on the lazy object and in the storage handler); if it resolves
+    during that test it would stay bound to the stub for the rest of the process
+    and break later tests that store a real file.
+    """
+    from django.core.files.storage import default_storage, storages
+    from django.utils.functional import empty
+
+    yield
+    default_storage._wrapped = empty
+    storages._storages.pop("default", None)
+
+
 def _attachment(user, workspace, name="architecture.md", tag="tests/architecture.md"):
     return FileAsset.objects.create(
         attributes={"name": name, "type": "text/markdown", "size": 100},
@@ -119,3 +137,79 @@ class TestSaveAttachmentToVault:
         )
         assert "error" in result
         assert "could not be found" in result["error"]
+
+
+class _ContentStorage:
+    """Storage that returns one fixed file body for any object name."""
+
+    content = b""
+
+    def __init__(self, request=None):
+        pass
+
+    def get_object_content(self, name):
+        return type(self).content
+
+    def generate_filename(self, name):
+        return name
+
+    def save(self, name, content, max_length=None):
+        return name
+
+
+@pytest.mark.contract
+class TestLongUploadedFilesArePagedToTheLastLine:
+    """An uploaded file over the old 200,000-char extraction cap is never cut.
+
+    Extraction returns the whole text; ``read_attachment`` pages it, cursor
+    after cursor, all the way to the file's last line — for a plain text file
+    and for another supported type (Markdown) alike.
+    """
+
+    def _paged_to_end(self, create_user, workspace, asset):
+        seen = []
+        cursor = None
+        for _ in range(500):
+            page = copilot_attachment.read_attachment(
+                create_user, workspace.slug, str(asset.id), cursor=cursor
+            )
+            assert "error" not in page, page
+            seen.append(page.get("text") or "")
+            if not page.get("truncated"):
+                break
+            cursor = page.get("cursor")
+        else:
+            raise AssertionError("the attachment never finished paging")
+        return "".join(seen)
+
+    @pytest.mark.django_db
+    def test_a_text_file_over_200000_characters_reaches_its_last_line(self, workspace, create_user, monkeypatch):
+        last_line = "THE VERY LAST LINE OF THE TEXT FILE"
+        body = ("line of text\n" * 20_000) + last_line
+        assert len(body) > 200_000
+
+        _ContentStorage.content = body.encode("utf-8")
+        monkeypatch.setattr("plane.settings.storage.S3Storage", _ContentStorage)
+        asset = _attachment(create_user, workspace, name="notes.txt", tag="tests/notes.txt")
+
+        full = self._paged_to_end(create_user, workspace, asset)
+        assert last_line in full
+        assert full.count("line of text") == 20_000
+
+    @pytest.mark.django_db
+    def test_a_markdown_file_over_200000_characters_reaches_its_last_line(self, workspace, create_user, monkeypatch):
+        last_line = "THE VERY LAST LINE OF THE MARKDOWN FILE"
+        # A realistic Markdown document: a handful of headings and a long body.
+        parts = ["# Document"]
+        for section in range(10):
+            parts.append(f"\n## Section {section}\n\n" + ("paragraph body text. " * 20 + "\n") * 500)
+        parts.append(f"\n{last_line}\n")
+        body = "".join(parts)
+        assert len(body) > 200_000
+
+        _ContentStorage.content = body.encode("utf-8")
+        monkeypatch.setattr("plane.settings.storage.S3Storage", _ContentStorage)
+        asset = _attachment(create_user, workspace, name="long.md", tag="tests/long.md")
+
+        full = self._paged_to_end(create_user, workspace, asset)
+        assert last_line in full

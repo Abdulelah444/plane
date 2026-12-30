@@ -17,6 +17,7 @@ from plane.utils.copilot_context import (
     estimate_messages_tokens,
     estimate_tokens,
     fold_new_messages,
+    memory_char_budget,
     summarise_conversation,
 )
 
@@ -188,3 +189,16 @@ class TestSummariseConversation:
         assert result == "combined"
         prompt = completions.calls[0]["messages"][1]["content"]
         assert "old" in prompt
+
+
+@pytest.mark.unit
+class TestMemoryBudget:
+    def test_memory_budget_follows_the_model_context_size(self):
+        small = SimpleNamespace(context_window=8_192, model="gpt-4")
+        large = SimpleNamespace(context_window=1_000_000, model="gpt-4.1")
+        assert memory_char_budget(small) < memory_char_budget(large)
+        assert memory_char_budget(small) != memory_char_budget(large)
+
+    def test_memory_budget_is_a_fraction_of_the_conversation_budget(self):
+        provider = SimpleNamespace(context_window=128_000, model="gpt-4o")
+        assert memory_char_budget(provider) < conversation_budget(provider) * 4

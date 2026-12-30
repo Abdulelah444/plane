@@ -41,23 +41,26 @@ from plane.utils.sse_stream import is_asgi, sse_response
 from .base import BaseAPIView
 from .template_generation import AlwaysEventStream, ServerSentEventRenderer
 
-# How many prior read results the client may hand back for the model to recall.
-MAX_READ_MEMORY_ENTRIES = 20
+# Read memory is sized by the model's budget (``copilot_context.memory_char_budget``),
+# not a fixed entry count or character constant: the budget decides how many
+# records fit, and when text or records are dropped the rendered memory says so.
 
 
-def _sanitize_read_memory(raw) -> list[dict]:
-    """Turn the client's ``read_memory`` into a bounded list of memory records.
+def _sanitize_read_memory(raw, provider=None) -> list[dict]:
+    """Turn the client's ``read_memory`` into a list of memory records.
 
     The client sends prior read results as ``[{tool, result}]``; here they are
-    compacted and trimmed server-side so a huge or malformed replay cannot
-    inflate the prompt unboundedly.
+    compacted and trimmed to the model's read-memory budget, never to a fixed
+    entry or character cap. A trimmed record (text omitted or dropped) is marked
+    so the rendered memory tells the model to re-read it.
     """
-    from plane.utils.copilot_memory import DEFAULT_MEMORY_CHARS, compact_result, trim_memory
+    from plane.utils.copilot_context import memory_char_budget
+    from plane.utils.copilot_memory import compact_result, trim_memory
 
     if not isinstance(raw, list):
         return []
     records = []
-    for entry in raw[-MAX_READ_MEMORY_ENTRIES:]:
+    for entry in raw:
         result = entry.get("result") if isinstance(entry, dict) else entry
         if not isinstance(result, dict):
             continue
@@ -67,7 +70,7 @@ def _sanitize_read_memory(raw) -> list[dict]:
             continue
         if record:
             records.append(record)
-    return trim_memory(records, DEFAULT_MEMORY_CHARS)
+    return trim_memory(records, memory_char_budget(provider))
 
 
 def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=None, undoable=False) -> dict:
@@ -399,7 +402,7 @@ class CopilotStreamEndpoint(BaseAPIView):
         user = request.user
         # Prior turns' read results, replayed so the model remembers what it
         # already read. The client sends a bounded list; the worker trims again.
-        memory = _sanitize_read_memory(request.data.get("read_memory"))
+        memory = _sanitize_read_memory(request.data.get("read_memory"), provider)
         # The conversation's attachments, listed on every turn so the model
         # always knows which files exist in this chat.
         attachments = session_attachments(user, slug)
@@ -899,7 +902,7 @@ class CopilotResumeEndpoint(BaseAPIView):
             return Response({"error": e.message, "code": e.code}, status=status.HTTP_429_TOO_MANY_REQUESTS)
 
         disabled_tools = disabled_tools_for(workspace)
-        memory = _sanitize_read_memory(request.data.get("read_memory"))
+        memory = _sanitize_read_memory(request.data.get("read_memory"), provider)
         attachments = session_attachments(user, slug)
 
         # A resume is stored as its own assistant message, so it carries the visuals

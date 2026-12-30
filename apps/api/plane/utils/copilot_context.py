@@ -48,6 +48,11 @@ CONTEXT_RESERVE_TOKENS = 12_000
 # large model a large one.
 SUMMARY_BUDGET_FRACTION = 0.5
 
+# Read memory (prior reads replayed into the context message) is a cache the
+# model can re-read, so it is bounded as a fraction of the conversation budget
+# too: a small model keeps little, a large model keeps more.
+MEMORY_BUDGET_FRACTION = 0.25
+
 # A rough per-message overhead for the role framing the providers add around
 # each message (the ``<im_start>``/role markers and separators).
 MESSAGE_OVERHEAD_TOKENS = 4
@@ -168,6 +173,18 @@ def summary_char_budget(provider) -> int:
     and a large model a large one — never a fixed constant.
     """
     token_budget = max(int(conversation_budget(provider) * SUMMARY_BUDGET_FRACTION), 1)
+    return token_budget * 4
+
+
+def memory_char_budget(provider) -> int:
+    """The character cap for read memory, derived from the model's budget.
+
+    Read memory may use at most ``MEMORY_BUDGET_FRACTION`` of the conversation's
+    token budget, converted to a rough character count (four ASCII characters
+    per token). A small model keeps little memory and a large model keeps more —
+    never a fixed constant. Trimmed items can always be re-read.
+    """
+    token_budget = max(int(conversation_budget(provider) * MEMORY_BUDGET_FRACTION), 1)
     return token_budget * 4
 
 
