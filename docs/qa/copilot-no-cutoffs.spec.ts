@@ -31,6 +31,16 @@ const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 
 type Session = { cookie: string; csrf: string };
 
+// Sign in ONCE for the whole spec and reuse the session cookie. The sign-in
+// endpoint is rate-limited (10/minute per IP), so signing in per test would
+// exhaust the budget when the copilot spec and page-open-lock run together.
+let cachedSession: Session | null = null;
+
+async function authSession(): Promise<Session> {
+  if (!cachedSession) cachedSession = await signIn();
+  return cachedSession;
+}
+
 async function signIn(): Promise<Session> {
   const { csrf_token } = (await (await fetch(`${WEB}/auth/get-csrf-token/`)).json()) as { csrf_token: string };
   const res = await fetch(`${WEB}/auth/sign-in/`, {
@@ -52,12 +62,12 @@ async function signIn(): Promise<Session> {
   return { cookie: `${session}; ${csrf}`, csrf: csrf.slice("csrftoken=".length) };
 }
 
-async function openCopilot(browser: Browser, session: Session, viewport: { width: number; height: number }) {
+async function openCopilot(browser: Browser, auth: Session, viewport: { width: number; height: number }) {
   const context = await browser.newContext({ viewport });
   await context.addCookies([
     {
       name: "session-id",
-      value: session.cookie.split(";")[0].slice("session-id=".length),
+      value: auth.cookie.split(";")[0].slice("session-id=".length),
       domain: new URL(WEB).hostname,
       path: "/",
     },
@@ -78,8 +88,8 @@ test.describe("copilot no cutoffs @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("a long message shows a character count and budget readout", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 1440, height: 900 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 1440, height: 900 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
@@ -102,8 +112,8 @@ test.describe("copilot no cutoffs @1440", () => {
   });
 
   test("a 12,000-character message is sent whole, not truncated", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 1440, height: 900 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 1440, height: 900 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
@@ -127,8 +137,8 @@ test.describe("copilot no cutoffs @1440", () => {
   });
 
   test("a 200,000-character paste becomes a 'Pasted text' chip", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 1440, height: 900 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 1440, height: 900 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
@@ -153,8 +163,8 @@ test.describe("copilot no cutoffs @390", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
   test("the character count and budget readout show on a phone", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 390, height: 844 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 390, height: 844 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
@@ -170,8 +180,8 @@ test.describe("copilot no cutoffs @390", () => {
   });
 
   test("a 12,000-character message is sent whole on a phone", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 390, height: 844 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 390, height: 844 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
@@ -193,8 +203,8 @@ test.describe("copilot no cutoffs @390", () => {
   });
 
   test("a 200,000-character paste becomes a 'Pasted text' chip on a phone", async ({ browser }) => {
-    const session = await signIn();
-    const { context, page } = await openCopilot(browser, session, { width: 390, height: 844 });
+    const s = await authSession();
+    const { context, page } = await openCopilot(browser, s, { width: 390, height: 844 });
     try {
       const input = composer(page);
       await input.waitFor({ timeout: 20000 });
