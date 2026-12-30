@@ -143,6 +143,10 @@ def trim_memory(memory: list[dict], cap: int) -> list[dict]:
                 last[TEXT_OMITTED_KEY] = True
             else:
                 break
+    if not memory and dropped:
+        # Every record was dropped: keep a notice so the model knows memory was
+        # trimmed (and to re-read) instead of silently seeing no memory at all.
+        return [{"identifier": "", "name": "", "outline": [], DROPPED_KEY: dropped}]
     return memory
 
 
@@ -156,17 +160,30 @@ def remember(memory: list[dict], result: Any, cap: Optional[int] = None) -> list
     return trim_memory([*memory, record], cap)
 
 
+def _has_body(record: dict) -> bool:
+    """True when the record carries something beyond trim notices."""
+    return bool(
+        str(record.get("identifier") or record.get("name") or "")
+        or (record.get("outline") or [])
+        or isinstance(record.get("text"), str)
+        or record.get(TEXT_OMITTED_KEY)
+    )
+
+
 def render_memory(memory: list[dict]) -> str:
     """Render prior reads as text the model can answer from, or ``""``."""
     memory = [record for record in memory if isinstance(record, dict)]
     if not memory:
         return ""
 
-    lines = [
-        "You have already read these in this conversation. Prefer this memory "
-        "over re-fetching; only re-read if the user asks for fresh data:",
-    ]
-    for record in memory:
+    body = [record for record in memory if _has_body(record)]
+    lines: list[str] = []
+    if body:
+        lines.append(
+            "You have already read these in this conversation. Prefer this memory "
+            "over re-fetching; only re-read if the user asks for fresh data:"
+        )
+    for record in body:
         identifier = str(record.get("identifier") or record.get("name") or "")
         lines.append("")
         lines.append(f"## {identifier}")

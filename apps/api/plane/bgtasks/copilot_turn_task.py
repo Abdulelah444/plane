@@ -30,6 +30,7 @@ from plane.utils.copilot_turn_stream import (
 )
 from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
 from plane.utils.copilot_context import (
+    context_budget_problem,
     conversation_budget,
     fold_new_messages,
     plan_context,
@@ -93,6 +94,13 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
         except AIProviderError as exc:
             _fail(turn, redis, f"The copilot could not run: {exc}")
             return
+
+    # A model too small for the system prompt and tools is refused plainly,
+    # with the numbers, instead of silently starving the conversation.
+    problem = context_budget_problem(provider)
+    if problem:
+        _fail(turn, redis, problem)
+        return
 
     messages = payload.get("messages") or []
     context = payload.get("context")

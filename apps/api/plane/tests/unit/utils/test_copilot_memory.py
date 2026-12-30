@@ -172,3 +172,20 @@ class TestTrimmedMemorySaysSo:
         memory = [self._record("OWNIT-1", "short text")]
         rendered = render_memory(memory)
         assert "trimmed" not in rendered.lower()
+
+
+@pytest.mark.unit
+class TestAllRecordsDroppedNotice:
+    def test_when_every_record_is_dropped_the_memory_still_says_so(self):
+        records = [
+            {"identifier": f"A-{i}", "name": "n", "outline": [{"id": "h1", "name": "H", "size": 9, "empty": False}]}
+            for i in range(3)
+        ]
+        # A budget of one character: nothing fits, but the notice must survive.
+        trimmed = trim_memory(records, 1)
+        assert trimmed
+        rendered = render_memory(trimmed)
+        assert "trimmed" in rendered.lower()
+        for i in range(3):
+            assert f"A-{i}" in rendered
+        assert "re-read" in rendered.lower()

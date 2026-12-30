@@ -9,15 +9,17 @@ from types import SimpleNamespace
 import pytest
 
 from plane.utils.copilot_context import (
-    CONTEXT_RESERVE_TOKENS,
     DEFAULT_CONTEXT_WINDOW,
     plan_context,
+    context_budget_problem,
     conversation_budget,
     context_window_for,
     estimate_messages_tokens,
     estimate_tokens,
     fold_new_messages,
     memory_char_budget,
+    minimum_window_tokens,
+    reserve_tokens,
     summarise_conversation,
 )
 
@@ -57,13 +59,32 @@ class TestContextWindow:
         provider = SimpleNamespace(context_window=None, model="some-silly-model")
         assert context_window_for(provider) == DEFAULT_CONTEXT_WINDOW
 
-    def test_budget_reserves_headroom(self):
+    def test_budget_reserves_the_prompt_and_tools(self):
         provider = SimpleNamespace(context_window=32_000, model="gpt-4o")
-        assert conversation_budget(provider) == 32_000 - CONTEXT_RESERVE_TOKENS
+        assert conversation_budget(provider) == 32_000 - reserve_tokens(provider)
+        # The reserve is what the prompt really needs, not a flat huge constant.
+        assert 0 < reserve_tokens(provider) < 32_000 // 2
+
+    def test_budget_follows_the_model_window(self):
+        small = SimpleNamespace(context_window=16_000, model="gpt-4o")
+        large = SimpleNamespace(context_window=128_000, model="gpt-4o")
+        assert conversation_budget(small) < conversation_budget(large)
+        assert conversation_budget(small) >= 2_000
 
     def test_budget_never_goes_non_positive(self):
         provider = SimpleNamespace(context_window=1_000, model="x")
         assert conversation_budget(provider) >= 1
+
+    def test_a_model_too_small_says_so_with_the_numbers(self):
+        too_small = SimpleNamespace(context_window=8_192, model="gpt-4")
+        problem = context_budget_problem(too_small)
+        assert problem is not None
+        assert "8,192" in problem
+        assert f"{minimum_window_tokens():,}" in problem
+        assert "context window" in problem.lower()
+
+        fine = SimpleNamespace(context_window=16_000, model="gpt-4o")
+        assert context_budget_problem(fine) is None
 
 
 @pytest.mark.unit

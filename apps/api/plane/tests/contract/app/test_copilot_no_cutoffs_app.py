@@ -115,3 +115,26 @@ class TestOversizedPasteBecomesAttachment:
 
         full = "".join(seen)
         assert last_line in full
+
+
+@pytest.mark.contract
+class TestPastedTextIsNotDuplicatedAcrossTurns:
+    """The long message stays in the transcript, so every later turn re-sends
+    it: converting it again must reuse the existing attachment, not create a
+    duplicate each turn."""
+
+    @pytest.mark.django_db
+    def test_the_same_pasted_text_reuses_its_attachment(self, create_user, workspace):
+        from plane.db.models import FileAsset
+
+        provider = _provider(create_user, context_window=1_000)
+        content = "z" * 200_000
+        messages = [{"role": "user", "content": content}]
+
+        first_messages, first_pasted = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
+        second_messages, second_pasted = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
+
+        assert len(first_pasted) == len(second_pasted) == 1
+        assert first_pasted[0]["id"] == second_pasted[0]["id"]
+        assert first_messages[0]["content"] == second_messages[0]["content"]
+        assert FileAsset.objects.filter(workspace=workspace, attributes__pasted_text=True).count() == 1

@@ -35,11 +35,19 @@ from typing import Optional
 # model name tells us one. Matches the current-generation mid-tier models.
 DEFAULT_CONTEXT_WINDOW = 128_000
 
-# Tokens reserved for the parts of a prompt that are not the conversation: the
-# static system prompt, the tool schemas, the screen/attachment/memory context
-# message and headroom for the completion. Kept deliberately generous so a long
-# answer is not cut off by the conversation budget.
-CONTEXT_RESERVE_TOKENS = 12_000
+# A share of the window kept for the completion (the answer being written),
+# with a floor so a small model still has room to answer.
+COMPLETION_BUDGET_FRACTION = 0.10
+MIN_COMPLETION_TOKENS = 1_024
+
+# A small allowance for the context message (screen context, attachment names,
+# read memory — the memory budget is itself a fraction of the conversation
+# budget) appended after the conversation.
+CONTEXT_MESSAGE_TOKENS = 1_000
+
+# The conversation needs at least this much room to be usable; below it the
+# model is too small for the prompt and tools and the copilot says so plainly.
+MIN_CONVERSATION_TOKENS = 2_000
 
 # The running summary is itself bounded, so it can never eat the budget it was
 # created to protect. The bound is a *fraction* of the conversation budget (not
@@ -155,13 +163,81 @@ def context_window_for(provider) -> int:
     return DEFAULT_CONTEXT_WINDOW
 
 
+# Cached measurements of the static parts of a prompt.
+_STATIC_TOKEN_CACHE: dict[str, int] = {}
+
+
+def _static_tokens(key: str, build) -> int:
+    if key not in _STATIC_TOKEN_CACHE:
+        _STATIC_TOKEN_CACHE[key] = estimate_tokens(build())
+    return _STATIC_TOKEN_CACHE[key]
+
+
+def prompt_tokens() -> int:
+    """Tokens the static system prompt needs."""
+    from plane.utils import ai_copilot
+
+    return _static_tokens("prompt", lambda: ai_copilot.SYSTEM_PROMPT)
+
+
+def base_tools_tokens() -> int:
+    """Tokens the base tool schemas need (the general tools, the core work-item
+    tools and ``load_tools``) — what every copilot round carries."""
+    import json
+
+    from plane.utils import ai_copilot
+
+    return _static_tokens("tools", lambda: json.dumps(ai_copilot.tool_schemas(set())))
+
+
+def _reserve_for_window(window: int) -> int:
+    """Tokens a prompt needs besides the conversation, for a window this size."""
+    completion = max(int(window * COMPLETION_BUDGET_FRACTION), MIN_COMPLETION_TOKENS)
+    return prompt_tokens() + base_tools_tokens() + completion + CONTEXT_MESSAGE_TOKENS
+
+
+def reserve_tokens(provider) -> int:
+    """Tokens reserved for the prompt, tools, context message and completion for
+    this provider's context window."""
+    return _reserve_for_window(context_window_for(provider))
+
+
 def conversation_budget(provider) -> int:
     """The token budget the conversation itself may spend.
 
-    The window minus the reserve for everything that is *not* the conversation
-    (system prompt, tools, context message and the completion).
+    The window minus what the prompt really needs: the measured static system
+    prompt and base tool schemas, the context message allowance and a share of
+    the window for the completion. A small window gets a small (or no) budget;
+    :func:`context_budget_problem` says so plainly when it is too small.
     """
-    return max(context_window_for(provider) - CONTEXT_RESERVE_TOKENS, 1)
+    window = context_window_for(provider)
+    return max(window - _reserve_for_window(window), 1)
+
+
+def minimum_window_tokens() -> int:
+    """The smallest context window the copilot's prompt and tools leave usable."""
+    window = prompt_tokens() + base_tools_tokens() + CONTEXT_MESSAGE_TOKENS + MIN_CONVERSATION_TOKENS
+    while window - _reserve_for_window(window) < MIN_CONVERSATION_TOKENS:
+        window += 1
+    return window
+
+
+def context_budget_problem(provider) -> Optional[str]:
+    """A plain sentence when the model is too small for the prompt and tools.
+
+    Returns ``None`` when the window leaves a usable conversation budget.
+    """
+    window = context_window_for(provider)
+    if window - _reserve_for_window(window) >= MIN_CONVERSATION_TOKENS:
+        return None
+    fixed = prompt_tokens() + base_tools_tokens()
+    needed = minimum_window_tokens()
+    return (
+        f"This model's context window is {window:,} tokens, too small for the copilot: "
+        f"the system prompt and tool schemas need about {fixed:,} tokens, leaving no room for the "
+        f"conversation and the answer. Use a model with a context window of at least {needed:,} tokens, "
+        f"or set a larger context window on the provider."
+    )
 
 
 def summary_char_budget(provider) -> int:

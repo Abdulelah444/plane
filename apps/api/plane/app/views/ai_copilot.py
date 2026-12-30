@@ -110,6 +110,16 @@ def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
     return sanitized, None
 
 
+def _context_window_problem_response(provider):
+    """A 400 response when the model is too small for the prompt and tools, else ``None``."""
+    from plane.utils.copilot_context import context_budget_problem
+
+    problem = context_budget_problem(provider)
+    if problem:
+        return Response({"error": problem, "code": "context_window_too_small"}, status=status.HTTP_400_BAD_REQUEST)
+    return None
+
+
 def _message_fits(content: str, provider) -> bool:
     """Whether one user message fits the model's input budget whole.
 
@@ -147,10 +157,40 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
     if session is None:
         session = CopilotSession.objects.create(workspace=workspace, user=user)
 
+    import hashlib
+
     name = "Pasted text"
     data = content.encode("utf-8")
+    pasted_hash = hashlib.sha256(data).hexdigest()
+    # Reuse the attachment when this chat already holds the same pasted text: a
+    # long message stays in the transcript, so every later turn would otherwise
+    # create a duplicate attachment.
+    for existing in FileAsset.objects.filter(
+        session=session,
+        entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
+        user=user,
+        workspace=workspace,
+        is_deleted=False,
+        is_uploaded=True,
+    ).order_by("created_at"):
+        existing_attrs = existing.attributes or {}
+        if existing_attrs.get("pasted_text") and existing_attrs.get("pasted_hash") == pasted_hash:
+            return {
+                "id": str(existing.id),
+                "name": existing_attrs.get("name") or name,
+                "type": "text/plain",
+                "size": existing_attrs.get("size") or len(data),
+                "characters": len(content),
+            }
+
     asset = FileAsset.objects.create(
-        attributes={"name": name, "type": "text/plain", "size": len(data), "pasted_text": True},
+        attributes={
+            "name": name,
+            "type": "text/plain",
+            "size": len(data),
+            "pasted_text": True,
+            "pasted_hash": pasted_hash,
+        },
         asset=f"{uuid4().hex}-pasted-text",
         size=len(data),
         user=user,
@@ -384,6 +424,12 @@ class CopilotStreamEndpoint(BaseAPIView):
             provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        # A model too small for the system prompt and tools is refused plainly,
+        # with the numbers, instead of silently starving the conversation.
+        problem = _context_window_problem_response(provider)
+        if problem is not None:
+            return problem
 
         # A user message too large for the model's input is never cut: it becomes
         # a chat attachment the model reads through ``read_attachment``. The
@@ -885,6 +931,12 @@ class CopilotResumeEndpoint(BaseAPIView):
             provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
+
+        # A model too small for the system prompt and tools is refused plainly,
+        # with the numbers, instead of silently starving the conversation.
+        problem = _context_window_problem_response(provider)
+        if problem is not None:
+            return problem
 
         # A user message too large for the model's input is never cut: it becomes
         # a chat attachment the model reads through ``read_attachment``.
