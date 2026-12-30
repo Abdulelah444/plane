@@ -58,6 +58,8 @@
       "send": "გაგზავნა",
       "uploading": "იტვირთება…",
       "input_placeholder": "ჰკითხეთ კოპილოტს, ჩასვით ტექსტი ან ჩააგდეთ ფაილი…",
+      "char_count": "{count} სიმბოლო",
+      "of_model_budget": "მოდელის ბიუჯეტიდან",
       "file_upload_failed": "ფაილის ატვირთვა ვერ მოხერხდა.",
       "remove_attachment": "{name}-ის ამოღება",
       "remove_from_context": "{name}-ის კოპილოტის კონტექსტიდან ამოღება",

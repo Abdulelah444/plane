@@ -58,6 +58,8 @@
       "send": "Wyślij",
       "uploading": "Przesyłanie…",
       "input_placeholder": "Zapytaj Copilota, wklej tekst lub przeciągnij plik…",
+      "char_count": "{count} znaków",
+      "of_model_budget": "z budżetu modelu",
       "file_upload_failed": "Nie udało się przesłać pliku.",
       "remove_attachment": "Usuń {name}",
       "remove_from_context": "Usuń {name} z kontekstu Copilota",

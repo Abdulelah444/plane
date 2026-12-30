@@ -58,6 +58,8 @@
       "send": "Verzenden",
       "uploading": "Uploaden…",
       "input_placeholder": "Vraag het de Copilot, plak tekst of sleep een bestand erin…",
+      "char_count": "{count} tekens",
+      "of_model_budget": "van het modelbudget",
       "file_upload_failed": "Het bestand kon niet worden geüpload.",
       "remove_attachment": "{name} verwijderen",
       "remove_from_context": "{name} uit de Copilot-context verwijderen",

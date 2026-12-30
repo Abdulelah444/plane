@@ -58,6 +58,8 @@
       "send": "Gönder",
       "uploading": "Yükleniyor…",
       "input_placeholder": "Copilot'a sorun, metin yapıştırın ya da dosya bırakın…",
+      "char_count": "{count} karakter",
+      "of_model_budget": "model bütçesinin",
       "file_upload_failed": "Dosya yüklenemedi.",
       "remove_attachment": "{name} öğesini kaldır",
       "remove_from_context": "{name} öğesini Copilot bağlamından kaldır",

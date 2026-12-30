@@ -58,6 +58,8 @@
       "send": "Отправить",
       "uploading": "Загрузка…",
       "input_placeholder": "Спросите Copilot, вставьте текст или перетащите файл…",
+      "char_count": "{count} символов",
+      "of_model_budget": "от бюджета модели",
       "file_upload_failed": "Не удалось загрузить файл.",
       "remove_attachment": "Удалить {name}",
       "remove_from_context": "Убрать {name} из контекста Copilot",

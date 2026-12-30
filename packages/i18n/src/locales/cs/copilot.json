@@ -58,6 +58,8 @@
       "send": "Odeslat",
       "uploading": "Nahrávání…",
       "input_placeholder": "Zeptejte se Copilota, vložte text nebo přetáhněte soubor…",
+      "char_count": "{count} znaků",
+      "of_model_budget": "z rozpočtu modelu",
       "file_upload_failed": "Soubor se nepodařilo nahrát.",
       "remove_attachment": "Odebrat {name}",
       "remove_from_context": "Odebrat {name} z kontextu Copilota",

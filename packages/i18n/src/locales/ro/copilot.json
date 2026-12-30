@@ -58,6 +58,8 @@
       "send": "Trimite",
       "uploading": "Se încarcă…",
       "input_placeholder": "Întreabă copilotul, lipește text sau plasează un fișier…",
+      "char_count": "{count} caractere",
+      "of_model_budget": "din bugetul modelului",
       "file_upload_failed": "Fișierul nu a putut fi încărcat.",
       "remove_attachment": "Elimină {name}",
       "remove_from_context": "Elimină {name} din contextul copilotului",

@@ -58,6 +58,8 @@
       "send": "Send",
       "uploading": "Uploading…",
       "input_placeholder": "Ask the copilot, paste text, or drop a file…",
+      "char_count": "{count} characters",
+      "of_model_budget": "of model budget",
       "file_upload_failed": "The file could not be uploaded.",
       "remove_attachment": "Remove {name}",
       "remove_from_context": "Remove {name} from the copilot context",

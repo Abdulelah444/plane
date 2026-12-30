@@ -58,6 +58,8 @@
       "send": "전송",
       "uploading": "업로드 중…",
       "input_placeholder": "Copilot에게 질문하거나, 텍스트를 붙여넣거나, 파일을 놓으세요…",
+      "char_count": "{count}자",
+      "of_model_budget": "모델 예산의",
       "file_upload_failed": "파일을 업로드할 수 없습니다.",
       "remove_attachment": "{name} 제거",
       "remove_from_context": "Copilot 컨텍스트에서 {name} 제거",

@@ -58,6 +58,8 @@
       "send": "Kirim",
       "uploading": "Mengunggah…",
       "input_placeholder": "Tanyakan pada copilot, tempel teks, atau seret berkas…",
+      "char_count": "{count} karakter",
+      "of_model_budget": "dari anggaran model",
       "file_upload_failed": "Berkas tidak dapat diunggah.",
       "remove_attachment": "Hapus {name}",
       "remove_from_context": "Hapus {name} dari konteks copilot",

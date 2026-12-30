@@ -58,6 +58,8 @@
       "send": "Enviar",
       "uploading": "Subiendo…",
       "input_placeholder": "Pregunte al Copilot, pegue texto o suelte un archivo…",
+      "char_count": "{count} caracteres",
+      "of_model_budget": "del presupuesto del modelo",
       "file_upload_failed": "No se pudo subir el archivo.",
       "remove_attachment": "Quitar {name}",
       "remove_from_context": "Quitar {name} del contexto del Copilot",

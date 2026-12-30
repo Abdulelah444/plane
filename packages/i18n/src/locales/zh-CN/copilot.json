@@ -58,6 +58,8 @@
       "send": "发送",
       "uploading": "上传中…",
       "input_placeholder": "询问 Copilot、粘贴文本或拖入文件…",
+      "char_count": "{count} 个字符",
+      "of_model_budget": "占模型预算",
       "file_upload_failed": "无法上传该文件。",
       "remove_attachment": "移除 {name}",
       "remove_from_context": "从 Copilot 上下文中移除 {name}",

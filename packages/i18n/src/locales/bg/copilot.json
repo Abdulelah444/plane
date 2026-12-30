@@ -58,6 +58,8 @@
       "send": "Изпрати",
       "uploading": "Качване…",
       "input_placeholder": "Попитайте Copilot, поставете текст или пуснете файл…",
+      "char_count": "{count} знака",
+      "of_model_budget": "от бюджета на модела",
       "file_upload_failed": "Файлът не можа да бъде качен.",
       "remove_attachment": "Премахни {name}",
       "remove_from_context": "Премахни {name} от контекста на Copilot",

@@ -58,6 +58,8 @@
       "send": "Gửi",
       "uploading": "Đang tải lên…",
       "input_placeholder": "Hỏi Copilot, dán văn bản hoặc thả một tệp…",
+      "char_count": "{count} ký tự",
+      "of_model_budget": "trong ngân sách mô hình",
       "file_upload_failed": "Không thể tải tệp lên.",
       "remove_attachment": "Xóa {name}",
       "remove_from_context": "Xóa {name} khỏi ngữ cảnh Copilot",

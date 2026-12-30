@@ -58,6 +58,8 @@
       "send": "送信",
       "uploading": "アップロード中…",
       "input_placeholder": "Copilot に質問、テキストを貼り付け、またはファイルをドロップ…",
+      "char_count": "{count} 文字",
+      "of_model_budget": "モデル予算の",
       "file_upload_failed": "ファイルをアップロードできませんでした。",
       "remove_attachment": "{name} を削除",
       "remove_from_context": "{name} を Copilot のコンテキストから削除",
