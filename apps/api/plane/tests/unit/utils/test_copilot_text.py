@@ -9,6 +9,7 @@ import json
 import pytest
 
 from plane.utils.copilot_text import (
+    current_result_cap,
     markdown_of_html,
     outline_of,
     page_into,
@@ -612,6 +613,23 @@ class TestCopilotPaging:
         assert len(result["text"]) < 5000
         assert result["truncated"] is True
         assert len(serialize_tool_result(result, 300)) <= 300
+
+    def test_result_cap_follows_the_model_context_size(self):
+        from types import SimpleNamespace
+
+        # No explicit setting: the cap is derived from the model's window, not a
+        # flat constant, so a small model gets a small page and a large model a
+        # large one.
+        small = SimpleNamespace(model="gpt-4", context_window=8_192)
+        large = SimpleNamespace(model="gpt-4.1", context_window=1_000_000)
+        assert current_result_cap(small) < current_result_cap(large)
+        assert current_result_cap(small) != current_result_cap(large)
+
+    def test_an_explicit_per_provider_cap_overrides_the_model_default(self):
+        from types import SimpleNamespace
+
+        provider = SimpleNamespace(model="gpt-4.1", context_window=1_000_000, max_result_chars=7_654)
+        assert current_result_cap(provider) == 7_654
 
     def test_serialization_never_cuts_json_mid_string(self):
         raw = serialize_tool_result({"outline": [{"name": "A", "size": 5}], "text": "y" * 5000}, 400)

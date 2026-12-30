@@ -31,9 +31,16 @@ from bs4 import BeautifulSoup, Comment, Declaration, Doctype, NavigableString, P
 
 from plane.utils.comment_marks import strip_comment_marks
 
-# Historical cap, now only the fallback when nothing configures one.
+# Historical cap, now only the fallback when no model is known.
 DEFAULT_RESULT_CHARS = 12_000
 MIN_RESULT_CHARS = 1
+
+# How much of a model's context window one tool result page may use, as a
+# fraction of the window in tokens (converted to characters at 4 chars/token).
+# A small model gets a small page and a large model a large one; an explicit
+# per-provider ``max_result_chars`` always overrides this.
+RESULT_CAP_WINDOW_FRACTION = 1.0 / 8.0
+CHARS_PER_TOKEN = 4
 
 _CAP_ENV_NAMES = (
     "COPILOT_MAX_RESULT_CHARS",
@@ -147,8 +154,33 @@ def provider_result_cap(provider: Any = None) -> Optional[int]:
     return None
 
 
+def _result_cap_for_provider(provider: Any) -> Optional[int]:
+    """A result cap derived from the model's context window, or ``None``.
+
+    A model's page size follows its context size: a tenth of the window in
+    tokens, converted to characters. A provider with no known window (or no
+    provider at all) yields ``None`` so the flat fallback applies.
+    """
+    if provider is None:
+        return None
+    try:
+        from plane.utils.copilot_context import context_window_for
+
+        window = context_window_for(provider)
+    except Exception:  # noqa: BLE001 - a missing model window must not break a read
+        return None
+    if not isinstance(window, int) or window <= 0:
+        return None
+    return max(int(window * RESULT_CAP_WINDOW_FRACTION) * CHARS_PER_TOKEN, MIN_RESULT_CHARS)
+
+
 def current_result_cap(provider: Any = None) -> int:
-    """Effective result cap for the active call."""
+    """Effective result cap for the active call.
+
+    An explicit per-provider ``max_result_chars`` wins; then the request's
+    contextvar; then deployment settings; then a cap derived from the model's
+    context window; and only when none of those is known the flat fallback.
+    """
     provider_cap = provider_result_cap(provider)
     if provider_cap is not None:
         return provider_cap
@@ -158,6 +190,9 @@ def current_result_cap(provider: Any = None) -> int:
     configured = configured_result_cap()
     if configured is not None:
         return configured
+    derived = _result_cap_for_provider(provider)
+    if derived is not None:
+        return derived
     return DEFAULT_RESULT_CHARS
 
 
@@ -1287,6 +1322,11 @@ def page_into(
             low = mid + 1
         else:
             high = mid - 1
+    # Never return an empty page while text remains: a zero-length take would
+    # repeat the same cursor forever. Take one character so the page advances,
+    # then let ``_shrink_payload`` keep the payload under the cap.
+    if not best.get(content_key) and remaining > 0:
+        best = build(1)
     if len(json.dumps(best, default=str)) > limit:
         best = _shrink_payload(best, limit)
     return best
