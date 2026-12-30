@@ -22,8 +22,9 @@ from bs4 import BeautifulSoup
 
 from plane.utils.copilot_text import markdown_of_html
 
-# Stated in the UI: past this, the tail is dropped and the numbers are shown.
-MAX_EXTRACT_CHARS = 200_000
+# The only size limit is on the upload itself; extracted text is never cut, so a
+# large document stays whole and is paged by the reader (paging by section or
+# cursor reaches its last line). A 10 MB upload is the server-protection limit.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 SUPPORTED_EXTENSIONS = (".md", ".markdown", ".txt", ".html", ".htm", ".pdf", ".docx", ".csv", ".json")
@@ -335,8 +336,9 @@ def _from_pdf(data: bytes) -> str:
 def extract_text(*, name: str, data: bytes | None = None, text: str | None = None) -> tuple[str, bool]:
     """Extract text from a file or pasted string.
 
-    Returns ``(text, truncated)``. Truncation is reported with the real numbers by
-    the caller, so the person sees what was dropped rather than a vague warning.
+    Returns ``(text, truncated)``. The text is always whole — it is never cut at
+    a character limit; ``truncated`` stays for callers that report whether the
+    extractor dropped a tail (it never does now, so it is always ``False``).
     """
     text, truncated, _meta = extract_text_with_meta(name=name, data=data, text=text)
     return text, truncated
@@ -347,11 +349,13 @@ def extract_text_with_meta(
 ) -> tuple[str, bool, dict]:
     """Extract text from a file or pasted string, with extraction metadata.
 
-    Returns ``(text, truncated, meta)``. ``meta`` carries ``embedded_content``
-    (whether hidden ``<template>``/``<script>`` content was included),
-    ``visible_chars`` (the length of the visible body text) and ``source_bytes``
-    (the original file size), so a caller can tell the model the file did parse
-    even when its visible text is small.
+    Returns ``(text, truncated, meta)``. The whole extracted text is returned —
+    no character cap — so a reader can page all the way to its last line.
+    ``meta`` carries ``embedded_content`` (whether hidden
+    ``<template>``/``<script>`` content was included), ``visible_chars`` (the
+    length of the visible body text) and ``source_bytes`` (the original file
+    size), so a caller can tell the model the file did parse even when its
+    visible text is small.
     """
     lower = (name or "").lower()
     meta: dict = {"embedded_content": False, "visible_chars": 0, "source_bytes": 0}
@@ -392,8 +396,8 @@ def extract_text_with_meta(
                 # No extension: accept it as text rather than refusing a paste.
                 raw = _clean(decoded)
 
-    truncated = len(raw) > MAX_EXTRACT_CHARS
-    return raw[:MAX_EXTRACT_CHARS], truncated, meta
+    # The text is never cut: a large document stays whole and readers page it.
+    return raw, False, meta
 
 
 def add_hidden_content_meta(payload: dict, meta: dict) -> None:

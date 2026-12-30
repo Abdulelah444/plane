@@ -1037,7 +1037,17 @@ def generate_document(
     "stopped_by": str | None}.
     """
     source_truncated = len(source or "") > MAX_SOURCE_CHARS
-    source = (source or "")[:MAX_SOURCE_CHARS]
+    if source_truncated:
+        # Tell the model plainly, with the numbers, what was left out of the
+        # prompt — never pretend the source is complete.
+        _total_source = len(source)
+        source = (source or "")[:MAX_SOURCE_CHARS] + (
+            f"\n\n[The source document was cut to the first {MAX_SOURCE_CHARS:,} of "
+            f"{_total_source:,} characters; the remaining {_total_source - MAX_SOURCE_CHARS:,} "
+            f"characters are not shown. Say so plainly in a section if it needs them.]"
+        )
+    else:
+        source = source or ""
     selected = {str(key) for key in only} if only is not None else None
 
     sections = hydrate_sections(template)

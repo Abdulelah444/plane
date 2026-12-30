@@ -32,11 +32,11 @@ from plane.db.models.template_generation import (
 from plane.utils.ai_provider import AIProviderError, resolve_provider
 from plane.utils.exception_logger import log_exception
 from plane.utils.source_extraction import (
-    MAX_EXTRACT_CHARS,
     MAX_UPLOAD_BYTES,
     ExtractionError,
     extract_text,
 )
+from plane.utils.template_generation import MAX_SOURCE_CHARS
 from plane.utils.template_generation_job import prepare_sections, request_stop, start_generation
 
 from .base import BaseAPIView
@@ -88,7 +88,7 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
         "source_name": generation.source_name,
         "source_chars": generation.source_chars,
         "source_truncated": generation.source_truncated,
-        "source_limit": MAX_EXTRACT_CHARS,
+        "source_limit": MAX_SOURCE_CHARS,
         "error": generation.error,
         "sections": [_section_payload(row) for row in rows],
     }

@@ -11,7 +11,6 @@ import zipfile
 import pytest
 
 from plane.utils.source_extraction import (
-    MAX_EXTRACT_CHARS,
     ExtractionError,
     extract_text,
 )
@@ -182,10 +181,13 @@ class TestLimits:
             extract_text(name="a.txt", data=big)
         assert "limit is 10 MB" in error.value.message
 
-    def test_a_long_document_reports_truncation(self):
-        text, truncated = extract_text(name="a.txt", data=b"y" * (MAX_EXTRACT_CHARS + 10))
-        assert truncated is True
-        assert len(text) == MAX_EXTRACT_CHARS
+    def test_a_long_document_is_not_cut(self):
+        # Extraction never cuts: the whole text is returned so a reader can page
+        # it to the last line. (Upload size is the only protective limit.)
+        body = b"y" * (200_000 + 10)
+        text, truncated = extract_text(name="a.txt", data=body)
+        assert truncated is False
+        assert len(text) == 200_000 + 10
 
     def test_pasting_a_binary_type_is_refused_with_advice(self):
         with pytest.raises(ExtractionError) as error:
