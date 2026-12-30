@@ -601,7 +601,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const isCopilotAdmin = allowPermissions([EUserPermissions.ADMIN], EUserPermissionsLevel.WORKSPACE, workspaceSlug);
   // The copilot runs only on the user's own provider, so the panel preflights
   // on this instead of erroring mid-chat after the user has typed a question.
-  const { isLoading: isProviderStatusLoading, isPersonalProviderConfigured } = useAIStatus();
+  const { isLoading: isProviderStatusLoading, isPersonalProviderConfigured, contextWindow } = useAIStatus();
   const setupRequired = !isProviderStatusLoading && !isPersonalProviderConfigured;
 
   // The screen context the Copilot would send right now, as removable chips.
@@ -1378,8 +1378,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       <AttachOutline className="size-3.5 shrink-0 text-tertiary" />
                       <span className="min-w-0 truncate">{attachment.name}</span>
                       <span className="shrink-0 text-tertiary">
-                        {attachment.type ? `${attachment.type} · ` : ""}
-                        {formatBytes(attachment.size)}
+                        {attachment.characters !== undefined
+                          ? t("copilot.panel.char_count", { count: attachment.characters.toLocaleString() })
+                          : `${attachment.type ? `${attachment.type} · ` : ""}${formatBytes(attachment.size)}`}
                       </span>
                     </li>
                   ))}
@@ -2152,6 +2153,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     enabled={composerEnabled}
                     onDropFiles={uploadFiles}
                     onPasteFiles={uploadFiles}
+                    contextWindow={contextWindow}
                     onSubmit={() => void handleSend()}
                   />
                   <div className="mt-2 flex items-center justify-between gap-2">

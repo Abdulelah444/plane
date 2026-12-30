@@ -1682,12 +1682,28 @@ export class CopilotStore implements ICopilotStore {
     try {
       // Start the turn in the background, then stream its events from Redis so a
       // dropped connection, reload or closed tab resumes instead of losing it.
-      const { turn_id } = await copilotService.startCopilotTurn(workspaceSlug, {
+      const { turn_id, pasted_attachments } = await copilotService.startCopilotTurn(workspaceSlug, {
         messages,
         context,
         read_memory,
         imported_visuals: this.visualHistory(),
       });
+      // An oversized paste became a chat attachment server-side; surface it as a
+      // chip immediately so the user sees "Pasted text, N characters".
+      if (Array.isArray(pasted_attachments)) {
+        for (const attachment of pasted_attachments) {
+          const entry: TCopilotSessionAttachment = {
+            id: attachment.id,
+            name: attachment.name,
+            type: attachment.type,
+            size: attachment.size,
+            ...(attachment.characters !== undefined ? { characters: attachment.characters } : {}),
+          };
+          if (!this.sessionAttachments.some((existing) => existing.id === entry.id)) {
+            this.sessionAttachments = [...this.sessionAttachments, entry];
+          }
+        }
+      }
       this.activeTurnId = turn_id;
       this.activeTurnSlug = workspaceSlug;
       await copilotService.streamCopilotTurnEvents(workspaceSlug, turn_id, {

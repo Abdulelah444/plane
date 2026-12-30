@@ -40,6 +40,7 @@ import type {
   TCopilotAttachment,
   TCopilotEffectiveAgentSettings,
   TCopilotMyAgentsSettings,
+  TCopilotSessionAttachment,
   TCopilotUserMemory,
   TProjectAgentSettings,
   TProjectAISettings,
@@ -81,10 +82,16 @@ export class AICopilotService extends APIService {
     is_ai_configured: boolean;
     is_personal_provider_configured: boolean;
     provider_count: number;
+    context_window: number | null;
   }> {
     return this.get("/api/users/me/ai-status/")
       .then((response) => response?.data)
-      .catch(() => ({ is_ai_configured: false, is_personal_provider_configured: false, provider_count: 0 }));
+      .catch(() => ({
+        is_ai_configured: false,
+        is_personal_provider_configured: false,
+        provider_count: 0,
+        context_window: null,
+      }));
   }
 
   async retrieveProvider(providerId: string): Promise<TAIProvider> {
@@ -1033,7 +1040,7 @@ export class AICopilotService extends APIService {
        */
       imported_visuals?: TCopilotVisual[];
     }
-  ): Promise<{ turn_id: string }> {
+  ): Promise<{ turn_id: string; pasted_attachments?: TCopilotSessionAttachment[] }> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, data)
       .then((response) => response?.data)
       .catch((error) => {

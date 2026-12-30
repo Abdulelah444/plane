@@ -29,5 +29,8 @@ export const useAIStatus = () => {
     // when the user has configured a personal provider.
     isPersonalProviderConfigured: Boolean(data?.is_personal_provider_configured),
     providerCount: data?.provider_count ?? 0,
+    // The active provider's context window in tokens, for the composer's budget
+    // readout; null when no personal provider is configured.
+    contextWindow: data?.context_window ?? null,
   };
 };

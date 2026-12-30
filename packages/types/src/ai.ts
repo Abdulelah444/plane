@@ -190,6 +190,8 @@ export type TCopilotSessionAttachment = {
   name: string;
   type: string;
   size: number;
+  /** Extracted character count, present for text attachments (e.g. a pasted text). */
+  characters?: number;
 };
 
 export type TAICopilotFeedbackRating = "up" | "down";

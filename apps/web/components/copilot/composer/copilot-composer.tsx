@@ -34,6 +34,8 @@ type Props = {
   onDropFiles?: (files: File[]) => void;
   /** Called with files pasted into the input (images, documents, …). */
   onPasteFiles?: (files: File[]) => void;
+  /** The active provider's context window in tokens, for the budget readout. */
+  contextWindow?: number | null;
 };
 
 /**
@@ -46,7 +48,7 @@ type Props = {
 export function CopilotComposer(props: Props) {
   const { workspaceSlug, value, onChange, inputRef, mentions, onAddMention, onRemoveMention, enabled, onSubmit } =
     props;
-  const { onDropFiles, onPasteFiles } = props;
+  const { onDropFiles, onPasteFiles, contextWindow } = props;
   const { t } = useTranslation();
 
   // The active @// trigger at the caret (null when none is being composed).
@@ -160,6 +162,15 @@ export function CopilotComposer(props: Props) {
 
   const itemCount = trigger?.sigil === "@" ? mentionItems.length : commandItems.length;
 
+  // The character count appears once the message is long, and — when the
+  // provider's context window is known — how much of the model's budget the
+  // message alone would use (a rough 4 chars/token estimate, matching the
+  // server's token estimate).
+  const charCount = value.length;
+  const showCount = charCount >= 2000;
+  const budgetPercent =
+    contextWindow && contextWindow > 0 ? Math.min(100, Math.round((charCount / 4 / contextWindow) * 100)) : null;
+
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       // An open picker owns arrow/Enter/Escape before any send logic.
@@ -266,6 +277,13 @@ export function CopilotComposer(props: Props) {
           }
         }}
       />
+
+      {showCount && (
+        <div className="mt-1 text-right text-caption-xs-regular text-tertiary" data-testid="copilot-char-count">
+          {t("copilot.panel.char_count", { count: charCount.toLocaleString() })}
+          {budgetPercent !== null && ` · ${budgetPercent}% ${t("copilot.panel.of_model_budget")}`}
+        </div>
+      )}
 
       {enabled && trigger?.sigil === "@" && (
         <div className="absolute right-0 bottom-full left-0 mb-1">
