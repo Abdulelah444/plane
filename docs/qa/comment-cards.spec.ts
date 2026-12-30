@@ -42,7 +42,10 @@ const dumpCards = async (page: import("@playwright/test").Page) =>
 test.describe("comment cards @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("three open threads render as cards, never overlapping; the pane keeps them", async ({ page, context }) => {
+  test("three open threads render as cards, never overlapping; the pane hides them and lists them", async ({
+    page,
+    context,
+  }) => {
     test.skip(!SESSION || !PAGE_PATH, "PLAPP_SESSION_COOKIE and PLAPP_PAGE_URL are required");
     await signIn(context);
     await page.goto(`${WEB_URL}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
@@ -58,26 +61,32 @@ test.describe("comment cards @1440", () => {
       expect(sorted[index].top).toBeGreaterThan(sorted[index - 1].top + 20);
     }
 
-    // The comment pane docks beside the document; the cards stay in the margin.
-    await page.getByTestId("page-comments-toggle").click();
+    // The comment pane docks beside the document: the margin cards hide so no
+    // thread shows twice, the highlights in the body stay, and the pane lists
+    // every open thread (one row each, none titled just "Comment").
+    await page.getByTestId("page-comments-toggle").first().click();
     await expect(page.locator('[data-testid="page-thread-panel"][data-variant="docked"]')).toBeVisible();
     await page.waitForTimeout(1200);
-    const open = await dumpCards(page);
-    expect(open.every((card) => card.layout === "card")).toBe(true);
-    expect(open.map((card) => card.id)).toEqual(closed.map((card) => card.id));
+    await expect(page.getByTestId("comment-gutter")).toHaveCount(0);
+    await expect(page.locator(".ProseMirror [data-comment-thread-id]").first()).toBeAttached();
+    const rows = page.locator('[data-testid="page-thread-list-item"]');
+    expect(await rows.count()).toBeGreaterThanOrEqual(3);
+    expect((await rows.first().textContent())?.trim()).not.toBe("Comment");
 
-    // Clicking a card activates it and its anchor shares the accent; the
-    // active card stays level with its own line.
-    const first = open[0];
-    await page.locator(`[data-testid="comment-gutter-bubble"][data-thread-id="${first.id}"] button`).first().click();
+    // Clicking a row scrolls to its anchor, activates it and opens the thread.
+    const firstClosed = closed[0];
+    await rows.first().click();
     await page.waitForTimeout(900);
-    const active = (await dumpCards(page)).find((card) => card.id === first.id)!;
-    expect(active.active).toBe(true);
-    expect(active.expanded).toBe("true");
-    expect(active.top).toBeCloseTo(active.top, 0);
     await expect(
-      page.locator(`.ProseMirror [data-comment-thread-id="${first.id}"].comment-thread-active`).first()
+      page.locator(`.ProseMirror [data-comment-thread-id="${firstClosed.id}"].comment-thread-active`).first()
     ).toBeAttached();
+
+    // Closing the pane restores the cards in the margin; the highlights stay.
+    await page.getByTestId("page-thread-panel-close").click();
+    await page.waitForTimeout(900);
+    const restored = await dumpCards(page);
+    expect(restored.map((card) => card.id)).toEqual(closed.map((card) => card.id));
+    await expect(page.locator(".ProseMirror [data-comment-thread-id]").first()).toBeAttached();
 
     // One switch hides the gutter; the highlights stay.
     await page.getByTestId("page-comments-gutter-toggle").click();

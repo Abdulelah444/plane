@@ -153,6 +153,17 @@
       "show_less": "Mostrar menos",
       "resolved_by": "Resolvido por {name}",
       "unread": "Não lido"
+    },
+    "at_spot": "Em: {text}",
+    "sort": {
+      "position": "Ordem do documento",
+      "newest": "Atividade mais recente"
+    },
+    "filters": {
+      "mentions": "Menciona você"
+    },
+    "panel": {
+      "search": "Pesquisar comentários"
     }
   },
   "page_display_error": {

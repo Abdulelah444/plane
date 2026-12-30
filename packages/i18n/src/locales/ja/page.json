@@ -153,6 +153,17 @@
       "show_less": "折りたたむ",
       "resolved_by": "{name} が解決しました",
       "unread": "未読"
+    },
+    "at_spot": "位置: {text}",
+    "sort": {
+      "position": "ドキュメント順",
+      "newest": "最新の活動"
+    },
+    "filters": {
+      "mentions": "自分へのメンション"
+    },
+    "panel": {
+      "search": "コメントを検索"
     }
   },
   "page_display_error": {

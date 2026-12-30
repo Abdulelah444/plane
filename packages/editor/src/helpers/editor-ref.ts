@@ -25,6 +25,7 @@ import {
   flashCommentThread,
   getCommentThreadAtSelection,
   getCommentThreadLocations,
+  getCommentThreadPositions,
   getSelectedPlainText,
   getSelectionContext,
   revealCommentThread,
@@ -250,6 +251,10 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
     getCommentThreadLocations: () => {
       if (!editor) return [];
       return getCommentThreadLocations(editor);
+    },
+    getCommentThreadPositions: () => {
+      if (!editor) return {};
+      return getCommentThreadPositions(editor);
     },
     getDocumentText: () => {
       if (!editor) return "";

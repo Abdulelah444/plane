@@ -153,6 +153,17 @@
       "show_less": "Zobraziť menej",
       "resolved_by": "Vyriešil {name}",
       "unread": "Neprečítané"
+    },
+    "at_spot": "Na: {text}",
+    "sort": {
+      "position": "Poradie v dokumente",
+      "newest": "Najnovšia aktivita"
+    },
+    "filters": {
+      "mentions": "Spomína ma"
+    },
+    "panel": {
+      "search": "Hľadať komentáre"
     }
   },
   "page_display_error": {

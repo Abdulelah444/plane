@@ -153,6 +153,17 @@
       "show_less": "Daha az göster",
       "resolved_by": "{name} tarafından çözüldü",
       "unread": "Okunmamış"
+    },
+    "at_spot": "Yer: {text}",
+    "sort": {
+      "position": "Belge sırası",
+      "newest": "En yeni etkinlik"
+    },
+    "filters": {
+      "mentions": "Benden bahsediyor"
+    },
+    "panel": {
+      "search": "Yorumlarda ara"
     }
   },
   "page_display_error": {

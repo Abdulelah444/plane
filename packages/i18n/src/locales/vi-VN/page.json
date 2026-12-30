@@ -153,6 +153,17 @@
       "show_less": "Hiển thị ít hơn",
       "resolved_by": "Đã giải quyết bởi {name}",
       "unread": "Chưa đọc"
+    },
+    "at_spot": "Tại: {text}",
+    "sort": {
+      "position": "Thứ tự tài liệu",
+      "newest": "Hoạt động mới nhất"
+    },
+    "filters": {
+      "mentions": "Nhắc đến tôi"
+    },
+    "panel": {
+      "search": "Tìm bình luận"
     }
   },
   "page_display_error": {

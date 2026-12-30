@@ -40,6 +40,10 @@ export type TPageThreadKind = "range" | "spot" | "general";
 /** A thread as the unified stream lists it. */
 export type TPageThreadSummary = TCommentThreadSummary & {
   kind: TPageThreadKind;
+  /** Server timestamp of the thread's newest activity (its last comment). */
+  lastActivityAt?: string;
+  /** Every actor who commented in this thread (for the "Mine" filter). */
+  participantIds?: string[];
 };
 
 /** The anchor shape the create endpoint (and the live mark request) accept. */
@@ -86,6 +90,7 @@ export type TPageCommentThreadsContext = {
   /** The thread hovered in the body or margin; the pane follows it when one is open. */
   hoveredThreadId: string | null;
   /** ProseMirror position of each anchored thread's first mark or spot, for document-order sorting. */
+  getAnchorPositions: () => Record<string, number>;
   /** Mark a thread as hovered (mirrors its highlight in the body and margin). */
   hoverThread: (threadId: string | null) => void;
   openThread: (threadId: string) => void;
@@ -401,6 +406,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         commentCount: entries.length,
         resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
         orphaned: false,
+        lastActivityAt: entries[entries.length - 1]?.comment?.created_at,
+        participantIds: entries.map((entry) => entry.comment.actor),
       };
     });
   }, [commentStore]);
@@ -427,6 +434,16 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   // A page body is collaborative, so whether the quote still exists is decided
   // by the live document; the server reports it when the comment is created.
   const isThreadOrphaned = useCallback((_threadId: string) => false, []);
+
+  const getAnchorPositions = useCallback((): Record<string, number> => {
+    const editor = getEditor();
+    if (!editor) return {};
+    try {
+      return editor.getCommentThreadPositions?.() ?? {};
+    } catch {
+      return {};
+    }
+  }, []);
 
   const resolveThread = useCallback(
     async (threadId: string) => {
@@ -648,7 +665,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
             onCommentThreadHover: hoverThread,
             activeCommentThreadId: activeThreadId,
             expandedCommentThreadId: expandedThreadId,
-            isCommentGutterVisible: isGutterVisible,
+            // While the docked pane is open the margin cards/markers hide so a
+            // thread never shows twice; the highlights in the body stay.
+            isCommentGutterVisible: isGutterVisible && !isPanelOpen,
             renderCommentCard,
             isDraftCommentThread: isDraftThread,
             getCommentThreadLabel: getThreadAuthorLabel,
@@ -663,6 +682,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       activeThreadId,
       expandedThreadId,
       isGutterVisible,
+      isPanelOpen,
       renderCommentCard,
       isDraftThread,
       getThreadAuthorLabel,
@@ -732,6 +752,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isPanelOpen,
       hoveredThreadId,
       hoverThread,
+      getAnchorPositions,
       openThread,
       openThreads,
       closeThread,
@@ -774,6 +795,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isPanelOpen,
       hoveredThreadId,
       hoverThread,
+      getAnchorPositions,
       openThread,
       openThreads,
       closeThread,

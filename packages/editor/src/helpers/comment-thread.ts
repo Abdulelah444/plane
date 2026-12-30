@@ -210,6 +210,35 @@ export function getCommentThreadLocations(editor: Editor): TCommentThreadLocatio
 }
 
 /**
+ * First ProseMirror position of every rendered thread (a spot node or the
+ * first run of text carrying its mark), so the pane can order threads by
+ * where they sit in the document. Uses the live doc, which holds the marks
+ * even while the margin gutter is hidden.
+ */
+export function getCommentThreadPositions(editor: Editor): Record<string, number> {
+  const positions: Record<string, number> = {};
+  try {
+    editor.state.doc.descendants((node, pos) => {
+      const spotId = node.type.name === "commentSpot" ? (node.attrs.threadId as string | null) : null;
+      if (spotId) {
+        if (!(spotId in positions)) positions[spotId] = pos;
+        return false;
+      }
+      if (!node.isText) return undefined;
+      for (const mark of node.marks) {
+        if (mark.type.name !== "comment") continue;
+        const threadId = (mark.attrs.threadId as string | null) ?? null;
+        if (threadId && !(threadId in positions)) positions[threadId] = pos;
+      }
+      return undefined;
+    });
+  } catch {
+    // The view is briefly unmounted while an editor is recreated (Lock/Unlock).
+  }
+  return positions;
+}
+
+/**
  * Apply one thread's comment mark to the current selection.
  *
  * The transaction is tagged with {@link CORE_EDITOR_META.SKIP_ON_CHANGE} so
@@ -314,29 +343,90 @@ export function revealCommentThread(editor: Editor, threadId: string, behavior: 
  * Returns the number of marks restyled.
  */
 export function setResolvedCommentThreads(editor: Editor, threadIds: string[]): number {
-  const view = viewOf(editor);
-  if (!view) return 0;
-  const resolved = new Set(threadIds);
-  let restyled = 0;
-  view.dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
-    const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
-    const shouldResolve = resolved.has(threadId);
-    const currentlyResolved = anchor.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
-    if (shouldResolve && !currentlyResolved) {
-      anchor.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
-      restyled += 1;
-    } else if (!shouldResolve && currentlyResolved) {
-      anchor.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
-      restyled += 1;
+  // The classes live on DOM nodes, not in the document. While the margin
+  // gutter is hidden there is no DOM to find them by, so the doc (whose marks
+  // map positions to anchors) is walked and each anchor located by its position.
+  try {
+    const dom = viewDomOf(editor);
+    if (!dom) return 0;
+    const resolved = new Set(threadIds);
+    const anchorsByThread = new Map<string, HTMLElement[]>();
+    dom.querySelectorAll<HTMLElement>(COMMENT_THREAD_ANY_SELECTOR).forEach((anchor) => {
+      const threadId = anchor.getAttribute(COMMENT_MARK_ATTRIBUTE) ?? "";
+      if (!threadId) return;
+      const list = anchorsByThread.get(threadId) ?? [];
+      list.push(anchor);
+      anchorsByThread.set(threadId, list);
+    });
+    const seen = new Set<string>();
+    let restyled = 0;
+    const restyle = (anchor: HTMLElement, threadId: string) => {
+      seen.add(threadId);
+      const shouldResolve = resolved.has(threadId);
+      const currentlyResolved = anchor.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
+      if (shouldResolve && !currentlyResolved) {
+        anchor.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
+        restyled += 1;
+      } else if (!shouldResolve && currentlyResolved) {
+        anchor.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
+        restyled += 1;
+      }
+    };
+    editor.state.doc.descendants((node, pos) => {
+      const spotId = node.type.name === "commentSpot" ? (node.attrs.threadId as string | null) : null;
+      if (spotId) {
+        try {
+          const domNode = editor.view.nodeDOM(pos);
+          if (domNode instanceof HTMLElement && domNode.getAttribute(COMMENT_MARK_ATTRIBUTE) === spotId) {
+            restyle(domNode, spotId);
+          }
+        } catch {
+          // nodeDOM throws for positions outside the rendered view.
+        }
+        return false;
+      }
+      if (!node.isText) return undefined;
+      for (const mark of node.marks) {
+        if (mark.type.name !== "comment") continue;
+        const threadId = (mark.attrs.threadId as string | null) ?? null;
+        if (!threadId) continue;
+        try {
+          const domNode = editor.view.nodeDOM(pos);
+          if (domNode instanceof HTMLElement && domNode.getAttribute(COMMENT_MARK_ATTRIBUTE) === threadId) {
+            restyle(domNode, threadId);
+          }
+        } catch {
+          // nodeDOM throws for positions outside the rendered view.
+        }
+      }
+      return undefined;
+    });
+    // Anchors the doc walk did not reach (a node view rendering the mark
+    // outside the text positions) fall back to the selector lookup.
+    anchorsByThread.forEach((anchors, threadId) => {
+      if (seen.has(threadId)) return;
+      const shouldResolve = resolved.has(threadId);
+      anchors.forEach((anchor) => {
+        const currentlyResolved = anchor.classList.contains(COMMENT_THREAD_RESOLVED_CLASS);
+        if (shouldResolve && !currentlyResolved) {
+          anchor.classList.add(COMMENT_THREAD_RESOLVED_CLASS);
+          restyled += 1;
+        } else if (!shouldResolve && currentlyResolved) {
+          anchor.classList.remove(COMMENT_THREAD_RESOLVED_CLASS);
+          restyled += 1;
+        }
+      });
+    });
+    if (restyled > 0) {
+      // A no-op transaction tells listeners (the comment gutter) that the
+      // resolved styling changed. It changes no content, so `onChange`/`onUpdate`
+      // stay silent.
+      const tr = editor.state.tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
+      tr.setMeta(CORE_EDITOR_META.COMMENT_RESOLVED, true);
+      editor.view.dispatch(tr);
     }
-  });
-  if (restyled > 0) {
-    // The classes live on DOM nodes, not in the document; a no-op transaction
-    // tells listeners (the comment gutter) that the resolved styling changed.
-    // It changes no content, so `onChange`/`onUpdate` stay silent.
-    const tr = editor.state.tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
-    tr.setMeta(CORE_EDITOR_META.COMMENT_RESOLVED, true);
-    view.dispatch(tr);
+    return restyled;
+  } catch {
+    return 0;
   }
-  return restyled;
 }

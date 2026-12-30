@@ -153,6 +153,17 @@
       "show_less": "Свернуть",
       "resolved_by": "Разрешил {name}",
       "unread": "Непрочитано"
+    },
+    "at_spot": "В: {text}",
+    "sort": {
+      "position": "Порядок в документе",
+      "newest": "Последняя активность"
+    },
+    "filters": {
+      "mentions": "Упоминает меня"
+    },
+    "panel": {
+      "search": "Поиск комментариев"
     }
   },
   "page_display_error": {

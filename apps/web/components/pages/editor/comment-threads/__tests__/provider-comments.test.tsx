@@ -37,6 +37,7 @@ const { storeState, editorState } = vi.hoisted(() => {
     hasCommentThread: vi.fn(() => true),
     removeCommentThread: vi.fn(),
     getSelectionContext: vi.fn(() => ({ prefix: "before", suffix: "after" })),
+    getCommentThreadPositions: vi.fn((): Record<string, number> => ({}) as Record<string, number>),
   };
   return { storeState: state, editorState: editor };
 });
@@ -237,6 +238,25 @@ describe("PageCommentThreadsProvider.submitComment", () => {
       ["g1", "general"],
     ]);
     expect(ctx.getOpenThreadCount()).toBe(3);
+  });
+
+  it("hides the margin gutter while the docked pane is open and restores it on close", () => {
+    renderProvider();
+    expect(ctx.selectionActions.isCommentGutterVisible).toBe(true);
+
+    act(() => ctx.openThreads());
+    expect(ctx.isPanelOpen).toBe(true);
+    expect(ctx.selectionActions.isCommentGutterVisible).toBe(false);
+
+    act(() => ctx.closeThread());
+    expect(ctx.isPanelOpen).toBe(false);
+    expect(ctx.selectionActions.isCommentGutterVisible).toBe(true);
+  });
+
+  it("exposes the threads' anchor positions from the editor", () => {
+    editorState.getCommentThreadPositions = vi.fn(() => ({ r1: 5, s1: 20 }));
+    renderProvider();
+    expect(ctx.getAnchorPositions()).toEqual({ r1: 5, s1: 20 });
   });
 
   it("opens and reveals a thread on a highlight/gutter click", async () => {

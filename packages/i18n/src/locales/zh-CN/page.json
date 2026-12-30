@@ -153,6 +153,17 @@
       "show_less": "收起",
       "resolved_by": "由 {name} 解决",
       "unread": "未读"
+    },
+    "at_spot": "位置：{text}",
+    "sort": {
+      "position": "文档顺序",
+      "newest": "最新活动"
+    },
+    "filters": {
+      "mentions": "提及我"
+    },
+    "panel": {
+      "search": "搜索评论"
     }
   },
   "page_display_error": {

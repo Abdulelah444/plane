@@ -17,6 +17,9 @@ import {
   LinkOutline,
   MoreHorizontalOutline,
   RefreshOutline,
+  SearchOutline,
+  SortAscendingOutline,
+  SortDescendingOutline,
 } from "@makeplane/propel/icons";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Icon } from "@makeplane/propel/components/icon";
@@ -169,6 +172,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     removePendingQuote,
     getCommentsForThread,
     getThreads,
+    getAnchorPositions,
     isThreadResolved,
     isThreadUnread,
     resolveThread,
@@ -190,13 +194,24 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     [selectionActions, askCopilotSelectionAction]
   );
   const { data: currentUser } = useUser();
+  const { getUserDetails: getMemberDetails } = useMember();
   const { getWorkspaceBySlug } = useWorkspace();
   const workspaceId = getWorkspaceBySlug(workspaceSlug)?.id ?? "";
   // Follows live resizes, like the work item panel: full-height aside above
   // 768px, bottom sheet below.
   const windowSize = useSize();
   const isMobile = windowSize[0] < MOBILE_BREAKPOINT;
-  const [filter, setFilter] = useState<"all" | "open" | "resolved">("all");
+  const [filter, setFilter] = useState<ThreadFilter>("open");
+  const [sort, setSort] = useState<ThreadSort>("position");
+  const [query, setQuery] = useState("");
+  // Columns by document position come from the live editor; refreshing when
+  // the pane (re)opens picks up marks placed since.
+  const [anchorPositions, setAnchorPositions] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!isPanelOpen || card) return;
+    setAnchorPositions(getAnchorPositions?.() ?? {});
+    // Re-read when the document changes the list's threads can change with.
+  }, [isPanelOpen, card, activeThreadId, getAnchorPositions]);
   const panelRef = useRef<HTMLElement | null>(null);
 
   // Focus the pane when it opens or the active thread changes, without
@@ -264,9 +279,18 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
 
   if (!isPanelOpen) return null;
 
-  const threads = getThreads().filter((thread) =>
-    filter === "open" ? !thread.resolved : filter === "resolved" ? thread.resolved : true
-  );
+  const threads = buildThreadRows({
+    threads: getThreads(),
+    filter,
+    sort,
+    query,
+    anchorPositions,
+    currentUserId: currentUser?.id,
+    currentUserName: currentUser?.display_name ?? "",
+    getComments: getCommentsForThread,
+    getAuthorName: (actor) => getMemberDetails(actor)?.display_name ?? "",
+    deletedLabel: t("page_comments.labels.comment_deleted"),
+  });
 
   const openThreadAndReveal = (threadId: string) => {
     openThread(threadId);
@@ -385,22 +409,54 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
           />
         </div>
       )}
-      <div className="flex gap-1 overflow-x-auto border-b border-subtle px-3 py-2" role="tablist">
-        {(["all", "open", "resolved"] as const).map((key) => (
+      <div className="flex flex-col gap-2 border-b border-subtle px-3 py-2">
+        <div className="flex items-center gap-2">
+          <label className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm border border-subtle px-2 py-1 focus-within:border-strong">
+            <SearchOutline className="size-3.5 shrink-0 text-tertiary" aria-hidden />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("page_comments.panel.search")}
+              aria-label={t("page_comments.panel.search")}
+              className="min-w-0 flex-1 bg-transparent text-body-xs-regular text-primary outline-none placeholder:text-tertiary"
+              data-testid="page-thread-search"
+            />
+          </label>
           <button
-            key={key}
             type="button"
-            role="tab"
-            aria-selected={filter === key}
-            className={`rounded-sm px-2.5 py-1 text-body-xs-medium whitespace-nowrap ${
-              filter === key ? "bg-surface-2 text-primary" : "text-tertiary hover:text-primary"
-            }`}
-            onClick={() => setFilter(key)}
-            data-testid={`page-thread-filter-${key}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+            onClick={() => setSort(sort === "position" ? "newest" : "position")}
+            aria-pressed={sort === "newest"}
+            title={t(`page_comments.sort.${sort}`)}
+            data-testid="page-thread-sort"
+            data-sort={sort}
           >
-            {t(`issue.comments.thread.filters.${key}`)}
+            {sort === "newest" ? (
+              <SortDescendingOutline className="size-3.5" aria-hidden />
+            ) : (
+              <SortAscendingOutline className="size-3.5" aria-hidden />
+            )}
+            <span className="hidden sm:inline">{t(`page_comments.sort.${sort}`)}</span>
           </button>
-        ))}
+        </div>
+        <div className="flex gap-1 overflow-x-auto" role="tablist">
+          {FILTERS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filter === key}
+              className={`rounded-sm px-2.5 py-1 text-body-xs-medium whitespace-nowrap ${
+                filter === key ? "bg-surface-2 text-primary" : "text-tertiary hover:text-primary"
+              }`}
+              onClick={() => setFilter(key)}
+              data-testid={`page-thread-filter-${key}`}
+            >
+              {key === "mentions" ? t("page_comments.filters.mentions") : t(`issue.comments.thread.filters.${key}`)}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-2" data-testid="page-thread-list">
         {threads.length === 0 ? (
@@ -422,22 +478,48 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               data-testid="page-thread-list-item"
               data-thread-id={thread.threadId}
               data-kind={thread.kind}
+              data-resolved={thread.resolved ? "true" : undefined}
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-start gap-1.5">
                 {isThreadUnread(thread.threadId) && (
                   <span
-                    className="size-1.5 shrink-0 rounded-full bg-accent-primary"
+                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent-primary"
                     data-testid="page-thread-unread-dot"
                     aria-label={t("page_comments.thread.unread")}
                   />
                 )}
-                <span className="block truncate text-body-sm-regular text-secondary">{threadLabel(thread, t)}</span>
-              </span>
-              <span className="mt-1 flex items-center gap-2 text-body-xs-regular text-tertiary">
-                <span data-testid="page-thread-list-item-count">
-                  {thread.commentCount} {thread.commentCount === 1 ? t("common.comment") : t("common.comments")}
+                <span
+                  className="block min-w-0 flex-1 truncate text-body-sm-regular text-secondary"
+                  data-testid="page-thread-list-item-header"
+                >
+                  {threadLabel(thread, t)}
                 </span>
-                {thread.resolved && <span>{t("issue.comments.thread.status.resolved")}</span>}
+                {thread.resolved && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-0.5 text-body-xs-medium text-tertiary"
+                    data-testid="page-thread-list-item-resolved"
+                  >
+                    <CheckDoneOutline className="size-3" aria-hidden />
+                    {t("issue.comments.thread.status.resolved")}
+                  </span>
+                )}
+              </span>
+              <span className="mt-1 flex items-center gap-1.5 text-body-xs-regular text-tertiary">
+                <span className="truncate text-primary" data-testid="page-thread-list-item-author">
+                  {thread.authorName}
+                </span>
+                {thread.createdAt && <CommentTime iso={thread.createdAt} testId="page-thread-list-item-time" />}
+                <span className="shrink-0" data-testid="page-thread-list-item-count">
+                  {thread.replyCount === 1
+                    ? t("page_comments.gutter.reply_one")
+                    : t("page_comments.gutter.reply_other", { count: thread.replyCount })}
+                </span>
+              </span>
+              <span
+                className="mt-1 block truncate text-body-xs-regular text-tertiary"
+                data-testid="page-thread-list-item-opening"
+              >
+                {thread.openingLine}
               </span>
             </button>
           ))
@@ -852,10 +934,147 @@ function PageCommentCard(props: {
   );
 }
 
-/** The one list label: quoted text for a range, "Comment" for a spot, "On this page" for legacy general. */
-function threadLabel(thread: TPageThreadSummary, t: (key: string) => string): string {
+type ThreadFilter = "open" | "resolved" | "mine" | "mentions";
+type ThreadSort = "position" | "newest";
+const FILTERS: ThreadFilter[] = ["open", "resolved", "mine", "mentions"];
+
+/** One thread as the list shows it. */
+type TThreadRow = TPageThreadSummary & {
+  authorName: string;
+  createdAt: string;
+  replyCount: number;
+  openingLine: string;
+  /** The words around a spot's anchor, from its stored context. */
+  spotContext: string;
+  /** Index in the caller's list, the fallback order for threads with no position yet. */
+  order: number;
+};
+
+const htmlToPlainText = (html: string): string =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const openingLineOf = (comment: TPageComment | undefined, deletedLabel: string): string => {
+  if (!comment) return "";
+  if (comment.is_deleted) return deletedLabel;
+  const plain = comment.comment_stripped?.trim() || htmlToPlainText(comment.comment_html ?? "");
+  return plain.length > 120 ? `${plain.slice(0, 120).trimEnd()}…` : plain;
+};
+
+/** The words around a spot's caret: the tail of the prefix and head of the suffix. */
+const spotContextOf = (anchor: TPageCommentAnchor | undefined): string => {
+  if (!anchor) return "";
+  const before = anchor.prefix.trim().split(/\s+/).slice(-3).join(" ");
+  const after = anchor.suffix.trim().split(/\s+/).slice(0, 3).join(" ");
+  return [before, after].filter(Boolean).join(" ");
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether a comment's body mentions a user: a mention chip by id, or "@Name" in its text. */
+const commentMentions = (comment: TPageComment, userId: string | undefined, name: string): boolean => {
+  const html = comment.comment_html ?? "";
+  // A mention node stores the mentioned user's id: <mention-component id="..." entity_identifier="user">.
+  if (userId && new RegExp(`<mention-component[^>]*\\sid="${escapeRegExp(userId)}"`, "i").test(html)) return true;
+  // A plain typed mention ("@Ada") matches the display name in the stripped text or HTML.
+  if (!name) return false;
+  const pattern = new RegExp(`(^|[^\\w@])@${escapeRegExp(name)}(?![\\w-])`, "i");
+  return pattern.test(htmlToPlainText(html)) || pattern.test(comment.comment_stripped ?? "");
+};
+
+/**
+ * The thread list: filters (Open default, Resolved, Mine, Mentions me), search
+ * over comment bodies and quotes, and ordering by document position (default)
+ * or newest activity. Comments keep the store's fetch order (oldest first); a
+ * defensive timestamp sort keeps a reply after the comment it answered.
+ */
+function buildThreadRows(args: {
+  threads: TPageThreadSummary[];
+  filter: ThreadFilter;
+  sort: ThreadSort;
+  query: string;
+  anchorPositions: Record<string, number>;
+  currentUserId: string | undefined;
+  currentUserName: string;
+  getComments: (threadId: string) => TPageComment[];
+  getAuthorName: (actor: string) => string;
+  deletedLabel: string;
+}): TThreadRow[] {
+  const {
+    threads,
+    filter,
+    sort,
+    query,
+    anchorPositions,
+    currentUserId,
+    currentUserName,
+    getComments,
+    getAuthorName,
+    deletedLabel,
+  } = args;
+  const needle = query.trim().toLowerCase();
+  const rows: TThreadRow[] = [];
+  threads.forEach((thread, order) => {
+    // oxlint-disable-next-line no-array-sort -- sorts a copy, never the store
+    const comments = [...getComments(thread.threadId)].sort((a, b) =>
+      a.created_at === b.created_at ? 0 : a.created_at < b.created_at ? -1 : 1
+    );
+    if (needle) {
+      const quote = thread.kind === "range" ? thread.quotedText : "";
+      const bodies = comments
+        .filter((comment) => !comment.is_deleted)
+        .map((comment) => `${comment.comment_stripped ?? ""} ${htmlToPlainText(comment.comment_html ?? "")}`);
+      if (!`${quote} ${bodies.join(" ")}`.toLowerCase().includes(needle)) return;
+    }
+    if (filter === "open" && thread.resolved) return;
+    if (filter === "resolved" && !thread.resolved) return;
+    const participantIds = thread.participantIds ?? comments.map((comment) => comment.actor);
+    if (filter === "mine" && !participantIds.includes(currentUserId ?? "")) return;
+    if (filter === "mentions" && !comments.some((comment) => commentMentions(comment, currentUserId, currentUserName)))
+      return;
+    const root = comments[0];
+    const anchor = comments
+      .flatMap((comment) => comment.anchors ?? [])
+      .find((entry) => entry.thread_id === thread.threadId);
+    rows.push({
+      ...thread,
+      authorName: getAuthorName(thread.authorId) || root?.actor_detail?.display_name || "",
+      createdAt: root?.created_at ?? "",
+      replyCount: Math.max(0, comments.length > 0 ? comments.length - 1 : thread.commentCount - 1),
+      openingLine: openingLineOf(root, deletedLabel),
+      spotContext: spotContextOf(anchor),
+      order,
+    });
+  });
+  rows.sort((a, b) => {
+    if (sort === "newest") {
+      const aTime = a.lastActivityAt ?? a.createdAt;
+      const bTime = b.lastActivityAt ?? b.createdAt;
+      return aTime === bTime ? a.order - b.order : aTime < bTime ? 1 : -1;
+    }
+    const aPos = anchorPositions[a.threadId];
+    const bPos = anchorPositions[b.threadId];
+    if (aPos !== undefined && bPos !== undefined) return aPos - bPos;
+    if (aPos !== undefined) return -1;
+    if (bPos !== undefined) return 1;
+    return a.order - b.order;
+  });
+  return rows;
+}
+
+/** The one list label: quoted text for a range, "At: <words around the spot>" for a spot, "On this page" for legacy general. */
+function threadLabel(
+  thread: TThreadRow | TPageThreadSummary,
+  t: (key: string, params?: Record<string, unknown>) => string
+): string {
   if (thread.kind === "range") return thread.quotedText || t("page_comments.labels.comment");
-  if (thread.kind === "spot") return t("page_comments.labels.comment");
+  if (thread.kind === "spot") {
+    const context = "spotContext" in thread ? thread.spotContext : "";
+    return context ? t("page_comments.at_spot", { text: context }) : t("page_comments.labels.comment");
+  }
   return t("page_comments.labels.general");
 }
 

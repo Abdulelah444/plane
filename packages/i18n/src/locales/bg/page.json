@@ -153,6 +153,17 @@
       "show_less": "Скрий",
       "resolved_by": "Разрешено от {name}",
       "unread": "Непрочетено"
+    },
+    "at_spot": "На: {text}",
+    "sort": {
+      "position": "Според документа",
+      "newest": "Най-скорошна активност"
+    },
+    "filters": {
+      "mentions": "Споменава ме"
+    },
+    "panel": {
+      "search": "Търсене на коментари"
     }
   },
   "page_display_error": {

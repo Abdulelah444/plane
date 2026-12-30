@@ -153,6 +153,17 @@
       "show_less": "Minder weergeven",
       "resolved_by": "Opgelost door {name}",
       "unread": "Ongelezen"
+    },
+    "at_spot": "Bij: {text}",
+    "sort": {
+      "position": "Documentvolgorde",
+      "newest": "Nieuwste activiteit"
+    },
+    "filters": {
+      "mentions": "Vermeldt mij"
+    },
+    "panel": {
+      "search": "Opmerkingen zoeken"
     }
   },
   "page_display_error": {

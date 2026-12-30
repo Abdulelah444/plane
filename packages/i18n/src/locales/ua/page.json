@@ -153,6 +153,17 @@
       "show_less": "Згорнути",
       "resolved_by": "Вирішив {name}",
       "unread": "Непрочитано"
+    },
+    "at_spot": "В: {text}",
+    "sort": {
+      "position": "Порядок у документі",
+      "newest": "Остання активність"
+    },
+    "filters": {
+      "mentions": "Згадує мене"
+    },
+    "panel": {
+      "search": "Пошук коментарів"
     }
   },
   "page_display_error": {

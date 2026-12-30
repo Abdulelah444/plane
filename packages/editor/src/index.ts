@@ -27,6 +27,7 @@ export {
   flashCommentThread,
   getCommentThreadAtSelection,
   getCommentThreadLocations,
+  getCommentThreadPositions,
   getSelectedPlainText,
   getSelectionContext,
   getCommentTargetAtSelection,

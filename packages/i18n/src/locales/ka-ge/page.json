@@ -153,6 +153,17 @@
       "show_less": "ნაკლების ჩვენება",
       "resolved_by": "გადაჭრა {name}-მა",
       "unread": "წაუკითხავი"
+    },
+    "at_spot": "ზე: {text}",
+    "sort": {
+      "position": "დოკუმენტის თანმიმდევრობა",
+      "newest": "უახლესი აქტივობა"
+    },
+    "filters": {
+      "mentions": "მომიხსენიებს"
+    },
+    "panel": {
+      "search": "კომენტარების ძიება"
     }
   },
   "page_display_error": {

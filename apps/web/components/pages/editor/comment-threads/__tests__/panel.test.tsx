@@ -50,6 +50,8 @@ const panel = vi.hoisted(() => ({
     commentCount: number;
     resolved: boolean;
     orphaned: boolean;
+    lastActivityAt?: string;
+    participantIds?: string[];
   }>,
   comments: {} as Record<string, TPageComment[]>,
   resolved: {} as Record<string, boolean>,
@@ -72,6 +74,7 @@ const panel = vi.hoisted(() => ({
   deleteThread: vi.fn(),
   isThreadUnread: (_threadId: string): boolean => false,
   setEditorRef: vi.fn(),
+  anchorPositions: {} as Record<string, number>,
 }));
 
 vi.mock("../provider", () => {
@@ -79,6 +82,7 @@ vi.mock("../provider", () => {
     ...panel,
     selectionActions: {},
     getCommentsForThread: (threadId: string) => panel.comments[threadId] ?? [],
+    getAnchorPositions: () => panel.anchorPositions,
     getThreads: () => panel.threads,
     getOpenThreadCount: () => panel.openCount,
     isThreadResolved: (threadId: string) => Boolean(panel.resolved[threadId]),
@@ -125,7 +129,12 @@ import { PageNewCommentButton } from "../new-comment";
 import { PageCommentPanel } from "../panel";
 import { PageCommentsToggle } from "../toggle";
 
-const makeComment = (id: string, threadId: string, body: string): TPageComment => ({
+const makeComment = (
+  id: string,
+  threadId: string,
+  body: string,
+  overrides: Partial<TPageComment> = {}
+): TPageComment => ({
   id,
   page: "page-1",
   actor: "u1",
@@ -137,6 +146,27 @@ const makeComment = (id: string, threadId: string, body: string): TPageComment =
   resolved_by: null,
   created_at: "2026-12-29T00:00:00Z",
   updated_at: "2026-12-29T00:00:00Z",
+  ...overrides,
+});
+
+const makeRangeAnchor = (threadId: string, quotedText: string): TPageComment["anchors"][number] => ({
+  thread_id: threadId,
+  kind: "range",
+  quoted_text: quotedText,
+  prefix: "",
+  suffix: "",
+  resolved_at: null,
+  resolved_by: null,
+});
+
+const makeSpotAnchor = (threadId: string, prefix: string, suffix: string): TPageComment["anchors"][number] => ({
+  thread_id: threadId,
+  kind: "spot",
+  quoted_text: "",
+  prefix,
+  suffix,
+  resolved_at: null,
+  resolved_by: null,
 });
 
 const renderPanel = () => render(<PageCommentPanel workspaceSlug="acme" projectId="p1" pageId="page-1" />);
@@ -156,6 +186,7 @@ describe("PageCommentPanel", () => {
     panel.hoverThread.mockReset();
     panel.revealThread.mockReset();
     panel.closeThread.mockReset();
+    panel.anchorPositions = {};
   });
 
   it("renders as a docked pane with no backdrop and no aria-modal", () => {
@@ -180,7 +211,7 @@ describe("PageCommentPanel", () => {
     expect(screen.queryByText("Discussion")).toBeNull();
   });
 
-  it("lists a range, a spot and a legacy general thread in one stream with labels and counts", () => {
+  it("lists one row per open thread with quoted text, spot words, author, opening line and reply count", () => {
     panel.threads = [
       {
         threadId: "r1",
@@ -190,6 +221,8 @@ describe("PageCommentPanel", () => {
         commentCount: 2,
         resolved: false,
         orphaned: false,
+        participantIds: ["u1", "u2"],
+        lastActivityAt: "2026-12-29T01:00:00Z",
       },
       {
         threadId: "s1",
@@ -199,28 +232,207 @@ describe("PageCommentPanel", () => {
         commentCount: 1,
         resolved: false,
         orphaned: false,
+        participantIds: ["u1"],
+        lastActivityAt: "2026-12-29T00:00:00Z",
       },
       {
-        threadId: "g1",
-        kind: "general",
+        threadId: "x1",
+        kind: "range",
         quotedText: "",
         authorId: "u1",
-        commentCount: 3,
-        resolved: false,
+        commentCount: 1,
+        resolved: true,
         orphaned: false,
+        participantIds: ["u1"],
+        lastActivityAt: "2026-12-29T00:00:00Z",
       },
     ];
+    panel.comments = {
+      r1: [
+        makeComment("c1", "r1", "Move it to the afternoon", { anchors: [makeRangeAnchor("r1", "Friday at noon")] }),
+        makeComment("c2", "r1", "Sure", { actor: "u2" }),
+      ],
+      s1: [makeComment("c3", "s1", "Typo here", { anchors: [makeSpotAnchor("s1", "open the", "fore the review")] })],
+      x1: [makeComment("c4", "x1", "Done")],
+    };
     renderPanel();
 
     const list = screen.getByTestId("page-thread-list");
     const items = within(list).getAllByTestId("page-thread-list-item");
-    expect(items).toHaveLength(3);
+    // Default filter is Open: the resolved thread is hidden.
+    expect(items).toHaveLength(2);
+    // Default sort is document order, falling back to the incoming order.
     expect(items[0].textContent).toContain("Friday at noon");
-    expect(items[0].textContent).toContain("2 Comments");
-    expect(items[1].textContent).toContain("Comment");
-    expect(items[1].textContent).toContain("1 Comment");
-    expect(items[2].textContent).toContain("On this page");
-    expect(items[2].textContent).toContain("3 Comments");
+    expect(items[0].textContent).toContain("Ada");
+    expect(items[0].textContent).toContain("Move it to the afternoon");
+    expect(within(items[0]).getByTestId("page-thread-list-item-count").textContent).toBe("1 reply");
+    expect(within(items[0]).getByTestId("page-thread-list-item-time").getAttribute("title")).toMatch(/Dec 29, 2026/);
+    expect(items[1].textContent).toContain("At: open the fore the review");
+    expect(items[1].textContent).toContain("Typo here");
+    // No row is titled just "Comment" for a spot that has context.
+    expect(items[1].textContent).not.toBe("Comment");
+  });
+
+  it("sorts by document position by default and by newest activity on demand", async () => {
+    panel.anchorPositions = { late: 80, early: 10 };
+    panel.threads = [
+      {
+        threadId: "early",
+        kind: "range",
+        quotedText: "First in doc",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        lastActivityAt: "2026-12-29T00:00:00Z",
+      },
+      {
+        threadId: "late",
+        kind: "range",
+        quotedText: "Later in doc",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        lastActivityAt: "2026-12-29T05:00:00Z",
+      },
+    ];
+    const user = userEvent.setup();
+    renderPanel();
+
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "early",
+      "late",
+    ]);
+
+    await user.click(screen.getByTestId("page-thread-sort"));
+    expect(screen.getByTestId("page-thread-sort").getAttribute("data-sort")).toBe("newest");
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "late",
+      "early",
+    ]);
+  });
+
+  it("filters to Resolved, Mine and Mentions me", async () => {
+    panel.threads = [
+      {
+        threadId: "mine",
+        kind: "range",
+        quotedText: "Mine",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        participantIds: ["u1"],
+      },
+      {
+        threadId: "theirs",
+        kind: "range",
+        quotedText: "Theirs",
+        authorId: "u2",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        participantIds: ["u2"],
+      },
+      {
+        threadId: "done",
+        kind: "range",
+        quotedText: "Done",
+        authorId: "u2",
+        commentCount: 1,
+        resolved: true,
+        orphaned: false,
+        participantIds: ["u2"],
+      },
+    ];
+    panel.comments = {
+      theirs: [makeComment("c1", "theirs", "Hey @Ada, can you look?", { actor: "u2" })],
+      mine: [makeComment("c2", "mine", "My thread")],
+      done: [makeComment("c3", "done", "Resolved thing")],
+    };
+    const user = userEvent.setup();
+    renderPanel();
+
+    // Open is the default.
+    expect(screen.getByTestId("page-thread-filter-open").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getAllByTestId("page-thread-list-item")).toHaveLength(2);
+
+    await user.click(screen.getByTestId("page-thread-filter-resolved"));
+    expect(screen.getByTestId("page-thread-list-item-resolved")).toBeTruthy();
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "done",
+    ]);
+
+    await user.click(screen.getByTestId("page-thread-filter-mine"));
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "mine",
+    ]);
+
+    await user.click(screen.getByTestId("page-thread-filter-mentions"));
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "theirs",
+    ]);
+  });
+
+  it("searches over comment text and quotes", async () => {
+    panel.threads = [
+      {
+        threadId: "q",
+        kind: "range",
+        quotedText: "Monday deadline",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+      {
+        threadId: "b",
+        kind: "range",
+        quotedText: "Other",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    panel.comments = {
+      q: [makeComment("c1", "q", "Agreed")],
+      b: [makeComment("c2", "b", "Let us ship the draft")],
+    };
+    const user = userEvent.setup();
+    renderPanel();
+
+    const search = screen.getByTestId("page-thread-search");
+    await user.type(search, "deadline");
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "q",
+    ]);
+
+    await user.clear(search);
+    await user.type(search, "ship the draft");
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "b",
+    ]);
+  });
+
+  it("shows an unread dot on a thread marked unread", () => {
+    panel.threads = [
+      {
+        threadId: "u",
+        kind: "spot",
+        quotedText: "",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+      },
+    ];
+    panel.comments = { u: [makeComment("c1", "u", "Ping", { anchors: [makeSpotAnchor("u", "before", "after")] })] };
+    panel.isThreadUnread = (threadId: string) => threadId === "u";
+    renderPanel();
+    expect(screen.getByTestId("page-thread-unread-dot")).toBeTruthy();
+    panel.isThreadUnread = () => false;
   });
 
   it("opens and reveals a thread when clicked in the stream", async () => {

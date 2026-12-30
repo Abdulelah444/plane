@@ -153,6 +153,17 @@
       "show_less": "Weniger anzeigen",
       "resolved_by": "Aufgelöst von {name}",
       "unread": "Ungelesen"
+    },
+    "at_spot": "Bei: {text}",
+    "sort": {
+      "position": "Dokumentreihenfolge",
+      "newest": "Neueste Aktivität"
+    },
+    "filters": {
+      "mentions": "Erwähnt mich"
+    },
+    "panel": {
+      "search": "Kommentare durchsuchen"
     }
   },
   "page_display_error": {

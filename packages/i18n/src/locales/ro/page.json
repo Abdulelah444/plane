@@ -153,6 +153,17 @@
       "show_less": "Afișează mai puțin",
       "resolved_by": "Rezolvat de {name}",
       "unread": "Necitit"
+    },
+    "at_spot": "La: {text}",
+    "sort": {
+      "position": "Ordinea din document",
+      "newest": "Activitatea cea mai recentă"
+    },
+    "filters": {
+      "mentions": "Mă menționează"
+    },
+    "panel": {
+      "search": "Caută comentarii"
     }
   },
   "page_display_error": {

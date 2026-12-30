@@ -153,6 +153,17 @@
       "show_less": "접기",
       "resolved_by": "{name}님이 해결했습니다",
       "unread": "읽지 않음"
+    },
+    "at_spot": "위치: {text}",
+    "sort": {
+      "position": "문서 순서",
+      "newest": "최근 활동"
+    },
+    "filters": {
+      "mentions": "나를 언급"
+    },
+    "panel": {
+      "search": "댓글 검색"
     }
   },
   "page_display_error": {

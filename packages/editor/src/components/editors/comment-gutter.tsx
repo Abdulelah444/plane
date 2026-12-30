@@ -88,6 +88,12 @@ export function CommentGutter({
   const heightsRef = useRef<Record<string, number>>({});
   const expandedThreadIdRef = useRef<string | null>(expandedThreadId);
   expandedThreadIdRef.current = expandedThreadId;
+  // While the gutter is hidden (the docked pane lists every thread) keep the
+  // last layout on screen, so resizing or rescanning behind a closed pane
+  // never rebuilds the cards.
+  const shownCardsRef = useRef<TCommentGutterBubble[]>([]);
+  const shownLeftRef = useRef(0);
+  const shownTopBoundRef = useRef(0);
 
   const measure = useCallback(() => {
     if (editor.isDestroyed) return;
@@ -146,6 +152,17 @@ export function CommentGutter({
       const height = card.offsetHeight || card.getBoundingClientRect().height;
       heights[id] = height > 0 ? height : (heightsRef.current[id] ?? CARD_HEADER_HEIGHT);
     });
+
+    const resolvedState = measured.map((item): [string, boolean] => [item.threadId, item.resolved]);
+    if (hidden) {
+      // Hidden for the docked pane: nothing to place, and the cards' last
+      // layout is kept for when the pane closes.
+      lastSignatureRef.current = "";
+      lastResolvedRef.current = resolvedState;
+      // No state updates here: the DOM is gone while hidden, so the last
+      // rendered layout needs no rebuild and re-rendering would loop.
+      return;
+    }
 
     // The card sits in the margin to the right of the text column, inside the
     // editor container: there is room when the viewport leaves that much space
@@ -217,7 +234,6 @@ export function CommentGutter({
     // Markers never sit above the text column's top (the title area).
     const nextTopBound = Math.max(0, pmRect.top - gutterRect.top);
     const signature = `${hidden}|${Math.round(nextLeft)}|${Math.round(nextTopBound)}|${Math.round(viewportWidth)}|${nextSignature}`;
-    const resolvedState = measured.map((item): [string, boolean] => [item.threadId, item.resolved]);
     const resolvedChanged =
       resolvedState.length !== lastResolvedRef.current.length ||
       resolvedState.some(
@@ -228,6 +244,9 @@ export function CommentGutter({
     lastSignatureRef.current = signature;
     lastResolvedRef.current = resolvedState;
     heightsRef.current = heights;
+    shownCardsRef.current = nextCards;
+    shownLeftRef.current = nextLeft;
+    shownTopBoundRef.current = nextTopBound;
     setResolvedIds(resolvedState.filter(([, resolved]) => resolved).map(([id]) => id));
     setLeft(nextLeft);
     setTopBoundState(nextTopBound);

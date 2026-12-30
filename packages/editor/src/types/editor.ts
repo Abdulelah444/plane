@@ -230,6 +230,8 @@ export type CoreEditorRefApi = {
   revealCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
   /** Drop the highlight on resolved threads; returns the number of marks restyled. */
   setResolvedCommentThreads: (threadIds: string[]) => number;
+  /** ProseMirror position of each rendered thread's first mark or spot, for document order. */
+  getCommentThreadPositions?: () => Record<string, number>;
   /** Mark one thread's range/spot active (hover/focus sync with the margin and pane). */
   setActiveCommentThread: (threadId: string | null) => void;
   /** Give rendered marks/spots per-thread accessible labels. */

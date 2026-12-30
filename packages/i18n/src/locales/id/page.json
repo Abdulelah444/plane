@@ -153,6 +153,17 @@
       "show_less": "Tampilkan lebih sedikit",
       "resolved_by": "Diselesaikan oleh {name}",
       "unread": "Belum dibaca"
+    },
+    "at_spot": "Di: {text}",
+    "sort": {
+      "position": "Urutan dokumen",
+      "newest": "Aktivitas terbaru"
+    },
+    "filters": {
+      "mentions": "Menyebut saya"
+    },
+    "panel": {
+      "search": "Cari komentar"
     }
   },
   "page_display_error": {

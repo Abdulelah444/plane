@@ -15,6 +15,7 @@ import {
   getSelectionContext,
   getCommentThreadAtSelection,
   getCommentThreadLocations,
+  getCommentThreadPositions,
   setCommentThreadOnSelection,
   removeCommentThread,
   revealCommentThread,
@@ -45,6 +46,26 @@ afterEach(() => {
 });
 
 describe("comment-thread helpers", () => {
+  it("lists each thread's first position in the document (marks and spots)", () => {
+    const instance = createEditor(
+      '<p><mark data-comment-thread-id="r1">one</mark> two <comment-spot data-comment-thread-id="s1"></comment-spot>three <mark data-comment-thread-id="r2">four</mark> <mark data-comment-thread-id="r1">five</mark></p>'
+    );
+    const positions = getCommentThreadPositions(instance);
+    expect(Object.keys(positions).toSorted()).toEqual(["r1", "r2", "s1"]);
+    expect(positions.r1).toBeLessThan(positions.s1);
+    expect(positions.s1).toBeLessThan(positions.r2);
+  });
+
+  it("keeps resolved styling applied while the gutter is hidden", () => {
+    const instance = createEditor(
+      '<p><mark data-comment-thread-id="r1">a</mark> <mark data-comment-thread-id="r2">b</mark></p>'
+    );
+    expect(setResolvedCommentThreads(instance, ["r1"])).toBe(1);
+    const marks = instance.view.dom.querySelectorAll<HTMLElement>("mark[data-comment-thread-id]");
+    expect(marks[0].classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(true);
+    expect(marks[1].classList.contains(COMMENT_THREAD_RESOLVED_CLASS)).toBe(false);
+  });
+
   it("returns the plain text of the selection", () => {
     const instance = createEditor("<p>Hello world</p>");
     instance.commands.setTextSelection({ from: 1, to: 6 });

@@ -153,6 +153,17 @@
       "show_less": "Zobrazit méně",
       "resolved_by": "Vyřešil {name}",
       "unread": "Nepřečtené"
+    },
+    "at_spot": "Na: {text}",
+    "sort": {
+      "position": "Pořadí v dokumentu",
+      "newest": "Nejnovější aktivita"
+    },
+    "filters": {
+      "mentions": "Zmiňuje mě"
+    },
+    "panel": {
+      "search": "Hledat komentáře"
     }
   },
   "page_display_error": {
