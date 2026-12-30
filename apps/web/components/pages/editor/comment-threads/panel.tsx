@@ -618,7 +618,7 @@ function PageThreadComments(props: {
     const isBot = Boolean(comment.actor_detail?.is_bot);
     // A bot reply with no body yet is the Copilot still working on its answer:
     // the server-stamped comment row is the thinking state.
-    if (isBot && !comment.is_deleted && !(comment.comment_html ?? "").trim()) {
+    if (isBot && !comment.is_deleted && !htmlToPlainText(comment.comment_html ?? "").trim()) {
       return (
         <div
           key={comment.id}
