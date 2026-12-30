@@ -86,7 +86,7 @@ class UserAIProviderSerializer(BaseSerializer):
         # was requested; list responses stay cheap.
         return self.context.get("endpoint_reachable")
 
-    def get_result_cap(self, obj: UserAIProvider) -> int:
+    def get_result_cap(self, obj: UserAIProvider) -> int | None:
         return obj.max_result_chars
 
     def to_internal_value(self, data):

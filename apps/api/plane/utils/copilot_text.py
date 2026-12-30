@@ -157,9 +157,10 @@ def provider_result_cap(provider: Any = None) -> Optional[int]:
 def _result_cap_for_provider(provider: Any) -> Optional[int]:
     """A result cap derived from the model's context window, or ``None``.
 
-    A model's page size follows its context size: a tenth of the window in
-    tokens, converted to characters. A provider with no known window (or no
-    provider at all) yields ``None`` so the flat fallback applies.
+    A model's page size follows its context size: an eighth of the window in
+    tokens (``RESULT_CAP_WINDOW_FRACTION``), converted to characters. A provider
+    with no known window (or no provider at all) yields ``None`` so the flat
+    fallback applies.
     """
     if provider is None:
         return None

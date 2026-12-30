@@ -48,8 +48,9 @@ class UserAIProvider(BaseModel):
     task_overrides = models.JSONField(default=list, blank=True)
     is_default = models.BooleanField(default=False)
     # Long tool results (descriptions, vault files) page to fit this cap.
-    # Configured per provider instead of a global hard-coded truncation.
-    max_result_chars = models.PositiveIntegerField(default=12000)
+    # Blank means "not chosen": the cap is derived from the model's context
+    # window (see ``copilot_text.current_result_cap``). An explicit value wins.
+    max_result_chars = models.PositiveIntegerField(null=True, blank=True)
     # Cap on completion length, in tokens. Blank means the provider's default:
     # the request is sent without ``max_tokens`` and whatever the provider picks
     # applies. Temperature is deliberately not configurable here — it is left to

@@ -44,6 +44,10 @@ AGENT_SUGGESTIONS_TASK_KEY = "suggestions"
 
 OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
+# The old ``UserAIProvider.max_result_chars`` column default. A saved row still
+# holding it means "never chosen" — the cap is derived from the model instead.
+LEGACY_DEFAULT_RESULT_CHARS = 12000
+
 
 class AIProviderError(Exception):
     """Raised when a provider cannot be resolved or is misconfigured."""
@@ -63,7 +67,10 @@ class ResolvedAIProvider:
     label: str
     source: str  # "user" | "instance"
     provider_id: Optional[str] = None
-    max_result_chars: int = 12000
+    # Cap on one tool-result page, in characters. ``None`` means "not chosen":
+    # the cap is derived from the model's context window (see
+    # ``copilot_text.current_result_cap``). An explicit value always wins.
+    max_result_chars: Optional[int] = None
     # Cap on completion length in tokens; None means "provider default" and the
     # request omits ``max_tokens`` entirely.
     max_tokens: Optional[int] = None
@@ -79,7 +86,7 @@ class ResolvedAIProvider:
         label: str,
         source: str,
         provider_id: Optional[str] = None,
-        max_result_chars: int = 12000,
+        max_result_chars: Optional[int] = None,
         max_tokens: Optional[int] = None,
         context_window: Optional[int] = None,
         **kwargs,
@@ -95,7 +102,7 @@ class ResolvedAIProvider:
             "tool_result_limit",
             "max_tool_result_chars",
         ):
-            if alias in kwargs and max_result_chars == 12000:
+            if alias in kwargs and max_result_chars is None:
                 max_result_chars = kwargs.pop(alias)
         object.__setattr__(self, "base_url", base_url)
         object.__setattr__(self, "model", model)
@@ -103,7 +110,7 @@ class ResolvedAIProvider:
         object.__setattr__(self, "label", label)
         object.__setattr__(self, "source", source)
         object.__setattr__(self, "provider_id", provider_id)
-        object.__setattr__(self, "max_result_chars", int(max_result_chars or 12000))
+        object.__setattr__(self, "max_result_chars", int(max_result_chars) if max_result_chars else None)
         object.__setattr__(self, "max_tokens", max_tokens)
         object.__setattr__(self, "context_window", context_window)
 
@@ -111,8 +118,21 @@ class ResolvedAIProvider:
         return bool(self.base_url and self.model)
 
     @property
-    def result_cap(self) -> int:
+    def result_cap(self) -> Optional[int]:
         return self.max_result_chars
+
+
+def _effective_max_result_chars(value) -> Optional[int]:
+    """A provider's configured result cap, or ``None`` when it is not set.
+
+    The old column default was 12000, indistinguishable from someone choosing
+    12000; both mean "unset" here, so the cap is derived from the model's
+    context window. The data migration clears those rows to NULL as well.
+    """
+    if not value:
+        return None
+    number = int(value)
+    return None if number == LEGACY_DEFAULT_RESULT_CHARS else number
 
 
 def _instance_provider() -> Optional[ResolvedAIProvider]:
@@ -132,7 +152,7 @@ def _instance_provider() -> Optional[ResolvedAIProvider]:
 
         base_url = SUPPORTED_BASE_URLS.get(provider, OPENAI_DEFAULT_BASE_URL)
 
-    from plane.utils.copilot_text import DEFAULT_RESULT_CHARS, configured_result_cap
+    from plane.utils.copilot_text import configured_result_cap
 
     return ResolvedAIProvider(
         base_url=base_url,
@@ -140,7 +160,7 @@ def _instance_provider() -> Optional[ResolvedAIProvider]:
         api_key=api_key,
         label=f"Instance ({provider or 'openai'})",
         source="instance",
-        max_result_chars=configured_result_cap() or DEFAULT_RESULT_CHARS,
+        max_result_chars=configured_result_cap(),
     )
 
 
@@ -169,8 +189,6 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         # the instance provider rather than failing the whole request.
         return None
 
-    from plane.utils.copilot_text import DEFAULT_RESULT_CHARS
-
     return ResolvedAIProvider(
         base_url=provider.base_url or OPENAI_DEFAULT_BASE_URL,
         model=provider.model,
@@ -178,7 +196,7 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         label=provider.label or provider.kind,
         source="user",
         provider_id=str(provider.id),
-        max_result_chars=getattr(provider, "max_result_chars", None) or DEFAULT_RESULT_CHARS,
+        max_result_chars=_effective_max_result_chars(getattr(provider, "max_result_chars", None)),
         max_tokens=getattr(provider, "max_tokens", None),
         context_window=getattr(provider, "context_window", None),
     )
