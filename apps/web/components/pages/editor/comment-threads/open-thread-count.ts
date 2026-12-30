@@ -61,3 +61,26 @@ export function usePageOpenThreadCount(
   });
   return data ?? 0;
 }
+
+/** SWR key for a page's unread-comment count (the badge on the page and its Comments button). */
+export const pageUnreadCountKey = (workspaceSlug: string, projectId: string, pageId: string) =>
+  `PAGE_COMMENT_UNREAD_COUNT_${workspaceSlug}_${projectId}_${pageId}`;
+
+/** The current user's unread comment count for a page, from the notification system. */
+export function usePageUnreadCount(
+  workspaceSlug: string | undefined,
+  projectId: string | undefined,
+  pageId: string | null | undefined
+): number {
+  const key = pageId && workspaceSlug && projectId ? pageUnreadCountKey(workspaceSlug, projectId, pageId) : null;
+  const { data } = useSWR(key, async () => {
+    if (!pageId || !workspaceSlug || !projectId) return 0;
+    try {
+      const { count } = await pageCommentService.fetchUnreadThreads(workspaceSlug, projectId, pageId);
+      return count;
+    } catch {
+      return 0;
+    }
+  });
+  return data ?? 0;
+}

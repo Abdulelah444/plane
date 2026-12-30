@@ -17,7 +17,7 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from plane.bgtasks.page_notification_task import page_comment_notifications
+from plane.bgtasks.page_notification_task import page_comment_notifications, page_comment_resolved_notifications
 from plane.bgtasks.page_transaction_task import page_transaction
 from plane.db.models import (
     EmailNotificationLog,
@@ -29,6 +29,7 @@ from plane.db.models import (
     ProjectMember,
     ProjectPage,
     User,
+    UserFavorite,
     UserNotificationPreference,
     WorkspaceMember,
 )
@@ -270,19 +271,92 @@ class TestCommentNotifications:
         _comment_notifications(page, project, comment, comment.thread_id, create_user, comment.comment_html)
         assert not Notification.objects.filter(receiver=other, entity_identifier=page.id).exists()
 
-    def test_comment_preference_off_skips_email_only(self, workspace, project, page, create_user):
+    def test_comment_notifications_send_no_email(self, workspace, project, page, create_user):
         first = _make_member(workspace, project)
-        preference = UserNotificationPreference.objects.get(user=first)
-        preference.comment = False
-        preference.save(update_fields=["comment"])
         root = self._comment(page, create_user, "<p>root</p>")
         reply = self._comment(page, first, "<p>reply</p>", thread_id=root.thread_id)
-        # Reply by `first` -> owner (create_user) is in thread? create_user authored root, so
-        # create_user is a thread participant and gets the reply notification.
+        # Reply by `first` -> create_user authored root, so create_user is a
+        # thread participant and gets the reply notification.
         _comment_notifications(page, project, reply, root.thread_id, first, reply.comment_html)
         assert Notification.objects.filter(receiver=create_user, entity_identifier=page.id).exists()
-        # create_user has comment preference on by default -> email log exists.
-        assert EmailNotificationLog.objects.filter(receiver=create_user, entity_identifier=page.id).exists()
+        # Comment notifications are in-app only: no email log is ever created.
+        assert not EmailNotificationLog.objects.filter(receiver=create_user, entity_identifier=page.id).exists()
+
+    def test_new_thread_notifies_followers(self, workspace, project, page, create_user):
+        follower = _make_member(workspace, project)
+        UserFavorite.objects.create(
+            workspace=workspace,
+            user=follower,
+            entity_type="page",
+            entity_identifier=page.id,
+            name=page.name,
+        )
+        commenter = _make_member(workspace, project)
+        comment = self._comment(page, commenter, "<p>First thought</p>")
+        _comment_notifications(page, project, comment, comment.thread_id, commenter, comment.comment_html)
+
+        # The follower hears about the new thread, alongside the owner.
+        assert Notification.objects.filter(
+            receiver=follower, entity_identifier=page.id, data__type="page_comment"
+        ).exists()
+        assert Notification.objects.filter(
+            receiver=create_user, entity_identifier=page.id, data__type="page_comment"
+        ).exists()
+
+    def test_comment_notification_carries_the_quote(self, workspace, project, page, create_user):
+        commenter = _make_member(workspace, project)
+        comment = self._comment(page, commenter, "<p>First thought</p>")
+        _comment_notifications(page, project, comment, comment.thread_id, commenter, comment.comment_html)
+        notification = Notification.objects.get(receiver=create_user, entity_identifier=page.id)
+        assert notification.data["snippet"] == "Friday at noon"
+        assert notification.data["thread_id"] == comment.thread_id
+
+
+@pytest.mark.django_db
+class TestResolvedNotifications:
+    def _comment(self, page, actor, html, thread_id=None):
+        return PageComment.objects.create(
+            page=page,
+            actor=actor,
+            comment_html=html,
+            thread_id=thread_id or str(uuid.uuid4()),
+            anchor_kind="range",
+            quoted_text="Friday at noon",
+        )
+
+    def test_resolve_notifies_thread_participants_not_resolver(self, workspace, project, page, create_user):
+        first = _make_member(workspace, project)
+        second = _make_member(workspace, project)
+        root = self._comment(page, first, "<p>root</p>")
+        self._comment(page, second, "<p>reply</p>", thread_id=root.thread_id)
+
+        # `second` resolves the thread; `first` (a participant) hears about it.
+        page_comment_resolved_notifications(
+            page_id=str(page.id),
+            project_id=str(project.id),
+            thread_id=root.thread_id,
+            actor_id=str(second.id),
+        )
+
+        assert Notification.objects.filter(
+            receiver=first, entity_identifier=page.id, data__type="page_comment_resolved"
+        ).exists()
+        assert not Notification.objects.filter(receiver=second, entity_identifier=page.id).exists()
+        notification = Notification.objects.get(receiver=first, entity_identifier=page.id)
+        assert notification.data["thread_id"] == root.thread_id
+        assert notification.data["snippet"] == "Friday at noon"
+
+    def test_resolve_sends_no_email(self, workspace, project, page, create_user):
+        first = _make_member(workspace, project)
+        root = self._comment(page, first, "<p>root</p>")
+        page_comment_resolved_notifications(
+            page_id=str(page.id),
+            project_id=str(project.id),
+            thread_id=root.thread_id,
+            actor_id=str(create_user.id),
+        )
+        assert Notification.objects.filter(receiver=first, entity_identifier=page.id).exists()
+        assert not EmailNotificationLog.objects.filter(receiver=first, entity_identifier=page.id).exists()
 
 
 @pytest.mark.unit
@@ -366,6 +440,78 @@ class TestPageNotificationList:
         assert len(rows) == 1
         assert rows[0]["data"]["type"] == "page_mention"
         assert rows[0]["is_mentioned_notification"] is True
+
+
+@pytest.mark.contract
+@pytest.mark.django_db
+class TestPageCommentUnreadEndpoint:
+    def _client(self, user):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def _unread_url(self, workspace, project, page):
+        return f"/api/workspaces/{workspace.slug}/projects/{project.id}/pages/{page.id}/comments/unread/"
+
+    def test_unread_lists_threads_and_count_and_mark_read(self, workspace, project, page, create_user):
+        member = _make_member(workspace, project)
+        # Two unread comment notifications for the member, one per thread.
+        Notification.objects.create(
+            workspace=workspace,
+            project=project,
+            sender="in_app:page_activities:commented",
+            triggered_by=create_user,
+            receiver=member,
+            entity_identifier=page.id,
+            entity_name="page",
+            title="commented",
+            data={"type": "page_comment", "page_id": str(page.id), "thread_id": "t1"},
+        )
+        Notification.objects.create(
+            workspace=workspace,
+            project=project,
+            sender="in_app:page_activities:commented",
+            triggered_by=create_user,
+            receiver=member,
+            entity_identifier=page.id,
+            entity_name="page",
+            title="commented",
+            data={"type": "page_comment", "page_id": str(page.id), "thread_id": "t2"},
+        )
+
+        client = self._client(member)
+        response = client.get(self._unread_url(workspace, project, page))
+        assert response.status_code == status.HTTP_200_OK, getattr(response, "data", None)
+        assert sorted(response.data["thread_ids"]) == ["t1", "t2"]
+        assert response.data["count"] == 2
+
+        # Marking one thread read clears only that thread's notification.
+        response = client.post(self._unread_url(workspace, project, page), {"thread_id": "t1"}, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        response = client.get(self._unread_url(workspace, project, page))
+        assert response.data["thread_ids"] == ["t2"]
+        assert response.data["count"] == 1
+
+    def test_unread_is_scoped_to_the_receiver(self, workspace, project, page, create_user):
+        member = _make_member(workspace, project)
+        other = _make_member(workspace, project)
+        Notification.objects.create(
+            workspace=workspace,
+            project=project,
+            sender="in_app:page_activities:commented",
+            triggered_by=create_user,
+            receiver=member,
+            entity_identifier=page.id,
+            entity_name="page",
+            title="commented",
+            data={"type": "page_comment", "page_id": str(page.id), "thread_id": "t1"},
+        )
+        # `other` has no unread notifications for this page.
+        client = self._client(other)
+        response = client.get(self._unread_url(workspace, project, page))
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["thread_ids"] == []
+        assert response.data["count"] == 0
 
 
 @pytest.mark.contract

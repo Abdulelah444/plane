@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "あなたをメンションしました:",
       "mentioned_in_comment": "あなたをコメントでメンションしました:",
-      "replied_in_thread": "スレッドで返信しました:"
+      "replied_in_thread": "スレッドで返信しました:",
+      "resolved_thread": "スレッドを解決しました:"
     }
   }
 }

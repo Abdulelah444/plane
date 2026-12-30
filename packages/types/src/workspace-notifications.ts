@@ -27,7 +27,7 @@ export type TNotificationIssueLite = {
   state_group: string | undefined;
 };
 
-export type TNotificationPageKind = "page_mention" | "page_comment_mention" | "page_comment";
+export type TNotificationPageKind = "page_mention" | "page_comment_mention" | "page_comment" | "page_comment_resolved";
 
 // the `data` payload of a page notification (page body mention, comment mention, thread reply)
 export type TNotificationPageData = {

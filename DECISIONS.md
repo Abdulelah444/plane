@@ -367,6 +367,43 @@ tests: API `test_issue_description_comments_app.py`, web
 `provider-issue-kind.test.tsx` + `description-thread-entry.test.tsx`, editor
 gutter `markerOnly` and narrow-column cases.
 
+## Comment threads — notifications and unread (C6)
+
+The four comment triggers notify in-app only, and unread state is derived from
+those notifications rather than a new per-thread table.
+
+- **In-app only, no email.** Comment notifications (`page_comment`,
+  `page_comment_mention`, `page_comment_resolved`) call `build_page_notifications`
+  with `email_flag=None`, so no `EmailNotificationLog` row is ever written. Body
+  mentions (`page_mention`) are unchanged and still email.
+- **Four triggers.** A new thread notifies the page owner **and its followers**
+  (`UserFavorite` with `entity_type="page"`); a reply notifies the other thread
+  participants; a mention notifies the mentioned user; resolving a thread notifies
+  its participants (not the resolver). The actor is never notified about their own
+  comment. Each notification carries the thread's `quoted_text` as `snippet` and
+  the `thread_id`, so the inbox links to the thread (`?thread=<id>`).
+- **Resolve is its own task.** `page_comment_resolved_notifications` fires from
+  `_thread_resolve` (resolve only, not reopen) with kind `page_comment_resolved`.
+- **Unread is derived from notifications, not a new table.** A thread is unread
+  when the current user has an unread `page` notification whose `data.thread_id`
+  matches. `GET …/pages/<id>/comments/unread/` returns the unread thread ids and
+  count; `POST` marks one thread (or the whole page) read. The provider seeds
+  `unreadThreadIds` from it and clears a thread (marking it read) when it is
+  opened or revealed.
+- **Badge count.** The Comments button shows an unread badge (the unread thread
+  count), and the pages list shows a per-page unread badge via
+  `usePageUnreadCount` (SWR over the unread endpoint). The existing open-thread
+  count is unchanged.
+- **Issue descriptions stay out of scope.** The card's "document" is a page; the
+  issue-description comment `notify()` remains a no-op (C5 deferred it, and the
+  work item already has its own comment notification system).
+
+Verification: `test_page_notifications.py` covers each trigger (mention, new
+thread → owner + follower, reply → participants, resolve → participants, no
+email, quote carried) and the unread endpoint (list, count, mark-read, receiver
+scope). Web: `panel.test.tsx` covers the unread dot and the Comments-button
+badge; `item.test.tsx` covers the resolved action line.
+
 ## Comment threads — replies, resolve/reopen, filters, orphans (Task 4)
 
 Task 4 of the anchoring cards, on top of Task 3's text-selection → anchored-comment

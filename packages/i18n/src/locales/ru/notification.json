@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "упомянул(а) вас в",
       "mentioned_in_comment": "упомянул(а) вас в комментарии к",
-      "replied_in_thread": "ответил(а) в ветке к"
+      "replied_in_thread": "ответил(а) в ветке к",
+      "resolved_thread": "закрыл(а) ветку к"
     }
   }
 }

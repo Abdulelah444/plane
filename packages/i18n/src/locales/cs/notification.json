@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "zmínil(a) vás v",
       "mentioned_in_comment": "zmínil(a) vás v komentáři u",
-      "replied_in_thread": "odpověděl(a) ve vlákně u"
+      "replied_in_thread": "odpověděl(a) ve vlákně u",
+      "resolved_thread": "vyřešil(a) vlákno u"
     }
   }
 }

@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "hat Sie in",
       "mentioned_in_comment": "hat Sie in einem Kommentar zu",
-      "replied_in_thread": "hat in einem Thread geantwortet auf"
+      "replied_in_thread": "hat in einem Thread geantwortet auf",
+      "resolved_thread": "hat einen Thread aufgelöst auf"
     }
   }
 }

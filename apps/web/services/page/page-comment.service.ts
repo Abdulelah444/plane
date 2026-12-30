@@ -143,4 +143,29 @@ export class PageCommentService extends APIService {
         throw error?.response?.data;
       });
   }
+
+  /** The current user's unread comment threads on a page, and their count. */
+  async fetchUnreadThreads(
+    workspaceSlug: string,
+    projectId: string,
+    pageId: string
+  ): Promise<{ thread_ids: string[]; count: number }> {
+    return this.get(`/api/workspaces/${workspaceSlug}/projects/${projectId}/pages/${pageId}/comments/unread/`)
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
+
+  /** Mark the current user's unread comment notifications for a page (or one thread) read. */
+  async markThreadsRead(workspaceSlug: string, projectId: string, pageId: string, threadId?: string): Promise<void> {
+    return this.post(
+      `/api/workspaces/${workspaceSlug}/projects/${projectId}/pages/${pageId}/comments/unread/`,
+      threadId ? { thread_id: threadId } : {}
+    )
+      .then(() => undefined)
+      .catch((error) => {
+        throw error?.response?.data;
+      });
+  }
 }

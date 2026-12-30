@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "noemde u in",
       "mentioned_in_comment": "noemde u in een reactie op",
-      "replied_in_thread": "reageerde in een thread op"
+      "replied_in_thread": "reageerde in een thread op",
+      "resolved_thread": "heeft een thread opgelost op"
     }
   }
 }

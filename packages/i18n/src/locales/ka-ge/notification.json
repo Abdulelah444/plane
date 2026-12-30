@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "აგიხსენიეთ",
       "mentioned_in_comment": "აგიხსენიეთ კომენტარში",
-      "replied_in_thread": "უპასუხა თემაში"
+      "replied_in_thread": "უპასუხა თემაში",
+      "resolved_thread": "გადაჭრა თემა"
     }
   }
 }

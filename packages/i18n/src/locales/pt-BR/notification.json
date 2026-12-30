@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "mencionou você em",
       "mentioned_in_comment": "mencionou você em um comentário em",
-      "replied_in_thread": "respondeu em uma discussão em"
+      "replied_in_thread": "respondeu em uma discussão em",
+      "resolved_thread": "resolveu uma discussão em"
     }
   }
 }

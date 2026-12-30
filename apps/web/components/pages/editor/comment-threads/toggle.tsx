@@ -20,6 +20,7 @@ export const PageCommentsToggle = observer(function PageCommentsToggle() {
   const threads = useOptionalPageCommentThreads();
   if (!threads) return null;
   const openCount = threads.getOpenThreadCount();
+  const unreadCount = threads.unreadThreadIds.length;
   const label = t("issue.comments.thread.panel.list_title");
   return (
     <>
@@ -35,6 +36,15 @@ export const PageCommentsToggle = observer(function PageCommentsToggle() {
         {openCount > 0 && (
           <span className="text-tertiary" data-testid="page-comments-toggle-count">
             ({openCount})
+          </span>
+        )}
+        {unreadCount > 0 && (
+          <span
+            className="grid size-4 place-items-center rounded-full bg-accent-primary text-[10px] font-semibold text-white"
+            data-testid="page-comments-unread-badge"
+            aria-label={t("page_comments.thread.unread")}
+          >
+            {unreadCount}
           </span>
         )}
       </button>

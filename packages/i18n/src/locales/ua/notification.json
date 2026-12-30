@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "згадав(ла) вас у",
       "mentioned_in_comment": "згадав(ла) вас у коментарі до",
-      "replied_in_thread": "відповів(ла) у гілці до"
+      "replied_in_thread": "відповів(ла) у гілці до",
+      "resolved_thread": "закрив(ла) гілку до"
     }
   }
 }

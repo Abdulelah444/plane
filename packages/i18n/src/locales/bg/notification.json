@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "ви спомена в",
       "mentioned_in_comment": "ви спомена в коментар на",
-      "replied_in_thread": "отговори в нишка на"
+      "replied_in_thread": "отговори в нишка на",
+      "resolved_thread": "разреши нишка на"
     }
   }
 }

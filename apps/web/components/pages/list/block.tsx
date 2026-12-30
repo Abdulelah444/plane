@@ -13,8 +13,10 @@ import { getPageName } from "@plane/utils";
 // components
 import { ListItem } from "@/components/core/list";
 import { BlockItemAction } from "@/components/pages/list/block-item-action";
+import { usePageUnreadCount } from "@/components/pages/editor/comment-threads/open-thread-count";
 // hooks
 import { usePlatformOS } from "@/hooks/use-platform-os";
+import { useRouterParams } from "@/hooks/store/use-router-params";
 // plane web hooks
 import type { EPageStoreType } from "@/hooks/store";
 import { usePage } from "@/hooks/store";
@@ -33,6 +35,8 @@ export const PageListBlock = observer(function PageListBlock(props: TPageListBlo
     pageId,
     storeType,
   });
+  const { workspaceSlug, projectId } = useRouterParams();
+  const unreadCount = usePageUnreadCount(workspaceSlug, projectId, pageId);
   const { isMobile } = usePlatformOS();
   // handle page check
   if (!page) return null;
@@ -53,7 +57,19 @@ export const PageListBlock = observer(function PageListBlock(props: TPageListBlo
       title={getPageName(name)}
       leftElementClassName="gap-2"
       itemLink={getRedirectionLink()}
-      actionableItems={<BlockItemAction page={page} parentRef={parentRef} storeType={storeType} />}
+      actionableItems={
+        <>
+          {unreadCount > 0 && (
+            <span
+              className="grid size-4 place-items-center rounded-full bg-accent-primary text-[10px] font-semibold text-white"
+              data-testid="page-list-unread-badge"
+            >
+              {unreadCount}
+            </span>
+          )}
+          <BlockItemAction page={page} parentRef={parentRef} storeType={storeType} />
+        </>
+      }
       isMobile={isMobile}
       parentRef={parentRef}
     />

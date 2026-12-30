@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "sizi şurada bahsetti:",
       "mentioned_in_comment": "bir yorumda sizden bahsetti:",
-      "replied_in_thread": "bir başlıkta yanıtladı:"
+      "replied_in_thread": "bir başlıkta yanıtladı:",
+      "resolved_thread": "bir başlığı çözdü:"
     }
   }
 }

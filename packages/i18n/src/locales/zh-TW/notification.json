@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "在以下頁面提到了你:",
       "mentioned_in_comment": "在留言中提到了你:",
-      "replied_in_thread": "在以下頁面回覆了討論串:"
+      "replied_in_thread": "在以下頁面回覆了討論串:",
+      "resolved_thread": "在以下頁面解決了討論串:"
     }
   }
 }

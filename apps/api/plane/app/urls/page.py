@@ -16,6 +16,7 @@ from plane.app.views import (
     PageCommentThreadResolveEndpoint,
     PageCommentThreadDeleteEndpoint,
     PageCommentMarkEndpoint,
+    PageCommentUnreadEndpoint,
 )
 
 urlpatterns = [
@@ -89,6 +90,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/",
         PageCommentViewSet.as_view({"get": "list", "post": "create"}),
         name="page-comments",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/unread/",
+        PageCommentUnreadEndpoint.as_view(),
+        name="page-comments-unread",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/pages/<uuid:page_id>/comments/<uuid:pk>/",

@@ -239,7 +239,25 @@ def page_notification_message(page: Page, actor, kind: str, snippet: str = "") -
         return f"{actor_name} mentioned you in the page {page.name}"
     if kind == "page_comment_mention":
         return f"{actor_name} mentioned you in a comment on {page.name}"
+    if kind == "page_comment_resolved":
+        return f"{actor_name} resolved a thread on {page.name}"
     return f"{actor_name} commented on the page {page.name}"
+
+
+def page_follower_ids(page: Page) -> set[str]:
+    """The users who follow the page (favorited it), as string ids.
+
+    A follower is a ``UserFavorite`` with ``entity_type="page"``. The owner is
+    not included here — callers add the owner separately when they want it.
+    """
+    from plane.db.models import UserFavorite
+
+    return {
+        str(user_id)
+        for user_id in UserFavorite.objects.filter(
+            entity_type="page", entity_identifier=page.id, deleted_at__isnull=True
+        ).values_list("user_id", flat=True)
+    }
 
 
 def build_page_notifications(
@@ -256,10 +274,12 @@ def build_page_notifications(
 ):
     """Build the in-app Notification and EmailNotificationLog rows for one page event.
 
-    ``kind`` is one of ``"page_mention"``, ``"page_comment_mention"`` or
-    ``"page_comment"``. ``email_flag`` is the UserNotificationPreference field
-    that gates the email log (``"mention"`` or ``"comment"``). Returns
-    ``(notifications, email_logs)``; the caller bulk-creates them.
+    ``kind`` is one of ``"page_mention"``, ``"page_comment_mention"``,
+    ``"page_comment"`` or ``"page_comment_resolved"``. ``email_flag`` is the
+    UserNotificationPreference field that gates the email log (``"mention"`` or
+    ``"comment"``), or ``None`` to send no email at all (comment notifications
+    are in-app only). Returns ``(notifications, email_logs)``; the caller
+    bulk-creates them.
     """
     from plane.db.models import EmailNotificationLog, Notification
 
@@ -299,7 +319,7 @@ def build_page_notifications(
                 data=data,
             )
         )
-        if preference_allows(receiver_id, email_flag):
+        if email_flag is not None and preference_allows(receiver_id, email_flag):
             email_logs.append(
                 EmailNotificationLog(
                     triggered_by=actor,

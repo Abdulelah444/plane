@@ -73,6 +73,7 @@ const panel = vi.hoisted(() => ({
   markThreadUnread: vi.fn(),
   deleteThread: vi.fn(),
   isThreadUnread: (_threadId: string): boolean => false,
+  unreadThreadIds: [] as string[],
   setEditorRef: vi.fn(),
   anchorPositions: {} as Record<string, number>,
 }));
@@ -744,6 +745,7 @@ describe("PageCommentsToggle", () => {
   beforeEach(() => {
     panel.isPanelOpen = false;
     panel.openCount = 0;
+    panel.unreadThreadIds = [];
     panel.openThreads.mockReset();
     panel.closeThread.mockReset();
   });
@@ -764,5 +766,12 @@ describe("PageCommentsToggle", () => {
     render(<PageCommentsToggle />);
 
     expect(screen.queryByTestId("page-comments-toggle-count")).toBeNull();
+  });
+
+  it("shows an unread badge with the unread thread count", () => {
+    panel.unreadThreadIds = ["t1", "t2"];
+    render(<PageCommentsToggle />);
+
+    expect(screen.getByTestId("page-comments-unread-badge").textContent).toBe("2");
   });
 });

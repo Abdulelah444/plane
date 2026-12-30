@@ -61,6 +61,8 @@ export function getPageNotificationActionKey(kind: string): string {
       return "notification.page.mentioned_in_comment";
     case "page_comment":
       return "notification.page.replied_in_thread";
+    case "page_comment_resolved":
+      return "notification.page.resolved_thread";
     default:
       return "notification.page.mentioned_in_page";
   }

@@ -20,8 +20,8 @@ from plane.app.permissions import (
     issue_hidden_from_guest,
 )
 from plane.app.serializers import PageCommentSerializer
-from plane.bgtasks.page_notification_task import page_comment_notifications
-from plane.db.models import Issue, Page, PageComment, ProjectMember
+from plane.bgtasks.page_notification_task import page_comment_notifications, page_comment_resolved_notifications
+from plane.db.models import Issue, Notification, Page, PageComment, ProjectMember
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
 from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
 from plane.utils.host import base_host
@@ -155,6 +155,17 @@ class _TargetCommentViewMixin:
             old_comment_html=old_html,
             is_edit=is_edit,
             origin=base_host(request=request, is_app=True),
+        )
+
+    def notify_resolved(self, request, project_id, target, thread_id):
+        """Tell a page thread's participants it was resolved (in-app only)."""
+        if self.target_kind != "page":
+            return
+        page_comment_resolved_notifications.delay(
+            page_id=str(target.id),
+            project_id=str(project_id),
+            thread_id=str(thread_id) if thread_id else None,
+            actor_id=str(request.user.id),
         )
 
     def place_marks(self, target, marks):
@@ -503,6 +514,9 @@ class _TargetCommentViewMixin:
         if not matching:
             return Response({"error": "Thread not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        if resolved:
+            self.notify_resolved(request, project_id, target, thread_id)
+
         return Response(PageCommentSerializer(matching, many=True).data, status=status.HTTP_200_OK)
 
     def _thread_delete(self, request, slug, project_id, thread_id):
@@ -681,6 +695,58 @@ class IssueDescriptionCommentThreadDeleteEndpoint(_TargetCommentViewMixin, BaseA
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST])
     def delete(self, request, slug, project_id, issue_id, thread_id):
         return self._thread_delete(request, slug, project_id, thread_id)
+
+
+class PageCommentUnreadEndpoint(BaseAPIView):
+    """The current user's unread comment threads on a page, and mark-read.
+
+    Unread is derived from the in-app notifications the comment system creates:
+    a thread is unread when the user has an unread ``page`` notification whose
+    ``data.thread_id`` matches. ``GET`` returns the unread thread ids and the
+    total unread count; ``POST`` marks every unread notification for the page
+    (or one thread) read.
+    """
+
+    permission_classes = [ProjectPageCommentPermission]
+
+    def _page(self, request, slug, project_id, page_id):
+        return _visible_page_for_editing(request, slug, project_id, page_id)
+
+    def get(self, request, slug, project_id, page_id):
+        page = self._page(request, slug, project_id, page_id)
+        if page is None:
+            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        unread = Notification.objects.filter(
+            workspace__slug=slug,
+            receiver_id=request.user.id,
+            entity_name="page",
+            entity_identifier=page.id,
+            read_at__isnull=True,
+            archived_at__isnull=True,
+        )
+        thread_ids = sorted(
+            {str(row["data"].get("thread_id")) for row in unread.values("data") if row["data"].get("thread_id")}
+        )
+        return Response({"thread_ids": thread_ids, "count": unread.count()}, status=status.HTTP_200_OK)
+
+    def post(self, request, slug, project_id, page_id):
+        page = self._page(request, slug, project_id, page_id)
+        if page is None:
+            return Response({"error": "Page not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        thread_id = request.data.get("thread_id")
+        unread = Notification.objects.filter(
+            workspace__slug=slug,
+            receiver_id=request.user.id,
+            entity_name="page",
+            entity_identifier=page.id,
+            read_at__isnull=True,
+        )
+        if thread_id:
+            unread = unread.filter(data__thread_id=str(thread_id))
+        unread.update(read_at=timezone.now())
+        return Response({"message": "Successful"}, status=status.HTTP_200_OK)
 
 
 class PageCommentMarkEndpoint(BaseAPIView):

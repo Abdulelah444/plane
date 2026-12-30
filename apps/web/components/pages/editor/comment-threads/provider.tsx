@@ -18,6 +18,7 @@ import type { TCommentTargetKind, TIssueComment, TPageComment, TPageCommentAncho
 import { usePageCommentStore } from "@/store/page-comments";
 // services
 import { IssueCommentService } from "@/services/issue";
+import { PageCommentService } from "@/services/page";
 // local imports
 import type { TCommentThreadSummary } from "@/components/issues/issue-detail/comment-threads/provider";
 import { PageCommentGutterCard } from "./gutter-card";
@@ -184,6 +185,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const { t } = useTranslation();
   const commentStore = usePageCommentStore();
   const issueCommentService = useMemo(() => new IssueCommentService(), []);
+  const pageCommentService = useMemo(() => new PageCommentService(), []);
 
   draftIdsRef.current = [
     ...pendingQuotes.map((quote) => quote.threadId),
@@ -199,15 +201,31 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     return () => commentStore.clear();
   }, [commentStore, workspaceSlug, projectId, pageId]);
 
+  // Seed the unread threads from the notification system (pages only; a work
+  // item description has no page notification surface).
+  useEffect(() => {
+    if (kind !== "page") return;
+    pageCommentService
+      .fetchUnreadThreads(workspaceSlug, projectId, pageId)
+      .then(({ thread_ids }) => setUnreadThreadIds(thread_ids))
+      .catch(() => {});
+  }, [pageCommentService, workspaceSlug, projectId, pageId, kind]);
+
   const setEditorRef = useCallback((ref: React.RefObject<EditorRefApi | null>) => {
     editorRefHolder.current = ref;
   }, []);
 
   const getEditor = () => editorRefHolder.current?.current ?? null;
 
-  const markThreadRead = useCallback((threadId: string) => {
-    setUnreadThreadIds((current) => (current.includes(threadId) ? current.filter((id) => id !== threadId) : current));
-  }, []);
+  const markThreadRead = useCallback(
+    (threadId: string) => {
+      setUnreadThreadIds((current) => (current.includes(threadId) ? current.filter((id) => id !== threadId) : current));
+      if (kind === "page") {
+        pageCommentService.markThreadsRead(workspaceSlug, projectId, pageId, threadId).catch(() => {});
+      }
+    },
+    [pageCommentService, workspaceSlug, projectId, pageId, kind]
+  );
 
   const revealThread = useCallback(
     (threadId: string) => {

@@ -66,7 +66,8 @@
     "page": {
       "mentioned_in_page": "회원님을 멘션했습니다:",
       "mentioned_in_comment": "댓글에서 회원님을 멘션했습니다:",
-      "replied_in_thread": "스레드에서 답글을 남겼습니다:"
+      "replied_in_thread": "스레드에서 답글을 남겼습니다:",
+      "resolved_thread": "스레드를 해결했습니다:"
     }
   }
 }
