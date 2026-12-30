@@ -282,6 +282,28 @@ def _template_markdown(view: dict) -> str:
     return "\n\n".join(lines)
 
 
+def _template_summary(view: dict) -> dict:
+    """The template's stable identity and section keys, without the long prompts.
+
+    The full prompts and blocks are paged as ``template_text``; the payload keeps
+    only what the model needs to act (ids, keys, headings) so the payload itself
+    never exceeds the result cap and the paging can reach the last section.
+    """
+    return {
+        "id": view.get("id"),
+        "name": view.get("name"),
+        "kind": view.get("kind"),
+        "kind_label": view.get("kind_label"),
+        "applies_to": view.get("applies_to"),
+        "is_default": view.get("is_default"),
+        "section_count": view.get("section_count"),
+        "sections": [
+            {"id": s.get("id"), "key": s.get("key"), "heading": s.get("heading")}
+            for s in view.get("sections") or []
+        ],
+    }
+
+
 def template_detail_paged(
     project: Project, ref: str, *, section: Optional[str] = None, cursor: Optional[str] = None
 ) -> dict:
@@ -298,7 +320,7 @@ def template_detail_paged(
         return view
     text = _template_markdown(view)
     return page_into(
-        view,
+        _template_summary(view),
         text,
         "template_text",
         section=section,
@@ -307,37 +329,36 @@ def template_detail_paged(
     )
 
 
-def list_templates_paged(
-    project: Project, kind: Optional[str] = None, *, section: Optional[str] = None, cursor: Optional[str] = None
-) -> dict:
-    """``list_templates`` paged: the list as Markdown, with an outline and cursor.
+def list_templates_paged(project: Project, kind: Optional[str] = None, *, cursor: Optional[str] = None) -> dict:
+    """``list_templates`` paged: the list, with a ``next_cursor`` when it is long.
 
     A project with many templates is returned whole when it fits the result cap;
-    otherwise the first page plus an outline, so the model reads the rest by
-    ``section`` or ``cursor`` — never a blind cut.
+    otherwise the first page plus a ``next_cursor``, so the model reads the rest
+    by paging — never a blind cut. The list is paged by template (not by
+    character), so every template's name, id and sections stay intact.
     """
-    from plane.utils.copilot_text import current_result_cap, page_into
+    from plane.utils.copilot_registry import decode_cursor, encode_cursor
 
     payload = list_templates(project, kind)
     if "error" in payload:
         return payload
-    lines = ["# Templates"]
-    for template in payload.get("templates") or []:
-        lines.append(f"## {template.get('name') or 'Template'}")
-        if template.get("description"):
-            lines.append(template["description"])
-        sections = template.get("sections") or []
-        if sections:
-            lines.append("Sections: " + ", ".join(s.get("heading") or s.get("key") or "" for s in sections))
-    text = "\n\n".join(lines)
-    return page_into(
-        payload,
-        text,
-        "templates_text",
-        section=section,
-        cursor=cursor,
-        cap=current_result_cap(),
-    )
+    rows = payload.get("templates") or []
+    offset = decode_cursor(cursor or "")
+    # Page by template count, sized so a page of rows stays under the result cap.
+    page_size = 20
+    page = rows[offset : offset + page_size]
+    next_offset = offset + len(page)
+    truncated = next_offset < len(rows)
+    result = {
+        "templates": page,
+        "count": len(rows),
+        "defaults": payload.get("defaults"),
+        "truncated": truncated,
+        "next_cursor": encode_cursor(next_offset) if truncated else None,
+    }
+    if truncated:
+        result["hint"] = "Pass `next_cursor` to page through the remaining templates."
+    return result
 
 
 def list_flags(project: Project, generation: TemplateGeneration) -> dict:

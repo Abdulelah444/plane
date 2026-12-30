@@ -70,7 +70,6 @@ def _run_list_templates(user, slug, args):
     return copilot_template.list_templates_paged(
         template_project,
         _kind(args.get("kind")),
-        section=args.get("section"),
         cursor=args.get("cursor"),
     )
 
@@ -1141,10 +1140,6 @@ TOOLS = [
                     "properties": {
                         "project_id": {"type": "string"},
                         "kind": {"type": "string", "enum": ["task", "page"]},
-                        "section": {
-                            "type": "string",
-                            "description": "A heading id (h1, h2…) or unique name to read one part",
-                        },
                         "cursor": {"type": "string", "description": "A next_cursor from a previous page"},
                     },
                     "required": ["project_id"],

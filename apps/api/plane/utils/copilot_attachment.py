@@ -112,6 +112,28 @@ def read_attachment(
     attributes = asset.attributes or {}
     name = attributes.get("name") or "attachment"
     content_type = (attributes.get("type") or "").split(";")[0].strip()
+    # A pasted-text attachment is already plain UTF-8 text: read it whole, never
+    # through the file-extraction cap, so a long paste keeps its last line.
+    if attributes.get("pasted_text"):
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = content.decode("utf-8", errors="replace")
+        payload = {
+            "name": name,
+            "type": content_type,
+            "characters": len(text),
+            "truncated_on_extract": False,
+        }
+        return page_into(
+            payload,
+            text,
+            "text",
+            section=section,
+            cursor=cursor,
+            offset=None if cursor else int(offset or 0),
+            cap=current_result_cap(),
+        )
     try:
         text, truncated, meta = extract_text_with_meta(name=name, data=content)
     except ExtractionError as exc:
