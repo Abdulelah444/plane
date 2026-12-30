@@ -134,8 +134,6 @@
     "new_comment": "Новый комментарий",
     "labels": {
       "comment": "Комментарий",
-      "general": "На этой странице",
-      "general_comment": "Комментарий к этой странице",
       "comment_deleted": "Комментарий удалён"
     },
     "aria": {

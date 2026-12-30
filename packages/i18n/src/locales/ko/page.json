@@ -134,8 +134,6 @@
     "new_comment": "새 댓글",
     "labels": {
       "comment": "댓글",
-      "general": "이 페이지",
-      "general_comment": "이 페이지에 대한 댓글",
       "comment_deleted": "댓글이 삭제되었습니다"
     },
     "aria": {

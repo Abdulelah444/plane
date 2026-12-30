@@ -194,7 +194,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.isDraftThread(draftId)).toBe(false);
   });
 
-  it("groups range, spot and legacy general threads into one list with their kind", async () => {
+  it("groups range and spot threads into one list with their kind", async () => {
     storeState.comments = [
       comment({
         id: "c1",
@@ -226,7 +226,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
           },
         ],
       }),
-      comment({ id: "c3", thread_id: "g1", anchors: [] }),
+      comment({ id: "c3", thread_id: "s2", anchors: [] }),
     ];
     renderProvider();
     await waitFor(() => expect(ctx).toBeTruthy());
@@ -235,7 +235,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(threads.map((thread) => [thread.threadId, thread.kind])).toEqual([
       ["r1", "range"],
       ["s1", "spot"],
-      ["g1", "general"],
+      ["s2", "spot"],
     ]);
     expect(ctx.getOpenThreadCount()).toBe(3);
   });

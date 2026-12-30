@@ -134,8 +134,6 @@
     "new_comment": "Bình luận mới",
     "labels": {
       "comment": "Bình luận",
-      "general": "Trên trang này",
-      "general_comment": "Bình luận về trang này",
       "comment_deleted": "Đã xóa bình luận"
     },
     "aria": {

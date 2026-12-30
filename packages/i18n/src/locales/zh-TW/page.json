@@ -134,8 +134,6 @@
     "new_comment": "新評論",
     "labels": {
       "comment": "評論",
-      "general": "此頁面",
-      "general_comment": "關於此頁面的評論",
       "comment_deleted": "評論已刪除"
     },
     "aria": {

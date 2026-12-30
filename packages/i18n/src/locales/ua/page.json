@@ -134,8 +134,6 @@
     "new_comment": "Новий коментар",
     "labels": {
       "comment": "Коментар",
-      "general": "На цій сторінці",
-      "general_comment": "Коментар до цієї сторінки",
       "comment_deleted": "Коментар видалено"
     },
     "aria": {

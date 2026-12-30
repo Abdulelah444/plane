@@ -134,8 +134,6 @@
     "new_comment": "新评论",
     "labels": {
       "comment": "评论",
-      "general": "此页面",
-      "general_comment": "关于此页面的评论",
       "comment_deleted": "评论已删除"
     },
     "aria": {

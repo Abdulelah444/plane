@@ -134,8 +134,6 @@
     "new_comment": "Komentar baru",
     "labels": {
       "comment": "Komentar",
-      "general": "Di halaman ini",
-      "general_comment": "Komentar tentang halaman ini",
       "comment_deleted": "Komentar dihapus"
     },
     "aria": {

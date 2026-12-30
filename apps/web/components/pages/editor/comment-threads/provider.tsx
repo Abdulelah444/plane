@@ -44,8 +44,8 @@ export type TPagePendingQuote = {
   suffix: string;
 };
 
-/** What a thread is anchored to: a quoted range, a caret spot, or a legacy general thread. */
-export type TPageThreadKind = "range" | "spot" | "general";
+/** What a thread is anchored to: a quoted range or a caret spot. */
+export type TPageThreadKind = "range" | "spot";
 
 /** A thread as the unified stream lists it. */
 export type TPageThreadSummary = TCommentThreadSummary & {
@@ -119,12 +119,11 @@ export type TPageCommentThreadsContext = {
   resolveThread: (threadId: string) => Promise<void>;
   reopenThread: (threadId: string) => Promise<void>;
   /**
-   * The one way to post a page comment: start an anchored range/spot thread,
-   * reply to an existing thread (`threadId`, no target), or comment in a legacy
-   * general thread. A new anchored comment also asks the live server to place
-   * its mark in the page body; the highlight arrives through the
-   * collaboration connection, so it is visible a moment later rather than
-   * immediately.
+   * The one way to post a page comment: start an anchored range/spot thread or
+   * reply to an existing thread (`threadId`, no target). A new anchored comment
+   * also asks the live server to place its mark in the page body; the highlight
+   * arrives through the collaboration connection, so it is visible a moment
+   * later rather than immediately.
    */
   submitComment: (
     data: Partial<Omit<TIssueComment, "anchors">>,
@@ -372,9 +371,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const isThreadUnread = useCallback((threadId: string) => unreadThreadIds.includes(threadId), [unreadThreadIds]);
 
   // Deep link: `?thread=<id>` opens the panel on that thread and reveals it.
-  // An anchored thread has a highlight in the document, which is revealed once
-  // the editor is ready; a general discussion thread has none, so the panel
-  // simply opens on it.
+  // Every thread is anchored to a highlight or spot in the document, which is
+  // revealed once the editor is ready.
   const searchParams = useSearchParams();
   const linkedThreadId = searchParams.get("thread");
   useEffect(() => {
@@ -534,18 +532,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           byThread.set(threadId, [...(byThread.get(threadId) ?? []), { comment, anchor }]);
         }
       } else if (comment.thread_id) {
-        // A legacy general thread: no anchor, grouped by its own id.
+        // A comment with no anchor in `anchors[]` (e.g. a reply carrying only
+        // `thread_id`): grouped by its own id. Every thread is a range or a spot.
         byThread.set(comment.thread_id, [...(byThread.get(comment.thread_id) ?? []), { comment }]);
       }
     }
     return Array.from(byThread.entries()).map(([threadId, entries]) => {
       const root = entries[0];
       const anchor = entries.find((entry) => entry.anchor)?.anchor;
-      const threadKind: TPageThreadKind = anchor
-        ? anchor.kind === "spot" || !anchor.quoted_text
-          ? "spot"
-          : "range"
-        : "general";
+      const threadKind: TPageThreadKind = anchor && anchor.kind !== "spot" && anchor.quoted_text ? "range" : "spot";
       return {
         threadId,
         kind: threadKind,
@@ -553,7 +548,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         authorId: root?.comment?.actor ?? "",
         commentCount: entries.length,
         resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
-        orphaned: threadKind !== "general" && isThreadOrphaned(threadId),
+        orphaned: isThreadOrphaned(threadId),
         lastActivityAt: entries[entries.length - 1]?.comment?.created_at,
         participantIds: entries.map((entry) => entry.comment.actor),
       };
@@ -816,8 +811,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       const { target, threadId } = options;
       const comment_html = data.comment_html ?? "<p></p>";
       if (!target) {
-        // A reply to an existing thread reuses its `thread_id` (anchored, spot
-        // or legacy general); a general thread without one is numbered by the server.
+        // A reply to an existing thread reuses its `thread_id` (range or spot).
         return commentStore.createComment(workspaceSlug, projectId, pageId, {
           comment_html,
           ...(threadId ? { thread_id: threadId } : {}),
@@ -988,8 +982,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       const removed = commentStore.getComments().find((comment) => comment.id === commentId);
       const threadId = removed?.thread_id ?? removed?.anchors?.map((anchor) => anchor.thread_id).find(Boolean) ?? null;
       await commentStore.removeComment(workspaceSlug, projectId, pageId, commentId);
-      // Deleting a thread's last comment drops its highlight from the document
-      // (a general discussion thread has no highlight to drop).
+      // Deleting a thread's last comment drops its highlight (range) or spot
+      // marker from the document.
       if (threadId && getCommentsForThread(threadId).length === 0) {
         getEditor()?.removeCommentThread(threadId);
       }

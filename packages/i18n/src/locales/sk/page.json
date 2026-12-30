@@ -134,8 +134,6 @@
     "new_comment": "Nový komentár",
     "labels": {
       "comment": "Komentár",
-      "general": "Na tejto stránke",
-      "general_comment": "Komentár k tejto stránke",
       "comment_deleted": "Komentár vymazaný"
     },
     "aria": {

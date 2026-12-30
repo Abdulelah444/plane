@@ -17,9 +17,8 @@ export const pageOpenThreadCountKey = (workspaceSlug: string, projectId: string,
   `PAGE_COMMENT_OPEN_COUNT_${workspaceSlug}_${projectId}_${pageId}`;
 
 /**
- * Count the page's unresolved threads, anchored and general discussion alike.
- * A thread is a comment with anchors (one per anchor) or an unanchored comment
- * carrying its own `thread_id`.
+ * Count the page's unresolved threads. A thread is a comment with anchors (one
+ * per anchor) or a comment carrying only its own `thread_id`.
  */
 export function countOpenPageThreads(comments: TPageComment[]): number {
   const resolvedByThread = new Map<string, boolean>();

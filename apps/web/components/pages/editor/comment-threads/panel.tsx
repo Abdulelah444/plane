@@ -1201,17 +1201,16 @@ function buildThreadRows(args: {
   return rows;
 }
 
-/** The one list label: quoted text for a range, "At: <words around the spot>" for a spot, "On this page" for legacy general. */
+/** The one list label: quoted text for a range, "At: <words around the spot>" for a spot. */
 function threadLabel(
   thread: TThreadRow | TPageThreadSummary,
   t: (key: string, params?: Record<string, unknown>) => string
 ): string {
-  if (thread.kind === "range") return thread.quotedText || t("page_comments.labels.comment");
   if (thread.kind === "spot") {
     const context = "spotContext" in thread ? thread.spotContext : "";
     return context ? t("page_comments.at_spot", { text: context }) : t("page_comments.labels.comment");
   }
-  return t("page_comments.labels.general");
+  return thread.quotedText || t("page_comments.labels.comment");
 }
 
 function PageThreadDetail(props: {
@@ -1260,7 +1259,6 @@ function PageThreadDetail(props: {
   const anchor: TPageCommentAnchor | undefined = comments
     .flatMap((comment) => comment.anchors ?? [])
     .find((entry) => entry.thread_id === threadId);
-  const anchorKind = anchor ? (anchor.kind === "spot" || !anchor.quoted_text ? "spot" : "range") : "general";
   const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
   // Who and when resolved the thread (recorded on the anchor / comment).
   const resolvedAt = anchor?.resolved_at ?? comments.find((comment) => comment.resolved_at)?.resolved_at ?? null;
@@ -1276,7 +1274,7 @@ function PageThreadDetail(props: {
         </div>
       ) : (
         <div className="px-4 pt-3 text-body-xs-medium text-tertiary" data-testid="page-thread-panel-kind">
-          {anchorKind === "spot" ? t("page_comments.labels.comment") : t("page_comments.labels.general")}
+          {t("page_comments.labels.comment")}
         </div>
       )}
       {orphaned && (

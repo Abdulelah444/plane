@@ -44,7 +44,7 @@ const panel = vi.hoisted(() => ({
   pendingSpot: null as { kind: "spot"; threadId: string; prefix: string; suffix: string } | null,
   threads: [] as Array<{
     threadId: string;
-    kind: "range" | "spot" | "general";
+    kind: "range" | "spot";
     quotedText: string;
     authorId: string;
     commentCount: number;
@@ -464,12 +464,12 @@ describe("PageCommentPanel", () => {
     expect(within(screen.getByTestId("page-spot-composer")).getByTestId("comment-create")).toBeTruthy();
   });
 
-  it("uses one reply composer in the thread detail for a general thread", () => {
-    panel.activeThreadId = "g1";
+  it("uses one reply composer in the thread detail for a spot thread", () => {
+    panel.activeThreadId = "s1";
     panel.threads = [
       {
-        threadId: "g1",
-        kind: "general",
+        threadId: "s1",
+        kind: "spot",
         quotedText: "",
         authorId: "u1",
         commentCount: 1,
@@ -477,24 +477,41 @@ describe("PageCommentPanel", () => {
         orphaned: false,
       },
     ];
-    panel.comments = { g1: [makeComment("c1", "g1", "First topic")] };
-    panel.resolved = { g1: true };
+    panel.comments = {
+      s1: [
+        {
+          ...makeComment("c1", "s1", "First topic"),
+          anchors: [
+            {
+              thread_id: "s1",
+              kind: "spot",
+              quoted_text: "",
+              prefix: "before",
+              suffix: "after",
+              resolved_at: null,
+              resolved_by: null,
+            },
+          ],
+        },
+      ],
+    };
+    panel.resolved = { s1: true };
     renderPanel();
 
     expect(screen.getByTestId("page-thread-reopen")).toBeTruthy();
     expect(screen.getByTestId("page-thread-panel-composer")).toBeTruthy();
-    expect(screen.getByTestId("page-thread-panel-kind").textContent).toBe("On this page");
-    // A general thread has no quote chip to reveal.
+    expect(screen.getByTestId("page-thread-panel-kind").textContent).toBe("Comment");
+    // A spot has no quote chip to reveal.
     expect(screen.queryByTestId("page-thread-panel-quote")).toBeNull();
   });
 
   it("lets the author edit their own comment inline and shows the edited marker", async () => {
-    panel.activeThreadId = "g1";
-    panel.comments = { g1: [makeComment("c1", "g1", "First topic")] };
+    panel.activeThreadId = "s1";
+    panel.comments = { s1: [makeComment("c1", "s1", "First topic")] };
     panel.threads = [
       {
-        threadId: "g1",
-        kind: "general",
+        threadId: "s1",
+        kind: "spot",
         quotedText: "",
         authorId: "u1",
         commentCount: 1,

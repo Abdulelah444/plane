@@ -134,8 +134,6 @@
     "new_comment": "新しいコメント",
     "labels": {
       "comment": "コメント",
-      "general": "このページ",
-      "general_comment": "このページへのコメント",
       "comment_deleted": "コメントを削除しました"
     },
     "aria": {

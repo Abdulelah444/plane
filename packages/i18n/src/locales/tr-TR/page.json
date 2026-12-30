@@ -134,8 +134,6 @@
     "new_comment": "Yeni yorum",
     "labels": {
       "comment": "Yorum",
-      "general": "Bu sayfada",
-      "general_comment": "Bu sayfa hakkında yorum",
       "comment_deleted": "Yorum silindi"
     },
     "aria": {

@@ -46,7 +46,7 @@ const discussion = (id: string, threadId: string, resolvedAt: string | null = nu
 });
 
 describe("countOpenPageThreads", () => {
-  it("counts anchored and general threads, open only", () => {
+  it("counts anchored and thread-id-only threads, open only", () => {
     const comments = [
       anchored("c1", "a1"),
       anchored("c2", "a2", "2026-12-29T01:00:00Z"),

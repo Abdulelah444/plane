@@ -134,8 +134,6 @@
     "new_comment": "Nový komentář",
     "labels": {
       "comment": "Komentář",
-      "general": "Na této stránce",
-      "general_comment": "Komentář k této stránce",
       "comment_deleted": "Komentář smazán"
     },
     "aria": {
