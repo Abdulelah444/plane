@@ -915,10 +915,17 @@ class CopilotResumeEndpoint(BaseAPIView):
 
         # Budget the transcript against the model's context window, keeping the
         # largest verbatim tail that fits and folding the older turns into the
-        # running summary — never a fixed message cap. The summary is already
-        # built (the resume never regenerates it), so only the tail is kept.
+        # running summary — never a fixed message cap. When the folded turns are
+        # not yet in the summary, summarise them here exactly as the background
+        # turn does, so the dropped turns are recalled rather than lost.
         if sanitized:
-            from plane.utils.copilot_context import conversation_budget, plan_context
+            from plane.utils.copilot_context import (
+                conversation_budget,
+                fold_new_messages,
+                plan_context,
+                summarise_conversation,
+                summary_char_budget,
+            )
 
             plan = plan_context(
                 sanitized,
@@ -926,6 +933,25 @@ class CopilotResumeEndpoint(BaseAPIView):
                 summary_count=session.summary_message_count if session is not None else 0,
                 budget=conversation_budget(provider),
             )
+            if plan.needs_summary and session is not None:
+                new_turns = fold_new_messages(
+                    sanitized,
+                    session.summary_message_count,
+                    plan.summary_count,
+                )
+                if new_turns:
+                    from openai import OpenAI
+
+                    session.summary = summarise_conversation(
+                        OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180),
+                        provider.model,
+                        new_turns,
+                        existing_summary=session.summary or "",
+                        max_chars=summary_char_budget(provider),
+                    )
+                    session.summary_message_count = plan.summary_count
+                    session.save(update_fields=["summary", "summary_message_count", "updated_at"])
+                    summary = session.summary or ""
             sanitized = plan.messages
 
         card_status_events: list[dict] = []

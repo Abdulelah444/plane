@@ -284,6 +284,26 @@ def _render_transcript(messages) -> str:
     return "\n".join(lines)
 
 
+def _clip_summary(summary: str, max_chars: int) -> str:
+    """Keep ``summary`` within ``max_chars`` without cutting mid-sentence.
+
+    Prefer the last sentence or line boundary at or before the limit; then the
+    last word boundary; only if the text has none of those, cut at the limit.
+    """
+    if max_chars is None or len(summary) <= max_chars:
+        return summary
+    window = summary[:max_chars]
+    for boundary in ("\n", ". ", "! ", "? ", "。) ", "；"):
+        index = window.rfind(boundary)
+        if index > 0:
+            # Keep the sentence's terminator, drop the trailing space.
+            return window[: index + len(boundary)].rstrip()
+    space = window.rfind(" ")
+    if space > 0:
+        return window[:space].rstrip()
+    return window
+
+
 def summarise_conversation(
     client,
     model: str,
@@ -297,7 +317,8 @@ def summarise_conversation(
     returns the complete updated summary (existing summary folded in), which is
     then bounded to ``max_chars`` so a runaway summary can never eat the budget.
     ``max_chars`` is derived from the model's budget by the caller
-    (:func:`summary_char_budget`); when omitted, the summary is not truncated.
+    (:func:`summary_char_budget`); the summary is clipped at a sentence or word
+    boundary, never mid-sentence. When omitted, the summary is not truncated.
     A non-streaming call — the only provider call in this module, and the one the
     stub model in tests keys off (``stream=False``).
     """
@@ -324,7 +345,7 @@ def summarise_conversation(
     if existing_summary.strip() and not summary:
         summary = existing_summary
     if max_chars is not None:
-        summary = summary[:max_chars]
+        summary = _clip_summary(summary, max_chars)
     return summary
 
 

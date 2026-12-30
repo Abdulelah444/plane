@@ -521,3 +521,62 @@ class TestCopilotResumeEndpoint:
         assert "expired" in card_status[0]["error"].lower()
         proposal.refresh_from_db()
         assert proposal.status == CopilotProposal.STATUS_EXPIRED
+    @pytest.mark.django_db
+    def test_long_transcript_is_summarised_on_resume_not_dropped(
+        self, session_client, create_user, workspace, monkeypatch
+    ):
+        """A resume with no saved summary summarises the folded turns, like the worker."""
+        from types import SimpleNamespace
+
+        from plane.utils import copilot_context
+
+        recorder = self._patch(monkeypatch)
+        # A small-window provider so the long transcript gets folded.
+        provider = SimpleNamespace(
+            api_key="k", base_url="http://localhost:9/v1", model="gpt-4", context_window=32_000
+        )
+        monkeypatch.setattr(view_module, "require_personal_provider", lambda user, task=None: provider)
+
+        # The summarise step calls the model directly; stub it so no network is
+        # touched, and record what it was given.
+        summarised = {"calls": 0, "messages": None, "summary": "Earlier: discussed steps 0-80."}
+
+        def fake_summarise(_client, _model, messages, existing_summary="", max_chars=None):
+            summarised["calls"] += 1
+            summarised["messages"] = messages
+            return summarised["summary"]
+
+        monkeypatch.setattr(copilot_context, "summarise_conversation", fake_summarise)
+
+        # 120 long messages: many more than a 32k window fits, and no saved summary.
+        messages = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"message {i} " + "w " * 1000}
+            for i in range(120)
+        ]
+        # A session with no summary, and one proposal to resume against.
+        ids = _make_proposals(workspace, create_user, [ACTIONS[0]])
+        session = CopilotSession.objects.filter(user=create_user, workspace=workspace).first()
+        session.summary = ""
+        session.summary_message_count = 0
+        session.save(update_fields=["summary", "summary_message_count"])
+
+        response = session_client.post(
+            reverse("copilot-resume", kwargs={"slug": workspace.slug}),
+            {
+                "messages": messages,
+                "turn": {"id": "assistant-1", "content": "", "actions": [], "tool_results": []},
+                "decision": {"outcomes": [{"id": ids[0], "approved": True}]},
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert list(response.streaming_content)
+
+        # The folded turns were summarised, not silently dropped.
+        assert summarised["calls"] == 1
+        assert summarised["messages"], "nothing was folded into the summary"
+        session.refresh_from_db()
+        assert session.summary == summarised["summary"]
+        assert session.summary_message_count > 0
+        # The continuation saw the running summary for the folded turns.
+        assert recorder["resume"]["summary"] == summarised["summary"]

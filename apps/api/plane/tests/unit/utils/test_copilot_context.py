@@ -168,6 +168,18 @@ class TestSummariseConversation:
         summary = summarise_conversation(client, "m", [{"role": "user", "content": "hi"}], max_chars=100)
         assert len(summary) <= 100
 
+    def test_clipping_the_summary_never_cuts_mid_sentence(self):
+        # Sentences joined; a 100-char cap must end at a sentence boundary, not
+        # mid-word ("…sentence one. Two is a" -> "…sentence one.").
+        text = "Sentence one is long enough to matter. Two is a second sentence that runs on and on. Three here."
+        client, _ = self._client(text)
+        summary = summarise_conversation(client, "m", [{"role": "user", "content": "hi"}], max_chars=70)
+        assert len(summary) <= 70
+        # Ends on a sentence terminator, never mid-word.
+        assert summary.endswith(".") or summary.endswith("!") or summary.endswith("?")
+        # The full sentence that ended is kept, and no half-word is left behind.
+        assert "Two is a second" not in summary
+
     def test_merges_existing_summary(self):
         client, completions = self._client("combined")
         result = summarise_conversation(
