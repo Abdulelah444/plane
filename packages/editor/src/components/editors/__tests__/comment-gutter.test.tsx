@@ -372,6 +372,49 @@ describe("CommentGutter", () => {
     expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
   });
 
+  it("ignores a full-width block (a table) when measuring room for cards", () => {
+    const instance = createEditor();
+    const dom = instance.view.dom;
+    // Every block sits in the 720px text column except a full-width table that
+    // spans the whole editor, out to the window edge.
+    for (const child of Array.from(dom.children) as HTMLElement[]) {
+      child.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          left: 485,
+          width: 720,
+          height: 20,
+          bottom: 20,
+          right: 1205,
+          x: 485,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    const table = document.createElement("div");
+    table.className = "table-wrapper editor-full-width-block";
+    table.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 259,
+        width: 1172,
+        height: 20,
+        bottom: 20,
+        right: 1431,
+        x: 259,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    dom.appendChild(table);
+    stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
+
+    expect(screen.getAllByTestId("comment-gutter-bubble").every((b) => b.getAttribute("data-layout") === "card")).toBe(
+      true
+    );
+    expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("card");
+  });
+
   it("renders a draft thread as a composer card without the clickable button shell", () => {
     const instance = createEditor();
     stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });

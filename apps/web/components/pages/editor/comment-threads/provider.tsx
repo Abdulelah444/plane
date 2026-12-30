@@ -259,15 +259,23 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     return () => window.clearInterval(timer);
   }, [hasThinkingRun, commentStore, refreshCopilotRuns, workspaceSlug, projectId, pageId]);
 
-  // A comment just posted may carry an @copilot mention: look for its run
-  // shortly after (the reply task is queued in the background).
+  // A comment just posted may carry an @copilot mention: the reply task runs
+  // in the background and can finish before the first refresh, so poll the
+  // runs and the comments for a short window until the bot's reply lands in
+  // the thread (then the thinking-run poll keeps it fresh while it thinks).
   const commentCount = commentStore?.getComments().length ?? 0;
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    if (!commentStore || commentCount === 0) return;
+    let ticks = 0;
+    const timer = window.setInterval(() => {
       void refreshCopilotRuns();
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [commentCount, refreshCopilotRuns]);
+      commentStore.fetchComments(workspaceSlug, projectId, pageId).catch(() => {});
+      ticks += 1;
+      const answered = commentStore.getComments().some((comment) => comment.actor_detail?.is_bot);
+      if (answered || ticks >= 8) window.clearInterval(timer);
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [commentCount, commentStore, refreshCopilotRuns, workspaceSlug, projectId, pageId]);
 
   const getCopilotRunsForThread = useCallback(
     (threadId: string): TThreadCopilotRun[] => copilotRuns.filter((run) => run.thread_id === threadId),
