@@ -279,3 +279,36 @@ class TestContextBudgeting:
         # The conversation (summary + recent turns) stays under the window.
         non_system = [message for message in conversation if message.get("role") != "system"]
         assert estimate_messages_tokens(non_system) <= context_window_for(provider)
+
+    def test_a_12000_character_message_arrives_whole(self, workspace, create_user, monkeypatch):
+        """A 12,000-character message is never cut: the model sees its last line."""
+        last_line = "THE VERY LAST LINE OF THE PASTE"
+        content = "x" * 12_000 + "\n" + last_line
+
+        state = {"streams": [], "summary_calls": 0, "summary_text": ""}
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: _BudgetClient(state))
+
+        provider = SimpleNamespace(
+            api_key="k",
+            base_url="https://x/v1",
+            model="gpt-4o",
+            label="x",
+            source="user",
+            context_window=128_000,
+        )
+        turn = CopilotTurn.objects.create(
+            workspace=workspace,
+            user=create_user,
+            kind=CopilotTurn.KIND_PROPOSE,
+            payload={"messages": [{"role": "user", "content": content}]},
+        )
+        redis = FakeRedis()
+
+        _run_turn(str(turn.id), redis=redis, provider=provider, manage_connections=False)
+
+        # The model's request carried the whole message, last line included.
+        conversation = state["streams"][0]
+        user_messages = [m for m in conversation if m.get("role") == "user"]
+        joined = "\n".join(str(m.get("content")) for m in user_messages)
+        assert last_line in joined
+        assert content in joined

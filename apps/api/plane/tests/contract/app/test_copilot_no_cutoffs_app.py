@@ -83,3 +83,35 @@ class TestOversizedPasteBecomesAttachment:
         )
         assert pasted == []
         assert messages[0]["content"] == content
+
+    @pytest.mark.django_db
+    def test_a_200000_character_paste_is_read_in_parts_to_its_last_line(self, create_user, workspace):
+        """A 200,000-character paste becomes an attachment, read in parts to the end."""
+        from plane.utils.copilot_attachment import read_attachment
+
+        last_line = "THE VERY LAST LINE OF THE PASTE"
+        content = "x" * 200_000 + "\n" + last_line
+
+        provider = _provider(create_user, context_window=1_000)
+        messages, pasted = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": content}], provider
+        )
+        assert len(pasted) == 1
+        attachment_id = pasted[0]["id"]
+
+        # The attachment is read in parts: page with the cursor until truncated
+        # is false, and the last line is reachable on the final page.
+        seen = []
+        cursor = None
+        for _ in range(200):
+            page = read_attachment(create_user, workspace.slug, attachment_id, cursor=cursor)
+            assert "error" not in page, page
+            seen.append(page.get("text") or "")
+            if not page.get("truncated"):
+                break
+            cursor = page.get("cursor")
+        else:
+            raise AssertionError("the attachment never finished paging")
+
+        full = "".join(seen)
+        assert last_line in full

@@ -185,6 +185,69 @@ class TestTemplateReads:
         # The full text is reachable: the outline names every section.
         assert {s["name"] for s in result["outline"]} >= {"Needs", "Notes"}
 
+    @pytest.mark.django_db
+    def test_get_template_pages_through_to_the_last_section(self, project, create_user, template):
+        """A template larger than the budget is paged through to its last section."""
+        # Give every section a long prompt so the whole template exceeds the cap.
+        for key, prompt in (("needs", "a" * 20_000), ("notes", "b" * 20_000)):
+            section = template.sections.get(key=key)
+            section.prompt = prompt
+            section.save(update_fields=["prompt"])
+
+        # Page with the cursor until truncated is false, collecting every page.
+        seen = []
+        cursor = None
+        for _ in range(200):
+            args = {"project_id": str(project.id), "template_id": str(template.id)}
+            if cursor:
+                args["cursor"] = cursor
+            result = run_read_tool(create_user, project.workspace.slug, "get_template", args)
+            assert "error" not in result, result
+            seen.append(result.get("template_text") or "")
+            if not result.get("truncated"):
+                break
+            cursor = result.get("cursor")
+        else:
+            raise AssertionError("the template never finished paging")
+
+        full = "".join(seen)
+        # The last section's prompt is reachable on the final page.
+        assert "b" * 20_000 in full
+
+    @pytest.mark.django_db
+    def test_list_templates_pages_through_to_the_last_template(self, project, create_user):
+        """A list larger than the budget is paged through to its last template."""
+        from plane.db.models import ProjectTemplate
+
+        # Many templates, each with a full-length description, push the list past
+        # the cap (description is a 255-char field, so use many of them).
+        for i in range(60):
+            ProjectTemplate.objects.create(
+                project=project,
+                workspace=project.workspace,
+                name=f"Template {i}",
+                kind="task",
+                description="d" * 255,
+            )
+
+        seen = []
+        cursor = None
+        for _ in range(200):
+            args = {"project_id": str(project.id)}
+            if cursor:
+                args["cursor"] = cursor
+            result = run_read_tool(create_user, project.workspace.slug, "list_templates", args)
+            assert "error" not in result, result
+            seen.extend(t.get("name") or "" for t in result.get("templates") or [])
+            if not result.get("truncated"):
+                break
+            cursor = result.get("next_cursor")
+        else:
+            raise AssertionError("the list never finished paging")
+
+        # The last template's name is reachable on the final page.
+        assert "Template 59" in seen
+
 
 @pytest.mark.contract
 class TestCreateDocument:
