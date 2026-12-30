@@ -10,6 +10,7 @@ sections) and "delete the two test files in this folder" (the red card names
 both) — plus per-tool matrix cases: allowed, permission-refused, not-found.
 """
 
+import json
 import uuid
 
 import pytest
@@ -34,6 +35,7 @@ from plane.utils.ai_copilot import (
     run_read_tool,
 )
 from plane.utils.ai_provider import ResolvedAIProvider
+from plane.utils.copilot_text import serialize_tool_result
 
 
 FAKE_PROVIDER = ResolvedAIProvider(
@@ -247,6 +249,108 @@ class TestTemplateReads:
 
         # The last template's name is reachable on the final page.
         assert "Template 59" in seen
+
+
+@pytest.mark.contract
+class TestTemplatePagingAsTheModelSeesIt:
+    """Page through what the model really receives: serialize_tool_result's output.
+
+    The turn loop serializes each read result with ``serialize_tool_result`` and
+    trims it to the result cap, so the paging must be sized against *that*
+    output, not the raw tool result — otherwise a page that looks complete is
+    trimmed, and the rows trimmed are never sent.
+    """
+
+    @pytest.mark.django_db
+    def test_list_templates_never_loses_a_template_the_model_reads(self, project, create_user):
+        from plane.utils.copilot_text import result_cap
+
+        # 60 templates, each with a 200-char description and 10 sections: one
+        # page of 20 is larger than the 12,000-char cap, so serialize_tool_result
+        # would trim it and the cursor would skip the trimmed rows.
+        for i in range(60):
+            template = ProjectTemplate.objects.create(
+                project=project,
+                workspace=project.workspace,
+                name=f"Template {i}",
+                kind="task",
+                description="d" * 200,
+            )
+            for s in range(10):
+                ProjectTemplateSection.objects.create(
+                    template=template,
+                    key=f"s{s}",
+                    heading=f"Section heading {s}",
+                    order=s,
+                )
+
+        seen = []
+        cursor = None
+        with result_cap(12_000):
+            for _ in range(200):
+                args = {"project_id": str(project.id)}
+                if cursor:
+                    args["cursor"] = cursor
+                result = run_read_tool(create_user, project.workspace.slug, "list_templates", args)
+                assert "error" not in result, result
+                # What the model really receives: the serialized, capped result.
+                sent = json.loads(serialize_tool_result(result))
+                seen.extend(t.get("name") or "" for t in sent.get("templates") or [])
+                if not sent.get("truncated"):
+                    break
+                cursor = sent.get("next_cursor")
+            else:
+                raise AssertionError("the list never finished paging")
+
+        # Every one of the 60 templates reached the model, none skipped.
+        assert len(set(seen)) == 60
+        assert "Template 59" in seen
+        assert "Template 0" in seen
+
+    @pytest.mark.django_db
+    def test_get_template_reaches_every_prompt_through_the_cap(self, project, create_user, template):
+        from plane.utils.copilot_text import result_cap
+
+        # 12 sections with 140-char placeholders, 800-char rules and 2,000-char
+        # prompts: the summary of every page must stay small enough that the
+        # text always fits, the cursor always advances, and every prompt is
+        # reachable. (placeholder is a 140-char column; rules is free text.)
+        for i in range(12):
+            section = ProjectTemplateSection.objects.create(
+                template=template,
+                key=f"big{i}",
+                heading=f"Big section {i}",
+                prompt="q" * 2_000,
+                placeholder="p" * 140,
+                rules=[{"rule": "r" * 800}],
+                order=10 + i,
+            )
+            assert section.pk
+
+        reached = []
+        cursor = None
+        with result_cap(12_000):
+            for page_index in range(200):
+                args = {"project_id": str(project.id), "template_id": str(template.id)}
+                if cursor:
+                    args["cursor"] = cursor
+                result = run_read_tool(create_user, project.workspace.slug, "get_template", args)
+                assert "error" not in result, result
+                sent = json.loads(serialize_tool_result(result))
+                text = sent.get("template_text") or ""
+                reached.append(text)
+                if not sent.get("truncated"):
+                    break
+                next_cursor = sent.get("cursor")
+                # Every page must make progress, never repeat its cursor.
+                assert next_cursor and next_cursor != cursor, "cursor did not advance"
+                cursor = next_cursor
+            else:
+                raise AssertionError("get_template never finished paging")
+
+        full = "".join(reached)
+        # Every one of the 12 long prompts is reachable through the cap.
+        assert full.count("q" * 2_000) == 12
 
 
 @pytest.mark.contract
