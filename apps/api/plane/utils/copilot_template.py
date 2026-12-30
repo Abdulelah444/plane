@@ -52,6 +52,7 @@ surface by it: a page template can never be applied to a work item.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Optional
 
@@ -257,6 +258,86 @@ def template_detail(project: Project, ref: str) -> dict:
     if isinstance(resolved, str):
         return {"error": resolved}
     return template_view(resolved)
+
+
+def _template_markdown(view: dict) -> str:
+    """A template's full view as readable Markdown, for paging.
+
+    Each section is a heading (so ``page_into`` can page by ``section``) with its
+    prompt and blocks rendered as text. The structured ``view`` is kept as the
+    payload so the model still gets the ids and keys it needs to act.
+    """
+    lines = [f"# {view.get('name') or 'Template'}"]
+    if view.get("description"):
+        lines.append(view["description"])
+    if view.get("rules"):
+        lines.append(f"Rules: {view['rules']}")
+    for section in view.get("sections") or []:
+        lines.append(f"## {section.get('heading') or section.get('key') or 'Section'}")
+        if section.get("prompt"):
+            lines.append(section["prompt"])
+        blocks = section.get("blocks") or []
+        if blocks:
+            lines.append("Blocks: " + json.dumps(blocks, default=str, ensure_ascii=False))
+    return "\n\n".join(lines)
+
+
+def template_detail_paged(
+    project: Project, ref: str, *, section: Optional[str] = None, cursor: Optional[str] = None
+) -> dict:
+    """``template_detail`` paged: the full view, with an outline and cursor.
+
+    A template with many sections (or long prompts) is returned whole when it
+    fits the result cap; otherwise the first page plus an outline, so the model
+    reads the rest by ``section`` or ``cursor`` — never a blind cut.
+    """
+    from plane.utils.copilot_text import current_result_cap, page_into
+
+    view = template_detail(project, ref)
+    if "error" in view:
+        return view
+    text = _template_markdown(view)
+    return page_into(
+        view,
+        text,
+        "template_text",
+        section=section,
+        cursor=cursor,
+        cap=current_result_cap(),
+    )
+
+
+def list_templates_paged(
+    project: Project, kind: Optional[str] = None, *, section: Optional[str] = None, cursor: Optional[str] = None
+) -> dict:
+    """``list_templates`` paged: the list as Markdown, with an outline and cursor.
+
+    A project with many templates is returned whole when it fits the result cap;
+    otherwise the first page plus an outline, so the model reads the rest by
+    ``section`` or ``cursor`` — never a blind cut.
+    """
+    from plane.utils.copilot_text import current_result_cap, page_into
+
+    payload = list_templates(project, kind)
+    if "error" in payload:
+        return payload
+    lines = ["# Templates"]
+    for template in payload.get("templates") or []:
+        lines.append(f"## {template.get('name') or 'Template'}")
+        if template.get("description"):
+            lines.append(template["description"])
+        sections = template.get("sections") or []
+        if sections:
+            lines.append("Sections: " + ", ".join(s.get("heading") or s.get("key") or "" for s in sections))
+    text = "\n\n".join(lines)
+    return page_into(
+        payload,
+        text,
+        "templates_text",
+        section=section,
+        cursor=cursor,
+        cap=current_result_cap(),
+    )
 
 
 def list_flags(project: Project, generation: TemplateGeneration) -> dict:

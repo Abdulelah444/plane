@@ -67,7 +67,12 @@ def _run_list_templates(user, slug, args):
     template_project = _resolve_project(user, slug, args.get("project_id"))
     if template_project is None:
         return {"error": "Project not found or access denied"}
-    return copilot_template.list_templates(template_project, _kind(args.get("kind")))
+    return copilot_template.list_templates_paged(
+        template_project,
+        _kind(args.get("kind")),
+        section=args.get("section"),
+        cursor=args.get("cursor"),
+    )
 
 
 def _kind(value):
@@ -92,7 +97,12 @@ def _run_get_template(user, slug, args):
     template_project = _resolve_project(user, slug, args.get("project_id"))
     if template_project is None:
         return {"error": "Project not found or access denied"}
-    return copilot_template.template_detail(template_project, args.get("template_id") or "")
+    return copilot_template.template_detail_paged(
+        template_project,
+        args.get("template_id") or "",
+        section=args.get("section"),
+        cursor=args.get("cursor"),
+    )
 
 
 def _run_list_template_flags(user, slug, args):
@@ -1131,6 +1141,11 @@ TOOLS = [
                     "properties": {
                         "project_id": {"type": "string"},
                         "kind": {"type": "string", "enum": ["task", "page"]},
+                        "section": {
+                            "type": "string",
+                            "description": "A heading id (h1, h2…) or unique name to read one part",
+                        },
+                        "cursor": {"type": "string", "description": "A next_cursor from a previous page"},
                     },
                     "required": ["project_id"],
                 },
@@ -1157,6 +1172,11 @@ TOOLS = [
                     "properties": {
                         "project_id": {"type": "string"},
                         "template_id": {"type": "string", "description": "Template id or name"},
+                        "section": {
+                            "type": "string",
+                            "description": "A heading id (h1, h2…) or unique name to read one section",
+                        },
+                        "cursor": {"type": "string", "description": "A next_cursor from a previous page"},
                     },
                     "required": ["project_id", "template_id"],
                 },
