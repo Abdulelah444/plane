@@ -320,8 +320,9 @@ def _apply_spot(soup: BeautifulSoup, target: MarkTarget) -> None:
     """Place a zero-width ``<comment-spot>`` at the gap between prefix and suffix.
 
     A spot has no quoted text to wrap: the caret sits where ``prefix`` ends and
-    ``suffix`` begins. When neither context can be found the marker falls back
-    to the end of the document so the thread stays visible instead of vanishing.
+    ``suffix`` begins. When neither side of the context is still in the document
+    the spot cannot be placed and is left unplaced — never guessed at the end of
+    the document; the thread then stays in the pane only, marked as orphaned.
     A spot already carrying the thread id is left alone (idempotent).
     """
     if soup.find(COMMENT_SPOT_TAG, attrs={COMMENT_MARK_ATTRIBUTE: target.thread_id}) is not None:
@@ -331,7 +332,7 @@ def _apply_spot(soup: BeautifulSoup, target: MarkTarget) -> None:
     visible = "".join(run.text for run in runs)
     position = _find_spot_gap(visible, target.prefix, target.suffix)
     if position is None:
-        position = len(visible)
+        return
 
     marker = soup.new_tag(COMMENT_SPOT_TAG)
     marker[COMMENT_MARK_ATTRIBUTE] = target.thread_id

@@ -190,14 +190,16 @@ describe("comment spots on a ProseMirror document", () => {
     expect(spotIds(second.doc)).toEqual(["s-1"]);
   });
 
-  it("falls back to the end of the document when the context is gone", () => {
-    const result = applyCommentSpotTargets(docFrom("<p>Hello world</p>"), schema, [
+  it("leaves a spot unplaced when the context is gone instead of putting it at the end", () => {
+    const doc = docFrom("<p>Hello world</p>");
+    const result = applyCommentSpotTargets(doc, schema, [
       { threadId: "s-1", quotedText: "", prefix: "nowhere", suffix: "either" },
     ]);
 
-    expect(result.applied).toEqual(["s-1"]);
-    expect(result.unplaced).toEqual([]);
-    expect(spotAround(result.doc, "s-1")).toEqual({ before: "Hello world", after: "" });
+    expect(result.applied).toEqual([]);
+    expect(result.unplaced).toEqual(["s-1"]);
+    expect(result.doc).toBe(doc);
+    expect(spotAround(result.doc, "s-1")).toBeNull();
   });
 
   it("reports a target with no context or no id as unplaced instead of crashing", () => {
@@ -227,12 +229,13 @@ describe("comment spots on a ProseMirror document", () => {
     expect(findSpotGap("hello", "missing", "gone")).toBeNull();
   });
 
-  it("places a spot on a document with a single empty paragraph", () => {
+  it("leaves a spot unplaced on a single empty paragraph when no context matches", () => {
     const result = applyCommentSpotTargets(docFrom("<p></p>"), schema, [
       { threadId: "s-1", quotedText: "", prefix: "", suffix: "anything" },
     ]);
 
-    expect(result.applied).toEqual(["s-1"]);
-    expect(documentHasSpot(result.doc, "commentSpot", "s-1")).toBe(true);
+    expect(result.applied).toEqual([]);
+    expect(result.unplaced).toEqual(["s-1"]);
+    expect(documentHasSpot(result.doc, "commentSpot", "s-1")).toBe(false);
   });
 });

@@ -278,12 +278,14 @@ class TestSpotPlacement:
         assert twice == once
         assert twice.count('data-comment-thread-id="s-1"') == 1
 
-    def test_spot_without_matching_context_falls_back_to_end(self):
+    def test_spot_without_matching_context_is_unplaced_not_at_the_end(self):
         result = resolve_mark_update(self.BODY, {"marks": [self._spot(prefix="nowhere", suffix="either")]})
 
         assert not result.is_error
-        assert result.placed == ["s-1"]
-        assert result.html.endswith('<comment-spot data-comment-thread-id="s-1"></comment-spot></p>')
+        assert result.placed == []
+        assert result.unplaced == ["s-1"]
+        assert "comment-spot" not in result.html
+        assert result.html == self.BODY
 
     def test_spot_context_is_picked_when_text_repeats(self):
         html = "<p>alpha one two alpha one three</p>"

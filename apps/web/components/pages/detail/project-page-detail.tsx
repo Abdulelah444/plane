@@ -220,7 +220,7 @@ export const ProjectPageDetail = observer(function ProjectPageDetail(props: TPro
             workspaceSlug={workspaceSlug}
             projectId={projectId}
             pageId={pageId}
-            enabled={!!page?.isContentEditable}
+            enabled={!!page?.canCurrentUserAccessPage}
           >
             <PageWithComments
               config={pageRootConfig}

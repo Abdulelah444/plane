@@ -325,6 +325,41 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     setPageEditorRef?.(editorForwardRef);
   }, [setPageEditorRef, editorForwardRef]);
 
+  // Comment keyboard shortcuts: comment on the selection or caret, move to the
+  // next/previous thread, and collapse an expanded margin card with Escape.
+  useEffect(() => {
+    if (!pageCommentThreads) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && event.altKey && (event.key === "m" || event.key === "M")) {
+        event.preventDefault();
+        const text = editorRef?.getSelectedPlainText?.().trim() ?? "";
+        if (text) {
+          const { prefix, suffix } = editorRef?.getSelectionContext?.() ?? { prefix: "", suffix: "" };
+          pageCommentThreads.selectionActions.onCommentSelection?.({ text, prefix, suffix });
+        } else {
+          pageCommentThreads.startCommentAtCaret();
+        }
+        return;
+      }
+      if (event.altKey && !mod && event.key === "ArrowDown") {
+        event.preventDefault();
+        pageCommentThreads.focusAdjacentThread(1);
+        return;
+      }
+      if (event.altKey && !mod && event.key === "ArrowUp") {
+        event.preventDefault();
+        pageCommentThreads.focusAdjacentThread(-1);
+        return;
+      }
+      if (event.key === "Escape" && !pageCommentThreads.isPanelOpen && pageCommentThreads.expandedThreadId) {
+        pageCommentThreads.collapseThreadCard();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pageCommentThreads, editorRef]);
+
   const isPageLoading = pageId === undefined || !realtimeConfig;
 
   if (isPageLoading) return <PageContentLoader className={blockWidthClassName} />;

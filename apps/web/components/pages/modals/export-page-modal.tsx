@@ -25,6 +25,8 @@ import {
 } from "@makeplane/propel/components/dialog";
 import { Select, SelectDropdownPlacementContext } from "@plane/blocks/select";
 import { setToast } from "@plane/blocks/toast";
+// plane utils: strip anchored comment marks/spots from exported content
+import { stripCommentMarks } from "@plane/utils";
 // components
 import { PDFDocument } from "@/components/editor/pdf";
 // hooks
@@ -114,6 +116,17 @@ const defaultValues: TFormValues = {
   content_variety: "everything",
 };
 
+function initiateDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
 export function ExportPageModal(props: Props) {
   const { editorRef, isOpen, onClose, pageTitle } = props;
   // states
@@ -146,21 +159,12 @@ export function ExportPageModal(props: Props) {
     }, 300);
   };
 
-  const initiateDownload = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, 1000);
-  };
-
   // handle export as a PDF
   const handleExportAsPDF = async () => {
     try {
-      const pageContent = `<h1 class="page-title">${pageTitle}</h1>${editorRef?.getDocument().html ?? "<p></p>"}`;
+      // Comment marks and spot nodes stay in the page, never in an export.
+      const bodyHtml = stripCommentMarks(editorRef?.getDocument().html ?? "<p></p>") || "<p></p>";
+      const pageContent = `<h1 class="page-title">${pageTitle}</h1>${bodyHtml}`;
       const parsedPageContent = await replaceCustomComponentsFromHTMLContent({
         htmlContent: pageContent,
         noAssets: selectedContentVariety === "no-assets",

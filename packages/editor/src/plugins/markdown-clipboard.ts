@@ -7,7 +7,7 @@
 import type { Editor } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 // plane imports
-import { convertHTMLToMarkdown } from "@plane/utils";
+import { convertHTMLToMarkdown, stripCommentMarks } from "@plane/utils";
 import type { TCustomComponentsMetaData } from "@plane/utils";
 
 type TArgs = {
@@ -30,7 +30,9 @@ export const MarkdownClipboardPlugin = (args: TArgs): Plugin => {
             const editorHTML = editor.getHTML();
             const metaData = getEditorMetaData(editorHTML);
             // meta data from selection
-            const clipboardHTML = view.serializeForClipboard(view.state.selection.content()).dom.innerHTML;
+            const clipboardHTML = stripCommentMarks(
+              view.serializeForClipboard(view.state.selection.content()).dom.innerHTML
+            );
             // convert to markdown
             const markdown = convertHTMLToMarkdown({
               description_html: clipboardHTML,

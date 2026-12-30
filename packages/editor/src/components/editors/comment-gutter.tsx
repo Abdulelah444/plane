@@ -17,6 +17,8 @@ import { setActiveCommentThread, revealCommentThread } from "@/helpers/comment-t
 
 /** Width of a gutter card; the narrow fallback marker is a fixed square. */
 const CARD_WIDTH = 300;
+/** Below this the margin is too narrow for a readable card: use a marker. */
+const MIN_CARD_WIDTH = 160;
 /** Fallback card height when layout is not available (tests). */
 const CARD_HEADER_HEIGHT = 72;
 const MARKER_SIZE = 22;
@@ -82,6 +84,7 @@ export function CommentGutter({
   const [cards, setCards] = useState<TCommentGutterBubble[]>([]);
   const [resolvedIds, setResolvedIds] = useState<string[]>([]);
   const [left, setLeft] = useState(0);
+  const [cardWidth, setCardWidth] = useState(CARD_WIDTH);
   const [topBound, setTopBoundState] = useState(0);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const frameRef = useRef<number | null>(null);
@@ -122,11 +125,28 @@ export function CommentGutter({
     const contentWidth = parseFloat(css.getPropertyValue("--editor-content-width"));
     // A width clamp never widens the column: on a narrow screen the clamped
     // ProseMirror can be squeezed narrower than `--editor-content-width`.
-    const contentRight =
+    let contentRight =
       pmRect.left +
       (Number.isFinite(contentWidth) && contentWidth > 0 ? Math.min(pmRect.width, contentWidth) : pmRect.width);
+    let textLeft = pmRect.left;
+    // On a wide editor the text column may be centred inside the ProseMirror
+    // box (a 720px column inside a full-width editor). The rendered blocks
+    // carry the real column: use their right/left edges when the layout has
+    // measured them, so a card never lands on the text.
+    let blockLeft = Number.POSITIVE_INFINITY;
+    let blockRight = Number.NEGATIVE_INFINITY;
+    for (const child of Array.from(dom.children) as HTMLElement[]) {
+      const rect = child.getBoundingClientRect();
+      if (rect.width <= 0) continue;
+      blockLeft = Math.min(blockLeft, rect.left);
+      blockRight = Math.max(blockRight, rect.right);
+    }
+    if (Number.isFinite(blockRight) && blockRight - pmRect.left >= 1) {
+      contentRight = blockRight;
+      textLeft = Number.isFinite(blockLeft) ? blockLeft : pmRect.left;
+    }
     const contentRightInGutter = contentRight - gutterRect.left;
-    const textLeftInGutter = pmRect.left - gutterRect.left;
+    const textLeftInGutter = textLeft - gutterRect.left;
 
     const measured: TCommentGutterBubble[] = [];
     for (const item of items) {
@@ -176,7 +196,13 @@ export function CommentGutter({
     // Compare in viewport coordinates: the container can sit inside a page
     // column that doesn't span the window (issue description, peek).
     const contentRightInViewport = gutterRect.left + contentRightInGutter;
-    const hasRoomForCards = !markerOnly && viewportWidth - contentRightInViewport >= CARD_WIDTH + GUTTER_GAP + 8;
+    // The margin right of the text column may be narrower than a full card (a
+    // 720px column centred in a 1172px editor leaves ~235px at 1440). Shrink the
+    // card to the room that is there, never over the text; below the minimum
+    // use markers instead.
+    const availableMargin = viewportWidth - contentRightInViewport - GUTTER_GAP - 8;
+    const hasRoomForCards = !markerOnly && availableMargin >= MIN_CARD_WIDTH;
+    const nextCardWidth = Math.max(MIN_CARD_WIDTH, Math.min(CARD_WIDTH, Math.floor(availableMargin)));
     let nextLeft = contentRightInGutter + GUTTER_GAP;
     let nextCards: TCommentGutterBubble[];
     let nextSignature = "";
@@ -241,7 +267,7 @@ export function CommentGutter({
     }
     // Markers never sit above the text column's top (the title area).
     const nextTopBound = Math.max(0, pmRect.top - gutterRect.top);
-    const signature = `${hidden}|${Math.round(nextLeft)}|${Math.round(nextTopBound)}|${Math.round(viewportWidth)}|${nextSignature}`;
+    const signature = `${hidden}|${Math.round(nextLeft)}|${Math.round(nextTopBound)}|${Math.round(viewportWidth)}|${hasRoomForCards ? Math.round(nextCardWidth) : ""}|${nextSignature}`;
     const resolvedChanged =
       resolvedState.length !== lastResolvedRef.current.length ||
       resolvedState.some(
@@ -255,6 +281,7 @@ export function CommentGutter({
     shownCardsRef.current = nextCards;
     shownLeftRef.current = nextLeft;
     shownTopBoundRef.current = nextTopBound;
+    setCardWidth(Math.round(nextCardWidth));
     setResolvedIds(resolvedState.filter(([, resolved]) => resolved).map(([id]) => id));
     setLeft(nextLeft);
     setTopBoundState(nextTopBound);
@@ -428,7 +455,7 @@ export function CommentGutter({
           <div
             key={card.threadId}
             className={cn("comment-gutter-card pointer-events-auto absolute", active && "comment-thread-active")}
-            style={{ top: cardTop, left: cardLeft, width: CARD_WIDTH, zIndex: 30 }}
+            style={{ top: cardTop, left: cardLeft, width: cardWidth, zIndex: 30 }}
             data-thread-id={card.threadId}
             data-kind={card.kind}
             data-testid="comment-gutter-bubble"

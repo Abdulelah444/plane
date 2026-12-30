@@ -144,11 +144,18 @@ class ProjectPagePermission(BasePermission):
 
 
 class ProjectPageCommentPermission(ProjectPagePermission):
-    """Page comments: anyone who can comment on a public page may also edit and
-    delete their own comment (the view itself enforces who owns which comment).
-    Deleting a whole page stays admin-only through ProjectPagePermission."""
+    """Page comments: anyone who can see a page may comment on it, reply to a
+    thread and resolve or reopen it — and change nothing else.
+
+    A person who may comment but not edit the page (a project GUEST seeing a
+    public page) can create a comment, reply, resolve/reopen, and edit or
+    delete only their own comment (``can_modify`` in the view enforces
+    ownership). Editing the page body, its lock, access or deletion stay
+    admin/member under ProjectPagePermission."""
 
     def _check_project_action_access(self, request, role):
+        if role == GUEST and request.method in ("POST", "PATCH", "PUT", "DELETE"):
+            return True
         if request.method == "DELETE" and role in [ADMIN, MEMBER]:
             return True
         return super()._check_project_action_access(request, role)

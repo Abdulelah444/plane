@@ -153,7 +153,9 @@ export function EditorBubbleMenu(props: Props) {
     const { empty } = selection;
     if (
       empty ||
-      !editor.isEditable ||
+      // A read-only editor still offers the Comment action: a person who may
+      // comment but not edit selects text and anchors a thread without editing.
+      (!editor.isEditable && !selectionActions?.onCommentSelection) ||
       editor.isActive(CORE_EXTENSIONS.IMAGE) ||
       editor.isActive(CORE_EXTENSIONS.CUSTOM_IMAGE) ||
       isNodeSelection(selection) ||
@@ -162,7 +164,7 @@ export function EditorBubbleMenu(props: Props) {
       return false;
     }
     return true;
-  }, [editor]);
+  }, [editor, selectionActions]);
 
   const handleCommentSelection = useCallback(() => {
     if (!selectionActions?.onCommentSelection) return;
@@ -320,10 +322,12 @@ export function EditorBubbleMenu(props: Props) {
           className="horizontal-scrollbar scrollbar-xs flex overflow-x-auto rounded-lg border border-subtle bg-layer-2 shadow-overlay-100"
         >
           <Toolbar size="sm" elevation="flat" role="group" aria-label="Formatting toolbar">
-            <div className="h-(--control-height-sm) px-2">
-              <BubbleMenuNodeSelector editor={editor} />
-            </div>
-            {!editorState.code && (
+            {editor.isEditable && (
+              <div className="h-(--control-height-sm) px-2">
+                <BubbleMenuNodeSelector editor={editor} />
+              </div>
+            )}
+            {editor.isEditable && !editorState.code && (
               <>
                 <ToolbarSeparator aria-hidden="true" />
                 <div className="h-(--control-height-sm) px-2">
@@ -331,7 +335,7 @@ export function EditorBubbleMenu(props: Props) {
                 </div>
               </>
             )}
-            {!editorState.code && (
+            {editor.isEditable && !editorState.code && (
               <>
                 <ToolbarSeparator aria-hidden="true" />
                 <div className="h-(--control-height-sm) px-2">
@@ -339,28 +343,30 @@ export function EditorBubbleMenu(props: Props) {
                 </div>
               </>
             )}
-            <ToolbarSeparator aria-hidden="true" />
-            <ToolbarGroup role="group" aria-label="Text formatting">
-              {basicFormattingOptions.map((item) => (
-                <ToolbarButton
-                  key={item.key}
-                  type="button"
-                  size="sm"
-                  labeled={false}
-                  aria-label={item.name}
-                  aria-pressed={editorState[item.key]}
-                  data-pressed={editorState[item.key] ? "" : undefined}
-                  onClick={(e) => {
-                    item.command();
-                    e.stopPropagation();
-                  }}
-                >
-                  <Icon icon={item.icon} />
-                </ToolbarButton>
-              ))}
-            </ToolbarGroup>
-            {!editorState.code && <ToolbarSeparator aria-hidden="true" />}
-            <TextAlignmentSelector editor={editor} editorState={editorState} />
+            {editor.isEditable && <ToolbarSeparator aria-hidden="true" />}
+            {editor.isEditable && (
+              <ToolbarGroup role="group" aria-label="Text formatting">
+                {basicFormattingOptions.map((item) => (
+                  <ToolbarButton
+                    key={item.key}
+                    type="button"
+                    size="sm"
+                    labeled={false}
+                    aria-label={item.name}
+                    aria-pressed={editorState[item.key]}
+                    data-pressed={editorState[item.key] ? "" : undefined}
+                    onClick={(e) => {
+                      item.command();
+                      e.stopPropagation();
+                    }}
+                  >
+                    <Icon icon={item.icon} />
+                  </ToolbarButton>
+                ))}
+              </ToolbarGroup>
+            )}
+            {editor.isEditable && !editorState.code && <ToolbarSeparator aria-hidden="true" />}
+            {editor.isEditable && <TextAlignmentSelector editor={editor} editorState={editorState} />}
             {selectionActions?.onCommentSelection && (
               <>
                 <ToolbarSeparator aria-hidden="true" />

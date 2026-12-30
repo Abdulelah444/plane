@@ -234,13 +234,15 @@ describe("comment spots in a collaborative document", () => {
     expect(Y.encodeStateVector(doc)).toEqual(before);
   });
 
-  it("falls back to the end of the document when the context is gone", () => {
+  it("leaves a spot unplaced when the context is gone instead of putting it at the end", () => {
     const doc = bodyDocument("<p>Hello world</p>");
+    const before = Y.encodeStateVector(doc);
 
     const outcome = applyCommentSpotToDocument(doc, { ...spotRequest("s-1"), prefix: "nowhere", suffix: "either" });
 
-    expect(outcome).toEqual({ applied: true });
-    expect(spotAround(doc, "s-1")).toEqual({ before: "Hello world", after: "" });
+    expect(outcome).toEqual({ applied: false, reason: "not_found" });
+    expect(spotAround(doc, "s-1")).toBeNull();
+    expect(Y.encodeStateVector(doc)).toEqual(before);
   });
 
   it("refuses a spot without context or a thread id", () => {

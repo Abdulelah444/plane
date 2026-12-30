@@ -174,6 +174,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     getThreads,
     getAnchorPositions,
     isThreadResolved,
+    isThreadOrphaned,
     isThreadUnread,
     resolveThread,
     reopenThread,
@@ -334,6 +335,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
 
   const threadId = activeThreadId ?? "";
   const resolved = threadId ? isThreadResolved(threadId) : false;
+  const orphaned = threadId ? (isThreadOrphaned?.(threadId) ?? false) : false;
 
   const body = threadId ? (
     <PageThreadDetail
@@ -352,6 +354,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       threadId={threadId}
       comments={getCommentsForThread(threadId)}
       resolved={resolved}
+      orphaned={orphaned}
       onResolve={() => resolveThread(threadId)}
       onReopen={() => reopenThread(threadId)}
       onReveal={() => revealThread(threadId)}
@@ -472,7 +475,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               type="button"
               className={`w-full rounded-md border p-2 text-left hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 ${
                 thread.threadId === activeThreadId ? "border-strong bg-surface-2" : "border-transparent"
-              }`}
+              } ${thread.orphaned ? "opacity-60" : ""}`}
               aria-current={thread.threadId === activeThreadId ? "true" : undefined}
               onClick={() => openThreadAndReveal(thread.threadId)}
               onMouseEnter={() => onHoverThread?.(thread.threadId)}
@@ -481,6 +484,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               data-thread-id={thread.threadId}
               data-kind={thread.kind}
               data-resolved={thread.resolved ? "true" : undefined}
+              data-orphaned={thread.orphaned ? "true" : undefined}
             >
               <span className="flex items-start gap-1.5">
                 {isThreadUnread(thread.threadId) && (
@@ -518,11 +522,19 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
                 </span>
               </span>
               <span
-                className="mt-1 block truncate text-body-xs-regular text-tertiary"
+                className={`mt-1 block truncate text-body-xs-regular text-tertiary ${thread.orphaned ? "opacity-60" : ""}`}
                 data-testid="page-thread-list-item-opening"
               >
                 {thread.openingLine}
               </span>
+              {thread.orphaned && (
+                <span
+                  className="mt-1 block truncate text-body-xs-regular text-tertiary"
+                  data-testid="page-thread-list-item-orphaned-note"
+                >
+                  {t("issue.comments.thread.panel.orphaned")}
+                </span>
+              )}
             </button>
           ))
         )}
@@ -1214,6 +1226,7 @@ function PageThreadDetail(props: {
   threadId: string;
   comments: TPageComment[];
   resolved: boolean;
+  orphaned: boolean;
   onResolve: () => void;
   onReopen: () => void;
   onReveal: () => void;
@@ -1234,6 +1247,7 @@ function PageThreadDetail(props: {
     threadId,
     comments,
     resolved,
+    orphaned,
     onResolve,
     onReopen,
     onReveal,
@@ -1263,6 +1277,14 @@ function PageThreadDetail(props: {
       ) : (
         <div className="px-4 pt-3 text-body-xs-medium text-tertiary" data-testid="page-thread-panel-kind">
           {anchorKind === "spot" ? t("page_comments.labels.comment") : t("page_comments.labels.general")}
+        </div>
+      )}
+      {orphaned && (
+        <div
+          className="mx-4 mt-3 rounded-sm border border-subtle bg-surface-2 px-3 py-2 text-body-xs-regular text-tertiary"
+          data-testid="page-thread-orphaned"
+        >
+          {t("issue.comments.thread.panel.orphaned")}
         </div>
       )}
       <div className="flex items-center justify-between gap-2 px-4 pt-3">
@@ -1298,7 +1320,7 @@ function PageThreadDetail(props: {
           {resolvedAt && <CommentTime iso={resolvedAt} testId="page-thread-resolved-time" />}
         </div>
       )}
-      <div className="flex-1 overflow-y-auto px-3 py-2">
+      <div className={`flex-1 overflow-y-auto px-3 py-2 ${orphaned ? "opacity-60" : ""}`}>
         {comments.length === 0 ? (
           <p className="px-2 py-4 text-body-sm-regular text-tertiary">{t("issue.comments.thread.panel.empty")}</p>
         ) : null}

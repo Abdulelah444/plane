@@ -114,6 +114,13 @@ describe("stripCommentMarks", () => {
     expect(stripped).toContain("<mark><span>a</span></mark>");
     expect(stripped).toContain("bc");
   });
+
+  it("drops comment-spot nodes too, keeping the text around them", () => {
+    const html =
+      '<p>Before <comment-spot data-comment-thread-id="s-1"></comment-spot>after <mark data-comment-thread-id="t">word</mark></p>';
+    const stripped = stripCommentMarks(html);
+    expect(stripped).toBe("<p>Before after word</p>");
+  });
 });
 
 /** @vitest-environment jsdom */

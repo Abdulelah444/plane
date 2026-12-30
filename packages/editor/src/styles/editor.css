@@ -603,6 +603,23 @@ span[data-name][data-type="emoji"] img {
   }
 }
 
+/* Reduced motion: the jump flash and colour transitions stop, but the highlight
+   stays (it is a colour change, never movement). */
+@media (prefers-reduced-motion: reduce) {
+  .ProseMirror mark[data-comment-thread-id] {
+    transition: none;
+  }
+  .ProseMirror mark[data-comment-thread-id].comment-thread-flash {
+    animation: none;
+  }
+  .ProseMirror comment-spot[data-comment-thread-id]::after {
+    transition: none;
+  }
+  .ProseMirror comment-spot[data-comment-thread-id].comment-thread-flash::after {
+    animation: none;
+  }
+}
+
 /* Margin comment bubbles (page editors only). */
 .comment-gutter-bubble {
   color: var(--editor-colors-comment-spot, rgba(180, 130, 0, 0.9));

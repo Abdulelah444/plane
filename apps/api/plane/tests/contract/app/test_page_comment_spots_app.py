@@ -198,7 +198,7 @@ class TestSpotCommentCreate:
         assert second.data["placed"] == [thread_id]
         assert first.data["description_html"].count(f'data-comment-thread-id="{thread_id}"') == 1
 
-    def test_spot_mark_falls_back_to_end_when_context_is_gone(self, client, workspace, project, page):
+    def test_spot_mark_is_unplaced_when_context_is_gone(self, client, workspace, project, page):
         thread_id = "spot-gone"
         response = client.post(
             marks_url(workspace.slug, project.id, page.id),
@@ -207,13 +207,10 @@ class TestSpotCommentCreate:
         )
 
         assert response.status_code == status.HTTP_200_OK
-        assert response.data["placed"] == [thread_id]
-        assert f'<comment-spot data-comment-thread-id="{thread_id}"></comment-spot>' in response.data[
-            "description_html"
-        ]
-        assert response.data["description_html"].endswith(
-            f'<comment-spot data-comment-thread-id="{thread_id}"></comment-spot></p>'
-        )
+        assert response.data["placed"] == []
+        assert response.data["unplaced"] == [thread_id]
+        assert f'data-comment-thread-id="{thread_id}"' not in response.data["description_html"]
+        assert response.data["description_html"] == BODY
 
     def test_spot_mark_reports_unplaced_when_nothing_can_place_it(self, client, workspace, project, page):
         # A spot with neither prefix nor suffix is malformed and refused.

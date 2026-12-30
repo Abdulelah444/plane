@@ -208,12 +208,7 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
             </div>
           </div>
           {commentThreads && projectId && page.id && (
-            <PageCommentPanel
-              workspaceSlug={workspaceSlug}
-              projectId={projectId}
-              pageId={page.id}
-              disabled={!isContentEditable}
-            />
+            <PageCommentPanel workspaceSlug={workspaceSlug} projectId={projectId} pageId={page.id} disabled={false} />
           )}
         </div>
       </div>

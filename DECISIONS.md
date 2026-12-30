@@ -607,6 +607,37 @@ attempted once; if it fails, the blocker is recorded, not papered over.
 
 - (filled in as that part starts)
 
+## Comment threads — hard cases and the full run (C8)
+
+- **Orphans: re-place from the quote/spot context, else pane-only.** Before a
+  thread is shown as orphaned the page provider asks the live server to place
+  its mark again from the stored anchor (range: `quoted_text` + prefix/suffix;
+  spot: prefix/suffix). When that lands the thread is anchored again; when it
+  cannot, the thread leaves the margin and stays in the pane only, greyed, with
+  "The text this referred to was changed." (the existing `issue.comments.thread.panel.orphaned`
+  string). Orphan state is read from the live document (`hasCommentThread`), and
+  follows edits through the editor's state changes.
+- **A spot never falls back to the end of the document.** `_apply_spot` (API),
+  `applyCommentSpotTargets` (editor/live) and the live document now leave a
+  spot unplaced when neither prefix nor suffix is still in the body, reporting
+  `unplaced`/`not_found` instead of guessing at the end.
+- **Who may comment but not edit.** `ProjectPageCommentPermission` lets a
+  project GUEST (who can see the page) POST comments and thread actions and
+  PATCH/DELETE only their own comment (`can_modify` still enforces ownership);
+  the page body, lock, access, marks endpoint and deletion stay ADMIN/MEMBER.
+  In the web app commenting is enabled for anyone who can access the page
+  (`canCurrentUserAccessPage`, not `isContentEditable`), and the selection
+  bubble shows its Comment action on a read-only editor (formatting hidden).
+- **Stripped everywhere else.** Comment marks and `comment-spot` nodes are
+  removed by `stripCommentMarks` (extended to spots) on PDF/HTML export, on the
+  editor's copy paths (`MarkdownClipboardPlugin`, `copyMarkdownToClipboard`),
+  and the Copilot's Markdown reads (`markdown_of_html`, `html_blanks_of`).
+- **Keyboard and motion.** `Mod+Alt+M` comments on the selection or at the
+  caret; `Alt+Down`/`Alt+Up` move to the next/previous anchored thread; `Escape`
+  collapses an expanded margin card (and closes the pane). A
+  `prefers-reduced-motion` block stops the jump flash and colour transitions.
+  Cards and markers keep per-thread accessible names.
+
 ## Migration / rollback notes
 
 - 0187 `copilot_selection_picks`, 0188 `selection_suggestions_enabled`: additive. Reversing

@@ -161,30 +161,13 @@ function locateSpotGap(runs: CommentMarkRun<{ pos: number }>[], gap: number): { 
 }
 
 /**
- * Where an inline spot with no matching context goes: the end of the last
- * textblock, so the node stays inline, or the end of the document when there
- * is no textblock at all.
- */
-function endOfDocPos(doc: ProseMirrorNode): number {
-  let endPos: number | null = null;
-  doc.descendants((node, pos) => {
-    if (node.isTextblock) {
-      endPos = pos + node.nodeSize - 1;
-      return false;
-    }
-    return undefined;
-  });
-  return endPos ?? doc.content.size;
-}
-
-/**
- * Place one zero-width `comment-spot` node at the gap between prefix and suffix
- * (or at the end of the document when neither side can be found), and report
- * whether anything was placed.
+ * Place one zero-width `comment-spot` node at the gap between prefix and suffix,
+ * and report whether anything was placed.
  *
- * Mirrors `applyCommentSpotTargets` and the API's HTML placement: the document
- * is left alone when the spot is already there (idempotent), and a spot request
- * whose context is gone still lands at the end rather than vanishing.
+ * Mirrors the API's HTML placement: the document is left alone when the spot is
+ * already there (idempotent), and a spot request whose context is gone is left
+ * unplaced — never guessed at the end of the document. The thread then stays in
+ * the pane only, marked as orphaned.
  */
 export function applyCommentSpotTargets(
   doc: ProseMirrorNode,
@@ -227,12 +210,13 @@ export function applyCommentSpotTargets(
     const visible = runs.map((run) => run.text).join("");
     const gap = findSpotGap(visible, target.prefix, target.suffix);
     const positioned = gap === null ? null : locateSpotGap(runs, gap);
+    // The context is gone: never fall back to the end of the document.
+    if (!positioned) {
+      unplaced.push(target.threadId);
+      continue;
+    }
     const spot = spotType.create({ threadId: target.threadId });
-
-    // Prefer the gap between prefix and suffix; when the context is gone (or
-    // there is no text at all), fall back to the end of the document so the
-    // thread stays visible instead of vanishing.
-    const insertPos = positioned ? positioned.pos + positioned.offset : endOfDocPos(transaction.doc);
+    const insertPos = positioned.pos + positioned.offset;
     if (!canInsertAt(transaction.doc, insertPos, spotType)) {
       unplaced.push(target.threadId);
       continue;

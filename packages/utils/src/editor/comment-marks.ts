@@ -7,15 +7,17 @@
 export const COMMENT_MARK_ATTRIBUTE = "data-comment-thread-id";
 
 const MARK_TAG_RE = /<mark\b[^>]*>|<\/mark\s*>/gi;
+const SPOT_TAG_RE = /<comment-spot\b[^>]*>|<\/comment-spot\s*>/gi;
 const COMMENT_MARK_ATTR_RE = /\bdata-comment-thread-id\b/i;
 
 /**
- * Remove anchored comment mark wrappers from HTML while keeping the marked
- * text and any other markup untouched. Marks may be nested/overlapping; a stack
- * keeps plain `<mark>` tags (without a thread id) intact.
+ * Remove anchored comment mark wrappers and zero-width `comment-spot` nodes
+ * from HTML while keeping the marked text and any other markup untouched.
+ * Marks may be nested/overlapping; a stack keeps plain `<mark>` tags (without a
+ * thread id) intact. A `comment-spot` carries no text, so it is dropped whole.
  */
 export const stripCommentMarks = (html: string): string => {
-  if (!html || !/<mark\b/i.test(html)) return html;
+  if (!html || !/<mark\b|comment-spot\b/i.test(html)) return html;
 
   let result = "";
   let lastIndex = 0;
@@ -41,5 +43,6 @@ export const stripCommentMarks = (html: string): string => {
   }
 
   result += html.slice(lastIndex);
-  return result;
+  // A spot is zero-width and carries no text: drop the whole element.
+  return result.replace(SPOT_TAG_RE, "");
 };

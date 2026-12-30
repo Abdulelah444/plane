@@ -107,6 +107,8 @@ export type TPageCommentThreadsContext = {
   openThreads: () => void;
   closeThread: () => void;
   revealThread: (threadId: string) => void;
+  /** Move focus to the next (`1`) or previous (`-1`) anchored thread in document order. */
+  focusAdjacentThread: (delta: 1 | -1) => void;
   copyThreadLink: (threadId: string) => void;
   getCommentsForThread: (threadId: string) => TPageComment[];
   getThreads: () => TPageThreadSummary[];
@@ -195,10 +197,17 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
   const [unreadThreadIds, setUnreadThreadIds] = useState<string[]>([]);
   const [copilotRuns, setCopilotRuns] = useState<TThreadCopilotRun[]>([]);
+  // Bumped when the set of anchored threads in the live document changes, so
+  // orphan state (a thread whose mark/spot is no longer in the body) follows edits.
+  const [docVersion, setDocVersion] = useState(0);
   // refs
   const editorRefHolder = useRef<React.RefObject<EditorRefApi | null> | null>(null);
   // Draft ids, readable from callbacks defined above the draft state helpers.
   const draftIdsRef = useRef<string[]>([]);
+  // Threads whose anchor re-placement has already been attempted this session.
+  const replaceAttemptedRef = useRef<Set<string>>(new Set());
+  const replaceInFlightRef = useRef(false);
+  const presentThreadsRef = useRef<string>("");
   // hooks
   const { t } = useTranslation();
   const commentStore = usePageCommentStore();
@@ -492,6 +501,26 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [commentStore]
   );
 
+  // A page body is collaborative: a thread is anchored only while its mark or
+  // spot is in the live document. A thread whose text was deleted (or whose
+  // section was regenerated away) still exists in the pane, marked orphaned —
+  // never re-attached at the end of the document.
+  const isThreadOrphaned = useCallback(
+    (threadId: string): boolean => {
+      // `docVersion` is read so this callback (and the threads derived from it)
+      // re-evaluates whenever the live document's anchored-thread set changes.
+      void docVersion;
+      const editor = getEditor();
+      if (!editor?.hasCommentThread) return false;
+      try {
+        return !editor.hasCommentThread(threadId);
+      } catch {
+        return false;
+      }
+    },
+    [docVersion]
+  );
+
   const getThreads = useCallback((): TPageThreadSummary[] => {
     const byThread = new Map<string, Array<{ comment: TPageComment; anchor?: TPageCommentAnchor }>>();
     // Comments come back in the store's fetch order (oldest first from the
@@ -524,12 +553,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         authorId: root?.comment?.actor ?? "",
         commentCount: entries.length,
         resolved: entries.some((entry) => Boolean(entry.anchor?.resolved_at ?? entry.comment.resolved_at)),
-        orphaned: false,
+        orphaned: threadKind !== "general" && isThreadOrphaned(threadId),
         lastActivityAt: entries[entries.length - 1]?.comment?.created_at,
         participantIds: entries.map((entry) => entry.comment.actor),
       };
     });
-  }, [commentStore]);
+  }, [commentStore, isThreadOrphaned]);
 
   const isThreadResolved = useCallback(
     (threadId: string) =>
@@ -552,9 +581,102 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     void mutate(pageOpenThreadCountKey(workspaceSlug, projectId, pageId), openThreadCount, false);
   }, [workspaceSlug, projectId, pageId, openThreadCount, kind]);
 
-  // A page body is collaborative, so whether the quote still exists is decided
-  // by the live document; the server reports it when the comment is created.
-  const isThreadOrphaned = useCallback((_threadId: string) => false, []);
+  // Keep orphan state in step with the live document: when the set of anchored
+  // threads changes (text deleted, section regenerated, a mark re-placed), the
+  // pane re-renders and an un-anchored thread shows as orphaned.
+  const refreshPresentThreads = useCallback(() => {
+    const editor = getEditor();
+    if (!editor?.getCommentThreadPositions) return;
+    // oxlint-disable-next-line no-array-sort -- sorts a copy, never the source
+    const present = Object.keys(editor.getCommentThreadPositions()).sort().join("|");
+    if (present === presentThreadsRef.current) return;
+    presentThreadsRef.current = present;
+    setDocVersion((version) => version + 1);
+  }, []);
+
+  // Try to re-place an anchor whose mark/spot was lost (the quoted text or
+  // spot context may still be in the body). Each thread is attempted once per
+  // session; if it cannot be placed, it stays in the pane only, marked orphaned.
+  const tryReplaceAnchors = useCallback(async () => {
+    if (replaceInFlightRef.current) return;
+    const editor = getEditor();
+    if (!editor?.hasCommentThread || !editor.emitRealTimeUpdate) return;
+    const comments = commentStore?.getComments() ?? [];
+    const pending = new Map<string, TPageCommentAnchor>();
+    for (const comment of comments) {
+      for (const anchor of comment.anchors ?? []) {
+        const threadId = anchor.thread_id;
+        if (!threadId || pending.has(threadId) || replaceAttemptedRef.current.has(threadId)) continue;
+        if (editor.hasCommentThread(threadId)) continue;
+        pending.set(threadId, anchor);
+      }
+    }
+    if (pending.size === 0) return;
+    replaceInFlightRef.current = true;
+    try {
+      const waits: Array<Promise<boolean>> = [];
+      for (const [threadId, anchor] of pending) {
+        replaceAttemptedRef.current.add(threadId);
+        if (getEditor()?.hasCommentThread(threadId)) continue;
+        const mark =
+          anchor.kind === "spot"
+            ? {
+                thread_id: threadId,
+                kind: "spot" as const,
+                quoted_text: "",
+                prefix: anchor.prefix ?? "",
+                suffix: anchor.suffix ?? "",
+              }
+            : {
+                thread_id: threadId,
+                quoted_text: anchor.quoted_text ?? "",
+                prefix: anchor.prefix ?? "",
+                suffix: anchor.suffix ?? "",
+              };
+        const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
+        if (!requestPageCommentMark(emit, mark)) continue;
+        waits.push(waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(threadId)), 1500));
+      }
+      await Promise.all(waits);
+    } finally {
+      replaceInFlightRef.current = false;
+      refreshPresentThreads();
+      setDocVersion((version) => version + 1);
+    }
+  }, [commentStore, refreshPresentThreads]);
+
+  // Subscribe to document changes once the editor is mounted, and run the
+  // anchor re-placement pass when comments load or the editor arrives.
+  const commentSignature = (commentStore?.getComments() ?? [])
+    .map(
+      (comment) => `${comment.thread_id ?? ""}:${(comment.anchors ?? []).map((anchor) => anchor.thread_id).join(",")}`
+    )
+    .join("|");
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    let cancelled = false;
+    let started = false;
+    const timer = window.setInterval(() => {
+      const editor = getEditor();
+      if (!editor?.hasCommentThread) return;
+      window.clearInterval(timer);
+      if (cancelled) return;
+      if (!started) {
+        started = true;
+        refreshPresentThreads();
+        void tryReplaceAnchors();
+      }
+      unsubscribe = editor.onStateChange?.(() => refreshPresentThreads());
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      unsubscribe?.();
+    };
+    // `docVersion` is deliberately not a dependency: the subscription lives as
+    // long as the editor does, and the re-place pass is gated per thread.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors]);
 
   const getAnchorPositions = useCallback((): Record<string, number> => {
     const editor = getEditor();
@@ -565,6 +687,26 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       return {};
     }
   }, []);
+
+  /** Move focus to the next or previous anchored thread, in document order. */
+  const focusAdjacentThread = useCallback(
+    (delta: 1 | -1) => {
+      const positions = getAnchorPositions();
+      const threads = getThreads().filter((thread) => !thread.orphaned);
+      if (threads.length === 0) return;
+      // oxlint-disable-next-line no-array-sort -- sorts a copy, never the source
+      const ordered = [...threads].sort(
+        (a, b) =>
+          (positions[a.threadId] ?? Number.POSITIVE_INFINITY) - (positions[b.threadId] ?? Number.POSITIVE_INFINITY)
+      );
+      const currentId = activeThreadId ?? expandedThreadId;
+      const index = ordered.findIndex((thread) => thread.threadId === currentId);
+      const next = ordered[index === -1 ? 0 : (index + delta + ordered.length) % ordered.length];
+      openThread(next.threadId);
+      getEditor()?.revealCommentThread(next.threadId);
+    },
+    [getAnchorPositions, getThreads, activeThreadId, expandedThreadId, openThread]
+  );
 
   const resolveThread = useCallback(
     async (threadId: string) => {
@@ -920,6 +1062,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       getCopilotRunsForThread,
       decideThreadCard,
       refreshCopilotRuns,
+      focusAdjacentThread,
     }),
     [
       pendingQuotes,
@@ -967,6 +1110,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       getCopilotRunsForThread,
       decideThreadCard,
       refreshCopilotRuns,
+      focusAdjacentThread,
     ]
   );
 

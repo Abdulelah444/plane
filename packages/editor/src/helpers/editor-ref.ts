@@ -9,7 +9,7 @@ import type { Editor } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import * as Y from "yjs";
 // plane imports
-import { convertHTMLToMarkdown } from "@plane/utils";
+import { convertHTMLToMarkdown, stripCommentMarks } from "@plane/utils";
 // components
 import { getEditorMenuItems } from "@/components/menus";
 // constants
@@ -121,12 +121,14 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
         description_html: html,
         metaData,
       });
+      // Comment marks and spots stay in the page, never in a copied document.
+      const cleanHtml = stripCommentMarks(html);
 
       const copyHandler = (event: ClipboardEvent) => {
         event.preventDefault();
         event.clipboardData?.setData("text/plain", markdown);
-        event.clipboardData?.setData("text/html", html);
-        event.clipboardData?.setData("text/plane-editor-html", html);
+        event.clipboardData?.setData("text/html", cleanHtml);
+        event.clipboardData?.setData("text/plane-editor-html", cleanHtml);
         document.removeEventListener("copy", copyHandler);
       };
 

@@ -594,3 +594,35 @@ PLAPP_SESSION=<session-id> npx --yes playwright@1.49.1 test docs/qa/copilot-stre
 `recordings/copilot-live-thinking-streaming.webm` is one turn recorded from that
 run: the thinking block streams in the model's own words, then the answer grows
 token by token beneath it.
+
+## Hard cases and the full comments run (C8)
+
+`comment-threads-hard.spec.ts` drives the real app on a freshly created page
+(three paragraphs, so no stale marks) at 1440 and 390:
+
+- **full run** — a range thread and a spot thread are created, then replied to,
+  edited, resolved, reopened, and jumped to from the docked pane; the window is
+  resized narrower and back and the Copilot is opened and closed while every
+  card stays inside the right margin (never over the text column) and no two
+  cards overlap; a reload leaves every card at the same place;
+- **orphan** — deleting the quoted text leaves the thread in the pane only,
+  `data-orphaned="true"`, with "The text this referred to was changed.";
+- **keyboard** — `Mod+Alt+M` comments on the selection (range) or caret (spot),
+  `Alt+Down` / `Alt+Up` move to the next/previous thread, `Escape` collapses the
+  expanded card and closes the pane;
+- **390** — the anchor is a marker with an accessible name that opens the
+  thread sheet, still clear of the body text.
+
+```bash
+PLAPP_WEB_URL=http://localhost:3001 npx playwright test docs/qa/comment-threads-hard.spec.ts
+```
+
+`docs/qa/comment-threads-proof.txt` is the text rendering of a Page with three
+threads in the margin.
+
+Unit coverage for the same rules: `provider-orphans.test.tsx` (re-place from the
+quote / spot context, orphan otherwise), `test_comment_mark_placement.py` and
+`test_page_comment_spots_app.py` (a spot with no matching context is unplaced,
+never at the end), `test_page_comment_commenter_app.py` (a guest who may comment
+can create, reply and resolve, and change nothing else), and the
+`comment-mark-doc` / live `comment-marks-in-document` spot-fallback cases.

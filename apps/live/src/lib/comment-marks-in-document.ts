@@ -102,7 +102,8 @@ export function applyCommentMarkToDocument(
 
 /**
  * Apply one spot request to a live document: a zero-width `comment-spot` node
- * at the gap between prefix and suffix (end-of-document fallback).
+ * at the gap between prefix and suffix. A spot whose context is gone is left
+ * unplaced, never guessed at the end of the document.
  *
  * Returns whether the spot is now in the document. The write happens in one Yjs
  * transaction, so a concurrent edit from another client merges rather than
