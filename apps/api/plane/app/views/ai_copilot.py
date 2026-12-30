@@ -188,10 +188,19 @@ def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | N
             if stored is None:
                 continue
             existing_hash = hashlib.sha256(stored).hexdigest()
-            existing.attributes = {**existing_attrs, "pasted_hash": existing_hash}
-            existing.save(update_fields=["attributes"])
         if existing_hash != pasted_hash:
             continue
+        needs_backfill = (
+            not existing_attrs.get("pasted_hash")
+            or existing_attrs.get("characters") != len(content)
+        )
+        if needs_backfill:
+            existing.attributes = {
+                **existing_attrs,
+                "pasted_hash": existing_hash,
+                "characters": len(content),
+            }
+            existing.save(update_fields=["attributes"])
         return {
             "id": str(existing.id),
             "name": existing_attrs.get("name") or name,
