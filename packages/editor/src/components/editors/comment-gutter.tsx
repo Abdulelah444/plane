@@ -136,6 +136,9 @@ export function CommentGutter({
     let blockLeft = Number.POSITIVE_INFINITY;
     let blockRight = Number.NEGATIVE_INFINITY;
     for (const child of Array.from(dom.children) as HTMLElement[]) {
+      // Full-width blocks (tables) intentionally span the whole editor, past
+      // the text column: counting them would say there is no room for cards.
+      if (child.classList.contains("editor-full-width-block")) continue;
       const rect = child.getBoundingClientRect();
       if (rect.width <= 0) continue;
       blockLeft = Math.min(blockLeft, rect.left);

@@ -7,8 +7,24 @@
 import { useEffect } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TPageComment } from "@plane/types";
+
+const { serviceState } = vi.hoisted(() => ({
+  serviceState: {
+    fetchThreadCopilotRuns: vi.fn(async () => [] as unknown[]),
+    fetchUnreadThreads: vi.fn(async () => ({ thread_ids: [] as string[] })),
+    markThreadsRead: vi.fn(async () => undefined),
+  },
+}));
+
+vi.mock("@/services/page", () => ({
+  PageCommentService: class {
+    fetchThreadCopilotRuns = serviceState.fetchThreadCopilotRuns;
+    fetchUnreadThreads = serviceState.fetchUnreadThreads;
+    markThreadsRead = serviceState.markThreadsRead;
+  },
+}));
 
 const { storeState, editorState } = vi.hoisted(() => {
   const state = {
@@ -345,5 +361,55 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(storeState.deleteThread).toHaveBeenCalledWith("acme", "p1", "page-1", "r1");
     expect(editorState.removeCommentThread).toHaveBeenCalledWith("r1");
     expect(ctx.activeThreadId).toBeNull();
+  });
+});
+
+const providerTree = () => (
+  <MemoryRouter initialEntries={["/acme/projects/p1/pages/page-1"]}>
+    <PageCommentThreadsProvider workspaceSlug="acme" projectId="p1" pageId="page-1">
+      <Probe />
+    </PageCommentThreadsProvider>
+  </MemoryRouter>
+);
+
+describe("PageCommentThreadsProvider Copilot mention polling", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    storeState.comments = [];
+    storeState.fetchComments.mockReset();
+    storeState.fetchComments.mockResolvedValue([]);
+    serviceState.fetchThreadCopilotRuns.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("polls the runs and comments after a comment is posted until the bot reply lands", async () => {
+    const view = render(providerTree());
+    // A mention comment was just posted, then the background task posted the
+    // bot's reply row — both appear as comments without a manual refresh.
+    storeState.comments = [comment({ id: "c1", comment_html: "<p>@copilot check this</p>" })];
+    view.rerender(providerTree());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(serviceState.fetchThreadCopilotRuns).toHaveBeenCalled();
+    expect(storeState.fetchComments).toHaveBeenCalledWith("acme", "p1", "page-1");
+
+    const callsAfterReply = storeState.fetchComments.mock.calls.length;
+    storeState.comments = [
+      comment({ id: "c1", comment_html: "<p>@copilot check this</p>" }),
+      comment({ id: "c2", actor: "bot-1", comment_html: "", actor_detail: { is_bot: true } as never }),
+    ];
+    view.rerender(providerTree());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    // The bot's reply is there: the mention watch stops polling.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(storeState.fetchComments.mock.calls.length).toBe(callsAfterReply + 1);
   });
 });
