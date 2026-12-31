@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useForm, Controller } from "react-hook-form";
 // plane imports
@@ -105,6 +105,13 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   const [isEditorReady, setIsEditorReady] = useState(false);
   // refs
   const editorRef = useRef<EditorRefApi>(null);
+  // Take focus once the editor is ready when the host asks for it (a dedup
+  // "Comment" opens the thread with its reply box focused). The editor may
+  // mount before the request arrives, so focus when either changes, not only
+  // on mount.
+  useEffect(() => {
+    if (autoFocus && isEditorReady) editorRef.current?.focus();
+  }, [autoFocus, isEditorReady]);
   // store hooks
   const workspaceStore = useWorkspace();
   // The comment body's right-click menu offers "Ask copilot" about the text it opened on.
