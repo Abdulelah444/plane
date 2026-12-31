@@ -17,15 +17,13 @@ import { setActiveCommentThread, revealCommentThread } from "@/helpers/comment-t
 import { getDraftCommentThreads } from "@/plugins/draft-comment";
 
 /** Width of a gutter card; the narrow fallback marker is a fixed square. */
-const CARD_WIDTH = 300;
+const CARD_WIDTH = 240;
 /** Below this the margin is too narrow for a readable card: use a marker. */
 const MIN_CARD_WIDTH = 160;
 /** Fallback card height when layout is not available (tests). */
 const CARD_HEADER_HEIGHT = 72;
 const MARKER_SIZE = 22;
 const GUTTER_GAP = 16;
-/** Horizontal room a marker needs on the right of the text before falling back to the left. */
-const MARKER_ROOM = MARKER_SIZE + 8;
 
 type Props = {
   editor: Editor;
@@ -139,12 +137,10 @@ export function CommentGutter({
     let contentRight =
       pmRect.left +
       (Number.isFinite(contentWidth) && contentWidth > 0 ? Math.min(pmRect.width, contentWidth) : pmRect.width);
-    let textLeft = pmRect.left;
     // On a wide editor the text column may be centred inside the ProseMirror
     // box (a 720px column inside a full-width editor). The rendered blocks
-    // carry the real column: use their right/left edges when the layout has
-    // measured them, so a card never lands on the text.
-    let blockLeft = Number.POSITIVE_INFINITY;
+    // carry the real column: use their right edge when the layout has measured
+    // it, so a card never lands on the text.
     let blockRight = Number.NEGATIVE_INFINITY;
     for (const child of Array.from(dom.children) as HTMLElement[]) {
       // Full-width blocks (tables) intentionally span the whole editor, past
@@ -152,15 +148,12 @@ export function CommentGutter({
       if (child.classList.contains("editor-full-width-block")) continue;
       const rect = child.getBoundingClientRect();
       if (rect.width <= 0) continue;
-      blockLeft = Math.min(blockLeft, rect.left);
       blockRight = Math.max(blockRight, rect.right);
     }
     if (Number.isFinite(blockRight) && blockRight - pmRect.left >= 1) {
       contentRight = blockRight;
-      textLeft = Number.isFinite(blockLeft) ? blockLeft : pmRect.left;
     }
     const contentRightInGutter = contentRight - gutterRect.left;
-    const textLeftInGutter = textLeft - gutterRect.left;
 
     const measured: TCommentGutterBubble[] = [];
     for (const item of items) {
@@ -235,11 +228,9 @@ export function CommentGutter({
         )
         .join(",");
     } else {
-      // No room for cards: a small marker beside the line, never over text.
-      const hasRightRoom = containerWidth - contentRightInGutter >= MARKER_ROOM;
-      const markerX = hasRightRoom
-        ? Math.min(containerWidth - MARKER_SIZE, contentRightInGutter + 4)
-        : Math.max(0, Math.min(textLeftInGutter - MARKER_SIZE - 4, containerWidth - MARKER_SIZE));
+      // No room for cards: a small marker in the right margin beside the line,
+      // never over text and never on the left.
+      const markerX = Math.min(containerWidth - MARKER_SIZE, contentRightInGutter + 4);
       nextLeft = markerX;
       const markerTop = Math.max(0, pmRect.top - gutterRect.top);
       // Group threads whose markers would touch on the same line into one
@@ -250,7 +241,6 @@ export function CommentGutter({
           ...item,
           layout: "marker" as const,
           threadCount: 1,
-          markerSide: hasRightRoom ? ("right" as const) : ("left" as const),
         }))
       );
       const groups: TCommentGutterBubble[] = [];

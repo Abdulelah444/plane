@@ -34,8 +34,6 @@ export type TCommentGutterBubble = TCommentGutterItem & {
   threadCount?: number;
   /** Thread ids stacked into this marker (the main thread is `threadId`). */
   threadIds?: string[];
-  /** The marker sits left of the text when there is no margin on the right. */
-  markerSide?: "left" | "right";
   /** Top/left of a narrow-layout marker inside the gutter (viewport pixels). */
   markerTop?: number;
   markerLeft?: number;

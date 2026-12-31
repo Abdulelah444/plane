@@ -341,6 +341,20 @@ describe("CommentGutter", () => {
     expect(screen.getByTestId("comment-gutter").getAttribute("data-layout")).toBe("marker");
   });
 
+  it("keeps the narrow-window marker in the right margin, never on the left", () => {
+    containerWidth = 400;
+    viewportWidth = 420;
+    const instance = createEditor('<p><mark data-comment-thread-id="t-1">quoted</mark></p>');
+    stubTops(instance, { "t-1": 50 });
+    render(<CommentGutter editor={instance} onCommentThreadClick={vi.fn()} />);
+
+    const marker = screen.getByTestId("comment-gutter-bubble");
+    const left = parseFloat((marker as HTMLElement).style.left);
+    // The marker clamps to the right edge of the text column, never the left margin.
+    expect(left).toBeGreaterThan(containerWidth / 2);
+    expect(left).toBeLessThanOrEqual(containerWidth - 22);
+  });
+
   it("always uses markers in marker-only mode, even with a wide viewport", () => {
     const instance = createEditor();
     stubTops(instance, { "range-1": 50, "spot-1": 90, "range-2": 130 });
