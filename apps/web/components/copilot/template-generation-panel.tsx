@@ -127,7 +127,11 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       try {
         const latest = await generationService.fetchRun(workspaceSlug, projectId, templateId, runId);
         setRun(latest);
-        if (latest.status !== "running" && latest.status !== "pending") stopPolling();
+        // Keep polling while the run is live OR a section is still being written:
+        // a stopped run finishes the section it was on, and the panel must show
+        // that section's real final state rather than freeze on "Generating…".
+        const stillGenerating = latest.sections.some((section) => section.status === "generating");
+        if (latest.status !== "running" && latest.status !== "pending" && !stillGenerating) stopPolling();
       } catch {
         // keep polling: the run is still on the server, and a blip must not lie
       }

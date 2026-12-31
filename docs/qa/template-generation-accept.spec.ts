@@ -174,4 +174,46 @@ test.describe("template generation Accept merges", () => {
       }
     }
   });
+
+  test("Stop settles within 5 seconds and the in-flight section shows its real final state", async ({ browser }) => {
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const session = await signIn();
+
+    const { context, page } = await openCreateModal(browser, 1440, 900, session);
+    try {
+      const dialog = page.locator('[role="dialog"]').first();
+
+      await dialog.locator("select").first().selectOption({ label: "Module design document" });
+      await page.waitForTimeout(800);
+
+      await dialog.getByRole("button", { name: "Fill from document" }).click();
+      await page.waitForTimeout(500);
+      const panel = dialog
+        .locator("div.bg-layer-1\\/40")
+        .filter({ hasText: /Generate|Queued|Generating|Done/ })
+        .last();
+      await panel.locator("textarea").fill("A short source document about tenancy.");
+      await panel.getByRole("button", { name: "Generate" }).click();
+
+      // Wait until a section is being written (the "Generating…" pill appears).
+      await expect(panel.getByText("Generating…").first()).toBeVisible({ timeout: 30000 });
+
+      // Let the first section finish so the run has something to accept, then
+      // Stop while a later section is still in flight.
+      await expect(panel.getByText("Done", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+      const stop = panel.getByRole("button", { name: "Stop", exact: true });
+      await expect(stop).toBeVisible({ timeout: 15000 });
+      await stop.click();
+
+      // Within 5 seconds the panel settles: Stop is gone and Accept is available.
+      await expect(panel.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0, { timeout: 5000 });
+      await expect(panel.getByRole("button", { name: "Accept", exact: true })).toBeVisible({ timeout: 5000 });
+
+      // The in-flight section is not stuck on "Generating…": it shows a settled
+      // state (Done / Stopped / Failed), never the pulsing skeleton.
+      await expect(panel.getByText("Generating…")).toHaveCount(0, { timeout: 5000 });
+    } finally {
+      await context.close();
+    }
+  });
 });
