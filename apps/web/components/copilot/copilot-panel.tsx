@@ -64,6 +64,7 @@ import { mentionToContextItem, type TCopilotMention } from "./composer/mentions"
 import { CopilotLiveRegion } from "./copilot-live-region";
 import { CopilotMarkdown } from "./copilot-markdown";
 import { CopilotLauncher } from "./copilot-launcher";
+import { CopilotModelPicker } from "./copilot-model-picker";
 import { CopilotSuggestionInbox } from "./copilot-suggestion-inbox";
 import { type TCopilotAnswerWorkItem } from "./copilot-answer";
 import { CopilotAnswer, CopilotReadResultSummary } from "./copilot-answer-view";
@@ -687,6 +688,11 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
       e.preventDefault();
       toggle(false);
     }
+    // Mod+Shift+M opens the model picker (the same shortcut everywhere).
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      window.dispatchEvent(new Event("plane:copilot-open-model-picker"));
+    }
   };
 
   // Follow the stream unless the user has scrolled up to read something. Runs on
@@ -1206,6 +1212,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 <div className="flex items-center gap-2">
                   <AiStar1Outline className="size-4 text-accent-primary" />
                   <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
+                  <CopilotModelPicker isStreaming={isStreaming} onStop={cancel} isMobile={isMobile} />
                 </div>
                 <div className="flex items-center gap-1">
                   <button
@@ -1676,6 +1683,22 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
 
                 {turns.map((turn, index) => {
                   const divider = dividerLabel(turns, index);
+                  // A model switch is a marker turn (empty content): render it as
+                  // a "Switched to <model>" divider, never as a message bubble.
+                  if (turn.modelSwitch) {
+                    return (
+                      <div
+                        key={turn.id}
+                        className="flex w-full items-center gap-2 px-1 text-caption-sm-regular text-tertiary"
+                      >
+                        <span className="bg-border h-px grow" />
+                        <span data-testid="copilot-model-switch">
+                          {t("copilot.panel.switched_to", { model: turn.modelSwitch })}
+                        </span>
+                        <span className="bg-border h-px grow" />
+                      </div>
+                    );
+                  }
                   return (
                     <div
                       key={turn.id}

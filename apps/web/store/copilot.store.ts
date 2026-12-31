@@ -290,6 +290,9 @@ export type TCopilotTurn = TAICopilotMessage & {
   /** The on-screen context label (e.g. "OWNIT-12") this turn was asked against,
    * render-only, used to draw a "Now on" divider when it changes. */
   contextLabel?: string;
+  /** A model the user switched to at this point in the conversation; the panel
+   * renders it as a "Switched to <model>" divider. Empty content, never sent. */
+  modelSwitch?: string;
   /** Write actions the model proposed during this assistant turn. */
   actions: (TAICopilotAction & {
     status: TAICopilotCardStatus;
@@ -502,6 +505,14 @@ export interface ICopilotStore {
   focusInputOnOpen: boolean;
   /** Per-proposal edit-form UI state (open/closed + draft values), by proposal id. */
   editForms: Record<string, TCopilotEditFormState>;
+  /** The provider id the user picked for this conversation in the model picker.
+   * ``null`` means "use the default". Sent with every turn so the next message
+   * runs on the chosen model without restarting the chat. */
+  chatProviderId: string | null;
+  /** Set the conversation's model (a provider id and its display label), or
+   * ``null`` for the default. Records a "Switched to <model>" line in the
+   * timeline and applies from the next message. */
+  setChatProvider: (providerId: string | null, modelLabel?: string) => void;
 
   toggle: (value?: boolean) => void;
   /** Open the panel and (optionally) pre-fill a suggested prompt. The entity the
@@ -644,6 +655,8 @@ export class CopilotStore implements ICopilotStore {
   focusInputOnOpen = false;
   /** Per-proposal edit-form UI state (open/closed + draft values), by proposal id. */
   editForms: Record<string, TCopilotEditFormState> = {};
+  /** The provider id the user picked for this conversation in the model picker. */
+  chatProviderId: string | null = null;
   /** A turn finished while the panel was minimised; cleared on open. */
   _finishedWhileMinimised = false;
   /** Open agent suggestions, from the last badge refresh. */
@@ -729,6 +742,7 @@ export class CopilotStore implements ICopilotStore {
       dockedWidth: observable,
       focusInputOnOpen: observable,
       editForms: observable,
+      chatProviderId: observable,
       _finishedWhileMinimised: observable,
       pendingSuggestionCount: observable,
       needsAttention: computed,
@@ -773,6 +787,7 @@ export class CopilotStore implements ICopilotStore {
       setDockedWidth: action,
       setEditFormExpanded: action,
       setEditFormDraft: action,
+      setChatProvider: action,
       applyEventToNextTurn: action,
       pushStep: action,
       expireOverdueCards: action,
@@ -950,6 +965,28 @@ export class CopilotStore implements ICopilotStore {
   setEditFormDraft = (actionId: string, draft: Record<string, unknown>) => {
     const entry = this.editForms[actionId] ?? { expanded: false, draft };
     this.editForms[actionId] = { ...entry, draft };
+  };
+
+  /** Set the conversation's model (a provider id and its display label), or
+   * ``null`` for the default. Applies from the next message; a turn already
+   * running keeps its model. Records a "Switched to <model>" line in the
+   * timeline so the change is visible in the conversation. */
+  setChatProvider = (providerId: string | null, modelLabel?: string) => {
+    this.chatProviderId = providerId;
+    if (providerId && modelLabel) {
+      const marker: TCopilotTurn = {
+        id: nextTurnId("user"),
+        role: "user",
+        content: "",
+        state: "complete",
+        actions: [],
+        toolResults: [],
+        steps: [],
+        parts: [],
+        modelSwitch: modelLabel,
+      };
+      this.turns = [...this.turns, marker];
+    }
   };
 
   /** Persist a changed dock side; updates the live panel and settings at once. */
@@ -1769,6 +1806,7 @@ export class CopilotStore implements ICopilotStore {
         context,
         read_memory,
         imported_visuals: this.visualHistory(),
+        provider_id: this.chatProviderId,
       });
       // An oversized paste became a chat attachment server-side; surface it as a
       // chip immediately so the user sees "Pasted text, N characters".
@@ -1933,6 +1971,7 @@ export class CopilotStore implements ICopilotStore {
           messages: history,
           read_memory,
           imported_visuals: this.visualHistory(),
+          provider_id: this.chatProviderId,
           turn: {
             id: turn.id,
             content: turn.content,
