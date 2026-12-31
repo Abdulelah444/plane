@@ -502,7 +502,7 @@ class CopilotStreamEndpoint(BaseAPIView):
                 "session_attachments": attachments,
                 # The provider the user picked in the chat's model picker, so the
                 # worker runs this turn on that model (not the default).
-                "provider_id": str(provider.provider_id) if provider.provider_id else None,
+                "provider_id": str(provider.provider_id) if getattr(provider, "provider_id", None) else None,
                 # The visuals the assistant already showed in the conversation,
                 # carried back so its message can render them (and offer Place).
                 "imported_visuals": _sanitize_imported_visuals(request.data.get("imported_visuals")),
