@@ -40,6 +40,10 @@ DEFAULT_SCRIPT = {
 
 class Handler(BaseHTTPRequestHandler):
     script = DEFAULT_SCRIPT
+    #: The text the stub last used for ``$last_tool_result`` — served at
+    #: ``/v1/last-spec`` so a spec can assert the attachment content it read
+    #: reached the tool call whole, not a truncated copy.
+    last_spec_text = ""
 
     def _send(self, payload, code=200):
         body = json.dumps(payload).encode()
@@ -52,7 +56,85 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/v1/models"):
             return self._send({"object": "list", "data": [{"id": "stub-model", "object": "model"}]})
+        if self.path.startswith("/v1/last-spec"):
+            return self._send({"text": self.last_spec_text})
         self._send({"error": {"message": "not found"}}, 404)
+
+    @staticmethod
+    def _substitute(req, message):
+        """Fill a scripted tool call's arguments from the request itself.
+
+        Four placeholders keep the spec file in one place — it is never pasted
+        into the script:
+
+        * ``"arguments": "{\\"attachment_id\\": \\"$attachment_id\\"}"`` — the id of
+          the first ``attachment id: <id>`` the request's messages mention, so a
+          turn can read the file the user attached. The id has the shape the
+          server prints; its length varies, so match the whole ``attachment id:``
+          token rather than the dashed uuid alone;
+        * ``"arguments": "$last_tool_result"`` — the ``text`` of the last
+          ``<tool_result>`` in the conversation (the ``read_attachment`` result the
+          model just got), so ``create_template`` receives exactly the spec file
+          that was attached, read whole;
+        * ``"arguments_from": "<path>"`` — a file on disk, used verbatim;
+        * ``"merge_env": {"<arg>": "<ENV VAR>"}`` — values merged into the parsed
+          arguments from the stub's environment (the QA project id the model names
+          on the call, taken from ``PLAPP_PROJECT_ID``, never hardcoded).
+        """
+        messages = req.get("messages") or []
+        att_match = re.search(
+            r"attachment id:\s*([0-9A-Za-z_-]+)",
+            " ".join(str(m.get("content") or "") for m in messages),
+        )
+
+        spec_text = ""
+        for entry in reversed(messages):
+            if entry.get("role") != "tool" or not isinstance(entry.get("content"), str):
+                continue
+            # The tool message may carry a trailing instruction after the fence
+            # (the working-note ask is appended to the last message), so take the
+            # <tool_result>…</tool_result> span itself, not the whole content.
+            matches = re.findall(r"<tool_result>\s*(.*?)\s*</tool_result>", entry["content"], flags=re.S)
+            inner = matches[-1].strip() if matches else entry["content"].strip()
+            try:
+                payload = json.loads(inner)
+            except Exception:
+                payload = None
+            if isinstance(payload, dict) and isinstance(payload.get("text"), str):
+                spec_text = payload["text"]
+                break
+
+        out = dict(message)
+        tool_calls = out.get("tool_calls")
+        if isinstance(tool_calls, list):
+            substituted = []
+            for call in tool_calls:
+                call = dict(call)
+                arguments = call.get("arguments") or (call.get("function") or {}).get("arguments") or "{}"
+                source = call.get("arguments_from")
+                if source:
+                    with open(source) as handle:
+                        arguments = handle.read()
+                    Handler.last_spec_text = arguments
+                if arguments.strip() == "$last_tool_result":
+                    arguments = spec_text
+                    Handler.last_spec_text = spec_text
+                arguments = arguments.replace("$attachment_id", att_match.group(1) if att_match else "")
+                merge_env = call.get("merge_env")
+                if isinstance(merge_env, dict) and merge_env:
+                    parsed = json.loads(arguments)
+                    for name, var in merge_env.items():
+                        value = os.environ.get(str(var))
+                        if value:
+                            parsed[name] = value
+                    arguments = json.dumps(parsed)
+                if isinstance(call.get("function"), dict):
+                    call["function"] = {**call["function"], "arguments": arguments}
+                else:
+                    call["arguments"] = arguments
+                substituted.append(call)
+            out["tool_calls"] = substituted
+        return out
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -146,6 +228,9 @@ class Handler(BaseHTTPRequestHandler):
         """
         choice = resp[0] if resp else {"message": {"content": ""}}
         message = choice.get("message") or {}
+        message = self._substitute(req, message)
+        choice = {**choice, "message": message}
+        resp = [choice, *resp[1:]]
         content = message.get("content") or ""
         # Optional inline working, written the way a model told to use tags does:
         # ``<thinking>`` first, then the answer. "before" (the default) streams

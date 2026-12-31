@@ -1,0 +1,204 @@
+{
+  "name": "Decision record",
+  "kind": "task",
+  "description": "A decision and its trace, from problem to rollout.",
+  "rules": "Prefer the source over assumed names.",
+  "icon": "🧭",
+  "sort_order": 7,
+  "is_default": false,
+  "sections": [
+    {
+      "key": "summary",
+      "heading": "Summary",
+      "placeholder": "One paragraph",
+      "prompt": "One paragraph stating the decision.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        { "type": "prose", "title": "Decision", "exact_lines": 1, "max_lines": 4 },
+        { "type": "list", "title": "Alternatives", "min_items": 1 }
+      ]
+    },
+    {
+      "key": "acceptance",
+      "heading": "Acceptance",
+      "placeholder": "Checklist",
+      "prompt": "The criteria that make the decision true.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        { "type": "checklist", "title": "Criteria", "min_items": 1, "fixed_items": ["Ship it."] },
+        { "type": "checks", "title": "Automated checks" }
+      ]
+    },
+    {
+      "key": "matrix",
+      "heading": "Matrix",
+      "placeholder": "A comparison table",
+      "prompt": "Rows compare the options.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        {
+          "type": "table",
+          "title": "Options",
+          "columns": [
+            { "key": "option", "label": "Option" },
+            { "key": "owner", "label": "Owner", "ref": "people.name" }
+          ],
+          "min_rows": 2,
+          "row_id_prefix": "R"
+        }
+      ]
+    },
+    {
+      "key": "links",
+      "heading": "Links",
+      "placeholder": "Relations",
+      "prompt": "Which decisions depend on which.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        {
+          "type": "relations",
+          "title": "Relations diagram",
+          "needs_column": "Depends on",
+          "gives_column": "Provides",
+          "what_column": "Decision",
+          "self": "This module"
+        }
+      ]
+    },
+    {
+      "key": "people",
+      "heading": "People",
+      "placeholder": "Who decided",
+      "prompt": "One card per person involved.",
+      "source": "generated",
+      "collector": "",
+      "rules": [
+        {
+          "id": "r-1",
+          "kind": "covered_by",
+          "from": "acceptance",
+          "field": "name",
+          "to": "people",
+          "kind_field": "kind",
+          "kind_value": "covered",
+          "link_field": "name",
+          "source_id_field": "id",
+          "case_label": "criterion",
+          "label": "Each acceptance criterion is covered by a person."
+        }
+      ],
+      "blocks": [
+        {
+          "type": "cards",
+          "title": "People",
+          "id_prefix": "P",
+          "title_label": "Name",
+          "min_cards": 1,
+          "fields": [
+            { "key": "name", "label": "Name", "kind": "text" },
+            { "key": "roles", "label": "Roles", "kind": "list", "min_items": 1 }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "trace",
+      "heading": "Trace",
+      "placeholder": "Coverage",
+      "prompt": "Every requirement maps to a decision.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        {
+          "type": "coverage",
+          "title": "Trace",
+          "source_block": 0,
+          "from_column": "Requirement",
+          "to_column": "Decision",
+          "rows_label": "Requirement",
+          "columns_label": "Decision"
+        }
+      ]
+    },
+    {
+      "key": "records",
+      "heading": "Records",
+      "placeholder": "What changed",
+      "prompt": "One record and its states.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        {
+          "type": "cards",
+          "id_prefix": "D",
+          "title_label": "Record",
+          "fields": [
+            {
+              "key": "fields",
+              "label": "Fields",
+              "kind": "table",
+              "columns": [
+                { "key": "field", "label": "Field" },
+                { "key": "meaning", "label": "Meaning" }
+              ]
+            },
+            { "key": "states", "label": "States", "kind": "list" }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "visual",
+      "heading": "Visual",
+      "placeholder": "A dashboard",
+      "prompt": "A visual of the rollout.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        {
+          "type": "html",
+          "title": "Rollout dashboard",
+          "kind": "html",
+          "prompt": "A dashboard of rollout by state.",
+          "allow_scripts": false,
+          "allow_api": true,
+          "min_height": 480
+        }
+      ]
+    },
+    {
+      "key": "diagrams",
+      "heading": "Diagrams",
+      "placeholder": "Flow and chart",
+      "prompt": "A flow diagram and a chart.",
+      "source": "generated",
+      "collector": "",
+      "rules": [],
+      "blocks": [
+        { "type": "mermaid", "title": "Flow", "prompt": "The rollout flow", "min_height": 300 },
+        { "type": "chart", "title": "Load", "prompt": "Load by stage", "min_height": 300 }
+      ]
+    },
+    {
+      "key": "collected",
+      "heading": "Collected",
+      "placeholder": "Built by code",
+      "prompt": "",
+      "source": "collected",
+      "collector": "open_items",
+      "rules": [],
+      "blocks": []
+    }
+  ]
+}

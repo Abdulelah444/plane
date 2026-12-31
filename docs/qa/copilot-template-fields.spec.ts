@@ -4,37 +4,49 @@
  * See the LICENSE file for details.
  *
  * "template tools accept every field" end to end, against the REAL app and a
- * scripted provider. One turn reads the attached spec, then a single
- * create_template call builds a ten-section task template; approving the one
- * card applies it, and the API is read back so every field is compared.
+ * scripted provider. One spec file (docs/qa/copilot-template-fields-spec.json)
+ * is attached through the chat's attach button and, in one approval card, the
+ * model runs a single create_template that builds the ten-section template. The
+ * stored template is then compared with that same file field by field, at 1440
+ * and 390.
  *
- * Prereqs: API (:8003), web (:3016), the copilot Celery worker and the stub
- * provider on :9096 (docs/qa/copilot-template-fields-script.json), and the QA
- * seed (`seed_vault_local` + `seed_selection_qa`), with the QA user's provider
- * pointed at the stub. Sign-in is password auth (PLAPP_PASSWORD).
+ * Prereqs: API, web, the copilot Celery worker and the stub provider
+ * (docs/qa/stub_provider.py --script docs/qa/copilot-template-fields-script.json),
+ * and the QA seed with the QA user's provider pointed at the stub. The spec has
+ * one source: the stub serves its ``arguments_from`` file, never a pasted copy.
  *
- *   PLAPP_WEB_URL=http://localhost:3016 PLAPP_PASSWORD=… npx playwright test docs/qa/copilot-template-fields.spec.ts
+ *   PLAPP_WEB_URL=http://localhost:3016 PLAPP_PASSWORD=… \
+ *   PLAPP_PROJECT_ID=<project id> npx playwright test docs/qa/copilot-template-fields.spec.ts
  */
 
 /* oxlint-disable no-await-in-loop -- one viewport at a time */
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import fs from "node:fs";
+import path from "node:path";
 
 const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3016";
+const STUB = process.env.PLAPP_STUB_URL ?? "http://127.0.0.1:9096";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
-const PROJECT = process.env.PLAPP_PROJECT_ID ?? "6aef5239-1086-4c3d-94d2-e9252c9e2892";
+const PROJECT = process.env.PLAPP_PROJECT_ID ?? "";
 const EMAIL = process.env.PLAPP_EMAIL ?? "qa@example.com";
 const PASSWORD = process.env.PLAPP_PASSWORD ?? "QaPass123!";
 const WORKSPACE_URL = `${WEB}/${WORKSPACE}/projects/`;
+const SPEC_PATH = path.resolve(process.cwd(), "docs/qa/copilot-template-fields-spec.json");
 
 type Session = { cookie: string; csrf: string };
 
-// One template name per width so each viewport's create is a clean, idempotent
-// run: the stub script keys the name off the prompt.
-const NAME_BY_PROMPT: Record<number, { prompt: string; name: string }> = {
-  1440: { prompt: "Please build the decision record template.", name: "Decision record" },
-  390: { prompt: "Please build the narrow decision record template.", name: "Decision record narrow" },
-};
+/** Order-insensitive JSON canonicalisation, for comparing two parsed docs field by field. */
+function canon(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canon).join(",")}]`;
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value as Record<string, unknown>).toSorted();
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${canon((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
 
 async function signIn(): Promise<Session> {
   const { csrf_token } = (await (await fetch(`${WEB}/auth/get-csrf-token/`)).json()) as { csrf_token: string };
@@ -50,17 +62,22 @@ async function signIn(): Promise<Session> {
     body: new URLSearchParams({ email: EMAIL, password: PASSWORD }),
     redirect: "manual",
   });
-  const list = (res.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]);
-  const session = list.find((c) => c.startsWith("session-id="));
-  const csrf = list.find((c) => c.startsWith("csrftoken=")) ?? `csrftoken=${csrf_token}`;
+  const list = (res.headers.getSetCookie?.() ?? []).map((cookie) => cookie.split(";")[0]);
+  const session = list.find((cookie) => cookie.startsWith("session-id="));
+  const csrf = list.find((cookie) => cookie.startsWith("csrftoken=")) ?? `csrftoken=${csrf_token}`;
   if (!session) throw new Error(`Sign-in failed (HTTP ${res.status})`);
   return { cookie: `${session}; ${csrf}`, csrf: csrf.slice("csrftoken=".length) };
 }
 
-async function openFreshChat(browser: Browser, width: number, session: Session, prompt: string) {
+async function openFreshChat(browser: Browser, width: number, session: Session) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   await context.addCookies([
-    { name: "session-id", value: session.cookie.split(";")[0].split("=")[1], domain: new URL(WEB).hostname, path: "/" },
+    {
+      name: "session-id",
+      value: session.cookie.split(";")[0].split("=")[1],
+      domain: new URL(WEB).hostname,
+      path: "/",
+    },
   ]);
   const page = await context.newPage();
   await page.goto(WORKSPACE_URL, { waitUntil: "domcontentloaded" });
@@ -71,88 +88,93 @@ async function openFreshChat(browser: Browser, width: number, session: Session, 
   await panel.locator('button[aria-label="New chat"]').click();
   const box = panel.locator('textarea[placeholder^="Ask the copilot"]').first();
   await box.waitFor({ timeout: 20000 });
+  return { context, page, panel };
+}
+
+async function attachSpecAndApprove(page: Page, panel: ReturnType<Page["getByTestId"]>, prompt: string) {
+  // Attach the spec through the chat's real attach button (the hidden file input).
+  await panel.locator('input[type="file"]').setInputFiles(SPEC_PATH);
+  await expect(panel.getByTestId("copilot-attachments")).toContainText("copilot-template-fields-spec.json", {
+    timeout: 20000,
+  });
+
+  const box = panel.locator('textarea[placeholder^="Ask the copilot"]').first();
   await box.fill(prompt);
-  return { context, page };
-}
-
-async function sendAndGetCard(page: Page) {
-  const panel = page.getByTestId("copilot-panel");
   await panel.getByRole("button", { name: /^send$/i }).click();
-  // The proposal card appears (a mutating tool), then the turn pauses waiting.
-  await expect(page.getByRole("button", { name: /approve/i })).toBeVisible({ timeout: 90000 });
-  return panel;
+
+  const approve = panel.getByRole("button", { name: /approve/i }).first();
+  await expect(approve).toBeVisible({ timeout: 90000 });
+  await approve.click();
+  await expect(panel.getByText(/is ready to approve with 10 sections/)).toBeVisible({
+    timeout: 90000,
+  });
 }
 
-/** Soft-delete any template left by a previous run, so a create is a clean run. */
-async function clearMadeTemplates(session: Session, names: string[]) {
-  const { csrf } = session;
+/** Soft-delete a template left by an earlier run, so a create is a clean run. */
+async function clearMadeTemplate(session: Session) {
   const list = (await (
     await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/`, {
-      headers: { Cookie: session.cookie, "X-CSRFTOKEN": csrf },
+      headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
     })
   ).json()) as Array<Record<string, unknown>>;
   for (const row of list) {
-    if (typeof row.name === "string" && names.includes(row.name)) {
+    if (row.name === "Decision record") {
       await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/${row.id}/`, {
         method: "DELETE",
-        headers: { Cookie: session.cookie, "X-CSRFTOKEN": csrf },
+        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
       });
     }
   }
 }
 
-test.describe("template tools accept every field", () => {
-  test("one approval card creates a ten-section template, field for field", async ({ browser }) => {
-    const session = await signIn();
-    await clearMadeTemplates(session, ["Decision record", "Decision record narrow"]);
-    for (const width of [1440, 390]) {
-      const { prompt, name } = NAME_BY_PROMPT[width];
-      const { context, page } = await openFreshChat(browser, width, session, prompt);
-      const panel = await sendAndGetCard(page);
-      await expect(panel.getByRole("button", { name: /approve/i }).first()).toBeVisible();
-      await panel
-        .getByRole("button", { name: /approve/i })
-        .first()
-        .click();
+test("one approval card creates the template from the spec, field for field", async ({ browser }) => {
+  expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+  const spec = JSON.parse(fs.readFileSync(SPEC_PATH, "utf8")) as Record<string, unknown>;
+  const session = await signIn();
 
-      // After approval the model resumes and reports the sections.
-      await expect(page.getByText(new RegExp(`Created the template .${name}. with 10 sections`))).toBeVisible({
-        timeout: 90000,
-      });
-      await context.close();
-    }
-  });
+  for (const width of [1440, 390]) {
+    await clearMadeTemplate(session);
+    const { context, page, panel } = await openFreshChat(browser, width, session);
+    await attachSpecAndApprove(page, panel, "Please build the decision record template from the spec.");
+    await context.close();
 
-  test("the stored template matches the spec field by field", async () => {
-    const session = await signIn();
-    const { csrf } = session;
-    const res = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/`, {
-      headers: { Cookie: session.cookie, "X-CSRFTOKEN": csrf },
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as Array<Record<string, unknown>>;
-    const templates = Array.isArray(body)
-      ? body
-      : (((body as unknown as Record<string, unknown>).results ?? []) as Array<Record<string, unknown>>);
-    for (const name of ["Decision record", "Decision record narrow"]) {
-      const made = templates.find((t) => t.name === name);
-      expect(made).toBeTruthy();
-      // The find above told TS the value may be missing; it cannot be here.
-      const row = made as Record<string, unknown>;
-      expect(row.is_default).toBe(false);
-      expect(row.description).toBe("A decision and its trace, from problem to rollout.");
-      expect(row.kind).toBe("task");
-      expect(Array.isArray(row.sections)).toBe(true);
-      expect((row.sections as unknown[]).length).toBe(10);
-      // The relations diagram and a titled table are among the stored blocks.
-      const sections = row.sections as Array<Record<string, unknown>>;
-      const links = sections.find((s) => s.key === "links") as Record<string, unknown>;
-      const linksBlocks = links.blocks as Array<Record<string, unknown>>;
-      expect(linksBlocks[0].type).toBe("relations");
-      expect(linksBlocks[0].title).toBe("Relations diagram");
-      const matrix = sections.find((s) => s.key === "matrix") as Record<string, unknown>;
-      const matrixBlocks = matrix.blocks as Array<Record<string, unknown>>;
-      expect(matrixBlocks[0].title).toBe("Options");
+    // The whole spec content reached the stub: the model read the attached file
+    // with read_attachment and handed that text to create_template, so the text
+    // the stub received parses to exactly the spec file on disk.
+    const served = (await (await fetch(`${STUB}/v1/last-spec`)).json()) as { text: string };
+    expect(JSON.parse(served.text)).toEqual(spec);
+
+    // Everything the template itself carries, read back from the API and
+    // compared with the spec file that was attached and used.
+    const templates = (await (
+      await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/`, {
+        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
+      })
+    ).json()) as Array<Record<string, unknown>>;
+    const made = templates.find((row) => row.name === "Decision record");
+    expect(made).toBeTruthy();
+    const row = made as Record<string, unknown>;
+
+    // Everything the template itself carries, read back from the API and
+    // compared with the spec file that was attached and used.
+    expect(row.kind).toBe(spec.kind);
+    expect(row.description).toBe(spec.description);
+    expect(row.rules).toBe(spec.rules);
+    expect(row.icon).toBe(spec.icon);
+    expect(Number(row.sort_order)).toBe(Number(spec.sort_order));
+    expect(row.is_default).toBe(spec.is_default);
+
+    const specSections = spec.sections as Array<Record<string, unknown>>;
+    const storedSections = row.sections as Array<Record<string, unknown>>;
+    expect(storedSections.length).toBe(specSections.length);
+    for (const specSection of specSections) {
+      const stored = storedSections.find((section) => section.key === specSection.key);
+      expect(stored, `section ${specSection.key}`).toBeTruthy();
+      for (const field of ["key", "heading", "placeholder", "prompt", "source", "collector"]) {
+        expect((stored as Record<string, unknown>)[field]).toBe(specSection[field]);
+      }
+      expect(canon((stored as Record<string, unknown>).blocks)).toBe(canon(specSection.blocks));
+      expect(canon((stored as Record<string, unknown>).rules)).toBe(canon(specSection.rules));
     }
-  });
+  }
 });

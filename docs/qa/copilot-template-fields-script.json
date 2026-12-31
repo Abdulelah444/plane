@@ -1,6 +1,6 @@
 {
-  "build the decision record": {
-    "match": "build the decision record",
+  "build the decision record from the spec": {
+    "match": "build the decision record template from the spec",
     "rounds": [
       {
         "choices": [
@@ -10,9 +10,9 @@
               "tool_calls": [
                 {
                   "index": 0,
-                  "id": "call_create_template",
-                  "name": "create_template",
-                  "arguments": "{\"project_id\": \"6aef5239-1086-4c3d-94d2-e9252c9e2892\", \"name\": \"Decision record\", \"kind\": \"task\", \"description\": \"A decision and its trace, from problem to rollout.\", \"rules\": \"Prefer the source over assumed names.\", \"icon\": \"🧭\", \"sort_order\": 7, \"is_default\": false, \"sections\": [{\"key\": \"summary\", \"heading\": \"Summary\", \"placeholder\": \"One paragraph\", \"prompt\": \"One paragraph stating the decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"prose\", \"title\": \"Decision\", \"exact_lines\": 1, \"max_lines\": 4}, {\"type\": \"list\", \"title\": \"Alternatives\", \"min_items\": 1}]}, {\"key\": \"acceptance\", \"heading\": \"Acceptance\", \"placeholder\": \"Checklist\", \"prompt\": \"The criteria that make the decision true.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"checklist\", \"title\": \"Criteria\", \"min_items\": 1, \"fixed_items\": [\"Ship it.\"]}, {\"type\": \"checks\", \"title\": \"Automated checks\"}]}, {\"key\": \"matrix\", \"heading\": \"Matrix\", \"placeholder\": \"A comparison table\", \"prompt\": \"Rows compare the options.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [{\"kind\": \"covered_by\", \"from\": \"acceptance\", \"field\": \"name\", \"to\": \"matrix\", \"label\": \"Each criterion appears.\"}], \"blocks\": [{\"type\": \"table\", \"title\": \"Options\", \"columns\": [{\"key\": \"option\", \"label\": \"Option\"}, {\"key\": \"cost\", \"label\": \"Cost\", \"ref\": \"acceptance.name\"}], \"min_rows\": 2, \"row_id_prefix\": \"R\", \"fixed_first_rows\": [{\"option\": \"Option\", \"cost\": \"Cost\"}], \"role\": \"tasks\"}]}, {\"key\": \"people\", \"heading\": \"People\", \"placeholder\": \"Who decided\", \"prompt\": \"One card per person involved.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"cards\", \"title\": \"People\", \"id_prefix\": \"P\", \"title_label\": \"Name\", \"min_cards\": 1, \"fields\": [{\"key\": \"name\", \"label\": \"Name\", \"kind\": \"text\"}, {\"key\": \"roles\", \"label\": \"Roles\", \"kind\": \"list\"}, {\"key\": \"history\", \"label\": \"History\", \"kind\": \"table\", \"columns\": [{\"key\": \"when\", \"label\": \"When\"}, {\"key\": \"what\", \"label\": \"What\"}]}]}]}, {\"key\": \"trace\", \"heading\": \"Trace\", \"placeholder\": \"Coverage\", \"prompt\": \"Every requirement maps to a decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"coverage\", \"title\": \"Trace\", \"from_column\": \"Requirement\", \"to_column\": \"Decision\"}]}, {\"key\": \"links\", \"heading\": \"Links\", \"placeholder\": \"Relations\", \"prompt\": \"Which decisions depend on which.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"relations\", \"title\": \"Relations diagram\", \"needs_column\": \"Depends on\", \"gives_column\": \"Provides\", \"what_column\": \"Decision\", \"self\": true}]}, {\"key\": \"open-items\", \"heading\": \"Open items\", \"placeholder\": \"List of open questions\", \"prompt\": \"Open questions raised by this decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"open_items\", \"title\": \"Open items\"}]}, {\"key\": \"visual\", \"heading\": \"Visual\", \"placeholder\": \"A dashboard\", \"prompt\": \"A visual of the rollout.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"html\", \"title\": \"Rollout dashboard\", \"kind\": \"html\", \"prompt\": \"A dashboard of rollout by state.\", \"allow_scripts\": false, \"allow_api\": true, \"min_height\": 480}]}, {\"key\": \"diagrams\", \"heading\": \"Diagrams\", \"placeholder\": \"Flow and chart\", \"prompt\": \"A flow diagram and a chart.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"mermaid\", \"title\": \"Flow\", \"prompt\": \"The rollout flow\", \"min_height\": 300}, {\"type\": \"chart\", \"title\": \"Load\", \"prompt\": \"Load by stage\", \"min_height\": 300}]}, {\"key\": \"collected\", \"heading\": \"Collected\", \"placeholder\": \"Built by code\", \"prompt\": \"\", \"source\": \"collected\", \"collector\": \"open_items\", \"rules\": [], \"blocks\": []}]}"
+                  "id": "call_read_spec",
+                  "name": "read_attachment",
+                  "arguments": "{\"attachment_id\": \"$attachment_id\"}"
                 }
               ]
             }
@@ -24,27 +24,13 @@
           {
             "message": {
               "role": "assistant",
-              "content": "Created the template “Decision record” with 10 sections."
-            }
-          }
-        ]
-      }
-    ]
-  },
-  "build the narrow decision record": {
-    "match": "build the narrow decision record",
-    "rounds": [
-      {
-        "choices": [
-          {
-            "message": {
-              "role": "assistant",
               "tool_calls": [
                 {
                   "index": 0,
                   "id": "call_create_template",
                   "name": "create_template",
-                  "arguments": "{\"project_id\": \"6aef5239-1086-4c3d-94d2-e9252c9e2892\", \"name\": \"Decision record narrow\", \"kind\": \"task\", \"description\": \"A decision and its trace, from problem to rollout.\", \"rules\": \"Prefer the source over assumed names.\", \"icon\": \"🧭\", \"sort_order\": 7, \"is_default\": false, \"sections\": [{\"key\": \"summary\", \"heading\": \"Summary\", \"placeholder\": \"One paragraph\", \"prompt\": \"One paragraph stating the decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"prose\", \"title\": \"Decision\", \"exact_lines\": 1, \"max_lines\": 4}, {\"type\": \"list\", \"title\": \"Alternatives\", \"min_items\": 1}]}, {\"key\": \"acceptance\", \"heading\": \"Acceptance\", \"placeholder\": \"Checklist\", \"prompt\": \"The criteria that make the decision true.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"checklist\", \"title\": \"Criteria\", \"min_items\": 1, \"fixed_items\": [\"Ship it.\"]}, {\"type\": \"checks\", \"title\": \"Automated checks\"}]}, {\"key\": \"matrix\", \"heading\": \"Matrix\", \"placeholder\": \"A comparison table\", \"prompt\": \"Rows compare the options.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [{\"kind\": \"covered_by\", \"from\": \"acceptance\", \"field\": \"name\", \"to\": \"matrix\", \"label\": \"Each criterion appears.\"}], \"blocks\": [{\"type\": \"table\", \"title\": \"Options\", \"columns\": [{\"key\": \"option\", \"label\": \"Option\"}, {\"key\": \"cost\", \"label\": \"Cost\", \"ref\": \"acceptance.name\"}], \"min_rows\": 2, \"row_id_prefix\": \"R\", \"fixed_first_rows\": [{\"option\": \"Option\", \"cost\": \"Cost\"}], \"role\": \"tasks\"}]}, {\"key\": \"people\", \"heading\": \"People\", \"placeholder\": \"Who decided\", \"prompt\": \"One card per person involved.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"cards\", \"title\": \"People\", \"id_prefix\": \"P\", \"title_label\": \"Name\", \"min_cards\": 1, \"fields\": [{\"key\": \"name\", \"label\": \"Name\", \"kind\": \"text\"}, {\"key\": \"roles\", \"label\": \"Roles\", \"kind\": \"list\"}, {\"key\": \"history\", \"label\": \"History\", \"kind\": \"table\", \"columns\": [{\"key\": \"when\", \"label\": \"When\"}, {\"key\": \"what\", \"label\": \"What\"}]}]}]}, {\"key\": \"trace\", \"heading\": \"Trace\", \"placeholder\": \"Coverage\", \"prompt\": \"Every requirement maps to a decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"coverage\", \"title\": \"Trace\", \"from_column\": \"Requirement\", \"to_column\": \"Decision\"}]}, {\"key\": \"links\", \"heading\": \"Links\", \"placeholder\": \"Relations\", \"prompt\": \"Which decisions depend on which.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"relations\", \"title\": \"Relations diagram\", \"needs_column\": \"Depends on\", \"gives_column\": \"Provides\", \"what_column\": \"Decision\", \"self\": true}]}, {\"key\": \"open-items\", \"heading\": \"Open items\", \"placeholder\": \"List of open questions\", \"prompt\": \"Open questions raised by this decision.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"open_items\", \"title\": \"Open items\"}]}, {\"key\": \"visual\", \"heading\": \"Visual\", \"placeholder\": \"A dashboard\", \"prompt\": \"A visual of the rollout.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"html\", \"title\": \"Rollout dashboard\", \"kind\": \"html\", \"prompt\": \"A dashboard of rollout by state.\", \"allow_scripts\": false, \"allow_api\": true, \"min_height\": 480}]}, {\"key\": \"diagrams\", \"heading\": \"Diagrams\", \"placeholder\": \"Flow and chart\", \"prompt\": \"A flow diagram and a chart.\", \"source\": \"generated\", \"collector\": \"\", \"rules\": [], \"blocks\": [{\"type\": \"mermaid\", \"title\": \"Flow\", \"prompt\": \"The rollout flow\", \"min_height\": 300}, {\"type\": \"chart\", \"title\": \"Load\", \"prompt\": \"Load by stage\", \"min_height\": 300}]}, {\"key\": \"collected\", \"heading\": \"Collected\", \"placeholder\": \"Built by code\", \"prompt\": \"\", \"source\": \"collected\", \"collector\": \"open_items\", \"rules\": [], \"blocks\": []}]}"
+                  "arguments": "$last_tool_result",
+                  "merge_env": { "project_id": "PLAPP_PROJECT_ID" }
                 }
               ]
             }
@@ -56,7 +42,7 @@
           {
             "message": {
               "role": "assistant",
-              "content": "Created the template “Decision record narrow” with 10 sections."
+              "content": "The template “Decision record” is ready to approve with 10 sections."
             }
           }
         ]
