@@ -1197,6 +1197,7 @@ class TestModelWrittenStepTitles:
 
         store = {}
         monkeypatch.setattr(step_titles, "_cached_title", lambda tool, args: store.get(_fake_key(tool, args)))
+
         def _store(tool, args, title):
             store[_fake_key(tool, args)] = title
 

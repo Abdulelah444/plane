@@ -651,6 +651,7 @@ def _dedup_intent(intent, line: str) -> str:
             return _intent_line(intent, line)
         if left in right or right in left:
             return line
+
         # "Listing the projects" vs "Listing projects": same once the articles
         # go. Strip them and compare the remaining words, in order.
         def strip_articles(s: str) -> str:
@@ -2303,11 +2304,7 @@ def _announces_action(text: str) -> bool:
     intent: no question to the user and no concluded content, so a completed
     answer or a question never loops.
     """
-    return (
-        _ACTION_ANNOUNCE_RE.search(text) is not None
-        and not _asks_question(text)
-        and not _has_final_content(text)
-    )
+    return _ACTION_ANNOUNCE_RE.search(text) is not None and not _asks_question(text) and not _has_final_content(text)
 
 
 def _workspace_for_slug(slug: str):
@@ -2838,9 +2835,7 @@ def _loop(
                         result = future.result()
                     except Exception as e:  # noqa: BLE001 - a worker must not crash the turn
                         log_exception(e)
-                        result = {
-                            "error": f"Tool {item['call']['name']} failed: {_safe_exception_message(e)}"
-                        }
+                        result = {"error": f"Tool {item['call']['name']} failed: {_safe_exception_message(e)}"}
                         record_error(read_span, e)
                     read_results[index] = result
                     if isinstance(result, dict) and "error" not in result:
