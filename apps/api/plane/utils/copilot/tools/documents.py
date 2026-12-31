@@ -92,6 +92,164 @@ def _activity_read_attachment(args, index, total):
     return f"Reading {_attachment_phrase(args)}" + (f", part {index} of {total}" if total > 1 else "")
 
 
+def _resolve_document(user, slug, args):
+    from plane.utils import copilot_documents
+
+    return copilot_documents.resolve_document(user, slug, args.get("doc_id") or "")
+
+
+def _run_document_outline(user, slug, args):
+    from plane.utils import copilot_documents
+
+    doc = _resolve_document(user, slug, args)
+    if doc is None:
+        return {"error": "That document could not be found in this conversation."}
+    return {
+        "document": str(doc.id),
+        "name": doc.name,
+        "size": doc.size,
+        "outline": (
+            doc.outline
+            if isinstance(doc.outline, list) and doc.outline
+            else copilot_documents.document_outline(doc.text)
+        ),
+    }
+
+
+def _run_document_read(user, slug, args):
+    from plane.utils import copilot_documents
+
+    doc = _resolve_document(user, slug, args)
+    if doc is None:
+        return {"error": "That document could not be found in this conversation."}
+    if args.get("cursor"):
+        result = copilot_documents.read_cursor(doc.text, args.get("cursor") or "")
+    else:
+        result = copilot_documents.read_section(doc.text, args.get("section") or "")
+    result["document"] = str(doc.id)
+    result["name"] = doc.name
+    return result
+
+
+def _run_document_find(user, slug, args):
+    from plane.utils import copilot_documents
+
+    doc = _resolve_document(user, slug, args)
+    if doc is None:
+        return {"error": "That document could not be found in this conversation."}
+    result = copilot_documents.find_in_document(doc.text, args.get("query") or "")
+    result["document"] = str(doc.id)
+    result["name"] = doc.name
+    return result
+
+
+def _run_document_quote(user, slug, args):
+    from plane.utils import copilot_documents
+
+    doc = _resolve_document(user, slug, args)
+    if doc is None:
+        return {"error": "That document could not be found in this conversation."}
+    result = copilot_documents.quote_section(doc.text, args.get("section") or "")
+    result["document"] = str(doc.id)
+    result["name"] = doc.name
+    return result
+
+
+def _describe_document(user, slug, args):
+    return {"document": str(args.get("doc_id") or "")}
+
+
+def _prime_document(user, slug, args):
+    """Resolve the document's name once, so the step line can name it."""
+    from plane.utils import copilot_documents
+    from plane.utils.copilot import _helpers
+
+    if not isinstance(args, dict):
+        return
+    doc_id = str(args.get("doc_id") or "")
+    name = copilot_documents.document_name_by_id(slug, doc_id)
+    if name:
+        _helpers._active_scope.setdefault("names", {})[("document", doc_id, slug)] = _helpers._clean_step_text(name)
+
+
+def _document_ref(args):
+    from plane.utils.copilot._helpers import _reference_name
+
+    return _reference_name("document", (args or {}).get("doc_id"))
+
+
+def _section_ref(args):
+    from plane.utils.copilot._helpers import _clean_step_text
+
+    section = _clean_step_text((args or {}).get("section"))
+    return section[:60]
+
+
+def _activity_document_outline(args, index, total):
+    return f"Listing the outline of {_document_ref(args)}"
+
+
+def _activity_document_read(args, index, total):
+    section = _section_ref(args)
+    doc = _document_ref(args)
+    if section:
+        return f'Reading "{section}" of {doc}'
+    return f"Reading {doc}"
+
+
+def _activity_document_find(args, index, total):
+    query = (args or {}).get("query")
+    query = str(query)[:60] if isinstance(query, str) else ""
+    if query:
+        return f'Finding "{query}" in {_document_ref(args)}'
+    return f"Finding in {_document_ref(args)}"
+
+
+def _activity_document_quote(args, index, total):
+    section = _section_ref(args)
+    if section:
+        return f'Extracting "{section}" from {_document_ref(args)}'
+    return f"Extracting a verbatim section of {_document_ref(args)}"
+
+
+def _doc_tool(name, description, run, activity_line):
+    return Tool(
+        name=name,
+        tier="read",
+        area="documents",
+        schema={
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "doc_id": {
+                            "type": "string",
+                            "description": "The document id (from the <documents> listing in context)",
+                        },
+                        "section": {
+                            "type": "string",
+                            "description": "An outline section id (h1…, s1…) or a unique section name",
+                        },
+                        "query": {"type": "string", "description": "Text to search the document for"},
+                        "cursor": {
+                            "type": "string",
+                            "description": "A continuation cursor from a truncated `document_read` page",
+                        },
+                    },
+                    "required": ["doc_id"],
+                },
+            },
+        },
+        run=run,
+        describe=_describe_document,
+        activity_line=activity_line,
+        prime=_prime_document,
+    )
+
+
 TOOLS = [
     Tool(
         name='extract_document_structure',
@@ -178,6 +336,39 @@ TOOLS = [
         run=_run_read_attachment,
         describe=_describe_read_attachment,
         activity_line=_activity_read_attachment,
+    ),
+    _doc_tool(
+        "document_outline",
+        "List the navigable sections of one stored document from this "
+        "conversation: each has an id (h1… from headings, s1… from blank-line "
+        "blocks), a name and a size. Always read a stored document's outline "
+        "before reading it; never read front to back.",
+        _run_document_outline,
+        _activity_document_outline,
+    ),
+    _doc_tool(
+        "document_read",
+        "Read the exact text of one section of a stored document, by its outline "
+        "id or a unique name. The text is verbatim — never paraphrased. When a "
+        "page is truncated, continue with its cursor.",
+        _run_document_read,
+        _activity_document_read,
+    ),
+    _doc_tool(
+        "document_find",
+        "Find passages in a stored document that match a query, exact words or "
+        "close in meaning. Each match carries its section id and a literal "
+        "excerpt, so you can then read or quote that section.",
+        _run_document_find,
+        _activity_document_find,
+    ),
+    _doc_tool(
+        "document_quote",
+        "Copy one section of a stored document word for word. The result is "
+        "marked verbatim: pass it through unchanged when the user asks you to "
+        "copy text exactly, and never retype it from memory.",
+        _run_document_quote,
+        _activity_document_quote,
     ),
 ]
 

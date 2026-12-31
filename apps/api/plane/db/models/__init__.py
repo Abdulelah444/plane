@@ -7,6 +7,7 @@ from .ai import (
     CopilotAgentRule,
     CopilotAgentRun,
     CopilotAuditLog,
+    CopilotDocument,
     CopilotFeedback,
     CopilotMessage,
     CopilotPlan,

@@ -110,6 +110,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     context = payload.get("context")
     memory = payload.get("read_memory") or []
     attachments = payload.get("session_attachments") or []
+    documents = payload.get("session_documents") or []
     disabled_tools = ai_copilot.disabled_tools_for(workspace)
 
     # Budget the conversation against the provider's context window, folding the
@@ -155,6 +156,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
         disabled_tools=disabled_tools,
         memory=memory,
         session_attachments=attachments,
+        session_documents=documents,
         summary=summary,
     )
 

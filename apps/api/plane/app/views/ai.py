@@ -394,6 +394,10 @@ COPILOT_TOOL_CATALOGUE = {
         "kind": "read",
     },
     "read_attachment": {"label": "Read a chat attachment", "kind": "read"},
+    "document_outline": {"label": "List a stored document's sections", "kind": "read"},
+    "document_read": {"label": "Read a section of a stored document", "kind": "read"},
+    "document_find": {"label": "Find text in a stored document", "kind": "read"},
+    "document_quote": {"label": "Copy a section of a stored document verbatim", "kind": "read"},
     "create_work_item": {"label": "Create work items", "kind": "write"},
     "create_work_items": {"label": "Create several work items from a document", "kind": "write"},
     "update_work_item": {"label": "Update work items", "kind": "write"},
@@ -1226,7 +1230,21 @@ class CopilotSessionView(BaseAPIView):
             "summary_message_count": session.summary_message_count,
             "messages": self._message_payloads(session),
             "attachments": self._attachment_payloads(session),
+            "documents": self._document_payloads(session),
         }
+
+    def _document_payloads(self, session) -> list[dict]:
+        """The session's stored documents, as ``{id, name, size, characters, outline}``.
+
+        Kept on the session so the panel can restore the document chips and the
+        side pane after a reload, and so a new chat starts empty.
+        """
+        from plane.db.models import CopilotDocument
+
+        docs = CopilotDocument.objects.filter(session=session).order_by("created_at", "id")
+        from plane.utils.copilot_documents import document_entry
+
+        return [document_entry(doc) for doc in docs]
 
     def _attachment_payloads(self, session) -> list[dict]:
         """The session's chat attachments, as ``{id, name, type, size}`` entries.

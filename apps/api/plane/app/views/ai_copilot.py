@@ -34,6 +34,7 @@ from plane.utils.ai_copilot import (
 from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider, resolve_provider_by_id
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
+from plane.utils.copilot_documents import session_documents
 from plane.utils.exception_logger import log_exception
 from plane.utils.source_extraction import MAX_UPLOAD_BYTES, ExtractionError, extract_text
 from plane.utils.sse_stream import is_asgi, sse_response
@@ -270,6 +271,16 @@ def _convert_oversized_messages(user, slug: str, messages: list[dict], provider)
             converted.append(message)
             continue
         pasted.append(attachment)
+        # Also register the paste as a side document so the model can navigate it
+        # with document_outline / document_read / document_find / document_quote,
+        # never reading it front to back. Best-effort: a document registration
+        # failure keeps the attachment path above.
+        try:
+            from plane.utils import copilot_documents
+
+            copilot_documents.register_text(user, slug, "Pasted text", content)
+        except Exception:  # noqa: BLE001 - the attachment still carries the text
+            pass
         converted.append(
             {
                 "role": "user",
@@ -490,6 +501,10 @@ class CopilotStreamEndpoint(BaseAPIView):
         # The conversation's attachments, listed on every turn so the model
         # always knows which files exist in this chat.
         attachments = session_attachments(user, slug)
+        # The conversation's stored documents (oversized pastes, large files and
+        # tool results), so the client can list them and the model can navigate
+        # them without losing any wording.
+        documents = session_documents(user, slug)
 
         turn = _enqueue_turn(
             request,
@@ -500,6 +515,7 @@ class CopilotStreamEndpoint(BaseAPIView):
                 "context": context,
                 "read_memory": memory,
                 "session_attachments": attachments,
+                "session_documents": documents,
                 # The provider the user picked in the chat's model picker, so the
                 # worker runs this turn on that model (not the default).
                 "provider_id": str(provider.provider_id) if getattr(provider, "provider_id", None) else None,
@@ -509,7 +525,7 @@ class CopilotStreamEndpoint(BaseAPIView):
             },
         )
         return Response(
-            {"turn_id": str(turn.id), "pasted_attachments": pasted_attachments},
+            {"turn_id": str(turn.id), "pasted_attachments": pasted_attachments, "documents": documents},
             status=status.HTTP_201_CREATED,
         )
 
@@ -1007,6 +1023,7 @@ class CopilotResumeEndpoint(BaseAPIView):
         disabled_tools = disabled_tools_for(workspace)
         memory = _sanitize_read_memory(request.data.get("read_memory"), provider)
         attachments = session_attachments(user, slug)
+        documents = session_documents(user, slug)
 
         # A resume is stored as its own assistant message, so it carries the visuals
         # the conversation already shows — otherwise approving one Place card would
@@ -1201,6 +1218,7 @@ class CopilotResumeEndpoint(BaseAPIView):
                     turn=resume_turn_payload,
                     decision=outcome_decision,
                     session_attachments=attachments,
+                    session_documents=documents,
                     summary=summary,
                     imported_visuals=merged_visuals,
                 ):

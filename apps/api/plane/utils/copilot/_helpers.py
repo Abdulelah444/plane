@@ -1270,6 +1270,7 @@ _REFERENCE_NOUNS = {
     "member": "a member",
     "attachment": "a file",
     "vault_file": "a vault file",
+    "document": "a document",
 }
 
 # A paged file read carries the heading id it jumped to ("h2"); the heading's

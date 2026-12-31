@@ -432,6 +432,48 @@ class CopilotMessage(BaseModel):
         return f"{self.session_id} <{self.role}: {self.content[:40]}>"
 
 
+class CopilotDocument(BaseModel):
+    """One side document the Copilot works from, stored per conversation.
+
+    Anything too large for the model to read in one go — an auto-attached paste,
+    an uploaded file, a vault file being read, a large tool result — lives here
+    instead of inside a message, so nothing is summarised away and the exact
+    wording stays recoverable. The text is stored whole; ``outline`` is the
+    precomputed list of navigable sections (heading id/name/size, or blank-line
+    blocks for text with no headings) so every read tool starts from the outline.
+    """
+
+    session = models.ForeignKey(
+        CopilotSession,
+        on_delete=models.CASCADE,
+        related_name="documents",
+    )
+    # A short, human-readable name ("Pasted text", "Tenancy.md", "OWNIT-12").
+    name = models.CharField(max_length=255)
+    # UTF-8 byte size, for the chip and the model's ``<documents>`` listing.
+    size = models.PositiveIntegerField(default=0)
+    # Character count of ``text``.
+    characters = models.PositiveIntegerField(default=0)
+    # The navigable sections, ``[{"id", "name", "size"}]``, most often empty if
+    # the document had no headings and was not split.
+    outline = models.JSONField(default=list, blank=True)
+    # The exact text, whole. The document is the source of truth; working notes
+    # may hold locations, never a rewritten copy.
+    text = models.TextField(blank=True, default="")
+
+    class Meta:
+        verbose_name = "Copilot Document"
+        verbose_name_plural = "Copilot Documents"
+        db_table = "copilot_documents"
+        ordering = ("created_at", "id")
+        indexes = [
+            models.Index(fields=["session"], name="copilot_doc_session_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.session_id} <{self.name}: {self.characters} chars>"
+
+
 class CopilotProposal(BaseModel):
     """One write the Copilot proposed and is awaiting a human decision on.
 
