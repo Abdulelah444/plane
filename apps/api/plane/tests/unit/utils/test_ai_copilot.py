@@ -203,6 +203,26 @@ class TestAgentLoop:
         assert not ai_copilot._announces_action("Here is the answer: three work items.")
         assert not ai_copilot._announces_action("Would you like me to create that?")
 
+    def test_a_question_never_reads_as_an_announcement(self):
+        # A question put to the user ends the turn, even when it also mentions
+        # an action: the model must wait for the answer, not self-answer.
+        assert not ai_copilot._announces_action("I'll create the template, shall I?")
+        assert not ai_copilot._announces_action("Let me read it — do you want me to go on?")
+        assert ai_copilot._asks_question("Would you like me to create that?")
+
+    def test_a_concluded_answer_never_reads_as_an_announcement(self):
+        # Intent followed by a conclusion is a finished reply, not a promise.
+        assert not ai_copilot._announces_action("I'm going to create the template. Nothing to create yet.")
+        assert ai_copilot._has_final_content("Nothing to create yet.")
+        assert not ai_copilot._has_final_content("I'll create the template now.")
+
+    def test_repeats_ignores_spacing_and_case(self):
+        assert ai_copilot._repeats("Nothing to create yet.", ["Nothing to create yet."])
+        assert ai_copilot._repeats("  Nothing  to create yet. ", ["nothing to create yet."])
+        assert not ai_copilot._repeats("Nothing to create yet.", [])
+        assert not ai_copilot._repeats("", ["Nothing to create yet."])
+        assert not ai_copilot._repeats("Different.", ["Nothing to create yet."])
+
     def test_activity_lines_are_specific(self):
         line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)
         assert line == "Reading OWNIT-4, part 2 of 5"

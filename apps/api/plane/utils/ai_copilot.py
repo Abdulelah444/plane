@@ -125,6 +125,9 @@ MAX_CONTEXT_ITEMS = 30
 # How many read tools may run concurrently in a single round. More than this
 # still runs — the extras simply wait for a free worker slot.
 MAX_READ_WORKERS = 4
+# An identical read served from the cache this many times in one turn means the
+# model is stuck in a loop: stop the turn instead of replaying it a third time.
+MAX_CACHE_REPLAYS = 3
 # How long a proposal stays actionable in the database before the resume
 # endpoint refuses to execute it. Matches the card's UI expiry window.
 PROPOSAL_TTL = timedelta(hours=24)
@@ -593,6 +596,13 @@ def _read_signature(tool: str, args) -> tuple:
     """
     args = args if isinstance(args, dict) else {}
     return (tool, tuple(sorted((key, str(value)) for key, value in args.items() if key not in _PAGING_KEYS)))
+
+
+def _replay_cached(result) -> dict:
+    """A cached read result, marked so the model knows it was not re-run this turn."""
+    if isinstance(result, dict) and "error" not in result:
+        return {**result, "cached": True, "note": "Same call already answered this turn; result replayed."}
+    return result
 
 
 def _with_intent(line: str, args, *, titler=None, tool: str = "") -> str:
@@ -2234,6 +2244,53 @@ _ACTION_ANNOUNCE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A question put to the user. Ends the turn: the model must wait for the answer.
+_QUESTION_RE = re.compile(
+    r"(?:_|\b)(?:would you (?:like|want|prefer)|do you (?:want|need|wish|mind)|"
+    r"shall i|should i|can you confirm|does that (?:work|sound|look)|"
+    r"which (?:one|option|of these))\b|\?\s*$",
+    re.IGNORECASE,
+)
+
+# A concluded statement: the reply already delivers a result, not a promise.
+# "Nothing to create yet", "Done", "Here is the answer" all read as finished.
+_FINAL_CONTENT_RE = re.compile(
+    r"\b(?:nothing to|done|finished|created|there (?:is|are)|here'?s|here is|the answer is|"
+    r"that'?s (?:it|all)|no (?:changes|action|further))\b",
+    re.IGNORECASE,
+)
+
+
+def _asks_question(text: str) -> bool:
+    """Whether the model's last output asks the user something instead of acting.
+
+    A turn ends when the model asks a question: continuing would nudge it to
+    self-answer. Detected by a closing question mark or a question lead-in, so
+    "Would you like me to create that?" never loops.
+    """
+    return _QUESTION_RE.search(text) is not None
+
+
+def _has_final_content(text: str) -> bool:
+    """Whether the output already contains a concluded answer, not just intent.
+
+    An announcement ("I'll create…") with a conclusion after it ("Nothing to
+    create yet") is a finished reply the loop must not continue past.
+    """
+    return _FINAL_CONTENT_RE.search(text) is not None
+
+
+def _repeats(text: str, seen: list[str]) -> bool:
+    """Whether ``text`` already appeared this turn, as the model's own copy.
+
+    Whitespace and case are ignored; a reply the model re-emits word for word
+    (its common loop) reads as a repeat even if spacing drifted.
+    """
+    if not text or not seen:
+        return False
+    folded = " ".join(text.lower().split())
+    return any(folded == " ".join(previous.lower().split()) for previous in seen)
+
 
 def _announces_action(text: str) -> bool:
     """Whether the model's text announces an action it has not yet taken.
@@ -2242,9 +2299,15 @@ def _announces_action(text: str) -> bool:
     calling a tool has not finished: the loop must continue so the announced
     action actually happens, instead of ending the turn with a promise and no
     result. The check is deliberately narrow — a future-tense lead-in followed
-    by an action verb — so a completed answer or a question never loops.
+    by an action verb — and only fires when the output is a bare statement of
+    intent: no question to the user and no concluded content, so a completed
+    answer or a question never loops.
     """
-    return _ACTION_ANNOUNCE_RE.search(text) is not None
+    return (
+        _ACTION_ANNOUNCE_RE.search(text) is not None
+        and not _asks_question(text)
+        and not _has_final_content(text)
+    )
 
 
 def _workspace_for_slug(slug: str):
@@ -2410,6 +2473,16 @@ def _loop(
     # The reads this turn has already named, so another page of the same
     # document reuses its name instead of looking it up again (see _read_signature).
     turn_reads: set = set()
+    # A read's full result, keyed by signature, so an identical call later in
+    # the turn is served from here instead of running again (and its note told
+    # the model so). See _read_signature for what makes two calls identical.
+    read_cache: dict = {}
+    # How many times this turn an identical read was served from the cache, so a
+    # model stuck repeating one call can be cut off before it burns the budget.
+    cache_hits: int = 0
+    # Every answer the turn has finalised, in order, so a model that re-emits a
+    # finished reply word for word is stopped instead of nudged into another round.
+    answered_texts: list[str] = []
     warn_at = int(MAX_TOOL_ROUNDS * STEP_BUDGET_WARN_FRACTION)
     # Whether any earlier round had native reasoning or wrote an inline tag, so
     # the inline instruction is only asked once, and only where it applies.
@@ -2486,6 +2559,10 @@ def _loop(
         assistant_text: list[str] = []
         # Tool call fragments arrive split across chunks; accumulate by index.
         tool_calls: dict[int, dict] = {}
+        # A tool call mid-message: text before it and the text after it are two
+        # segments, joined with a paragraph break so "…call.Nothing…" never runs
+        # together. Set when a call lands after text, cleared when text resumes.
+        needs_break = False
         # Where this round's thinking comes from: a native reasoning field, an
         # inline <thinking> block in the text, or (neither) a note the model is
         # asked to write. ``SOURCE_AUTO`` until the first chunk shows which.
@@ -2532,9 +2609,14 @@ def _loop(
                     if thinking:
                         yield {"type": "reasoning_delta", "text": thinking}
                     if clean:
+                        if needs_break and assistant_text:
+                            assistant_text.append("\n\n")
+                        needs_break = False
                         assistant_text.append(clean)
                         yield {"type": "text_delta", "text": clean}
                 for call in delta.tool_calls or []:
+                    if assistant_text:
+                        needs_break = True
                     slot = tool_calls.setdefault(
                         call.index,
                         {"id": "", "name": "", "arguments": ""},
@@ -2560,6 +2642,8 @@ def _loop(
         if tail_thinking:
             yield {"type": "reasoning_delta", "text": tail_thinking}
         if tail_answer:
+            if needs_break and assistant_text:
+                assistant_text.append("\n\n")
             assistant_text.append(tail_answer)
             yield {"type": "text_delta", "text": tail_answer}
 
@@ -2590,7 +2674,12 @@ def _loop(
             # continue the loop so the announced action actually happens. A plain
             # answer, a question, or a wrap-up ends the turn.
             text = "".join(assistant_text).strip()
+            # A model that re-emits an answer it already gave this turn is stuck:
+            # stop rather than nudge it into another identical round.
+            if text and _repeats(text, answered_texts):
+                break
             if text and _announces_action(text):
+                answered_texts.append(text)
                 conversation.append({"role": "assistant", "content": text})
                 conversation.append(
                     {
@@ -2603,6 +2692,8 @@ def _loop(
                     }
                 )
                 continue
+            if text:
+                answered_texts.append(text)
             break
 
         # Some providers (Ollama and several local servers) do not stream a
@@ -2674,9 +2765,11 @@ def _loop(
         # is resolved here, once, on the connection that will serve the read.
         # A continuation of a read already named in this turn (another page of
         # the same document) reuses that name instead of looking it up again.
+        signatures: dict[int, tuple] = {}
         for index in read_indices:
             item = parsed[index]
             signature = _read_signature(item["call"]["name"], item["args"])
+            signatures[index] = signature
             _prime_activity_line(item["call"]["name"], item["args"], user, slug, fresh=signature not in turn_reads)
             turn_reads.add(signature)
 
@@ -2686,6 +2779,22 @@ def _loop(
         # for, and run concurrently in a small worker pool.
         read_results: dict[int, dict] = {}
         if len(read_indices) >= 2:
+            # Cache-first: a read whose signature already ran this turn is served
+            # from the cache (skipping the tool). A signature repeated within
+            # this same round runs once too: its later copies replay the first.
+            to_run: dict[int, tuple] = {}
+            first_by_signature: dict[tuple, int] = {}
+            for index in read_indices:
+                signature = signatures[index]
+                if signature in read_cache:
+                    read_results[index] = _replay_cached(read_cache[signature])
+                    cache_hits += 1
+                elif signature in first_by_signature:
+                    # A duplicate from earlier in this round: reuse its result.
+                    pass
+                else:
+                    to_run[index] = signature
+                    first_by_signature[signature] = index
             with ThreadPoolExecutor(max_workers=MAX_READ_WORKERS) as pool:
                 futures = {
                     pool.submit(
@@ -2696,7 +2805,7 @@ def _loop(
                         parsed[index]["args"],
                         disabled_tools,
                     ): index
-                    for index in read_indices
+                    for index in to_run
                 }
                 for future in as_completed(futures):
                     index = futures[future]
@@ -2724,17 +2833,38 @@ def _loop(
                     read_span = start_tool_span(item["call"]["name"], item["args"])
                     read_started = time.monotonic()
                     try:
-                        read_results[index] = future.result()
+                        result = future.result()
                     except Exception as e:  # noqa: BLE001 - a worker must not crash the turn
                         log_exception(e)
-                        read_results[index] = {
+                        result = {
                             "error": f"Tool {item['call']['name']} failed: {_safe_exception_message(e)}"
                         }
                         record_error(read_span, e)
+                    read_results[index] = result
+                    if isinstance(result, dict) and "error" not in result:
+                        read_cache[to_run[index]] = result
                     finish_span(read_span, latency_ms=(time.monotonic() - read_started) * 1000)
+            # Same-round duplicates: a call whose signature was already run this
+            # round (or this turn) replays the first result instead of its own
+            # identical run.
+            for index, signature in signatures.items():
+                if index in read_results:
+                    continue
+                if signature in read_cache:
+                    read_results[index] = _replay_cached(read_cache[signature])
+                    cache_hits += 1
+                else:
+                    first = first_by_signature[signature]
+                    read_results[index] = _replay_cached(read_results[first])
+                    cache_hits += 1
         else:
             for index in read_indices:
                 item = parsed[index]
+                signature = signatures[index]
+                if signature in read_cache:
+                    read_results[index] = _replay_cached(read_cache[signature])
+                    cache_hits += 1
+                    continue
                 yield {
                     "type": "step",
                     "text": _activity_line(
@@ -2751,7 +2881,10 @@ def _loop(
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
                 read_started = time.monotonic()
-                read_results[index] = _read_result(user, slug, item["call"]["name"], item["args"], disabled_tools)
+                result = _read_result(user, slug, item["call"]["name"], item["args"], disabled_tools)
+                read_results[index] = result
+                if isinstance(result, dict) and "error" not in result:
+                    read_cache[signature] = result
                 read_error = read_results[index].get("error") if isinstance(read_results[index], dict) else None
                 finish_span(
                     read_span,
@@ -2900,6 +3033,11 @@ def _loop(
 
         if proposed:
             # Stop after proposing: the user decides before anything mutates.
+            break
+        # The doom-loop check: the model re-asked for reads already answered this
+        # turn. A couple of replays is harmless; more means it is stuck, so stop
+        # before it burns the step budget echoing the same call.
+        if cache_hits >= MAX_CACHE_REPLAYS:
             break
     else:
         # The step budget ran out without a final answer, question or card. Tell
