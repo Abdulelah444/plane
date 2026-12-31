@@ -244,6 +244,42 @@ async function runSendDuringNewChat(browser: Browser, viewport: { width: number;
   expect(texts.filter((text) => text === sent)).toHaveLength(1);
 }
 
+/**
+ * Stop while a send is still waiting on the delayed session load: the turn is
+ * refused at once (no stream POST), the message stays in the chat and survives
+ * a reload as a stopped turn.
+ */
+async function runStopDuringLoad(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+  const stamp = Date.now();
+  const sent = `stopped during load ${stamp}`;
+
+  const page = await newPageWithAuth(browser, viewport);
+  let streamPosts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/ai/copilot/stream/")) streamPosts++;
+  });
+  await openCopilot(page, { delayLoadMs: 3000 });
+  const input = composer(page);
+  await input.waitFor({ timeout: 20000 });
+  const savesBefore = await countSessionPuts(page);
+
+  await input.fill(sent);
+  await input.press("Enter");
+  // While the load is pending the composer is busy: Stop shows.
+  await expect(stopButton(page)).toBeVisible({ timeout: 5000 });
+  await stopButton(page).click();
+  // Stop settles the send at once: the composer is free before the load lands.
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 5000 });
+  await expect.poll(() => countSessionPuts(page), { timeout: 30000 }).toBeGreaterThan(savesBefore);
+  await page.context().close();
+
+  // The stopped turn was never sent to the model, and the message is still
+  // there after a reload.
+  expect(streamPosts).toBe(0);
+  const texts = await reloadAndRead(browser, viewport);
+  expect(texts.filter((text) => text === sent)).toHaveLength(1);
+}
+
 test.describe("send during a pending load @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -259,6 +295,12 @@ test.describe("send during a pending load @1440", () => {
     browser,
   }) => {
     await runSendDuringNewChat(browser, { width: 1440, height: 900 });
+  });
+
+  test("Stop during a delayed load settles the send without a model call, and the message stays", async ({
+    browser,
+  }) => {
+    await runStopDuringLoad(browser, { width: 1440, height: 900 });
   });
 });
 
@@ -277,5 +319,11 @@ test.describe("send during a pending load @390", () => {
     browser,
   }) => {
     await runSendDuringNewChat(browser, { width: 390, height: 844 });
+  });
+
+  test("Stop during a delayed load settles the send without a model call, and the message stays", async ({
+    browser,
+  }) => {
+    await runStopDuringLoad(browser, { width: 390, height: 844 });
   });
 });

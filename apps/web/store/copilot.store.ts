@@ -659,6 +659,8 @@ export class CopilotStore implements ICopilotStore {
   /** Bumped by the most recent switch request, so an older switch that lands
    * late (completed or failed) never overwrites the chat the user switched to. */
   private switchToken = 0;
+  /** Cancels a send that is still waiting on a session switch (no stream yet). */
+  private pendingSendCancel: (() => void) | null = null;
   /** The work item last looked at, so a Place with none open still has a target. */
   private lastWorkItemIdentifier: string | undefined = undefined;
   /** The issue store the panel's host supplied, for writing a placed visual. */
@@ -1083,6 +1085,15 @@ export class CopilotStore implements ICopilotStore {
 
   cancel = () => {
     this.abortController?.abort();
+    // A send that is still waiting on a session switch has no stream yet, so
+    // there is no controller to abort: cancel its wait and settle it as a
+    // stopped turn right here (no model call), releasing the busy state at once.
+    const pending = this.pendingSendCancel;
+    if (pending && !this.abortController) {
+      this.pendingSendCancel = null;
+      pending();
+      return;
+    }
     // A background turn also needs a server-side flag set, so it stops between
     // chunks even if the client never reads another event.
     const turnId = this.activeTurnId;
@@ -1633,7 +1644,33 @@ export class CopilotStore implements ICopilotStore {
     try {
       const pendingSwitch = this.loadPromise;
       if (pendingSwitch) {
-        await pendingSwitch;
+        // Race the switch against Stop: a cancel while it is pending settles
+        // this send as a stopped turn at once, without a model call.
+        const cancelled = new Promise<"cancelled">((resolve) => {
+          this.pendingSendCancel = () => resolve("cancelled");
+        });
+        let outcome: "cancelled" | "switched";
+        try {
+          outcome = await Promise.race([pendingSwitch.then(() => "switched" as const), cancelled]);
+        } finally {
+          this.pendingSendCancel = null;
+        }
+        if (outcome === "cancelled") {
+          // The user's message stays in the chat; the assistant bubble is
+          // marked stopped like a Stop mid-stream. Let the switch land so the
+          // older history is saved too, then put the stopped turn back.
+          const cancelledTurn = assistantTurn;
+          void pendingSwitch.then(() => {
+            runInAction(() => {
+              cancelledTurn.state = "stopped";
+              cancelledTurn.stopped = true;
+              if (!this.findTurn(cancelledTurn.id)) this.turns = [...this.turns, userTurn, cancelledTurn];
+              this.isStreaming = false;
+            });
+            this.persist(workspaceSlug);
+          });
+          return;
+        }
         // The switch replaced ``turns``; put the pair back after the chat's
         // messages. One that was already re-anchored (the switch's AbortError
         // aborted this send's wait, not dropped the turn) is left as it is.
@@ -2361,7 +2398,9 @@ export class CopilotStore implements ICopilotStore {
       });
     } catch (caught) {
       // A failed load must not block the chat; it starts empty but says so,
-      // instead of silently pretending the conversation was simply blank.
+      // instead of silently pretending the conversation was simply blank. A
+      // superseded load must not wipe the chat a newer switch already opened.
+      if (!this.isCurrentSwitch(token)) return;
       runInAction(() => {
         this.sessionId = null;
         this.sessionVersion = 0;
@@ -2369,9 +2408,9 @@ export class CopilotStore implements ICopilotStore {
         this.sessionLoadError = this.errorMessage(caught, "The copilot could not load this conversation.");
       });
     } finally {
-      runInAction(() => {
-        this.isLoadingSession = false;
-      });
+      // Only the newest switch owns the loading flag; a superseded load that
+      // settles late must not clear the newer one's "still loading" state.
+      if (this.isCurrentSwitch(token)) runInAction(() => (this.isLoadingSession = false));
       // A card that expired while the panel was closed flips the moment it is
       // loaded, so Approve/Reject are already disabled on first render.
       this.expireOverdueCards(workspaceSlug);
@@ -2450,6 +2489,9 @@ export class CopilotStore implements ICopilotStore {
           writeContext(workspaceSlug, undefined);
         });
       } catch {
+        // A newer switch landed meanwhile: its chat is the one on screen, so a
+        // late failure here must not clear it (nor that newer switch's state).
+        if (!this.isCurrentSwitch(token)) return;
         // Even if starting fails, the input clears; the next save lazily creates
         // an active session.
         runInAction(() => {
@@ -2561,6 +2603,9 @@ export class CopilotStore implements ICopilotStore {
           this.applySessionPayload(session);
           this.isStreaming = false;
           this.isApplyingDecision = false;
+          // The opened chat is on screen now: a superseded load's early return
+          // can never clear the flag, so it is cleared here.
+          this.isLoadingSession = false;
         });
         // The previous active chat just moved into history.
         await this.listHistory(workspaceSlug);

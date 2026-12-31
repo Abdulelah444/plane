@@ -246,6 +246,7 @@ describe("send during a pending load", () => {
     const sent = store.send("ws", "hello");
 
     store.cancel();
+    await sent;
     settleLoad(
       sessionPayload({
         session_id: "s1",
@@ -253,13 +254,44 @@ describe("send during a pending load", () => {
         messages: [{ role: "user", content: "older" }],
       })
     );
-    await Promise.all([loading, sent]);
+    await loading;
     await flush();
 
-    // The message stays behind the older history, Stop settled the wait (no
-    // answer was requested), and the busy state is released so the composer works.
+    // No model call, the message stays behind the older history, the turn is
+    // settled as stopped, and the busy state is released.
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
     expect(store.turns.map((turn) => turn.content)).toEqual(["older", "hello", ""]);
+    expect(store.turns[2].state).toBe("stopped");
+    expect(store.turns[2].stopped).toBe(true);
     expect(store.isStreaming).toBe(false);
+  });
+
+  it("Stop releases the busy state at once, before the load has settled", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const sent = store.send("ws", "hello");
+
+    store.cancel();
+    await sent;
+    // The send settled and the composer is free at once, while the load is
+    // still pending.
+    expect(store.isStreaming).toBe(false);
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+
+    settleLoad(sessionPayload({ session_id: "s1", version: 1, messages: [] }));
+    await loading;
+    await flush();
+    // Once the chat lands, the stopped turn is settled and still in the chat.
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+    expect(store.turns.map((turn) => turn.content)).toEqual(["hello", ""]);
+    expect(store.turns[1].state).toBe("stopped");
+    expect(store.turns[1].stopped).toBe(true);
   });
 });
 
@@ -379,6 +411,93 @@ describe("send while a chat switch is pending", () => {
       messages: { role: string; content: string }[];
     };
     expect(messages.map((message) => message.content)).toEqual(["current question", "current answer", "hello current"]);
+  });
+
+  it("a superseded newChat that fails late never wipes the chat the newer switch opened", async () => {
+    let rejectCreate!: (reason?: unknown) => void;
+    const createGate = new Promise<void>((_resolve, reject) => {
+      rejectCreate = reject;
+    });
+    mocks.createCopilotSession.mockReturnValue(createGate as Promise<never>);
+    mocks.setCopilotSessionArchived.mockResolvedValue(
+      sessionPayload({
+        session_id: "s2",
+        version: 2,
+        messages: [{ role: "user", content: "old s2" }],
+      })
+    );
+    const store = new CopilotStore();
+
+    const creating = store.newChat("ws");
+    await store.openSession("ws", "s2");
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+
+    // The older newChat fails after the newer openSession already landed.
+    rejectCreate(new Error("nope"));
+    await creating;
+
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+  });
+
+  it("a superseded load that fails late never wipes the chat the newer switch opened", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const loadGate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession.mockReturnValue(loadGate as Promise<never>);
+    mocks.setCopilotSessionArchived.mockResolvedValue(
+      sessionPayload({
+        session_id: "s2",
+        version: 2,
+        messages: [{ role: "user", content: "old s2" }],
+      })
+    );
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    await store.openSession("ws", "s2");
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+
+    rejectLoad(new Error("nope"));
+    await loading;
+
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+    expect(store.sessionLoadError).toBeNull();
+  });
+
+  it("a superseded load that settles late never clears the newer switch's loading state", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const loadGate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    let settleOpen!: (value: unknown) => void;
+    const openGate = new Promise((resolve) => {
+      settleOpen = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(loadGate as Promise<never>);
+    mocks.setCopilotSessionArchived.mockReturnValue(openGate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    expect(store.isLoadingSession).toBe(true);
+    const opening = store.openSession("ws", "s2");
+    // The newer switch is still pending: the panel is still loading.
+    expect(store.isLoadingSession).toBe(true);
+
+    // The older load settles while the newer open is still in flight.
+    settleLoad(sessionPayload({ session_id: "s1", version: 1, messages: [] }));
+    await loading;
+    // The newer switch's loading state must still be on.
+    expect(store.isLoadingSession).toBe(true);
+
+    settleOpen(sessionPayload({ session_id: "s2", version: 2, messages: [] }));
+    await opening;
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("s2");
   });
 });
 
