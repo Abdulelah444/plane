@@ -216,12 +216,13 @@ class TestAgentLoop:
         assert ai_copilot._has_final_content("Nothing to create yet.")
         assert not ai_copilot._has_final_content("I'll create the template now.")
 
-    def test_repeats_ignores_spacing_and_case(self):
-        assert ai_copilot._repeats("Nothing to create yet.", ["Nothing to create yet."])
-        assert ai_copilot._repeats("  Nothing  to create yet. ", ["nothing to create yet."])
-        assert not ai_copilot._repeats("Nothing to create yet.", [])
-        assert not ai_copilot._repeats("", ["Nothing to create yet."])
-        assert not ai_copilot._repeats("Different.", ["Nothing to create yet."])
+    def test_a_repeat_sentence_ignores_spacing_case_and_punctuation(self):
+        seen = {"nothing to create yet"}
+        assert ai_copilot._repeat_sentence("Nothing to create yet.", seen) is not None
+        assert ai_copilot._repeat_sentence("  Nothing  to create yet. ", seen) is not None
+        assert ai_copilot._repeat_sentence("Nothing to create yet.", set()) is None
+        assert ai_copilot._repeat_sentence("", seen) is None
+        assert ai_copilot._repeat_sentence("Different.", seen) is None
 
     def test_activity_lines_are_specific(self):
         line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)

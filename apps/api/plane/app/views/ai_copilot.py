@@ -85,6 +85,17 @@ def _card_status_event(action_id, applied_or_failed: str, *, error=None, result=
     return event
 
 
+def _clear_read_cache(session) -> None:
+    """Drop a conversation's cached reads after a write changed the data."""
+    if session is None:
+        return
+    try:
+        session.read_cache = {}
+        session.save(update_fields=["read_cache", "updated_at"])
+    except Exception:  # noqa: BLE001 - a cache clear must never fail a resume
+        pass
+
+
 def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
     """Validate the client's ``messages`` for a background turn.
 
@@ -1133,6 +1144,11 @@ class CopilotResumeEndpoint(BaseAPIView):
                     )
                 # rejected / skipped / expired: no per-card event, mirroring the
                 # pre-proposal flow — those cards were already decided in the panel.
+
+        # A change to the data invalidates every cached read: the model must see
+        # the updated state, never a result captured before the write ran.
+        if any(event.get("status") == "applied" for event in card_status_events):
+            _clear_read_cache(session)
 
         # The continuation is fed the proposal-backed turn (writes) plus the
         # client's captured read results, which are read-only data and safe.

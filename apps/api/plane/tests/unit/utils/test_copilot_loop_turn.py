@@ -5,12 +5,14 @@
 """Scripted turns through the copilot loop: one answer per turn, no repeats.
 
 These drive ``run_loop`` against a fake provider whose chunks are scripted per
-round (the same shape ``stream_completion`` yields), so the three turn-ending
-rules are pinned without a database:
+round (the same shape ``stream_completion`` yields), so the turn-ending rules are
+pinned without a database:
 
 - a turn that asks the user a question yields one reply, never a self-answer;
 - a model that re-emits an answer it already gave is stopped, not nudged on;
-- two identical reads in one turn replay the second from the cache, with a note.
+- an identical read replays from the cache, with a note, and paging is never
+  collapsed (page 2 is not page 1);
+- text segments split by a tool call (or a round boundary) get a paragraph break.
 
 ``get_template`` is used as the read: it exercises the real ``_read_signature``
 and cache path, with its run stubbed out so no database is needed.
@@ -62,12 +64,12 @@ def _chunk(text="", tool_calls=()):
     return SimpleNamespace(choices=[SimpleNamespace(delta=_delta(text, tool_calls))])
 
 
-def _run_turn(rounds, monkeypatch, read_payload=None):
+def _run_turn(rounds, monkeypatch, read_payload=None, read_cache=None):
     """Run ``run_loop`` over ``rounds``, with reads stubbed to ``read_payload``.
 
     Returns the streamed ``text_delta`` texts, the ``tool_result`` events, and
     how many times ``_read_result`` actually ran (the cache should skip the
-    second identical call).
+    second identical call). ``read_cache`` seeds the conversation-level cache.
     """
     calls = {"reads": 0}
 
@@ -92,6 +94,7 @@ def _run_turn(rounds, monkeypatch, read_payload=None):
             slug="",
             disabled_tools=set(),
             cap=10000,
+            read_cache=read_cache,
         )
     )
     for event in events:
@@ -102,13 +105,9 @@ def _run_turn(rounds, monkeypatch, read_payload=None):
     return texts, results, calls["reads"], events
 
 
-def _get_template_call(index, template_id="tpl-1"):
-    return {
-        "index": index,
-        "id": f"call_{index}",
-        "name": "get_template",
-        "arguments": json.dumps({"template_id": template_id}),
-    }
+def _get_template_call(index, template_id="tpl-1", **extra):
+    args = {"template_id": template_id, **extra}
+    return {"index": index, "id": f"call_{index}", "name": "get_template", "arguments": json.dumps(args)}
 
 
 @pytest.mark.unit
@@ -122,7 +121,7 @@ class TestOneAnswerPerTurn:
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
         assert "".join(texts).strip() == "Would you like me to create that?"
-        assert len(texts) == 2  # the single reply's two chunks, nothing more
+        assert "Would you like me to create that?" in "".join(texts)
 
     def test_an_intent_with_no_tool_call_does_continue(self, monkeypatch):
         # A bare "I'll create…" with no tool call is a promise, not an end: the
@@ -135,17 +134,19 @@ class TestOneAnswerPerTurn:
         assert "I'll create the template." in "".join(texts)
         assert "Done: the template is created." in "".join(texts)
 
-    def test_a_repeated_reply_is_stopped_not_repeated_again(self, monkeypatch):
+    def test_a_repeated_reply_is_stopped_and_not_shown_again(self, monkeypatch):
         # Round 1 announces an intent, so the loop continues; round 2 re-emits
-        # the same announcement instead of acting — that is a repeat, and the
-        # third round must never run.
+        # the same sentence, which is a repeat: the turn stops and the duplicate
+        # never reaches the reply.
         rounds = [
             [_chunk("I'll create the template.")],
             [_chunk("I'll create the template.")],
             [_chunk("I'll create the template.")],  # must never be reached
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
-        assert "".join(texts).count("I'll create the template.") == 2
+        joined = "".join(texts)
+        assert joined.count("I'll create the template.") == 1
+        assert "stop to avoid repeating" in joined
 
     def test_text_segments_around_a_tool_call_are_separated_by_a_break(self, monkeypatch):
         # The model writes "…via a create_template call", then (after the call)
@@ -159,6 +160,18 @@ class TestOneAnswerPerTurn:
             [_chunk("All good.")],
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]})
+        joined = "".join(texts)
+        assert "call.\n\nNothing to create yet." in joined
+        assert "call.Nothing" not in joined
+
+    def test_text_across_rounds_is_separated_by_a_break(self, monkeypatch):
+        # Round 1 announces (no tool call), round 2 answers; the two are separate
+        # segments and must not run together.
+        rounds = [
+            [_chunk("I'll create the template via the create_template call.")],
+            [_chunk("Nothing to create yet.")],
+        ]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch)
         joined = "".join(texts)
         assert "call.\n\nNothing to create yet." in joined
         assert "call.Nothing" not in joined
@@ -183,3 +196,35 @@ class TestReadCache:
         assert "cached" not in get_results[0]["result"]
         assert get_results[1]["result"].get("cached") is True
         assert "Done" in "".join(texts)
+
+    def test_paging_is_not_collapsed_by_the_cache(self, monkeypatch):
+        # A 3-page document read across three rounds runs three reads; the
+        # cursor differs, so each page reaches the model.
+        rounds = [
+            [_chunk(tool_calls=[_get_template_call(0)])],
+            [_chunk(tool_calls=[_get_template_call(0, cursor="p2")])],
+            [_chunk(tool_calls=[_get_template_call(0, cursor="p3")])],
+            [_chunk("Done.")],
+        ]
+        _, _, reads, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]})
+        assert reads == 3
+
+    def test_a_seeded_cache_replays_across_turns(self, monkeypatch):
+        # A read already answered in an earlier turn (seeded cache) is not re-run.
+        read_cache = {("get_template", (("template_id", "tpl-1"),)): {"sections": ["A"]}}
+        rounds = [[_chunk(tool_calls=[_get_template_call(0)])], [_chunk("Done.")]]
+        _, results, reads, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]}, read_cache=read_cache)
+        assert reads == 0
+        assert results[0]["result"].get("cached") is True
+
+
+@pytest.mark.unit
+class TestAnnounceDetection:
+    def test_intent_survives_a_preamble_and_a_past_tense(self):
+        assert ai_copilot._announces_action("There are 3 open items. I'll create the summary now.")
+        assert ai_copilot._announces_action("The project was created last week. Let me update the module.")
+        assert ai_copilot._announces_action("I'll create the page. Here is what it will contain: A, B.")
+
+    def test_a_closing_question_or_conclusion_stops(self):
+        assert not ai_copilot._announces_action("I'll create it once you confirm. Which name do you want")
+        assert not ai_copilot._announces_action("I'm going to create the template. Nothing to create yet.")

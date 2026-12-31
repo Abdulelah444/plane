@@ -142,6 +142,14 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
 
     # Only the propose path runs in the background today; the resume continuation
     # is short and stays synchronous on the request thread.
+    # The conversation's read-result cache survives turns: load it from the
+    # session and hand it in place, so ``_loop`` reuses reads already answered.
+    read_cache: dict = {}
+    try:
+        if session is not None:
+            read_cache = dict(session.read_cache or {})
+    except Exception:  # noqa: BLE001 - a missing cache column must not block a turn
+        read_cache = {}
     generator = ai_copilot.propose_turn(
         provider,
         user,
@@ -152,6 +160,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
         memory=memory,
         session_attachments=attachments,
         summary=summary,
+        read_cache=read_cache,
     )
 
     text_parts: list[str] = []
@@ -191,6 +200,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
                 )
                 _set_status(turn, CopilotTurn.STATUS_STOPPED)
                 record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
+                _save_read_cache(session, read_cache)
                 return
 
             seq = append_event(redis, turn_id, event)
@@ -259,6 +269,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
             CopilotTurn.STATUS_ERROR if error and not saw_terminal else CopilotTurn.STATUS_DONE,
         )
         record_copilot_usage(workspace, user, usage, calls=usage.get("calls") or 1)
+        _save_read_cache(session, read_cache)
     except Exception as exc:  # noqa: BLE001 - a failing turn must still record itself
         log_exception(exc)
         detail = str(exc)[:200] or exc.__class__.__name__
@@ -346,6 +357,17 @@ def _session_for(turn):
     if turn.session_id is not None:
         return turn.session
     return ai_copilot.active_copilot_session(turn.user, turn.workspace.slug)
+
+
+def _save_read_cache(session, read_cache: dict) -> None:
+    """Persist the conversation's read-result cache onto the session, best-effort."""
+    if session is None or not read_cache:
+        return
+    try:
+        session.read_cache = read_cache
+        session.save(update_fields=["read_cache", "updated_at"])
+    except Exception:  # noqa: BLE001 - a cache save must never fail a turn
+        pass
 
 
 def _persist(
