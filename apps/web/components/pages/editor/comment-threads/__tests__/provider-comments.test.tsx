@@ -210,6 +210,74 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.isDraftThread(draftId)).toBe(false);
   });
 
+  it("keeps the panel open when a quote is selected while it is already open", async () => {
+    renderProvider();
+    act(() => ctx.openThreads());
+    expect(ctx.isPanelOpen).toBe(true);
+
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({ text: "Friday", prefix: "a", suffix: "b" });
+    });
+
+    // The panel must stay open and hold the new draft in its pending composer.
+    expect(ctx.isPanelOpen).toBe(true);
+    expect(ctx.pendingQuotes).toHaveLength(1);
+    expect(ctx.isDraftThread(ctx.pendingQuotes[0]?.threadId)).toBe(true);
+  });
+
+  it("opens the existing thread instead of a second one when the range already has an open thread", async () => {
+    storeState.comments = [
+      comment({
+        id: "c1",
+        thread_id: "r1",
+        anchors: [
+          {
+            thread_id: "r1",
+            kind: "range",
+            quoted_text: "The document names no tests for this module yet",
+            prefix: "",
+            suffix: "",
+            resolved_at: null,
+            resolved_by: null,
+          },
+        ],
+      }),
+    ];
+    renderProvider();
+    editorState.setCommentThreadOnSelection.mockClear();
+
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({
+        text: "The document names no tests for this module yet",
+        prefix: "a",
+        suffix: "b",
+      });
+    });
+
+    // No draft was created; the existing thread is opened instead.
+    expect(ctx.pendingQuotes).toHaveLength(0);
+    expect(ctx.activeThreadId).toBe("r1");
+    expect(ctx.isPanelOpen).toBe(true);
+    expect(editorState.setCommentThreadOnSelection).not.toHaveBeenCalled();
+  });
+
+  it("closing the panel drops an unposted draft and its mark", async () => {
+    renderProvider();
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({ text: "Unposted", prefix: "a", suffix: "b" });
+    });
+    const draftId = ctx.pendingQuotes[0]?.threadId;
+    expect(draftId).toBeTruthy();
+    expect(ctx.isDraftThread(draftId)).toBe(true);
+    editorState.removeCommentThread.mockClear();
+
+    act(() => ctx.closeThread());
+
+    expect(ctx.pendingQuotes).toHaveLength(0);
+    expect(ctx.isDraftThread(draftId)).toBe(false);
+    expect(editorState.removeCommentThread).toHaveBeenCalledWith(draftId);
+  });
+
   it("groups range and spot threads into one list with their kind", async () => {
     storeState.comments = [
       comment({
