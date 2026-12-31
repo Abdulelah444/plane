@@ -77,7 +77,7 @@ export const DescriptionVersionsModal = observer(function DescriptionVersionsMod
 
   const handleCopyMarkdown = useCallback(() => {
     if (!editorRef.current) return;
-    editorRef.current.copyMarkdownToClipboard();
+    if (!editorRef.current.copyMarkdownToClipboard()) return;
     setToast({
       type: "success",
       title: t("toast.success"),

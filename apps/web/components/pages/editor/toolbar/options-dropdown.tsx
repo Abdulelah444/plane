@@ -75,7 +75,15 @@ export const PageOptionsDropdown = observer(function PageOptionsDropdown(props: 
           key: "copy-markdown",
           action: () => {
             if (!editorRef) return;
-            editorRef.copyMarkdownToClipboard();
+            // The toast is a claim the clipboard holds the content: only show it when it does.
+            if (!editorRef.copyMarkdownToClipboard()) {
+              setToast({
+                type: "error",
+                title: "Could not copy",
+                message: "The page could not be copied to the clipboard.",
+              });
+              return;
+            }
             setToast({
               type: "success",
               title: "Success!",

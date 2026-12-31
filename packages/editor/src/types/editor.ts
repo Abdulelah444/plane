@@ -232,7 +232,8 @@ export type CoreEditorRefApi = {
   getDocumentInfo: () => TDocumentInfo;
   getHeadings: () => IMarking[];
   getMarkDown: () => string;
-  copyMarkdownToClipboard: () => void;
+  /** Copy the whole document as Markdown + HTML; true only when the clipboard holds it. */
+  copyMarkdownToClipboard: () => boolean;
   getSelectedText: () => string | null;
   /** The plain text of the current selection (empty string when nothing is selected). */
   getSelectedPlainText: () => string;

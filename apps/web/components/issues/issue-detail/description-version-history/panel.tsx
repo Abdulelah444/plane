@@ -96,7 +96,7 @@ export const IssueDescriptionVersionHistoryPanel = observer(function IssueDescri
 
   const handleCopyMarkdown = () => {
     if (!editorRef.current) return;
-    editorRef.current.copyMarkdownToClipboard();
+    if (!editorRef.current.copyMarkdownToClipboard()) return;
     setToast({
       type: "success",
       title: t("toast.success"),

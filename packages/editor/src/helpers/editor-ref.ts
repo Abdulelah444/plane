@@ -122,7 +122,7 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       return markdown;
     },
     copyMarkdownToClipboard: () => {
-      if (!editor) return;
+      if (!editor) return false;
 
       const html = editor.getHTML();
       const metaData = getEditorMetaData(html);
@@ -133,16 +133,21 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
       // Comment marks and spots stay in the page, never in a copied document.
       const cleanHtml = stripCommentMarks(html);
 
+      let copied = false;
       const copyHandler = (event: ClipboardEvent) => {
         event.preventDefault();
         event.clipboardData?.setData("text/plain", markdown);
         event.clipboardData?.setData("text/html", cleanHtml);
         event.clipboardData?.setData("text/plane-editor-html", cleanHtml);
+        // Only claim success when the clipboard actually took the content.
+        copied = Boolean(event.clipboardData) && markdown.length + cleanHtml.length > 0;
         document.removeEventListener("copy", copyHandler);
       };
 
       document.addEventListener("copy", copyHandler);
-      document.execCommand("copy");
+      // execCommand returning false means the browser refused the copy.
+      const accepted = document.execCommand("copy");
+      return accepted && copied;
     },
     isAnyDropbarOpen: () => {
       if (!editor) return false;
