@@ -1344,7 +1344,7 @@ function PageThreadListCard(props: {
   const quotedText = row.kind === "range" ? row.quotedText : "";
 
   const header = (
-    <span className="flex min-w-0 items-center gap-2" data-testid="page-thread-list-item-header">
+    <span className="flex min-w-0 flex-1 items-center gap-2" data-testid="page-thread-list-item-header">
       {isUnread && (
         <span
           className="size-1.5 shrink-0 rounded-full bg-accent-primary"
@@ -1361,14 +1361,13 @@ function PageThreadListCard(props: {
           return member?.avatar_url ? getFileURL(member.avatar_url) : undefined;
         })()}
       />
-      <span
-        className="min-w-0 flex-1 truncate text-body-xs-medium text-primary"
-        data-testid="page-thread-list-item-author"
-      >
-        {row.authorName}
-      </span>
-      <span className="shrink-0 text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-time">
-        <CommentTime iso={row.createdAt} testId="page-thread-list-item-time-value" />
+      <span className="flex min-w-0 flex-1 items-baseline gap-1">
+        <span className="min-w-0 truncate text-body-xs-medium text-primary" data-testid="page-thread-list-item-author">
+          {row.authorName}
+        </span>
+        <span className="shrink-0 text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-time">
+          <CommentTime iso={row.createdAt} testId="page-thread-list-item-time-value" />
+        </span>
       </span>
       {!expanded && (
         <button
@@ -1448,9 +1447,9 @@ function PageThreadListCard(props: {
             {t("page_comments.at_spot", { text: row.spotContext })}
           </span>
         )}
-        <span className="flex items-center gap-2">{header}</span>
+        <span className="flex w-full items-center gap-2">{header}</span>
         <span
-          className={`block text-body-xs-regular text-secondary ${expanded ? "" : "line-clamp-1"}`}
+          className={`block text-body-xs-regular text-secondary ${expanded ? "" : "line-clamp-3"}`}
           data-testid="page-thread-list-item-opening"
         >
           {row.openingLine}
