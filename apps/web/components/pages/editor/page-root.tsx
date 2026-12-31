@@ -24,6 +24,7 @@ import { PageNavigationPaneRoot } from "../navigation-pane";
 import { PageVersionsOverlay } from "../version";
 import { PagesVersionEditor } from "../version/editor";
 import { PageCommentPanel } from "./comment-threads/panel";
+import { PageCommentHoverPopover } from "./comment-threads/hover-popover";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorBody } from "./editor-body";
 import type { TEditorBodyConfig, TEditorBodyHandlers } from "./editor-body";
@@ -209,6 +210,9 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
           </div>
           {commentThreads && projectId && page.id && (
             <PageCommentPanel workspaceSlug={workspaceSlug} projectId={projectId} pageId={page.id} disabled={false} />
+          )}
+          {commentThreads && projectId && page.id && (
+            <PageCommentHoverPopover workspaceSlug={workspaceSlug} projectId={projectId} pageId={page.id} />
           )}
         </div>
       </div>

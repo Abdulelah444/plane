@@ -106,6 +106,8 @@ export type TPageCommentThreadsContext = {
   isPanelOpen: boolean;
   /** The thread hovered in the body or margin; the pane follows it when one is open. */
   hoveredThreadId: string | null;
+  /** The hover popover's anchor: the thread under the pointer, its rect and any overlapping threads. */
+  hoverDetail: { threadId: string; rect: DOMRect; threadIds: string[] } | null;
   /** ProseMirror position of each anchored thread's first mark or spot, for document-order sorting. */
   getAnchorPositions: () => Record<string, number>;
   /** Mark a thread as hovered (mirrors its highlight in the body and margin). */
@@ -206,6 +208,11 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [isGutterVisible, setGutterVisible] = useState(true);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
+  const [hoverDetail, setHoverDetail] = useState<{
+    threadId: string;
+    rect: DOMRect;
+    threadIds: string[];
+  } | null>(null);
   const [unreadThreadIds, setUnreadThreadIds] = useState<string[]>([]);
   const [copilotRuns, setCopilotRuns] = useState<TThreadCopilotRun[]>([]);
   // Bumped when the set of anchored threads in the live document changes, so
@@ -1083,6 +1090,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
               getEditor()?.revealCommentThread(threadId);
             },
             onCommentThreadHover: hoverThread,
+            onCommentThreadHoverDetail: (detail) => setHoverDetail(detail),
             activeCommentThreadId: activeThreadId,
             expandedCommentThreadId: expandedThreadId,
             // While the docked pane is open the margin cards/markers hide so a
@@ -1193,6 +1201,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       toggleGutter,
       isPanelOpen,
       hoveredThreadId,
+      hoverDetail,
       hoverThread,
       getAnchorPositions,
       openThread,
@@ -1245,6 +1254,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       toggleGutter,
       isPanelOpen,
       hoveredThreadId,
+      hoverDetail,
       hoverThread,
       getAnchorPositions,
       openThread,
