@@ -208,6 +208,178 @@ describe("send during a pending load", () => {
     };
     expect(messages.map((message) => message.content)).toEqual(["hello"]);
   });
+
+  it("blocks a second send while the load is pending, and leaves the busy state on", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const first = store.send("ws", "first");
+    // The busy state is taken synchronously, before the load settles.
+    expect(store.isStreaming).toBe(true);
+    // A second message is refused, as it would be during any running turn.
+    await store.send("ws", "second");
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+
+    settleLoad(sessionPayload({ session_id: "s1", version: 1, messages: [] }));
+    await Promise.all([loading, first]);
+    await flush();
+
+    expect(mocks.startCopilotTurn).toHaveBeenCalledTimes(1);
+    expect(store.turns.map((turn) => turn.content)).toEqual(["first", ""]);
+    expect(store.isStreaming).toBe(false);
+  });
+
+  it("Stop works while the send is still waiting for the load", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const sent = store.send("ws", "hello");
+
+    store.cancel();
+    settleLoad(
+      sessionPayload({
+        session_id: "s1",
+        version: 1,
+        messages: [{ role: "user", content: "older" }],
+      })
+    );
+    await Promise.all([loading, sent]);
+    await flush();
+
+    // The message stays behind the older history, Stop settled the wait (no
+    // answer was requested), and the busy state is released so the composer works.
+    expect(store.turns.map((turn) => turn.content)).toEqual(["older", "hello", ""]);
+    expect(store.isStreaming).toBe(false);
+  });
+});
+
+describe("send while a chat switch is pending", () => {
+  it("sends before a new chat is created, and saves the message in the fresh chat", async () => {
+    let settleNewChat!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleNewChat = resolve;
+    });
+    mocks.createCopilotSession.mockReturnValue(gate as Promise<never>);
+    mocks.saveCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 1 }));
+    const store = new CopilotStore();
+    store.turns = [turn("u", "user", "old chat question"), turn("a", "assistant", "old chat answer")];
+
+    const switching = store.newChat("ws");
+    const sent = store.send("ws", "hello fresh");
+
+    // The message shows at once; the switch is still pending.
+    expect(store.turns.map((t) => t.content)).toEqual(["old chat question", "old chat answer", "hello fresh", ""]);
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+
+    settleNewChat(sessionPayload({ session_id: "fresh", version: 0, messages: [] }));
+    await Promise.all([switching, sent]);
+    await flush();
+
+    // The message is the first turn of the fresh chat, with the fresh chat's (empty) history.
+    expect(store.turns.map((turn) => turn.content)).toEqual(["hello fresh", ""]);
+    expect(store.sessionId).toBe("fresh");
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["hello fresh"]);
+  });
+
+  it("still sends the message when starting a new chat fails", async () => {
+    let rejectNewChat!: (reason?: unknown) => void;
+    const gate = new Promise<void>((_resolve, reject) => {
+      rejectNewChat = reject;
+    });
+    mocks.createCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const switching = store.newChat("ws");
+    const sent = store.send("ws", "hello fresh");
+    rejectNewChat(new Error("nope"));
+    await Promise.all([switching, sent]);
+    await flush();
+
+    // The failed switch clears the panel as before, but the message is kept and sent.
+    expect(store.turns.map((turn) => turn.content)).toEqual(["hello fresh", ""]);
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["hello fresh"]);
+  });
+
+  it("waits for an opened chat and sends with that chat's history, in order", async () => {
+    let settleOpen!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleOpen = resolve;
+    });
+    mocks.setCopilotSessionArchived.mockReturnValue(gate as Promise<never>);
+    mocks.saveCopilotSession.mockResolvedValue(sessionPayload({ session_id: "past", version: 4 }));
+    const store = new CopilotStore();
+
+    const opening = store.openSession("ws", "past");
+    const sent = store.send("ws", "hello past");
+
+    expect(store.turns.map((t) => t.content)).toEqual(["hello past", ""]);
+    expect(mocks.startCopilotTurn).not.toHaveBeenCalled();
+
+    settleOpen(
+      sessionPayload({
+        session_id: "past",
+        version: 3,
+        messages: [
+          { role: "user", content: "older user" },
+          { role: "assistant", content: "older assistant" },
+        ],
+      })
+    );
+    await Promise.all([opening, sent]);
+    await flush();
+
+    expect(store.sessionId).toBe("past");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["older user", "older assistant", "hello past", ""]);
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["older user", "older assistant", "hello past"]);
+  });
+
+  it("sends to the chat that stays open when opening fails", async () => {
+    let rejectOpen!: (reason?: unknown) => void;
+    const gate = new Promise<void>((_resolve, reject) => {
+      rejectOpen = reject;
+    });
+    mocks.setCopilotSessionArchived.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+    store.turns = [turn("u", "user", "current question"), turn("a", "assistant", "current answer")];
+
+    const opening = store.openSession("ws", "past");
+    const sent = store.send("ws", "hello current");
+    rejectOpen(new Error("nope"));
+    await Promise.all([opening, sent]);
+    await flush();
+
+    // The failed switch leaves the current chat untouched, and the message
+    // joins that chat after its own messages.
+    expect(store.turns.map((turn) => turn.content)).toEqual([
+      "current question",
+      "current answer",
+      "hello current",
+      "",
+    ]);
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["current question", "current answer", "hello current"]);
+  });
 });
 
 describe("stopping a turn", () => {

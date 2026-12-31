@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * See the LICENSE file for details.
  *
- * A message sent while the copilot session is still LOADING must survive: it
- * appears as soon as the older conversation arrives, is sent with that history,
- * and is still there — once, in order — after a reload. This guards the
+ * Messages sent while the copilot session is still LOADING or while a chat
+ * switch is pending must survive: they appear at once, go to the chat the user
+ * is switching to (with that chat's history), cannot run two turns at once, and
+ * are still there — once, in order — after a reload. This guards the
  * load-replaces-turns race in copilot.store.ts.
  *
  * Prereqs: API, web and a worker on the `copilot` queue with a stub provider
@@ -60,14 +61,24 @@ const composer = (page: Page) => page.locator('textarea[placeholder^="Ask the co
 /** The transcript's message bubbles, in document order (user and assistant). */
 const messages = (page: Page) => page.getByTestId("copilot-panel").locator("span.whitespace-pre-wrap");
 
+/** The composer's stop button — shown while a turn is running (or waiting on a switch). */
+const stopButton = (page: Page) => page.getByTestId("copilot-panel").getByRole("button", { name: "Stop", exact: true });
+
+/** The composer's Send button — shown (and enabled with text) when idle. */
+const sendButton = (page: Page) => page.getByTestId("copilot-panel").getByRole("button", { name: "Send", exact: true });
+
+/** The header button that starts a fresh chat. */
+const newChatButton = (page: Page) =>
+  page.getByTestId("copilot-panel").getByRole("button", { name: "New chat", exact: true });
+
 /**
- * Open the copilot panel on the projects screen. When ``delayLoad`` is set, the
- * session GET is held back two seconds so a message can be sent mid-load.
+ * Open the copilot panel on the projects screen. ``delayLoadMs`` holds the
+ * session GET back so a message can be sent mid-load.
  */
-async function openCopilot(page: Page, options: { delayLoad?: boolean } = {}): Promise<void> {
-  if (options.delayLoad) {
+async function openCopilot(page: Page, options: { delayLoadMs?: number } = {}): Promise<void> {
+  if (options.delayLoadMs) {
     await page.route("**/ai/copilot/session/", async (route) => {
-      if (route.request().method() === "GET") await page.waitForTimeout(2000);
+      if (route.request().method() === "GET") await page.waitForTimeout(options.delayLoadMs);
       await route.continue();
     });
   }
@@ -75,6 +86,21 @@ async function openCopilot(page: Page, options: { delayLoad?: boolean } = {}): P
   await page.getByTestId("copilot-launcher").waitFor({ timeout: 60000 });
   await page.getByTestId("copilot-launcher").click();
   await page.getByTestId("copilot-panel").waitFor({ timeout: 20000 });
+}
+
+/** How many session saves (PUT /ai/copilot/session/) this page has made so far. */
+const sessionPuts = new WeakMap<Page, number>();
+
+function countSessionPuts(page: Page): Promise<number> {
+  if (!sessionPuts.has(page)) {
+    sessionPuts.set(page, 0);
+    page.on("request", (request) => {
+      if (request.method() === "PUT" && request.url().includes("/ai/copilot/session/")) {
+        sessionPuts.set(page, (sessionPuts.get(page) ?? 0) + 1);
+      }
+    });
+  }
+  return Promise.resolve(sessionPuts.get(page) ?? 0);
 }
 
 /** Send ``text`` and wait until the settle-time save has reached the server. */
@@ -90,28 +116,8 @@ async function sendAndWaitForSave(page: Page, text: string): Promise<void> {
   await saved;
 }
 
-async function runScenario(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+async function newPageWithAuth(browser: Browser, viewport: { width: number; height: number }): Promise<Page> {
   const auth = await authSession();
-  const stamp = Date.now();
-  const seed = `seed before load ${stamp}`;
-  const sent = `sent during load ${stamp}`;
-
-  // Seed one older message so "in order" has a fixed earlier row to compare.
-  const seedContext = await browser.newContext({ viewport });
-  await seedContext.addCookies([
-    {
-      name: "session-id",
-      value: auth.cookie.split(";")[0].slice("session-id=".length),
-      domain: new URL(WEB).hostname,
-      path: "/",
-    },
-  ]);
-  const seedPage = await seedContext.newPage();
-  await openCopilot(seedPage);
-  await sendAndWaitForSave(seedPage, seed);
-  await seedContext.close();
-
-  // Reopen a fresh page with the session GET held back, and send immediately.
   const context = await browser.newContext({ viewport });
   await context.addCookies([
     {
@@ -121,34 +127,121 @@ async function runScenario(browser: Browser, viewport: { width: number; height: 
       path: "/",
     },
   ]);
-  const page = await context.newPage();
-  await openCopilot(page, { delayLoad: true });
+  return context.newPage();
+}
+
+/** Read the transcript after a fresh reload of the active chat. */
+async function reloadAndRead(browser: Browser, viewport: { width: number; height: number }): Promise<string[]> {
+  const page = await newPageWithAuth(browser, viewport);
+  await openCopilot(page);
+  await messages(page)
+    .first()
+    .waitFor({ timeout: 30000 })
+    .catch(() => {});
+  const texts = await messages(page).allTextContents();
+  await page.context().close();
+  return texts;
+}
+
+/** The logged-in browser page opens the panel; the caller closes ``page.context()``. */
+async function requirePage(browser: Browser, viewport: { width: number; height: number }): Promise<Page> {
+  const page = await newPageWithAuth(browser, viewport);
+  await openCopilot(page);
+  return page;
+}
+
+async function runScenario(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+  const stamp = Date.now();
+  const seed = `seed before load ${stamp}`;
+  const sent = `sent during load ${stamp}`;
+
+  // Seed one older message so "in order" has a fixed earlier row to compare.
+  const seedPage = await requirePage(browser, viewport);
+  await sendAndWaitForSave(seedPage, seed);
+  await seedPage.context().close();
+
+  // Reopen a fresh page with the session GET held back, and send immediately.
+  const page = await newPageWithAuth(browser, viewport);
+  await openCopilot(page, { delayLoadMs: 2000 });
   await sendAndWaitForSave(page, sent);
-  await context.close();
+  await page.context().close();
 
   // Reload once more and confirm both messages are intact, once each, in order.
-  const verifyContext = await browser.newContext({ viewport });
-  await verifyContext.addCookies([
-    {
-      name: "session-id",
-      value: auth.cookie.split(";")[0].slice("session-id=".length),
-      domain: new URL(WEB).hostname,
-      path: "/",
-    },
-  ]);
-  const verifyPage = await verifyContext.newPage();
-  await openCopilot(verifyPage);
-  try {
-    await expect(messages(verifyPage).filter({ hasText: sent }).first()).toBeVisible({ timeout: 30000 });
-    const texts = await messages(verifyPage).allTextContents();
-    const seedIndex = texts.indexOf(seed);
-    const sentIndex = texts.indexOf(sent);
-    expect(texts.filter((text) => text === sent)).toHaveLength(1);
-    expect(seedIndex).toBeGreaterThanOrEqual(0);
-    expect(sentIndex).toBeGreaterThan(seedIndex);
-  } finally {
-    await verifyContext.close();
-  }
+  const texts = await reloadAndRead(browser, viewport);
+  expect(texts.filter((text) => text === sent)).toHaveLength(1);
+  expect(texts.indexOf(sent)).toBeGreaterThan(texts.indexOf(seed));
+  expect(texts.indexOf(seed)).toBeGreaterThanOrEqual(0);
+}
+
+/**
+ * Two quick messages sent while the session loads: the first is accepted, the
+ * second is refused (the composer is busy — Stop is showing, no second send),
+ * and only one turn reaches the server.
+ */
+async function runTwoQuickSends(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+  const stamp = Date.now();
+  const first = `first during load ${stamp}`;
+  const second = `second during load ${stamp}`;
+
+  const page = await newPageWithAuth(browser, viewport);
+  let streamPosts = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().includes("/ai/copilot/stream/")) streamPosts++;
+  });
+  await openCopilot(page, { delayLoadMs: 4000 });
+  const input = composer(page);
+  await input.waitFor({ timeout: 20000 });
+  const savesBefore = await countSessionPuts(page);
+
+  await input.fill(first);
+  await input.press("Enter");
+  // While the load is still pending the composer is busy: Stop shows, Send does not.
+  await expect(stopButton(page)).toBeVisible({ timeout: 5000 });
+  // A second Enter while busy does nothing (the send gate refuses it).
+  await input.fill(second);
+  await input.press("Enter");
+  await expect(sendButton(page)).toHaveCount(0);
+
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 60000 });
+  await expect.poll(() => countSessionPuts(page), { timeout: 30000 }).toBeGreaterThan(savesBefore);
+  await page.context().close();
+
+  expect(streamPosts).toBe(1);
+  const texts = await reloadAndRead(browser, viewport);
+  expect(texts.filter((text) => text === first)).toHaveLength(1);
+  expect(texts.filter((text) => text === second)).toHaveLength(0);
+}
+
+/**
+ * A message sent while a delayed New chat is pending: it lands in the fresh
+ * chat and is still there after a reload.
+ */
+async function runSendDuringNewChat(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+  const stamp = Date.now();
+  const sent = `sent during new chat ${stamp}`;
+
+  const page = await newPageWithAuth(browser, viewport);
+  await openCopilot(page);
+  await page.route("**/ai/copilot/sessions/", async (route) => {
+    if (route.request().method() === "POST") await page.waitForTimeout(2500);
+    await route.continue();
+  });
+
+  const savesBefore = await countSessionPuts(page);
+  await newChatButton(page).click();
+  const input = composer(page);
+  await input.waitFor({ timeout: 20000 });
+  await input.fill(sent);
+  await input.press("Enter");
+  // While the new-chat request is pending the composer is busy: Stop shows.
+  await expect(stopButton(page)).toBeVisible({ timeout: 5000 });
+
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 60000 });
+  await expect.poll(() => countSessionPuts(page), { timeout: 30000 }).toBeGreaterThan(savesBefore);
+  await page.context().close();
+
+  const texts = await reloadAndRead(browser, viewport);
+  expect(texts.filter((text) => text === sent)).toHaveLength(1);
 }
 
 test.describe("send during a pending load @1440", () => {
@@ -157,6 +250,16 @@ test.describe("send during a pending load @1440", () => {
   test("a message sent while the session loads survives a reload, once, in order", async ({ browser }) => {
     await runScenario(browser, { width: 1440, height: 900 });
   });
+
+  test("two quick sends while the session loads make one turn and keep the first message only", async ({ browser }) => {
+    await runTwoQuickSends(browser, { width: 1440, height: 900 });
+  });
+
+  test("a message sent during a delayed New chat lands in the fresh chat and survives a reload", async ({
+    browser,
+  }) => {
+    await runSendDuringNewChat(browser, { width: 1440, height: 900 });
+  });
 });
 
 test.describe("send during a pending load @390", () => {
@@ -164,5 +267,15 @@ test.describe("send during a pending load @390", () => {
 
   test("a message sent while the session loads survives a reload, once, in order", async ({ browser }) => {
     await runScenario(browser, { width: 390, height: 844 });
+  });
+
+  test("two quick sends while the session loads make one turn and keep the first message only", async ({ browser }) => {
+    await runTwoQuickSends(browser, { width: 390, height: 844 });
+  });
+
+  test("a message sent during a delayed New chat lands in the fresh chat and survives a reload", async ({
+    browser,
+  }) => {
+    await runSendDuringNewChat(browser, { width: 390, height: 844 });
   });
 });

@@ -651,10 +651,14 @@ export class CopilotStore implements ICopilotStore {
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
-  /** The session load in flight, if any. ``send`` awaits it so a message typed
-   * while the panel is still loading is sent with the older history and saved
-   * after it instead of being wiped when the load's payload replaces ``turns``. */
+  /** The session switch in flight, if any (load, new chat, or open a past chat).
+   * ``send`` awaits it so a message typed while the panel is still loading is
+   * sent with that chat's history and saved after it instead of being wiped when
+   * the switch's payload replaces ``turns``. */
   private loadPromise: Promise<void> | null = null;
+  /** Bumped by the most recent switch request, so an older switch that lands
+   * late (completed or failed) never overwrites the chat the user switched to. */
+  private switchToken = 0;
   /** The work item last looked at, so a Place with none open still has a target. */
   private lastWorkItemIdentifier: string | undefined = undefined;
   /** The issue store the panel's host supplied, for writing a placed visual. */
@@ -1592,6 +1596,10 @@ export class CopilotStore implements ICopilotStore {
     const attachments = Array.isArray(context?.attachments) ? (context.attachments as unknown[]) : [];
     const message = content.trim() || "Read the attached file(s) and tell me what they say.";
     if (this.isStreaming || (!message && attachments.length === 0)) return;
+    // Take the busy state synchronously, before any await: a second message
+    // sent while the session switch (or the load) is pending must be blocked,
+    // and the composer shows the running state. Released in ``finally`` below.
+    this.isStreaming = true;
 
     const userTurn: TCopilotTurn = {
       id: nextTurnId("user"),
@@ -1616,38 +1624,49 @@ export class CopilotStore implements ICopilotStore {
       startedAt: Date.now(),
     };
 
-    // Show the turn at once, then wait for a session load that is still in
-    // flight. That load replaces ``turns`` with the server's messages, so the
-    // optimistic pair is re-anchored after them and the message is sent with the
-    // full older history — never wiped, and never saved ahead of the older rows.
+    // Show the turn at once, then wait for a session switch that is still in
+    // flight (load, new chat, or opening a past chat). That switch replaces
+    // ``turns`` with the chat's messages, so the optimistic pair is re-anchored
+    // after them — the message goes to the chat the user is switching to with
+    // that chat's history, or to the chat that stays open if the switch failed.
     this.turns = [...this.turns, userTurn, assistantTurn];
-    const pendingLoad = this.loadPromise;
-    if (pendingLoad) {
-      await pendingLoad;
-      runInAction(() => {
-        this.turns = [...this.turns, userTurn, assistantTurn];
-      });
-    }
-
-    // The user turn is now part of ``turns``, so ``history()`` already carries
-    // this message; appending it again would duplicate it.
-    const history = this.history();
-    const read_memory = this.readMemory();
-    this.rememberWorkItem(context);
-
-    // A new question retires the previous answer's follow-up chips, so only the
-    // newest answer ever offers them.
-    runInAction(() => {
-      for (const previous of this.turns) {
-        if (previous.role === "assistant" && previous.followUps) previous.followUps = undefined;
+    try {
+      const pendingSwitch = this.loadPromise;
+      if (pendingSwitch) {
+        await pendingSwitch;
+        // The switch replaced ``turns``; put the pair back after the chat's
+        // messages. One that was already re-anchored (the switch's AbortError
+        // aborted this send's wait, not dropped the turn) is left as it is.
+        runInAction(() => {
+          if (!this.findTurn(assistantTurn.id)) this.turns = [...this.turns, userTurn, assistantTurn];
+        });
       }
-    });
 
-    this.lastContext = context;
-    // Persist so a Retry after a reload replays into the same screen context.
-    writeContext(workspaceSlug, context);
+      // The user turn is now part of ``turns``, so ``history()`` already carries
+      // this message; appending it again would duplicate it.
+      const history = this.history();
+      const read_memory = this.readMemory();
+      this.rememberWorkItem(context);
 
-    await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
+      // A new question retires the previous answer's follow-up chips, so only
+      // the newest answer ever offers them.
+      runInAction(() => {
+        for (const previous of this.turns) {
+          if (previous.role === "assistant" && previous.followUps) previous.followUps = undefined;
+        }
+      });
+
+      this.lastContext = context;
+      // Persist so a Retry after a reload replays into the same screen context.
+      writeContext(workspaceSlug, context);
+
+      await this.streamAssistantTurn(workspaceSlug, assistantTurn, history, read_memory, context);
+    } finally {
+      // ``streamAssistantTurn`` clears this itself on its normal paths; the
+      // finally covers a failure before it (or if the switch threw despite
+      // never rejecting) so the composer can never stay stuck busy.
+      if (!this.abortController) this.isStreaming = false;
+    }
   };
 
   /** Upload a file dropped into the chat; returns its attachment reference. */
@@ -2303,27 +2322,38 @@ export class CopilotStore implements ICopilotStore {
   };
 
   /**
-   * Load the persisted conversation for a workspace. Switches the panel to
-   * that workspace's history (the copilot is per-workspace).
+   * Run one session switch (load, new chat, or open a past chat). ``send``
+   * awaits the in-flight switch so a message typed while it is pending is sent
+   * with that chat's history and saved after it. Only the newest switch may
+   * write its payload: a slower, superseded request never overwrites the chat
+   * the user switched to afterwards.
    */
-  loadSession = (workspaceSlug: string): Promise<void> => {
-    const promise = this.performLoadSession(workspaceSlug);
+  private runSessionSwitch = (task: (token: number) => Promise<void>): Promise<void> => {
+    const token = ++this.switchToken;
+    const promise = task(token);
     this.loadPromise = promise;
-    // Clear the reference once this particular load settles, so a later send
-    // never awaits a load that already finished (or was superseded).
+    // Clear the reference once this particular switch settles, so a later send
+    // never awaits a switch that already finished (or was superseded).
     void promise.finally(() => {
       if (this.loadPromise === promise) this.loadPromise = null;
     });
     return promise;
   };
 
-  private performLoadSession = async (workspaceSlug: string) => {
+  /** True when ``token`` is still the newest switch request. */
+  private isCurrentSwitch = (token: number): boolean => token === this.switchToken;
+
+  loadSession = (workspaceSlug: string): Promise<void> =>
+    this.runSessionSwitch((token) => this.performLoadSession(workspaceSlug, token));
+
+  private performLoadSession = async (workspaceSlug: string, token: number) => {
     this.workspaceSlug = workspaceSlug;
     this.turns = [];
     this.isLoadingSession = true;
     this.sessionLoadError = null;
     try {
       const session = await copilotService.getCopilotSession(workspaceSlug);
+      if (!this.isCurrentSwitch(token)) return;
       runInAction(() => {
         this.applySessionPayload(session);
         // Restore the last sent context so Retry keeps its screen after a reload.
@@ -2405,28 +2435,32 @@ export class CopilotStore implements ICopilotStore {
 
   newChat = async (workspaceSlug: string) => {
     this.abortController?.abort();
-    try {
-      // Start a fresh chat: the server archives the active one non-destructively.
-      const session = await copilotService.createCopilotSession(workspaceSlug);
-      runInAction(() => {
-        this.applySessionPayload(session);
-        this.isStreaming = false;
-        this.isApplyingDecision = false;
-        // A fresh chat has no last turn to retry against.
-        this.lastContext = undefined;
-        writeContext(workspaceSlug, undefined);
-      });
-    } catch {
-      // Even if starting fails, the input clears; the next save lazily creates
-      // an active session.
-      runInAction(() => {
-        this.sessionId = null;
-        this.sessionVersion = 0;
-        this.turns = [];
-        this.isStreaming = false;
-        this.isApplyingDecision = false;
-      });
-    }
+    return this.runSessionSwitch(async (token) => {
+      try {
+        // Start a fresh chat: the server archives the active one non-destructively.
+        const session = await copilotService.createCopilotSession(workspaceSlug);
+        // A newer switch landed meanwhile: its chat is the one on screen.
+        if (!this.isCurrentSwitch(token)) return;
+        runInAction(() => {
+          this.applySessionPayload(session);
+          this.isStreaming = false;
+          this.isApplyingDecision = false;
+          // A fresh chat has no last turn to retry against.
+          this.lastContext = undefined;
+          writeContext(workspaceSlug, undefined);
+        });
+      } catch {
+        // Even if starting fails, the input clears; the next save lazily creates
+        // an active session.
+        runInAction(() => {
+          this.sessionId = null;
+          this.sessionVersion = 0;
+          this.turns = [];
+          this.isStreaming = false;
+          this.isApplyingDecision = false;
+        });
+      }
+    });
   };
 
   /** How many chats one page of history holds. */
@@ -2518,18 +2552,22 @@ export class CopilotStore implements ICopilotStore {
   /** Reopen a past chat: it becomes the active session (the current one is archived). */
   openSession = async (workspaceSlug: string, sessionId: string) => {
     this.abortController?.abort();
-    try {
-      const session = await copilotService.setCopilotSessionArchived(workspaceSlug, sessionId, false);
-      runInAction(() => {
-        this.applySessionPayload(session);
-        this.isStreaming = false;
-        this.isApplyingDecision = false;
-      });
-      // The previous active chat just moved into history.
-      await this.listHistory(workspaceSlug);
-    } catch {
-      // A failed switch leaves the current chat untouched.
-    }
+    return this.runSessionSwitch(async (token) => {
+      try {
+        const session = await copilotService.setCopilotSessionArchived(workspaceSlug, sessionId, false);
+        // A newer switch landed meanwhile: its chat is the one on screen.
+        if (!this.isCurrentSwitch(token)) return;
+        runInAction(() => {
+          this.applySessionPayload(session);
+          this.isStreaming = false;
+          this.isApplyingDecision = false;
+        });
+        // The previous active chat just moved into history.
+        await this.listHistory(workspaceSlug);
+      } catch {
+        // A failed switch leaves the current chat untouched.
+      }
+    });
   };
 
   /**
