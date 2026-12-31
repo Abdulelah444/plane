@@ -14,7 +14,12 @@ import { cn } from "@plane/utils";
 import { useCopilot } from "@/hooks/store/use-copilot";
 // local
 import { useCopilotInlineEnabled } from "./use-copilot-inline";
-import { nudgeAwayFromPrimaryButtons, useLauncherGeometry, type TCopilotLauncherPoint } from "./window-geometry";
+import {
+  nudgeAwayFromPrimaryButtons,
+  nudgeAwayFromSidePanels,
+  useLauncherGeometry,
+  type TCopilotLauncherPoint,
+} from "./window-geometry";
 
 type Props = {
   /** Opens the panel; called only on a click (never after a drag). */
@@ -59,7 +64,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   useEffect(() => {
     if (drawn) return;
     if (typeof window === "undefined") return;
-    setDrawn({ x: window.innerWidth - 40, y: window.innerHeight - 40 });
+    setDrawn(nudgeAwayFromSidePanels({ x: window.innerWidth - 40, y: window.innerHeight - 40 }));
   }, [drawn]);
 
   const dragState = useRef<{
@@ -138,23 +143,34 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     onOpen();
   };
 
-  // Keep it on-screen if the browser is resized or rotated. The launcher is
-  // positioned against the viewport only — never against a pane — so opening a
-  // vault preview (or anything else) does not move it.
+  // Keep it on-screen if the browser is resized or rotated, and move clear of a
+  // docked side panel (the comment panel) whenever one opens or closes, so the
+  // launcher never covers its bottom-right controls (the Send button).
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const constrain = () =>
+    const reposition = () =>
       setDrawn((previous) => {
         if (!previous) return previous;
         const vw = window.innerWidth;
         const vh = window.innerHeight;
-        return {
+        const constrained = {
           x: Math.min(Math.max(previous.x, 20), vw - 20),
           y: Math.min(Math.max(previous.y, 20), vh - 20),
         };
+        return nudgeAwayFromSidePanels(constrained);
       });
-    window.addEventListener("resize", constrain);
-    return () => window.removeEventListener("resize", constrain);
+    const mutationObserver = new MutationObserver(reposition);
+    mutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-variant"],
+    });
+    window.addEventListener("resize", reposition);
+    return () => {
+      mutationObserver.disconnect();
+      window.removeEventListener("resize", reposition);
+    };
   }, []);
 
   // The launcher is itself an inline entry point: a person who switched those
