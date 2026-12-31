@@ -1,0 +1,51 @@
+Copilot model picker — text rendering (one line per visible element)
+
+Header (chat view, docked/floating/phone):
+  [★] Copilot   [gpt-4o ▾]   [inbox] [history] [copy] [files] [new] [mode] [min] [close]
+
+Open picker (desktop, 1440):
+  ┌──────────────────────────────────────────────┐
+  │ [🔍 Search models________________________]  │
+  │                                              │
+  │  gpt-4o                        Default       │
+  │    128K context · Tools · Images             │
+  │                                              │
+  │  o1-preview                                   │
+  │    200K context · Reasoning                  │
+  │    Set as my default                         │
+  └──────────────────────────────────────────────┘
+
+Open picker (phone, 390 — bottom sheet):
+  ┌──────────────────────────────────────────────┐
+  │                    ────                       │
+  │ [🔍 Search models________________________]  │
+  │                                              │
+  │  gpt-4o                        Default       │
+  │    128K context · Tools · Images             │
+  │                                              │
+  │  o1-preview                                   │
+  │    200K context · Reasoning                  │
+  │    Set as my default                         │
+  └──────────────────────────────────────────────┘
+
+Warning (picking a model without tool support):
+  ┌──────────────────────────────────────────────┐
+  │ o1-preview does not support tools, so the    │
+  │ copilot cannot look things up or make        │
+  │ changes.                                     │
+  │   [Switch anyway]   [Cancel]                 │
+  └──────────────────────────────────────────────┘
+
+While a turn runs (picker offers Stop and switch):
+  ┌──────────────────────────────────────────────┐
+  │ [🔍 Search models________________________]  │
+  │ [Stop and switch]                            │
+  │  gpt-4o                        Default       │
+  │  o1-preview                                   │
+  └──────────────────────────────────────────────┘
+
+Timeline after switching (in the transcript):
+  ───────────── Switched to o1-preview ─────────────
+  ───────────── Switched to gpt-4o ─────────────────
+
+Keyboard shortcut: Mod+Shift+M opens the picker.
