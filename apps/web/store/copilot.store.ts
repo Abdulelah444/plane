@@ -2506,7 +2506,7 @@ export class CopilotStore implements ICopilotStore {
   private persist = (workspaceSlug: string) => {
     const messages = this.persistable()
       .filter((m) => m.content.trim().length > 0 || (m.cards?.length ?? 0) > 0 || Boolean(m.error))
-      .map(({ id, role, content, error, cards, tool_results, trace_id }) => ({
+      .map(({ id, role, content, error, cards, tool_results, trace_id, model, provider_id }) => ({
         id,
         role,
         content,
@@ -2514,6 +2514,8 @@ export class CopilotStore implements ICopilotStore {
         cards,
         tool_results,
         trace_id,
+        model,
+        provider_id,
       }));
     // Deep-copy the snapshot so a queued save writes exactly what was current
     // when it was requested, not whatever the card objects point to later.

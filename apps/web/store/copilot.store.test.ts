@@ -1263,6 +1263,25 @@ describe("window mode", () => {
     expect(assistant.providerId).toBe("p1");
   });
 
+  it("the snapshot save carries the model and provider", async () => {
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "an answer" });
+      handlers.onEvent({ type: "done", proposed: [], model: "gpt-4o", provider_id: "p1" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+    await flush();
+
+    const { messages } = mocks.saveCopilotSession.mock.calls.at(-1)![1] as {
+      messages: { role: string; model?: string; provider_id?: string }[];
+    };
+    const assistant = messages.find((m) => m.role === "assistant");
+    expect(assistant?.model).toBe("gpt-4o");
+    expect(assistant?.provider_id).toBe("p1");
+  });
+
   it("defaults alwaysShowDiffs to on before the preference loads", () => {
     const store = new CopilotStore();
     expect(store.alwaysShowDiffs).toBe(true);
