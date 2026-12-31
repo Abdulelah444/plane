@@ -1,0 +1,53 @@
+{
+  "question": {
+    "match": "ask me a question",
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "Would you like me to create that?"
+        }
+      }
+    ]
+  },
+  "intent": {
+    "match": "announce an intent",
+    "rounds": [
+      {
+        "choices": [{ "message": { "role": "assistant", "content": "I'll create the template." } }]
+      },
+      {
+        "choices": [{ "message": { "role": "assistant", "content": "Done: the template is created." } }]
+      }
+    ]
+  },
+  "break": {
+    "match": "paragraph break",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Done via the create_template call.",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_break",
+                  "name": "list_templates",
+                  "arguments": "{}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [{ "message": { "role": "assistant", "content": "Nothing to create yet." } }]
+      }
+    ]
+  },
+  "default": {
+    "choices": [{ "message": { "role": "assistant", "content": "ok" } }]
+  }
+}
