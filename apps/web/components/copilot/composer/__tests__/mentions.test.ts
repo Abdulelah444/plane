@@ -70,7 +70,14 @@ describe("copilot mentions", () => {
       project: [
         { id: "p-1", name: "Ownit", identifier: "OWNIT", logo_props: { in_use: "icon" }, workspace__slug: "acme" },
       ],
-      user_mention: [{ member__id: "u-1", member__display_name: "Ada Lovelace", member__avatar_url: "" }],
+      user_mention: [
+        {
+          member__id: "u-1",
+          member__display_name: "Ada Lovelace",
+          member__avatar_url: "",
+          member__email: "ada@example.com",
+        },
+      ],
     };
 
     const mentions = mentionsFromSearchResponse(response);
