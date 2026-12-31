@@ -43,6 +43,51 @@ class TestCopilotTurnEndpoints:
         assert turn.user_id == create_user.id
 
     @pytest.mark.django_db
+    def test_stream_resolves_a_picked_provider_and_stores_its_id(
+        self, session_client, create_user, workspace, monkeypatch, mock_celery
+    ):
+        """A ``provider_id`` from the model picker overrides the default and is
+        stored on the turn payload so the worker runs that model."""
+        from plane.license.utils.encryption import encrypt_data
+        from plane.db.models import UserAIProvider
+
+        provider = UserAIProvider.objects.create(
+            user=create_user,
+            label="Picked",
+            kind=UserAIProvider.KIND_OPENAI_COMPATIBLE,
+            base_url="https://api.openai.com/v1",
+            model="gpt-4o-mini",
+            api_key_encrypted=encrypt_data("sk-test-0123456789"),
+        )
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            reverse("copilot-stream", kwargs={"slug": workspace.slug}),
+            {"messages": [{"role": "user", "content": "hello"}], "provider_id": str(provider.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        turn = CopilotTurn.objects.get(pk=response.data["turn_id"])
+        assert turn.payload.get("provider_id") == str(provider.id)
+
+    @pytest.mark.django_db
+    def test_stream_refuses_an_unknown_provider_id(self, session_client, create_user, workspace, monkeypatch, mock_celery):
+        monkeypatch.setattr(
+            view_module, "require_personal_provider", lambda user, task=None: SimpleNamespace(api_key="k")
+        )
+        session_client.force_authenticate(user=create_user)
+
+        response = session_client.post(
+            reverse("copilot-stream", kwargs={"slug": workspace.slug}),
+            {"messages": [{"role": "user", "content": "hello"}], "provider_id": "00000000-0000-0000-0000-000000000000"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["code"] == "provider_not_found"
+
+    @pytest.mark.django_db
     def test_cancel_sets_a_flag_for_a_running_turn(self, session_client, create_user, workspace, monkeypatch):
         turn = CopilotTurn.objects.create(
             workspace=workspace,

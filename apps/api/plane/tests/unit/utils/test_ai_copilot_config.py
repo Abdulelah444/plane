@@ -140,6 +140,83 @@ class TestProviderResolutionOrder:
 
 @pytest.mark.unit
 @pytest.mark.django_db
+class TestResolveProviderById:
+    """The chat's model picker resolves one specific provider, ignoring the
+    default and the task pinning."""
+
+    def _provider(self, user, label, model, *, is_default=False):
+        from plane.license.utils.encryption import encrypt_data
+        from plane.db.models import UserAIProvider
+
+        return UserAIProvider.objects.create(
+            user=user,
+            label=label,
+            kind=UserAIProvider.KIND_OPENAI_COMPATIBLE,
+            base_url="https://api.openai.com/v1",
+            model=model,
+            api_key_encrypted=encrypt_data("sk-test-0123456789"),
+            is_default=is_default,
+        )
+
+    def test_resolves_the_named_provider_not_the_default(self, create_user):
+        from plane.utils import ai_provider
+
+        default = self._provider(create_user, "Default", "gpt-4o", is_default=True)
+        chosen = self._provider(create_user, "Chosen", "gpt-4o-mini")
+
+        resolved = ai_provider.resolve_provider_by_id(create_user, str(chosen.id))
+        assert resolved is not None
+        assert resolved.model == "gpt-4o-mini"
+        assert resolved.provider_id == str(chosen.id)
+        assert resolved.provider_id != str(default.id)
+
+    def test_returns_none_for_another_users_provider(self, create_user):
+        from plane.db.models import User
+        from plane.utils import ai_provider
+
+        owner = create_user
+        other = User.objects.create(email="other@example.com", username="other-user", display_name="Other")
+        provider = self._provider(owner, "Mine", "gpt-4o")
+
+        assert ai_provider.resolve_provider_by_id(other, str(provider.id)) is None
+
+    def test_returns_none_for_an_unknown_id(self, create_user):
+        from plane.utils import ai_provider
+
+        assert ai_provider.resolve_provider_by_id(create_user, "00000000-0000-0000-0000-000000000000") is None
+
+
+@pytest.mark.unit
+class TestModelCapabilities:
+    def test_a_vision_reasoning_model_supports_everything(self):
+        from plane.utils.ai_provider import model_capabilities
+
+        caps = model_capabilities("gpt-4o")
+        assert caps["supports_tools"] is True
+        assert caps["supports_images"] is True
+
+    def test_a_text_only_model_has_no_images(self):
+        from plane.utils.ai_provider import model_capabilities
+
+        caps = model_capabilities("gpt-4-turbo")
+        assert caps["supports_images"] is True
+        assert model_capabilities("gpt-3.5-turbo")["supports_images"] is False
+
+    def test_a_reasoning_model_is_detected(self):
+        from plane.utils.ai_provider import model_capabilities
+
+        assert model_capabilities("o1")["supports_reasoning"] is True
+        assert model_capabilities("gpt-4o")["supports_reasoning"] is False
+
+    def test_a_non_tool_model_is_flagged(self):
+        from plane.utils.ai_provider import model_capabilities
+
+        assert model_capabilities("o1-preview")["supports_tools"] is False
+        assert model_capabilities("gpt-4o")["supports_tools"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.django_db
 class TestBackgroundAgentTaskKey:
     """``agents`` lets a cheap model do the background work while chat keeps the
     strong one. Nothing pinned to ``agents`` keeps the old behaviour: the
