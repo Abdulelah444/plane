@@ -418,13 +418,41 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const closeThread = useCallback(() => {
     setActiveThreadId(null);
     setExpandedThreadId(null);
-    setPendingSpot(null);
+    setPendingSpot((current) => {
+      if (current && current.kind === "spot") getEditor()?.removeCommentThread?.(current.threadId);
+      return null;
+    });
+    // An unposted draft leaves nothing behind: drop its mark with the panel.
+    setPendingQuotes((current) => {
+      for (const quote of current) getEditor()?.removeCommentThread?.(quote.threadId);
+      return [];
+    });
     setIsPanelOpen(false);
   }, []);
 
   const toggleGutter = useCallback(() => setGutterVisible((visible) => !visible), []);
 
+  // Ref for the latest panel-open state so `startCommentOnQuote` (stable, read by
+  // the editor's selection bar) never closes over a stale `isPanelOpen`.
+  const isPanelOpenRef = useRef(isPanelOpen);
+  isPanelOpenRef.current = isPanelOpen;
+
   const startCommentOnQuote = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
+    // A range is already covered by an open thread whose quote is exactly this
+    // text: open that thread (reply box) instead of starting a second one. A
+    // second thread on the same range takes an explicit "Start a new thread".
+    const existing = Array.from(
+      (commentStore?.getComments() ?? [])
+        .flatMap((comment) => comment.anchors ?? [])
+        .filter((anchor) => !anchor.resolved_at)
+    ).find((anchor) => anchor.quoted_text.trim() === quote.text.trim() && quote.text.trim() !== "");
+    if (existing?.thread_id) {
+      openThread(existing.thread_id);
+      // shortcut: the selection bar has only one Comment slot, so a second thread
+      // on this same range needs an explicit "Start a new thread here" affordance
+      // that is not built yet. Until then an existing thread always wins.
+      return;
+    }
     // Each selection is a distinct quote with its own thread id; a second
     // selection must not replace the first. The selection is marked right away
     // (a draft mark), so the gutter places a draft card at that line with the
@@ -434,12 +462,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     setPendingSpot(null);
     setPendingQuotes((current) => [...current, { threadId, ...quote }]);
     setActiveThreadId(null);
-    if (marked) {
-      setExpandedThreadId(threadId);
+    setExpandedThreadId(threadId);
+    // A panel already open stays open and shows the new draft in its pending
+    // composer; only a closed panel stays closed (the gutter shows the draft).
+    if (marked && !isPanelOpenRef.current) {
       setIsPanelOpen(false);
     } else {
       setIsPanelOpen(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- commentStore/openThread are stable
   }, []);
 
   /** Insert a spot at the caret in the live editor; null when there is no live editor or caret. */
