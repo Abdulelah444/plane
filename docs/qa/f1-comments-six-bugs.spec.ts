@@ -22,8 +22,6 @@ const EMAIL = process.env.PLAPP_EMAIL ?? "qa@example.com";
 const PASSWORD = process.env.PLAPP_PASSWORD ?? "QaPass123!";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT_ID = process.env.PLAPP_PROJECT_ID ?? "eb58c722-8647-43cb-bdaa-eb95a027cc47";
-const PAGE_ID = process.env.PLAPP_PAGE_ID ?? "03d851bd-3d80-4354-b2c5-b08639af52dc";
-const PAGE_PATH = `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
 
 /** A page of this test's own (its own body, so no other run's marks can leak in). */
 const OWN_PAGE_HTML =
@@ -112,7 +110,6 @@ async function openOwnPage(browser: Browser, session: Session, pagePath: string)
   return { context, page };
 }
 
-const COMMENTS_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
 const PROJECT_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}`;
 const QA_USER_ID = process.env.PLAPP_QA_USER_ID ?? "85e1bdfb-5763-4866-ba44-8911c2df1376";
 
@@ -142,20 +139,6 @@ async function signIn(email = EMAIL, password = PASSWORD): Promise<Session> {
   return { cookie: `${session}; ${csrf}`, csrf: csrf.slice("csrftoken=".length) };
 }
 
-async function api(session: Session, method: string, suffix: string, body?: unknown): Promise<Response> {
-  return fetch(`${COMMENTS_API}${suffix}`, {
-    method,
-    headers: {
-      Cookie: session.cookie,
-      "X-CSRFTOKEN": session.csrf,
-      "Content-Type": "application/json",
-      Origin: WEB,
-      Referer: `${WEB}${PAGE_PATH}`,
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-}
-
 /** Project-scoped API (modules, and the pages/modules the specs create). */
 async function projectApi(session: Session, method: string, suffix: string, body?: unknown): Promise<Response> {
   return fetch(`${PROJECT_API}${suffix}`, {
@@ -171,27 +154,6 @@ async function projectApi(session: Session, method: string, suffix: string, body
   });
 }
 
-async function openPage(
-  browser: Browser,
-  session: Session,
-  viewport: { width: number; height: number } = { width: 1440, height: 900 }
-) {
-  const context = await browser.newContext({ viewport, permissions: ["clipboard-read", "clipboard-write"] });
-  await context.addCookies([
-    {
-      name: "session-id",
-      value: session.cookie.split(";")[0].slice("session-id=".length),
-      domain: new URL(WEB).hostname,
-      path: "/",
-    },
-  ]);
-  const page = await context.newPage();
-  await page.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
-  await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
-  await page.waitForTimeout(2500);
-  return { context, page };
-}
-
 /** Select the first line of a paragraph and open the selection bar. */
 async function selectLine(page: Page, paragraphText: string): Promise<void> {
   const body = page.locator(".ProseMirror").nth(1);
@@ -203,15 +165,21 @@ async function selectLine(page: Page, paragraphText: string): Promise<void> {
   await expect(page.getByTestId("editor-selection-comment")).toBeVisible({ timeout: 10_000 });
 }
 
-/** Seed a range thread through the API and return its id. */
-async function seedThread(session: Session, quoted: string, html = "<p>Seeded</p>"): Promise<string> {
-  const threadId = crypto.randomUUID();
-  const res = await api(session, "POST", "/comments/", {
-    comment_html: html,
-    anchor: { thread_id: threadId, quoted_text: quoted },
-  });
-  expect(res.status, await res.text()).toBe(201);
-  return threadId;
+/** Comments API for one own page (same shape as `api`, for a page the test created). */
+function apiForPage(session: Session, pageId: string, pagePath: string) {
+  const base = `${PROJECT_API}/pages/${pageId}`;
+  return (method: string, suffix: string, body?: unknown): Promise<Response> =>
+    fetch(`${base}${suffix}`, {
+      method,
+      headers: {
+        Cookie: session.cookie,
+        "X-CSRFTOKEN": session.csrf,
+        "Content-Type": "application/json",
+        Origin: WEB,
+        Referer: `${WEB}${pagePath}`,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
 }
 
 // ===========================================================================
@@ -222,7 +190,8 @@ test.describe("F1 item 1 — panel stays open on Comment @1440", () => {
 
   test("selecting text and pressing Comment keeps the open panel and shows the draft", async ({ browser }) => {
     const session = await signIn();
-    const { context, page } = await openPage(browser, session);
+    const own = await createOwnPage(session, `F1 item 1 ${Date.now()}`);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       await page.getByTestId("page-comments-toggle").click();
       await expect(page.getByTestId("page-thread-panel")).toBeVisible({ timeout: 10_000 });
@@ -234,6 +203,7 @@ test.describe("F1 item 1 — panel stays open on Comment @1440", () => {
       await expect(page.getByTestId("page-thread-panel-composer")).toBeVisible({ timeout: 10_000 });
     } finally {
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -250,12 +220,13 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
   }) => {
     const session = await signIn();
     const created: string[] = [];
-    const { context, page } = await openPage(browser, session);
+    const own = await createOwnPage(session, `F1 item 2a ${Date.now()}`);
+    const ownApi = apiForPage(session, own.id, own.path);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       // Create the first thread on the paragraph through the UI, so its mark is
-      // placed in the live document (an API-created thread updates only the
-      // stored HTML, not the Yjs doc the editor reads).
-      await selectLine(page, PARAGRAPH);
+      // placed in the live document.
+      await selectExactWords(page, PARAGRAPH);
       await page.getByTestId("editor-selection-comment").click();
       const draft = page.getByTestId("comment-gutter-draft-card");
       await expect(draft).toBeVisible({ timeout: 15_000 });
@@ -270,7 +241,7 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
 
       // Comment the SAME range again: no second draft; the existing thread opens
       // with its reply box focused.
-      await selectLine(page, PARAGRAPH);
+      await selectExactWords(page, PARAGRAPH);
       await page.getByTestId("editor-selection-comment").click();
       await expect(page.getByTestId("page-thread-panel")).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId("page-thread-panel-composer")).toBeVisible({ timeout: 10_000 });
@@ -282,30 +253,33 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
 
       // "Start a new thread here" is offered on the same range and creates a fresh draft.
       await page.getByTestId("page-thread-panel-close").click();
-      await selectLine(page, PARAGRAPH);
+      await selectExactWords(page, PARAGRAPH);
       await expect(page.getByTestId("editor-selection-new-thread")).toBeVisible({ timeout: 10_000 });
       await page.getByTestId("editor-selection-new-thread").click();
       await expect(
         page.getByTestId("comment-gutter-draft-card").or(page.getByTestId("page-thread-panel-composer"))
       ).toBeVisible({ timeout: 15_000 });
     } finally {
-      await Promise.all(created.map((id) => api(session, "DELETE", `/comment-threads/${id}/`).catch(() => undefined)));
+      await Promise.all(created.map((id) => ownApi("DELETE", `/comment-threads/${id}/`).catch(() => undefined)));
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 
   test("an unposted draft leaves no highlight or thread after a reload", async ({ browser }) => {
     const session = await signIn();
-    const { context, page } = await openPage(browser, session);
+    const own = await createOwnPage(session, `F1 item 2b ${Date.now()}`);
+    const ownApi = apiForPage(session, own.id, own.path);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       // Count the threads before (the comments list is the page's thread list).
       const threadIds = async (): Promise<string[]> => {
-        const res = await api(session, "GET", "/comments/");
+        const res = await ownApi("GET", "/comments/");
         const body = (await res.json()) as Array<{ thread_id?: string; id?: string }>;
         return [...new Set(body.map((row) => row.thread_id ?? row.id ?? "").filter(Boolean))].toSorted();
       };
       const before = await threadIds();
-      await selectLine(page, ONLY_LINE);
+      await selectExactWords(page, ONLY_LINE);
       await page.getByTestId("editor-selection-comment").click();
       await expect(page.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
 
@@ -321,6 +295,7 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
       expect(await threadIds()).toEqual(before);
     } finally {
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -536,21 +511,24 @@ test.describe("F1 item 3 — Mentions me filter @1440", () => {
 
   test("a thread whose comment mentions my id appears under Mentions me", async ({ browser }) => {
     const session = await signIn();
+    const own = await createOwnPage(session, `F1 item 3 ${Date.now()}`);
+    const ownApi = apiForPage(session, own.id, own.path);
     const threadId = crypto.randomUUID();
-    const created = await api(session, "POST", "/comments/", {
+    const created = await ownApi("POST", "/comments/", {
       comment_html: `<p>@OpenCode_Abdulelah you there bruv? <mention-component id="${crypto.randomUUID()}" entity_identifier="${QA_USER_ID}" entity_name="user_mention"></mention-component></p>`,
       anchor: { thread_id: threadId, quoted_text: ONLY_LINE },
     });
     expect(created.status, await created.text()).toBe(201);
-    const { context, page } = await openPage(browser, session);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       await page.getByTestId("page-comments-toggle").click();
       await page.getByTestId("page-thread-filter-mentions").click();
       const row = page.locator(`[data-testid="page-thread-list-item"][data-thread-id="${threadId}"]`);
       await expect(row).toBeVisible({ timeout: 10_000 });
     } finally {
-      await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+      await ownApi("DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -565,11 +543,23 @@ test.describe("F1 item 4 — reply count @1440", () => {
     browser,
   }) => {
     const session = await signIn();
-    const threadId = await seedThread(session, ONLY_LINE, "<p>Root</p>");
-    const reply = await api(session, "POST", "/comments/", { comment_html: "<p>A reply</p>", thread_id: threadId });
+    const own = await createOwnPage(session, `F1 item 4 ${Date.now()}`);
+    const ownApi = apiForPage(session, own.id, own.path);
+    const threadId = crypto.randomUUID();
+    const createdRoot = await ownApi("POST", "/comments/", {
+      comment_html: "<p>Root</p>",
+      anchor: { thread_id: threadId, quoted_text: ONLY_LINE },
+    });
+    expect(createdRoot.status, await createdRoot.text()).toBe(201);
+    const reply = await ownApi("POST", "/comments/", { comment_html: "<p>A reply</p>", thread_id: threadId });
     expect(reply.status, await reply.text()).toBe(201);
-    const singleId = await seedThread(session, PARAGRAPH, "<p>Only one</p>");
-    const { context, page } = await openPage(browser, session);
+    const singleId = crypto.randomUUID();
+    const single = await ownApi("POST", "/comments/", {
+      comment_html: "<p>Only one</p>",
+      anchor: { thread_id: singleId, quoted_text: PARAGRAPH },
+    });
+    expect(single.status, await single.text()).toBe(201);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       await page.getByTestId("page-comments-toggle").click();
       // The list row shows "1 reply".
@@ -584,9 +574,10 @@ test.describe("F1 item 4 — reply count @1440", () => {
       await row.click();
       await expect(page.getByTestId("page-thread-reply-count")).toHaveText("1 reply", { timeout: 10_000 });
     } finally {
-      await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
-      await api(session, "DELETE", `/comment-threads/${singleId}/`).catch(() => undefined);
+      await ownApi("DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+      await ownApi("DELETE", `/comment-threads/${singleId}/`).catch(() => undefined);
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -714,7 +705,8 @@ test.describe("F1 item 5 — launcher clears the panel @1440", () => {
 
   test("the launcher box does not overlap the comment panel", async ({ browser }) => {
     const session = await signIn();
-    const { context, page } = await openPage(browser, session);
+    const own = await createOwnPage(session, `F1 item 5 1440 ${Date.now()}`);
+    const { context, page } = await openOwnPage(browser, session, own.path);
     try {
       await page.getByTestId("page-comments-toggle").click();
       await expect(page.getByTestId("page-thread-panel")).toBeVisible({ timeout: 10_000 });
@@ -728,6 +720,7 @@ test.describe("F1 item 5 — launcher clears the panel @1440", () => {
       expect(overlaps).toBe(false);
     } finally {
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -808,10 +801,12 @@ test.describe("F1 item 5 — launcher clears the sheet @390", () => {
 
   test("the launcher does not cover the sheet's controls at phone width", async ({ browser }) => {
     const session = await signIn();
+    const own = await createOwnPage(session, `F1 item 5 390 ${Date.now()}`);
+    const ownApi = apiForPage(session, own.id, own.path);
     const threadId = crypto.randomUUID();
     // A phone has no visible comments toggle (its toolbar row is md-only), so the
     // sheet is opened through the ?thread= deep link, its own entry point.
-    const seeded = await api(session, "POST", "/comments/", {
+    const seeded = await ownApi("POST", "/comments/", {
       comment_html: "<p>Sheet</p>",
       anchor: { thread_id: threadId, quoted_text: PARAGRAPH },
     });
@@ -827,7 +822,7 @@ test.describe("F1 item 5 — launcher clears the sheet @390", () => {
       },
     ]);
     const page = await context.newPage();
-    await page.goto(`${WEB}${PAGE_PATH}?thread=${threadId}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${WEB}${own.path}?thread=${threadId}`, { waitUntil: "domcontentloaded" });
     await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
     await page.waitForTimeout(2500);
     try {
@@ -878,8 +873,9 @@ test.describe("F1 item 5 — launcher clears the sheet @390", () => {
       expect(launcherOverSend.launcherOnTop, JSON.stringify(launcherOverSend)).toBe(false);
       expect(launcherOverSend.reachedSend, JSON.stringify(launcherOverSend)).toBe(true);
     } finally {
-      await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+      await ownApi("DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
       await context.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
