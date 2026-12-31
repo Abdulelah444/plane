@@ -52,7 +52,8 @@ export const PageCommentHoverPopover = observer(function PageCommentHoverPopover
   const { t } = useTranslation();
   const threads = usePageCommentThreads();
   const { getUserDetails } = useMember();
-  const { hoverDetail, getCommentsForThread, resolveThread, submitComment, isThreadResolved } = threads;
+  const { hoverDetail, getCommentsForThread, resolveThread, submitComment, isThreadResolved, cancelHoverDetailClear } =
+    threads;
   const [replying, setReplying] = useState(false);
   const [pickedThreadId, setPickedThreadId] = useState<string | null>(null);
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null);
@@ -97,6 +98,9 @@ export const PageCommentHoverPopover = observer(function PageCommentHoverPopover
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
+    // Also cancel the provider's pending clear so reaching the popover from the
+    // highlight keeps it open.
+    cancelHoverDetailClear();
   };
 
   if (!hoverDetail || !position) return null;

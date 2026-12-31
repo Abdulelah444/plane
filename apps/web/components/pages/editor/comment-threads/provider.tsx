@@ -108,6 +108,8 @@ export type TPageCommentThreadsContext = {
   hoveredThreadId: string | null;
   /** The hover popover's anchor: the thread under the pointer, its rect and any overlapping threads. */
   hoverDetail: { threadId: string; rect: DOMRect; threadIds: string[] } | null;
+  /** Cancel the pending hover clear (the pointer moved into the popover). */
+  cancelHoverDetailClear: () => void;
   /** ProseMirror position of each anchored thread's first mark or spot, for document-order sorting. */
   getAnchorPositions: () => Record<string, number>;
   /** Mark a thread as hovered (mirrors its highlight in the body and margin). */
@@ -386,6 +388,35 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const hoverThread = useCallback((threadId: string | null) => {
     setHoveredThreadId(threadId);
+  }, []);
+
+  // The popover opens on a hovered highlight. When the pointer leaves the
+  // highlight to travel into the popover, the editor reports null first; keep
+  // the popover open briefly so the pointer can reach it (the popover cancels
+  // the clear on mouseenter).
+  const hoverDetailClearTimerRef = useRef<number | null>(null);
+  const setHoverDetailFromEditor = useCallback(
+    (detail: { threadId: string; rect: DOMRect; threadIds: string[] } | null) => {
+      if (hoverDetailClearTimerRef.current !== null) {
+        window.clearTimeout(hoverDetailClearTimerRef.current);
+        hoverDetailClearTimerRef.current = null;
+      }
+      if (detail) {
+        setHoverDetail(detail);
+        return;
+      }
+      hoverDetailClearTimerRef.current = window.setTimeout(() => {
+        hoverDetailClearTimerRef.current = null;
+        setHoverDetail(null);
+      }, 220);
+    },
+    []
+  );
+  const cancelHoverDetailClear = useCallback(() => {
+    if (hoverDetailClearTimerRef.current !== null) {
+      window.clearTimeout(hoverDetailClearTimerRef.current);
+      hoverDetailClearTimerRef.current = null;
+    }
   }, []);
 
   const openThread = useCallback(
@@ -1090,7 +1121,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
               getEditor()?.revealCommentThread(threadId);
             },
             onCommentThreadHover: hoverThread,
-            onCommentThreadHoverDetail: (detail) => setHoverDetail(detail),
+            onCommentThreadHoverDetail: setHoverDetailFromEditor,
             activeCommentThreadId: activeThreadId,
             expandedCommentThreadId: expandedThreadId,
             // While the docked pane is open the margin cards/markers hide so a
@@ -1110,6 +1141,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       startNewThreadOnQuote,
       openThread,
       hoverThread,
+      setHoverDetailFromEditor,
       activeThreadId,
       expandedThreadId,
       isGutterVisible,
@@ -1202,6 +1234,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isPanelOpen,
       hoveredThreadId,
       hoverDetail,
+      cancelHoverDetailClear,
       hoverThread,
       getAnchorPositions,
       openThread,
@@ -1255,6 +1288,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       isPanelOpen,
       hoveredThreadId,
       hoverDetail,
+      cancelHoverDetailClear,
       hoverThread,
       getAnchorPositions,
       openThread,
