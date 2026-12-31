@@ -122,7 +122,11 @@
       "status_partial": "部分填寫",
       "partly_filled": "部分填寫 — 仍缺少：",
       "partly_filled_count": "{count, plural, other{# 個部分填寫}}",
-      "failed_count": "{count, plural, other{# 個失敗}}"
+      "failed_count": "{count, plural, other{# 個失敗}}",
+      "replace_my_text": "取代我的文字",
+      "keep_mine": "保留我的",
+      "failed_sentence": "模型在 {attempts} 次嘗試後仍未傳回可用答案。請重新產生，或手動填寫此部分。",
+      "details": "詳細資料"
     },
     "answer": {
       "sources": "來源",

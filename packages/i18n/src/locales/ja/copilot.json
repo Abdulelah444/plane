@@ -122,7 +122,11 @@
       "status_partial": "一部入力済み",
       "partly_filled": "一部入力済み — 未入力:",
       "partly_filled_count": "{count, plural, one{一部入力済み # 件} other{一部入力済み # 件}}",
-      "failed_count": "{count, plural, one{失敗 # 件} other{失敗 # 件}}"
+      "failed_count": "{count, plural, one{失敗 # 件} other{失敗 # 件}}",
+      "replace_my_text": "自分のテキストを置き換える",
+      "keep_mine": "自分のものを残す",
+      "failed_sentence": "{attempts} 回試してもモデルが使える回答を返しませんでした。再生成するか、このセクションを手入力してください。",
+      "details": "詳細"
     },
     "answer": {
       "sources": "参照元",

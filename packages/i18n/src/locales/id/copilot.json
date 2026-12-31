@@ -122,7 +122,11 @@
       "status_partial": "Terisi sebagian",
       "partly_filled": "Terisi sebagian — masih kurang:",
       "partly_filled_count": "{count, plural, other{# terisi sebagian}}",
-      "failed_count": "{count, plural, other{# gagal}}"
+      "failed_count": "{count, plural, other{# gagal}}",
+      "replace_my_text": "Ganti teks saya",
+      "keep_mine": "Pertahankan milik saya",
+      "failed_sentence": "Model tidak mengembalikan jawaban yang dapat digunakan setelah {attempts} percobaan. Buat ulang, atau isi bagian ini secara manual.",
+      "details": "detail"
     },
     "answer": {
       "sources": "Sumber",

@@ -122,7 +122,11 @@
       "status_partial": "Částečně vyplněno",
       "partly_filled": "Částečně vyplněno — stále chybí:",
       "partly_filled_count": "{count, plural, one{# částečně vyplněný} few{# částečně vyplněné} many{# částečně vyplněného} other{# částečně vyplněných}}",
-      "failed_count": "{count, plural, one{# selhal} few{# selhaly} many{# selhalo} other{# selhalo}}"
+      "failed_count": "{count, plural, one{# selhal} few{# selhaly} many{# selhalo} other{# selhalo}}",
+      "replace_my_text": "Nahradit můj text",
+      "keep_mine": "Ponechat můj",
+      "failed_sentence": "Model po {attempts} pokusech nevrátil použitelnou odpověď. Vygenerujte znovu nebo tuto sekci vyplňte ručně.",
+      "details": "podrobnosti"
     },
     "answer": {
       "sources": "Zdroje",

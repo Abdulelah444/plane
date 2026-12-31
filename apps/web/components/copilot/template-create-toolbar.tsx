@@ -21,7 +21,7 @@ import { TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
 import { TemplateGenerationPanel } from "./template-generation-panel";
-import { escapeAttr, escapeHtml, templateSectionsToHtml } from "./template-section-html";
+import { mergeGeneratedSections, templateSectionsToHtml } from "./template-section-html";
 
 const templateService = new TemplateService();
 
@@ -121,17 +121,12 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
           projectId={projectId ?? ""}
           templateId={selectedId}
           onClose={() => setIsFilling(false)}
-          onAccept={(sections) => {
-            // Only accepted sections are written, each as its own templateSection.
+          onAccept={({ run, useGenerated, discarded }) => {
+            // Merge into the current description in one write: free text stays on
+            // top, typed sections keep their text unless replaced, discarded and
+            // failed sections stay as empty sections. Never replaces the document.
             const template = templates.find((candidate) => candidate.id === selectedId);
-            const html = sections
-              .map(
-                (section) =>
-                  `<section data-template-section="true" data-template-id="${template ? escapeAttr(template.id) : ""}" ` +
-                  `data-section-id="${escapeAttr(section.key)}" data-status="filled">` +
-                  `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}</section>`
-              )
-              .join("");
+            const html = mergeGeneratedSections(currentHtml ?? "", run, template?.id ?? "", useGenerated, discarded);
             if (html) onApply(html);
           }}
         />

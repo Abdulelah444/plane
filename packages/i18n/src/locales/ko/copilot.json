@@ -122,7 +122,11 @@
       "status_partial": "일부 채움",
       "partly_filled": "일부 채움 — 아직 비어 있음:",
       "partly_filled_count": "{count, plural, other{일부 채움 #개}}",
-      "failed_count": "{count, plural, other{실패 #개}}"
+      "failed_count": "{count, plural, other{실패 #개}}",
+      "replace_my_text": "내 텍스트 바꾸기",
+      "keep_mine": "내 것 유지",
+      "failed_sentence": "{attempts}번 시도 후에도 모델이 사용 가능한 답변을 반환하지 않았습니다. 다시 생성하거나 이 섹션을 직접 채우세요.",
+      "details": "세부 정보"
     },
     "answer": {
       "sources": "출처",

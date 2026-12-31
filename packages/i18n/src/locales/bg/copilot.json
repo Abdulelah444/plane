@@ -122,7 +122,11 @@
       "status_partial": "Частично попълнена",
       "partly_filled": "Частично попълнена — все още липсва:",
       "partly_filled_count": "{count, plural, one{# частично попълнена} other{# частично попълнени}}",
-      "failed_count": "{count, plural, one{# неуспешна} other{# неуспешни}}"
+      "failed_count": "{count, plural, one{# неуспешна} other{# неуспешни}}",
+      "replace_my_text": "Замени моя текст",
+      "keep_mine": "Запази моя",
+      "failed_sentence": "Моделът не върна използваем отговор след {attempts} опита. Генерирай отново или попълни този раздел ръчно.",
+      "details": "подробности"
     },
     "answer": {
       "sources": "Източници",

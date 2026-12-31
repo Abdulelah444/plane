@@ -122,7 +122,11 @@
       "status_partial": "Partiellement remplie",
       "partly_filled": "Partiellement remplie — il manque encore :",
       "partly_filled_count": "{count, plural, one{# partiellement remplie} many{# partiellement remplies} other{# partiellement remplies}}",
-      "failed_count": "{count, plural, one{# échouée} many{# échouées} other{# échouées}}"
+      "failed_count": "{count, plural, one{# échouée} many{# échouées} other{# échouées}}",
+      "replace_my_text": "Remplacer mon texte",
+      "keep_mine": "Garder le mien",
+      "failed_sentence": "Le modèle n’a pas renvoyé de réponse exploitable après {attempts} essais. Régénérez ou remplissez cette section à la main.",
+      "details": "détails"
     },
     "answer": {
       "sources": "Sources",

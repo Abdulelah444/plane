@@ -122,7 +122,11 @@
       "status_partial": "Điền một phần",
       "partly_filled": "Điền một phần — vẫn còn thiếu:",
       "partly_filled_count": "{count, plural, other{# điền một phần}}",
-      "failed_count": "{count, plural, other{# thất bại}}"
+      "failed_count": "{count, plural, other{# thất bại}}",
+      "replace_my_text": "Thay văn bản của tôi",
+      "keep_mine": "Giữ của tôi",
+      "failed_sentence": "Mô hình không trả về câu trả lời dùng được sau {attempts} lần thử. Hãy tạo lại hoặc tự điền phần này.",
+      "details": "chi tiết"
     },
     "answer": {
       "sources": "Nguồn",

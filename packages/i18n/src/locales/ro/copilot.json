@@ -122,7 +122,11 @@
       "status_partial": "Completată parțial",
       "partly_filled": "Completată parțial — încă lipsește:",
       "partly_filled_count": "{count, plural, one{# completată parțial} few{# completate parțial} other{# completate parțial}}",
-      "failed_count": "{count, plural, one{# eșuată} few{# eșuate} other{# eșuate}}"
+      "failed_count": "{count, plural, one{# eșuată} few{# eșuate} other{# eșuate}}",
+      "replace_my_text": "Înlocuiește textul meu",
+      "keep_mine": "Păstrează-l pe al meu",
+      "failed_sentence": "Modelul nu a returnat un răspuns utilizabil după {attempts} încercări. Regenerați sau completați această secțiune manual.",
+      "details": "detalii"
     },
     "answer": {
       "sources": "Surse",

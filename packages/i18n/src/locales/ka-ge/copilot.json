@@ -122,7 +122,11 @@
       "status_partial": "ნაწილობრივ შევსებული",
       "partly_filled": "ნაწილობრივ შევსებული — ჯერ კიდევ აკლია:",
       "partly_filled_count": "{count, plural, one{ნაწილობრივ შევსებული #} other{ნაწილობრივ შევსებული #}}",
-      "failed_count": "{count, plural, one{წარუმატებელი #} other{წარუმატებელი #}}"
+      "failed_count": "{count, plural, one{წარუმატებელი #} other{წარუმატებელი #}}",
+      "replace_my_text": "ჩემი ტექსტის შეცვლა",
+      "keep_mine": "ჩემის შენარჩუნება",
+      "failed_sentence": "მოდელმა {attempts} მცდელობის შემდეგ გამოსაყენებელი პასუხი არ დააბრუნა. ხელახლა გენერირება ან ამ სექციის ხელით შევსება.",
+      "details": "დეტალები"
     },
     "answer": {
       "sources": "წყაროები",

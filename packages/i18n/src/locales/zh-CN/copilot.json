@@ -122,7 +122,11 @@
       "status_partial": "部分填写",
       "partly_filled": "部分填写 — 仍缺少：",
       "partly_filled_count": "{count, plural, other{# 个部分填写}}",
-      "failed_count": "{count, plural, other{# 个失败}}"
+      "failed_count": "{count, plural, other{# 个失败}}",
+      "replace_my_text": "替换我的文本",
+      "keep_mine": "保留我的",
+      "failed_sentence": "模型在 {attempts} 次尝试后仍未返回可用答案。请重新生成，或手动填写此部分。",
+      "details": "详情"
     },
     "answer": {
       "sources": "来源",

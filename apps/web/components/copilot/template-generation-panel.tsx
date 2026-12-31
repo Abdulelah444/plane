@@ -60,8 +60,15 @@ type Props = {
   templateId: string;
   targetKind?: "issue" | "page";
   targetId?: string;
-  /** Called with the sections the user accepted, in template order. */
-  onAccept: (sections: { key: string; heading: string; html: string }[]) => void;
+  /**
+   * Called once per run, with the whole run and the user's per-section decisions.
+   * The host merges the result into the editor in a single write.
+   */
+  onAccept: (result: {
+    run: TGenerationRun;
+    useGenerated: Record<string, boolean>;
+    discarded: Record<string, boolean>;
+  }) => void;
   onClose: () => void;
 };
 
@@ -83,7 +90,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [run, setRun] = useState<TGenerationRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
-  const [accepted, setAccepted] = useState<Record<string, boolean>>({});
+  const [useGenerated, setUseGenerated] = useState<Record<string, boolean>>({});
   const [discarded, setDiscarded] = useState<Record<string, boolean>>({});
   const [regenerating, setRegenerating] = useState<string | null>(null);
   // Sections that reference the one just regenerated, offered as a cascade.
@@ -215,8 +222,9 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
   const stop = async () => {
     if (!run) return;
-    closeStream();
-    stopPolling();
+    // Keep following the run: closing the stream or polling here would freeze the
+    // panel on the in-flight section. The server reports "stopped" and the stream
+    // or poll then shows the section's real final state.
     try {
       setRun(await generationService.stop(workspaceSlug, projectId, templateId, run.id));
     } catch (caught) {
@@ -285,20 +293,13 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     }
   };
 
-  const acceptAll = () => {
-    if (!run) return;
-    // A partly filled section has content worth keeping: it is accepted with the
-    // complete ones, so a fill never silently drops what did land.
-    const sections = run.sections
-      .filter((section) => hasDraft(section) && !discarded[section.key])
-      .map((section) => ({ key: section.key, heading: section.heading, html: section.html }));
-    onAccept(sections);
+  const acceptedRef = useRef(false);
+  const accept = () => {
+    if (!run || acceptedRef.current) return;
+    // Accept runs once per run: a second click must not insert sections twice.
+    acceptedRef.current = true;
+    onAccept({ run, useGenerated, discarded });
     onClose();
-  };
-
-  const acceptOne = (section: TGenerationSection) => {
-    setAccepted((prev) => ({ ...prev, [section.key]: true }));
-    onAccept([{ key: section.key, heading: section.heading, html: section.html }]);
   };
 
   const runningSection = run?.sections.find((section) => section.status === "generating");
@@ -399,7 +400,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       )}
 
       {run && (
-        <>
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
           {run.source_truncated && (
             <p className="text-caption-sm-regular text-warning-primary">
               The source was cut to {run.source_limit.toLocaleString()} of {run.source_chars.toLocaleString()}{" "}
@@ -407,11 +408,12 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
             </p>
           )}
 
-          <ol className="m-0 flex list-none flex-col gap-1 p-0">
+          <ol className="vertical-scrollbar m-0 flex max-h-64 list-none flex-col gap-1 overflow-auto p-0">
             {run.sections.map((section) => {
               const hasContent = hasDraft(section);
               const isPartial = section.status === "partial";
               const isDiscarded = Boolean(discarded[section.key]);
+              const useGen = Boolean(useGenerated[section.key]);
               return (
                 <li
                   key={section.key}
@@ -447,15 +449,8 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                       <span className="text-caption-sm-regular text-tertiary">{seconds(section.elapsed_ms)}</span>
                     )}
                     <div className="ml-auto flex flex-wrap items-center gap-1">
-                      {hasContent && !isDiscarded && !accepted[section.key] && (
+                      {hasContent && !isDiscarded && (
                         <>
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            stretch="auto"
-                            label="Accept"
-                            onClick={() => acceptOne(section)}
-                          />
                           <Button
                             variant="secondary"
                             size="sm"
@@ -463,10 +458,18 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                             label="Discard"
                             onClick={() => setDiscarded((prev) => ({ ...prev, [section.key]: true }))}
                           />
+                          <Button
+                            variant={useGen ? "primary" : "secondary"}
+                            size="sm"
+                            stretch="auto"
+                            label={
+                              useGen
+                                ? t("copilot.template_generation.replace_my_text")
+                                : t("copilot.template_generation.keep_mine")
+                            }
+                            onClick={() => setUseGenerated((prev) => ({ ...prev, [section.key]: !prev[section.key] }))}
+                          />
                         </>
-                      )}
-                      {accepted[section.key] && (
-                        <span className="text-caption-sm-regular text-success-primary">Accepted</span>
                       )}
                       {(hasContent || section.status === "failed") && (
                         <Button
@@ -517,8 +520,20 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                       {t("copilot.template_generation.partly_filled")} {section.error}
                     </p>
                   )}
-                  {section.status === "failed" && section.error && (
-                    <p className="text-caption-sm-regular text-danger-primary">{section.error}</p>
+                  {section.status === "failed" && (
+                    <div className="flex flex-col gap-1">
+                      <p className="text-caption-sm-regular text-danger-primary">
+                        {t("copilot.template_generation.failed_sentence", { attempts: section.attempts || 3 })}
+                      </p>
+                      {section.error && (
+                        <details className="group">
+                          <summary className="cursor-pointer list-none text-caption-sm-regular text-tertiary hover:text-primary">
+                            {t("copilot.template_generation.details")}
+                          </summary>
+                          <p className="text-caption-sm-regular text-tertiary">{section.error}</p>
+                        </details>
+                      )}
+                    </div>
                   )}
                 </li>
               );
@@ -561,10 +576,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
               <Button variant="secondary" size="sm" stretch="auto" label="Stop" onClick={() => void stop()} />
             )}
             {!isRunning && (doneCount > 0 || partialCount > 0) && (
-              <Button variant="primary" size="sm" stretch="auto" label="Accept all" onClick={acceptAll} />
+              <Button variant="primary" size="sm" stretch="auto" label="Accept" onClick={accept} />
             )}
           </div>
-        </>
+        </div>
       )}
 
       {error && <p className="text-caption-sm-regular text-danger-primary">{error}</p>}

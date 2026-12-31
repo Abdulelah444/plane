@@ -122,7 +122,11 @@
       "status_partial": "Заповнена частково",
       "partly_filled": "Заповнена частково — поки що бракує:",
       "partly_filled_count": "{count, plural, one{# заповнена частково} few{# заповнені частково} many{# заповнено частково} other{# заповнено частково}}",
-      "failed_count": "{count, plural, one{# помилка} few{# помилки} many{# помилок} other{# помилки}}"
+      "failed_count": "{count, plural, one{# помилка} few{# помилки} many{# помилок} other{# помилки}}",
+      "replace_my_text": "Замінити мій текст",
+      "keep_mine": "Залишити мій",
+      "failed_sentence": "Модель не повернула придатну відповідь після {attempts} спроб. Згенеруйте знову або заповніть цей розділ вручну.",
+      "details": "подробиці"
     },
     "answer": {
       "sources": "Джерела",

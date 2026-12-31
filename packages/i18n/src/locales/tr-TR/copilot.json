@@ -122,7 +122,11 @@
       "status_partial": "Kısmen dolduruldu",
       "partly_filled": "Kısmen dolduruldu — hâlâ eksik:",
       "partly_filled_count": "{count, plural, one{# kısmen dolduruldu} other{# kısmen dolduruldu}}",
-      "failed_count": "{count, plural, one{# başarısız} other{# başarısız}}"
+      "failed_count": "{count, plural, one{# başarısız} other{# başarısız}}",
+      "replace_my_text": "Metnimi değiştir",
+      "keep_mine": "Benimkini koru",
+      "failed_sentence": "Model {attempts} denemeden sonra kullanılabilir bir yanıt döndürmedi. Yeniden oluşturun veya bu bölümü elle doldurun.",
+      "details": "ayrıntılar"
     },
     "answer": {
       "sources": "Kaynaklar",

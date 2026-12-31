@@ -112,8 +112,44 @@ describe("template generation panel outcomes", () => {
 
   it("counts a partly filled section as done on the document", async () => {
     await openFinishedRun();
-    // A partial section has content, so it is offered for accept and regenerate.
-    const acceptButtons = screen.getAllByRole("button", { name: "Accept" });
-    expect(acceptButtons.length).toBe(2);
+    // A partial section has content, so it is offered for keep/replace and regenerate.
+    const keepButtons = screen.getAllByRole("button", { name: "Keep mine" });
+    expect(keepButtons.length).toBe(2);
+  });
+
+  it("shows a failed section with a readable sentence and its reason behind details", async () => {
+    await openFinishedRun();
+    expect(screen.getByText("Visual document")).toBeTruthy();
+    expect(screen.getByText(/The model did not return a usable answer/)).toBeTruthy();
+    // The raw reason is hidden behind the details toggle, not on the face.
+    expect(screen.getByText("details")).toBeTruthy();
+  });
+
+  it("accepts once and passes the whole run with per-section decisions", async () => {
+    const onAccept = vi.fn();
+    service.start.mockResolvedValue(RUN);
+    service.fetchRun.mockResolvedValue(RUN);
+    render(
+      <TemplateGenerationPanel
+        workspaceSlug="w"
+        projectId="p"
+        templateId="t"
+        targetKind="issue"
+        targetId="i"
+        onAccept={onAccept}
+        onClose={vi.fn()}
+      />
+    );
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.type(screen.getByPlaceholderText(/paste the source/i), "A source document.");
+    await userEvent.click(screen.getByRole("button", { name: "Generate" }));
+    await screen.findByText("Requests");
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(onAccept).toHaveBeenCalledTimes(1);
+    const result = onAccept.mock.calls[0][0];
+    expect(result.run).toBe(RUN);
+    expect(result.useGenerated).toEqual({});
+    expect(result.discarded).toEqual({});
   });
 });

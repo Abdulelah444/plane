@@ -122,7 +122,11 @@
       "status_partial": "Частично заполнена",
       "partly_filled": "Частично заполнена — пока нет:",
       "partly_filled_count": "{count, plural, one{# заполнена частично} few{# заполнены частично} many{# заполнено частично} other{# заполнено частично}}",
-      "failed_count": "{count, plural, one{# ошибка} few{# ошибки} many{# ошибок} other{# ошибки}}"
+      "failed_count": "{count, plural, one{# ошибка} few{# ошибки} many{# ошибок} other{# ошибки}}",
+      "replace_my_text": "Заменить мой текст",
+      "keep_mine": "Оставить мой",
+      "failed_sentence": "Модель не вернула пригодный ответ после {attempts} попыток. Сгенерируйте заново или заполните этот раздел вручную.",
+      "details": "подробности"
     },
     "answer": {
       "sources": "Источники",

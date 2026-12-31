@@ -122,7 +122,11 @@
       "status_partial": "Parzialmente compilata",
       "partly_filled": "Parzialmente compilata — manca ancora:",
       "partly_filled_count": "{count, plural, one{# parzialmente compilata} other{# parzialmente compilate}}",
-      "failed_count": "{count, plural, one{# non riuscita} other{# non riuscite}}"
+      "failed_count": "{count, plural, one{# non riuscita} other{# non riuscite}}",
+      "replace_my_text": "Sostituisci il mio testo",
+      "keep_mine": "Mantieni il mio",
+      "failed_sentence": "Il modello non ha restituito una risposta utilizzabile dopo {attempts} tentativi. Rigenera o compila questa sezione a mano.",
+      "details": "dettagli"
     },
     "answer": {
       "sources": "Fonti",

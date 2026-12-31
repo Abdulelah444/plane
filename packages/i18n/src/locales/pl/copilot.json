@@ -122,7 +122,11 @@
       "status_partial": "Częściowo wypełniona",
       "partly_filled": "Częściowo wypełniona — brakuje jeszcze:",
       "partly_filled_count": "{count, plural, one{# częściowo wypełniona} few{# częściowo wypełnione} many{# częściowo wypełnionych} other{# częściowo wypełnionej}}",
-      "failed_count": "{count, plural, one{# niepowodzenie} few{# niepowodzenia} many{# niepowodzeń} other{# niepowodzenia}}"
+      "failed_count": "{count, plural, one{# niepowodzenie} few{# niepowodzenia} many{# niepowodzeń} other{# niepowodzenia}}",
+      "replace_my_text": "Zastąp mój tekst",
+      "keep_mine": "Zachowaj mój",
+      "failed_sentence": "Model nie zwrócił użytecznej odpowiedzi po {attempts} próbach. Wygeneruj ponownie lub wypełnij tę sekcję ręcznie.",
+      "details": "szczegóły"
     },
     "answer": {
       "sources": "Źródła",

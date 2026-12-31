@@ -122,7 +122,11 @@
       "status_partial": "Partly filled",
       "partly_filled": "Partly filled — still missing:",
       "partly_filled_count": "{count, plural, one{# partly filled} other{# partly filled}}",
-      "failed_count": "{count, plural, one{# failed} other{# failed}}"
+      "failed_count": "{count, plural, one{# failed} other{# failed}}",
+      "replace_my_text": "Replace my text",
+      "keep_mine": "Keep mine",
+      "failed_sentence": "The model did not return a usable answer after {attempts} tries. Regenerate, or fill this section by hand.",
+      "details": "details"
     },
     "answer": {
       "sources": "Sources",

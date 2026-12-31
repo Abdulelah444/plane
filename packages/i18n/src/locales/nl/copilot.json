@@ -122,7 +122,11 @@
       "status_partial": "Gedeeltelijk ingevuld",
       "partly_filled": "Gedeeltelijk ingevuld — ontbreekt nog:",
       "partly_filled_count": "{count, plural, one{# gedeeltelijk ingevuld} other{# gedeeltelijk ingevuld}}",
-      "failed_count": "{count, plural, one{# mislukt} other{# mislukt}}"
+      "failed_count": "{count, plural, one{# mislukt} other{# mislukt}}",
+      "replace_my_text": "Mijn tekst vervangen",
+      "keep_mine": "De mijne behouden",
+      "failed_sentence": "Het model gaf na {attempts} pogingen geen bruikbaar antwoord. Genereer opnieuw of vul deze sectie handmatig in.",
+      "details": "details"
     },
     "answer": {
       "sources": "Bronnen",

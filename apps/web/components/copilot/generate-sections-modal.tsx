@@ -20,7 +20,7 @@ import type { EditorRefApi } from "@plane/editor";
 // components
 import { useSectionGeneration } from "@/hooks/use-section-generation";
 import { TemplateGenerationPanel } from "@/components/copilot/template-generation-panel";
-import { escapeAttr, escapeHtml } from "@/components/copilot/template-section-html";
+import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
 
 type Props = {
   isOpen: boolean;
@@ -108,18 +108,14 @@ export const GenerateSectionsModal = observer(function GenerateSectionsModal(pro
                   templateId={template?.id ?? ""}
                   targetKind="page"
                   onClose={onClose}
-                  onAccept={(sections) =>
-                    getEditorRef()?.insertContent(
-                      sections
-                        .map(
-                          (section) =>
-                            `<section data-template-section="true" data-template-id="${escapeAttr(template?.id ?? "")}" ` +
-                            `data-section-id="${escapeAttr(section.key)}" data-status="filled">` +
-                            `<h2>${escapeHtml(section.heading)}</h2>${section.html || "<p></p>"}</section>`
-                        )
-                        .join("")
-                    )
-                  }
+                  onAccept={({ run, useGenerated, discarded }) => {
+                    const editor = getEditorRef();
+                    if (!editor) return;
+                    // Merge into the page in one write, never replacing it.
+                    const current = editor.getDocument().html ?? "";
+                    const html = mergeGeneratedSections(current, run, template?.id ?? "", useGenerated, discarded);
+                    if (html) editor.setEditorValue(html);
+                  }}
                 />
               </>
             )}

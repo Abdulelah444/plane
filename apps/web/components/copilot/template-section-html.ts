@@ -5,6 +5,7 @@
  */
 
 import type { TProjectTemplate } from "@plane/types";
+import type { TGenerationRun, TGenerationSection } from "@plane/services";
 
 export const escapeHtml = (text: string): string =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -28,4 +29,80 @@ export function templateSectionsToHtml(template: TProjectTemplate): string {
       );
     })
     .join("");
+}
+
+/** A section's body: everything after its leading ``<h2>`` heading. */
+const sectionBody = (html: string): string => {
+  const match = /<h2[^>]*>[\s\S]*?<\/h2>([\s\S]*)$/i.exec(html);
+  return match ? match[1] : html;
+};
+
+/**
+ * Merge a finished generation run into the editor's current HTML, in one write.
+ *
+ * Accept never replaces the document: free text outside any template section
+ * stays at the top; a section the user typed in keeps its body unless they chose
+ * "Replace my text"; a discarded section stays as an empty section with its
+ * placeholder; a failed section stays as an empty section marked failed; an
+ * accepted section gets its draft. Everything is returned as one HTML string so
+ * the host writes it in a single editor transaction.
+ */
+export function mergeGeneratedSections(
+  currentHtml: string,
+  run: TGenerationRun,
+  templateId: string,
+  useGenerated: Record<string, boolean>,
+  discarded: Record<string, boolean>
+): string {
+  // Split the current document into free text (top) and the existing sections.  const freeText: string[] = [];
+  const existingByKey = new Map<string, string>();
+  const seen = new Set<string>();
+  const sectionRe = /<section\b[^>]*data-template-section[^>]*>[\s\S]*?<\/section>/gi;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = sectionRe.exec(currentHtml)) !== null) {
+    freeText.push(currentHtml.slice(lastIndex, match.index));
+    const idMatch = /data-section-id="([^"]*)"/i.exec(match[0]);
+    if (idMatch) existingByKey.set(idMatch[1], match[0]);
+    lastIndex = sectionRe.lastIndex;
+  }
+  freeText.push(currentHtml.slice(lastIndex));
+
+  const renderSection = (section: TGenerationSection): string => {
+    const heading = escapeHtml(section.heading);
+    const id = escapeAttr(section.key);
+    const open =
+      `<section data-template-section="true" data-template-id="${escapeAttr(templateId)}" ` + `data-section-id="${id}"`;
+    if (discarded[section.key]) {
+      return `${open} data-status="empty"><h2>${heading}</h2><p></p></section>`;
+    }
+    if (section.status === "failed") {
+      return `${open} data-status="failed"><h2>${heading}</h2><p></p></section>`;
+    }
+    if (useGenerated[section.key]) {
+      return `${open} data-status="filled"><h2>${heading}</h2>${section.html || "<p></p>"}</section>`;
+    }
+    // Keep the user's typed body: the section stays as it was, only re-marked.
+    const existing = existingByKey.get(section.key);
+    const body = existing ? sectionBody(existing) : section.html || "<p></p>";
+    return `${open} data-status="filled"><h2>${heading}</h2>${body}</section>`;
+  };
+
+  // Rebuild the document: free text first, then each section in template order.
+  const merged: string[] = [];
+  const free = freeText.join("").trim();
+  if (free) merged.push(free);
+
+  for (const section of run.sections) {
+    seen.add(section.key);
+    merged.push(renderSection(section));
+  }
+
+  // Any existing section not in this run (e.g. from an earlier template) is kept.
+  for (const [key, part] of existingByKey) {
+    if (seen.has(key)) continue;
+    merged.push(part);
+  }
+
+  return merged.join("");
 }
