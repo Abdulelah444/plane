@@ -11,6 +11,7 @@ import { cn } from "@plane/utils";
 // components
 import {
   CommentThreadClickHandler,
+  CommentThreadHoverPopover,
   DocumentContentLoader,
   EditorContainer,
   EditorContentWrapper,
@@ -141,6 +142,12 @@ export function PageRenderer(props: Props) {
                   <CommentThreadClickHandler
                     editor={editor}
                     onCommentThreadClick={selectionActions.onCommentThreadClick}
+                  />
+                )}
+                {selectionActions?.onCommentThreadHoverDetail && (
+                  <CommentThreadHoverPopover
+                    editor={editor}
+                    onCommentThreadHoverDetail={selectionActions.onCommentThreadHoverDetail}
                   />
                 )}
                 <BlockMenu

@@ -11,3 +11,4 @@ export * from "./editor-container";
 export * from "./editor-content";
 export * from "./editor-wrapper";
 export * from "./comment-thread-click-handler";
+export * from "./comment-thread-hover-popover";

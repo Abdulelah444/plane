@@ -14,6 +14,7 @@ import { collectCommentGutterItems, placeGutterCards, sortGutterBubbles } from "
 import type { TCommentGutterBubble } from "@/helpers/comment-gutter";
 import { CommentGutter } from "../comment-gutter";
 import { CommentThreadClickHandler } from "../comment-thread-click-handler";
+import { CommentThreadHoverPopover } from "../comment-thread-hover-popover";
 
 let editor: Editor | undefined;
 let container: HTMLDivElement | undefined;
@@ -549,5 +550,87 @@ describe("CommentThreadClickHandler", () => {
     fireEvent.click(spot);
     expect(onClick).toHaveBeenCalledWith("t-2");
     expect(onClick).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("CommentThreadHoverPopover", () => {
+  it("reports the hovered thread with its rect after the delay, and null on leave", async () => {
+    vi.useFakeTimers();
+    try {
+      const instance = createEditor(
+        '<p><mark data-comment-thread-id="t-1">quoted</mark> and <comment-spot data-comment-thread-id="t-2"></comment-spot>spot</p>'
+      );
+      const onHoverDetail = vi.fn();
+      render(<CommentThreadHoverPopover editor={instance} onCommentThreadHoverDetail={onHoverDetail} />);
+
+      const mark = instance.view.dom.querySelector('mark[data-comment-thread-id="t-1"]')!;
+      mark.getBoundingClientRect = () =>
+        ({
+          top: 100,
+          left: 50,
+          width: 80,
+          height: 20,
+          bottom: 120,
+          right: 130,
+          x: 50,
+          y: 100,
+          toJSON: () => ({}),
+        }) as DOMRect;
+
+      fireEvent.mouseOver(mark, { clientX: 60, clientY: 110 });
+      // Nothing before the 300 ms delay.
+      expect(onHoverDetail).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(onHoverDetail).toHaveBeenCalledTimes(1);
+      const detail = onHoverDetail.mock.calls[0][0];
+      expect(detail.threadId).toBe("t-1");
+      expect(detail.rect.top).toBe(100);
+      expect(detail.threadIds).toContain("t-1");
+
+      // Leaving reports null.
+      fireEvent.mouseOut(mark);
+      expect(onHoverDetail).toHaveBeenLastCalledWith(null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists every thread whose highlight overlaps the pointer", async () => {
+    vi.useFakeTimers();
+    try {
+      const instance = createEditor(
+        '<p><mark data-comment-thread-id="t-1">one</mark> <mark data-comment-thread-id="t-2">two</mark></p>'
+      );
+      const onHoverDetail = vi.fn();
+      render(<CommentThreadHoverPopover editor={instance} onCommentThreadHoverDetail={onHoverDetail} />);
+
+      // Both marks overlap the same point.
+      instance.view.dom.querySelectorAll<HTMLElement>("mark").forEach((mark) => {
+        mark.getBoundingClientRect = () =>
+          ({
+            top: 100,
+            left: 50,
+            width: 80,
+            height: 20,
+            bottom: 120,
+            right: 130,
+            x: 50,
+            y: 100,
+            toJSON: () => ({}),
+          }) as DOMRect;
+      });
+
+      const first = instance.view.dom.querySelector('mark[data-comment-thread-id="t-1"]')!;
+      fireEvent.mouseOver(first, { clientX: 60, clientY: 110 });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      const detail = onHoverDetail.mock.calls[0][0];
+      expect(detail.threadIds).toEqual(["t-1", "t-2"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

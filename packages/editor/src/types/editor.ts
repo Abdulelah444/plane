@@ -81,6 +81,13 @@ export type TEditorSelectionActions = {
   onCommentThreadClick?: (threadId: string) => void;
   /** Called when a thread is hovered/focused in the body or margin (null on leave). */
   onCommentThreadHover?: (threadId: string | null) => void;
+  /**
+   * Called after the pointer rests on a highlight for the hover delay, with the
+   * anchor's viewport rect and every thread whose highlight overlaps the pointer
+   * (so the host can draw a popover and, when several overlap, let the reader
+   * pick one). Null when the pointer leaves or the delay is cancelled.
+   */
+  onCommentThreadHoverDetail?: (detail: { threadId: string; rect: DOMRect; threadIds: string[] } | null) => void;
   /** The thread currently open in the host's pane; its margin card is marked current. */
   activeCommentThreadId?: string | null;
   /** The thread whose margin card is expanded (the active thread). */
