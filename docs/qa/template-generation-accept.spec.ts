@@ -109,26 +109,27 @@ test.describe("template generation Accept merges", () => {
         await page.keyboard.type("My own answer, typed by hand.");
         await page.waitForTimeout(300);
 
-        // Open the generation panel and run.
+        // Open the generation window and run.
         await dialog.getByRole("button", { name: "Fill from document" }).click();
         await page.waitForTimeout(500);
-        const panel = dialog
-          .locator("div.bg-layer-1\\/40")
-          .filter({ hasText: /Generate|Queued|Generating|Done/ })
+        // The generation window is its own dialog, layered over the create modal.
+        const panel = page
+          .locator('[role="dialog"]')
+          .filter({ hasText: /Generate|Queued|Writing|Done/ })
           .last();
         await panel.locator("textarea").fill("A short source document about tenancy.");
         await panel.getByRole("button", { name: "Generate" }).click();
 
         // Wait for the run to finish: the Accept button appears only when not running.
-        await expect(panel.getByRole("button", { name: "Accept", exact: true })).toBeVisible({ timeout: 120000 });
+        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 120000 });
 
-        // Discard one section ("Requests").
-        const requestsRow = panel.locator("li").filter({ hasText: "Requests" }).first();
-        await requestsRow.getByRole("button", { name: "Discard" }).click();
+        // Discard one section ("Requests"): select it, then Discard in the detail pane.
+        await panel.locator("li").filter({ hasText: "Requests" }).first().click();
+        await panel.getByRole("button", { name: "Discard" }).click();
         await page.waitForTimeout(200);
 
-        // Accept is clickable with the mouse (it is in the pinned row).
-        const accept = panel.getByRole("button", { name: "Accept", exact: true });
+        // Accept is clickable with the mouse (it is in the pinned footer).
+        const accept = panel.getByRole("button", { name: /^Accept \d+ sections?$/ });
         await expect(accept).toBeVisible({ timeout: 15000 });
 
         // Clear page-load noise so the flushSync check below sees only Accept.
@@ -136,8 +137,8 @@ test.describe("template generation Accept merges", () => {
         await accept.click();
         await page.waitForTimeout(500);
 
-        // A second Accept does nothing: the panel is closed, so no Accept button.
-        await expect(panel.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
+        // A second Accept does nothing: the window is closed, so no Accept button.
+        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toHaveCount(0);
 
         // The description now holds the merged document.
         const text = await descriptionEditor(page).evaluate((el) => el.textContent || "");
@@ -188,15 +189,15 @@ test.describe("template generation Accept merges", () => {
 
       await dialog.getByRole("button", { name: "Fill from document" }).click();
       await page.waitForTimeout(500);
-      const panel = dialog
-        .locator("div.bg-layer-1\\/40")
-        .filter({ hasText: /Generate|Queued|Generating|Done/ })
+      const panel = page
+        .locator('[role="dialog"]')
+        .filter({ hasText: /Generate|Queued|Writing|Done/ })
         .last();
       await panel.locator("textarea").fill("A short source document about tenancy.");
       await panel.getByRole("button", { name: "Generate" }).click();
 
-      // Wait until a section is being written (the "Generating…" pill appears).
-      await expect(panel.getByText("Generating…").first()).toBeVisible({ timeout: 30000 });
+      // Wait until a section is being written (the "Writing" word appears).
+      await expect(panel.getByText("Writing").first()).toBeVisible({ timeout: 30000 });
 
       // Let the first section finish so the run has something to accept, then
       // Stop while a later section is still in flight.
@@ -207,11 +208,11 @@ test.describe("template generation Accept merges", () => {
 
       // Within 5 seconds the panel settles: Stop is gone and Accept is available.
       await expect(panel.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0, { timeout: 5000 });
-      await expect(panel.getByRole("button", { name: "Accept", exact: true })).toBeVisible({ timeout: 5000 });
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 5000 });
 
-      // The in-flight section is not stuck on "Generating…": it shows a settled
+      // The in-flight section is not stuck on "Writing": it shows a settled
       // state (Done / Stopped / Failed), never the pulsing skeleton.
-      await expect(panel.getByText("Generating…")).toHaveCount(0, { timeout: 5000 });
+      await expect(panel.getByText("Writing")).toHaveCount(0, { timeout: 5000 });
     } finally {
       await context.close();
     }
