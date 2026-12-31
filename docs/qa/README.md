@@ -39,9 +39,12 @@ npx --yes playwright@1.49.1 screenshot --viewport-size=390,844 <url> docs/qa/<na
 
 `comment-thread-harness.html` mounts the comment-thread UI states (floating bar,
 quote chip, posted highlight, thread panel) and is driven by `comment-thread.spec.ts`.
-The full Plane stack still cannot boot here (no Docker/Postgres/Redis, port 3000
-taken), so the harness stands in for the live app, same as `harness.html` does for
-the capture pipeline.
+The full Plane stack does boot here: Postgres, Redis, MinIO and RabbitMQ are
+local services, so a real app can run from a worktree (API on uvicorn/runserver,
+web on a Vite port, the live server, and a Celery worker on the `copilot` queue)
+with a stub provider on another port; see `n1-send-while-switching` and the
+`page-open-lock`/`copilot-one-answer` specs. The harness is a quick static
+stand-in for the comment-thread UI states, not a replacement for the live app.
 
 Screenshots (captured with the CLI above):
 

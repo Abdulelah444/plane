@@ -10,14 +10,77 @@
       }
     ]
   },
+  "two-tables": {
+    "match": "show me two tables",
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "Here are the modules.\n\n| Name | State |\n| --- | --- |\n| A | Open |\n\nHere are the cycles.\n\n| Name | State |\n| --- | --- |\n| B | Done |\n\nAsk me for more."
+        }
+      }
+    ]
+  },
+  "cached-read": {
+    "match": "read the template twice",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_t1",
+                  "name": "get_template",
+                  "arguments": "{\"project_id\": \"d706976c-1b4c-426c-bf47-2c49f9a12d36\", \"template_id\": \"Module design document\"}"
+                },
+                {
+                  "index": 1,
+                  "id": "call_t2",
+                  "name": "get_template",
+                  "arguments": "{\"project_id\": \"d706976c-1b4c-426c-bf47-2c49f9a12d36\", \"template_id\": \"Module design document\"}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I read the template."
+            }
+          }
+        ]
+      }
+    ]
+  },
   "intent": {
     "match": "announce an intent",
     "rounds": [
       {
-        "choices": [{ "message": { "role": "assistant", "content": "I'll create the template." } }]
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I'll create the template."
+            }
+          }
+        ]
       },
       {
-        "choices": [{ "message": { "role": "assistant", "content": "Done: the template is created." } }]
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Done: the template is created."
+            }
+          }
+        ]
       }
     ]
   },
@@ -43,11 +106,25 @@
         ]
       },
       {
-        "choices": [{ "message": { "role": "assistant", "content": "Nothing to create yet." } }]
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Nothing to create yet."
+            }
+          }
+        ]
       }
     ]
   },
   "default": {
-    "choices": [{ "message": { "role": "assistant", "content": "ok" } }]
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "ok"
+        }
+      }
+    ]
   }
 }

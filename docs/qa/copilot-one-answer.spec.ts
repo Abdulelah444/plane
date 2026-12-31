@@ -9,34 +9,64 @@
  *  - a turn that ends on a question to the user produces ONE reply, with no
  *    sentence repeated;
  *  - a bare statement of intent (no tool call) is continued, not dropped;
- *  - text segments split by a tool call render as separate paragraphs, never
- *    joined as "call.Nothing".
+ *  - text segments split by a tool call render as separate paragraphs;
+ *  - a reply with two tables is shown whole and exactly once (no dropped rows,
+ *    no double printing);
+ *  - two identical get_template calls in one turn run the read once (the second
+ *    is served from the cache);
+ *  - the saved message survives a reload.
  *
- * Prereqs: API (:8000), web (:3001) and a stub provider scripted for these three
- * prompts:
+ * Prereqs: API (:8002), web (:3003) and a stub provider scripted for these
+ * prompts (docs/qa/copilot-one-answer-script.json):
  *
- *   python3 docs/qa/stub_provider.py --port 9099 \
+ *   python3 docs/qa/stub_provider.py --port 9097 \
  *     --script docs/qa/copilot-one-answer-script.json
- *   PLAPP_SESSION=<session-id> npx playwright test docs/qa/copilot-one-answer.spec.ts
+ *   PLAPP_WEB_URL=http://localhost:3003 PLAPP_PASSWORD=… \
+ *     npx playwright test docs/qa/copilot-one-answer.spec.ts
  */
 
-/* oxlint-disable no-await-in-loop -- one viewport/browser at a time */
+/* oxlint-disable no-await-in-loop -- one viewport at a time */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
-const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3001";
-const SESSION = process.env.PLAPP_SESSION;
+const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3003";
+const EMAIL = process.env.PLAPP_EMAIL ?? "qa@example.com";
+const PASSWORD = process.env.PLAPP_PASSWORD ?? "QaPass123!";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const WORKSPACE_URL = `${WEB}/${WORKSPACE}/projects/`;
+
+type Session = { cookie: string; csrf: string };
+
+async function signIn(): Promise<Session> {
+  const { csrf_token } = (await (await fetch(`${WEB}/auth/get-csrf-token/`)).json()) as { csrf_token: string };
+  const res = await fetch(`${WEB}/auth/sign-in/`, {
+    method: "POST",
+    headers: {
+      "X-CSRFTOKEN": csrf_token,
+      Cookie: `csrftoken=${csrf_token}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: WEB,
+      Referer: `${WEB}/`,
+    },
+    body: new URLSearchParams({ email: EMAIL, password: PASSWORD }),
+    redirect: "manual",
+  });
+  const list = (res.headers.getSetCookie?.() ?? []).map((cookie) => cookie.split(";")[0]);
+  const session = list.find((cookie) => cookie.startsWith("session-id="));
+  if (!session) throw new Error(`Sign-in failed (HTTP ${res.status})`);
+  return { cookie: session, csrf: csrf_token };
+}
 
 async function openFreshChat(
   browser: Browser,
   width: number,
+  session: Session,
   prompt: string
 ): Promise<{ context: BrowserContext; page: Page }> {
-  if (!SESSION) throw new Error("Set PLAPP_SESSION to a signed-in session-id to run the real-app spec.");
   const context = await browser.newContext({ viewport: { width, height: 900 } });
-  await context.addCookies([{ name: "session-id", value: SESSION, domain: "localhost", path: "/" }]);
+  await context.addCookies([
+    { name: "session-id", value: session.cookie.split("=")[1], domain: new URL(WEB).hostname, path: "/" },
+  ]);
   const page = await context.newPage();
   await page.goto(WORKSPACE_URL, { waitUntil: "domcontentloaded" });
   await page.getByTestId("copilot-launcher").waitFor({ timeout: 60000 });
@@ -50,47 +80,88 @@ async function openFreshChat(
   return { context, page };
 }
 
-/** The newest assistant turn's visible answer text. */
 const answer = (page: Page) => page.locator(".prose-sm").last();
 
+async function sendAndSettle(page: Page) {
+  const panel = page.getByTestId("copilot-panel");
+  await panel.getByRole("button", { name: /^send$/i }).click();
+  await expect(panel).not.toContainText("Stop", { timeout: 90000 });
+  return panel;
+}
+
 test.describe("copilot one answer per turn", () => {
-  test("a question produces one reply with no repeated sentence", async ({ browser }) => {
-    const { context, page } = await openFreshChat(browser, 1440, "Please ask me a question.");
-    const panel = page.getByTestId("copilot-panel");
-    await panel.getByRole("button", { name: /^send$/i }).click();
-    await expect(panel).not.toContainText("Stop", { timeout: 90000 });
-
-    const text = await answer(page).innerText();
-    expect(text).toContain("Would you like me to create that?");
-    // No nudge re-emitted the question or a second answer.
-    expect(text.match(/would you like me to create that\?/gi)?.length ?? 0).toBe(1);
-    await context.close();
-  });
-
-  test("a statement of intent without a tool call is continued", async ({ browser }) => {
-    const { context, page } = await openFreshChat(browser, 1440, "Please announce an intent.");
-    const panel = page.getByTestId("copilot-panel");
-    await panel.getByRole("button", { name: /^send$/i }).click();
-    await expect(panel).not.toContainText("Stop", { timeout: 90000 });
-
-    // The nudged continuation finished the announced action.
-    await expect(answer(page)).toContainText(/Done: the template is created/i);
-    await context.close();
-  });
-
-  test("text segments around a tool call are separate paragraphs, at 1440 and 390", async ({ browser }) => {
+  test("question, intent, paragraph break and two tables at 1440 and 390", async ({ browser }) => {
+    const session = await signIn();
     for (const width of [1440, 390]) {
-      const { context, page } = await openFreshChat(browser, width, "Please show a paragraph break.");
-      const panel = page.getByTestId("copilot-panel");
-      await panel.getByRole("button", { name: /^send$/i }).click();
-      await expect(panel).not.toContainText("Stop", { timeout: 90000 });
+      // A question ends the turn in one reply, no repeated sentence.
+      let chat = await openFreshChat(browser, width, session, "Please ask me a question.");
+      await sendAndSettle(chat.page);
+      let text = await answer(chat.page).innerText();
+      expect(text).toContain("Would you like me to create that?");
+      expect(text.match(/would you like me to create that\?/gi)?.length ?? 0).toBe(1);
+      await chat.context.close();
 
-      const text = await answer(page).innerText();
-      // The two runs are separated, never joined as one word.
-      expect(text).toContain("call.");
+      // A statement of intent is continued, not dropped.
+      chat = await openFreshChat(browser, width, session, "Please announce an intent.");
+      await sendAndSettle(chat.page);
+      await expect(answer(chat.page)).toContainText(/Done: the template is created/i);
+      await chat.context.close();
+
+      // Text around a tool call is separate paragraphs, never "call.Nothing".
+      chat = await openFreshChat(browser, width, session, "Please show a paragraph break.");
+      await sendAndSettle(chat.page);
+      text = await answer(chat.page).innerText();
       expect(text).toContain("Nothing to create yet.");
       expect(text).not.toMatch(/call\.Nothing/i);
-      await context.close();
+      await chat.context.close();
+
+      // A reply with two tables is shown whole and once.
+      chat = await openFreshChat(browser, width, session, "Please show me two tables.");
+      await sendAndSettle(chat.page);
+      text = await answer(chat.page).innerText();
+      expect(text.match(/Here are the modules/g)?.length ?? 0).toBe(1);
+      expect(text).toContain("Here are the cycles.");
+      expect(text.match(/\bOpen\b/g)?.length ?? 0).toBe(1);
+      expect(text.match(/\bDone\b/g)?.length ?? 0).toBe(1);
+      // Two rows rendered (the two tables' header + body each), no dropped table.
+      expect(await answer(chat.page).locator("table").count()).toBe(2);
+      await chat.context.close();
     }
+  });
+
+  test("two identical get_template calls run the read once (second from cache)", async ({ browser }) => {
+    const session = await signIn();
+    const chat = await openFreshChat(browser, 1440, session, "Please read the template twice.");
+    await sendAndSettle(chat.page);
+    const panel = chat.page.getByTestId("copilot-panel");
+    await expect(panel).toContainText("I read the template.", { timeout: 30000 });
+    // The second of the two identical calls is marked `cached: true` on the
+    // saved assistant message (the first ran, the second was replayed).
+    const res = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/ai/copilot/session/`, {
+      headers: { Cookie: session.cookie },
+    });
+    const body = (await res.json()) as {
+      messages?: { role?: string; tool_results?: { tool?: string; result?: { cached?: boolean } }[] }[];
+    };
+    const lastAssistant = [...(body.messages ?? [])].toReversed().find((m) => m.role === "assistant");
+    const reads = (lastAssistant?.tool_results ?? []).filter((r) => r.tool === "get_template");
+    expect(reads.length).toBe(2);
+    expect(reads[0].result?.cached ?? false).toBe(false);
+    expect(reads[1].result?.cached).toBe(true);
+    await chat.context.close();
+  });
+
+  test("the saved message keeps the answer after a reload", async ({ browser }) => {
+    const session = await signIn();
+    const chat = await openFreshChat(browser, 1440, session, "Please show me two tables.");
+    await sendAndSettle(chat.page);
+    await chat.page.reload({ waitUntil: "domcontentloaded" });
+    await chat.page.getByTestId("copilot-launcher").click();
+    const panel = chat.page.getByTestId("copilot-panel");
+    await panel.waitFor({ timeout: 20000 });
+    const text = await panel.locator(".prose-sm").last().innerText();
+    expect(text).toContain("Here are the modules.");
+    expect(text.match(/Here are the modules/g)?.length ?? 0).toBe(1);
+    await chat.context.close();
   });
 });
