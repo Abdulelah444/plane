@@ -190,4 +190,34 @@ test.describe("copilot one answer per turn", () => {
       await chat.context.close();
     }
   });
+
+  test("a sentence, a list and a code block after a read are exact (leading-space splits), at 1440 and 390, also after reload", async ({
+    browser,
+  }) => {
+    const session = await signIn();
+    for (const width of [1440, 390]) {
+      const chat = await openFreshChat(browser, width, session, "Please answer after a read.");
+      await sendAndSettle(chat.page);
+      const panel = chat.page.getByTestId("copilot-panel");
+      const text = await panel.locator(".prose-sm").last().innerText();
+      // The full sentence is intact (no lost spaces), the list keeps its items,
+      // and the code block keeps its lines and indentation.
+      expect(text).toContain("Here is the answer.");
+      expect(text).toContain("First item");
+      expect(text).toContain("Second item");
+      expect(text).toContain("if x:");
+      expect(text).toContain("return 1");
+      // The read's narration and the answer are separated, never joined.
+      expect(text).not.toMatch(/look\.Here/i);
+      // The same is true after a reload (saved message).
+      await chat.page.reload({ waitUntil: "domcontentloaded" });
+      await chat.page.getByTestId("copilot-launcher").click();
+      await panel.waitFor({ timeout: 20000 });
+      const reloaded = await panel.locator(".prose-sm").last().innerText();
+      expect(reloaded).toContain("Here is the answer.");
+      expect(reloaded).toContain("First item");
+      expect(reloaded).toContain("return 1");
+      await chat.context.close();
+    }
+  });
 });

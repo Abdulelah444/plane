@@ -212,5 +212,39 @@
         ]
       }
     ]
+  },
+  "answer-after-read": {
+    "match": "answer after a read",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Let me look.",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_look",
+                  "name": "list_templates",
+                  "arguments": "{}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Here is the answer.\n\n- First item\n- Second item\n\n```python\nif x:\n    return 1\n```",
+              "split": "leading-space"
+            }
+          }
+        ]
+      }
+    ]
   }
 }

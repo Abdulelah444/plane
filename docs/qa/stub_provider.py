@@ -184,10 +184,22 @@ class Handler(BaseHTTPRequestHandler):
             }
             self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
 
+        # How the text is sliced into streamed pieces. Default: 24-char runs. A
+        # message may ask for "leading-space" (pieces that start with their
+        # whitespace, e.g. " template", " has") or "single-char", to exercise a
+        # client that must not lose whitespace between pieces.
+        split = message.get("split") or "24-char"
+
         def stream_text(text: str) -> None:
+            if split == "leading-space":
+                pieces = re.findall(r"\s*\S+|\s+$", text) or [""]
+            elif split == "single-char":
+                pieces = list(text) or [""]
+            else:
+                pieces = [text[i : i + 24] for i in range(0, max(len(text), 1), 24)]
             # One small run at a time so the client sees deltas.
-            for i in range(0, max(len(text), 1), 24):
-                emit({"content": text[i : i + 24]}, finish=None)
+            for piece in pieces:
+                emit({"content": piece}, finish=None)
                 self.wfile.flush()
                 if self.chunk_delay:
                     time.sleep(self.chunk_delay)
