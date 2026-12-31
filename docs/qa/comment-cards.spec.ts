@@ -29,14 +29,20 @@ const signIn = async (context: import("@playwright/test").BrowserContext) => {
 
 const dumpCards = async (page: import("@playwright/test").Page) =>
   page.evaluate(() =>
-    Array.from(document.querySelectorAll('[data-testid="comment-gutter-bubble"]')).map((element) => ({
-      id: element.getAttribute("data-thread-id"),
-      layout: element.getAttribute("data-layout"),
-      top: parseFloat((element as HTMLElement).style.top),
-      left: parseFloat((element as HTMLElement).style.left),
-      active: element.classList.contains("comment-thread-active"),
-      expanded: element.getAttribute("data-expanded"),
-    }))
+    Array.from(document.querySelectorAll('[data-testid="comment-gutter-bubble"]')).map((element) => {
+      const rect = (element as HTMLElement).getBoundingClientRect();
+      return {
+        id: element.getAttribute("data-thread-id"),
+        layout: element.getAttribute("data-layout"),
+        top: parseFloat((element as HTMLElement).style.top),
+        left: parseFloat((element as HTMLElement).style.left),
+        // Viewport position and box width: the style.left is relative to the gutter.
+        viewportLeft: rect.left,
+        width: parseFloat((element as HTMLElement).style.width),
+        active: element.classList.contains("comment-thread-active"),
+        expanded: element.getAttribute("data-expanded"),
+      };
+    })
   );
 
 test.describe("comment cards @1440", () => {
@@ -55,6 +61,11 @@ test.describe("comment cards @1440", () => {
     const closed = await dumpCards(page);
     expect(closed.length).toBeGreaterThanOrEqual(3);
     expect(closed.every((card) => card.layout === "card")).toBe(true);
+    // A collapsed card is about 240px wide (never the old 300), never a past-the-edge fixed size.
+    for (const card of closed) {
+      expect(card.width).toBeLessThanOrEqual(240);
+      expect(card.width).toBeGreaterThanOrEqual(150);
+    }
     // Two threads on adjacent lines: no two cards overlap.
     const sorted = closed.toSorted((a, b) => a.top - b.top);
     for (let index = 1; index < sorted.length; index += 1) {
@@ -109,6 +120,10 @@ test.describe("comment markers @390", () => {
     const markers = await dumpCards(page);
     expect(markers.length).toBeGreaterThan(0);
     expect(markers.every((marker) => marker.layout === "marker")).toBe(true);
+    // The marker sits in the right margin beside its line, never the left edge.
+    for (const marker of markers) {
+      expect(marker.viewportLeft).toBeGreaterThanOrEqual(200);
+    }
 
     const first = markers[0];
     const marker = page.locator(`[data-testid="comment-gutter-bubble"][data-thread-id="${first.id}"]`).first();
