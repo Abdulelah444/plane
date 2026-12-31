@@ -463,6 +463,26 @@ describe("PageCommentPanel", () => {
     panel.isThreadUnread = () => false;
   });
 
+  it("clicking the card's '...' menu does not open the thread", async () => {
+    panel.comments = { u: [makeComment("c1", "u", "Ping", { anchors: [makeRangeAnchor("u", "Quoted range")] })] };
+    const onCardClick = vi.fn();
+    const user = userEvent.setup();
+    // The margin card's shell is a clickable button; the menu trigger sits inside it.
+    render(
+      <button type="button" onClick={onCardClick}>
+        <PageCommentPanel
+          workspaceSlug="acme"
+          projectId="p1"
+          pageId="page-1"
+          card={{ threadId: "u", expanded: true, active: false, resolved: false }}
+        />
+      </button>
+    );
+
+    await user.click(screen.getByTestId("page-thread-menu"));
+    expect(onCardClick).not.toHaveBeenCalled();
+  });
+
   it("opens and reveals a thread when clicked in the stream", async () => {
     panel.threads = [
       {

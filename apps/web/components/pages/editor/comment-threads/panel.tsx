@@ -106,10 +106,26 @@ function ThreadMenu(props: { threadId: string; canDelete: boolean }) {
             variant="ghost"
             size="xs"
             data-testid="page-thread-menu"
+            // The margin card is a clickable button shell: keep the trigger from opening the thread.
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            }}
           />
         }
       />
-      <MenuContent side="bottom" align="end">
+      {/* React events bubble through the portal to the card button, so the whole popup stops them. */}
+      <MenuContent
+        side="bottom"
+        align="end"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
         <MenuItem
           label={t("issue.comments.thread.actions.copy_link")}
           icon={<Icon icon={LinkOutline} />}

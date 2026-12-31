@@ -33,6 +33,9 @@ const COMMENTS_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}/
 
 const PARAGRAPHS = {
   what: "The Tenancy module owns who belongs to which workspace and what they may do.",
+  // A line on the seeded page that no other thread is anchored to, so its marker
+  // stands alone at phone width (markers sharing a line are grouped behind one id).
+  only: "It is the only module that knows the difference between an invitation",
 } as const;
 
 type Session = { cookie: string; csrf: string };
@@ -169,6 +172,72 @@ test.describe("comment thread unread dot @1440", () => {
       await page.getByTestId("page-thread-panel-close").click();
     } finally {
       await Promise.all(created.map((id) => deleteThread(session, id).catch(() => undefined)));
+      await context.close();
+    }
+  });
+});
+
+test.describe("comment thread unread dot @390", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  let session: Session;
+  test.beforeAll(async () => {
+    session = await signIn();
+  });
+
+  test("opening an unread thread still works at phone width", async ({ browser }) => {
+    // Seed a thread via the API (the reactions spec's pattern): the ?thread= deep
+    // link then opens it in the bottom sheet at any width.
+    const threadId = crypto.randomUUID();
+    const seeded = await api(session, "POST", "/comments/", {
+      comment_html: "<p>Phone unread</p>",
+      anchor: {
+        thread_id: threadId,
+        quoted_text: "It is the only module that knows the difference between an invitation",
+        prefix: "",
+        suffix: " that has been sent and a person who has actually joined.",
+      },
+    });
+    expect(seeded.status, await seeded.text()).toBe(201);
+
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await context.addCookies([
+      {
+        name: "session-id",
+        value: session.cookie.split(";")[0].slice("session-id=".length),
+        domain: new URL(WEB).hostname,
+        path: "/",
+      },
+    ]);
+    const page = await context.newPage();
+    const sheet = page.locator('[data-testid="page-thread-panel"][data-variant="sheet"]');
+    try {
+      // Open it, mark it unread from the sheet's own menu; the sheet closes.
+      await page.goto(`${WEB}${PAGE_PATH}?thread=${threadId}`, { waitUntil: "domcontentloaded" });
+      await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2500);
+      await expect(sheet).toBeVisible({ timeout: 15_000 });
+      await expect(sheet.getByTestId("page-thread-comment").first()).toBeVisible({ timeout: 15_000 });
+      await sheet.getByTestId("page-thread-menu").click();
+      await page.getByRole("menuitem", { name: "Mark unread" }).click();
+      await expect(sheet).toHaveCount(0, { timeout: 10_000 });
+
+      // Leaving and reopening the thread (the ?thread= link a reader follows)
+      // still opens it in the sheet.
+      await page.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(1500);
+      await page.goto(`${WEB}${PAGE_PATH}?thread=${threadId}`, { waitUntil: "domcontentloaded" });
+      await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2500);
+      await expect(sheet).toBeVisible({ timeout: 15_000 });
+      await expect(sheet.getByTestId("page-thread-comment").first()).toBeVisible({ timeout: 15_000 });
+    } finally {
+      await deleteThread(session, threadId).catch(() => undefined);
       await context.close();
     }
   });
