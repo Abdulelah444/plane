@@ -1248,3 +1248,68 @@ class TestEveryFieldValidation:
         )
         assert "icon is longer than 255" in result["error"]
         assert not ProjectTemplate.objects.filter(name="Long icon").exists()
+
+    @pytest.mark.django_db
+    def test_relations_self_must_be_text(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bad relations self",
+                "sections": [
+                    {"heading": "Links", "blocks": [{"type": "relations", "self": True}]},
+                ],
+            },
+        )
+        assert "self must be text" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Bad relations self").exists()
+
+    @pytest.mark.django_db
+    def test_a_block_title_must_be_text(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bad title",
+                "sections": [{"heading": "Notes", "blocks": [{"type": "prose", "title": {"a": 1}}]}],
+            },
+        )
+        assert "title must be text" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Bad title").exists()
+
+    @pytest.mark.django_db
+    def test_adding_a_section_may_ref_its_own_derived_key(self, project, create_user, template):
+        """An added section can reference itself by the key its heading derives."""
+        result = _template(
+            create_user,
+            project,
+            "add_template_section",
+            {
+                "template_id": str(template.id),
+                "heading": "Own",
+                "blocks": [
+                    {
+                        "type": "table",
+                        "columns": [
+                            {"key": "n", "label": "N"},
+                            {"key": "x", "label": "X", "ref": "own.n"},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert "error" not in result, result
+
+    @pytest.mark.django_db
+    def test_two_sections_without_headings_name_the_missing_heading(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {"name": "No headings", "sections": [{"prompt": "a"}, {"prompt": "b"}]},
+        )
+        assert "sections[0]:" in result["error"]
+        assert "heading is required" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="No headings").exists()

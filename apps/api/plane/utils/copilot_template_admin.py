@@ -480,7 +480,11 @@ def _check_ref(problems: list[dict], value, where: str, section_keys: Optional[s
             _problem(
                 where,
                 f'A ref "{text}" names no section of this template'
-                + (f" (its sections are: {', '.join(sorted(section_keys))})" if section_keys else ""),
+                + (
+                    f" (its sections are: {', '.join(sorted(key for key in section_keys if key))})"
+                    if any(section_keys)
+                    else ""
+                ),
             )
         )
 
@@ -552,6 +556,11 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
             problems.append(_problem(f"{path}.{name}", f"{name} must be true or false."))
     if block.get("role") not in (None, "tasks"):
         problems.append(_problem(f"{path}.role", 'role is either "tasks" or left out.'))
+    # ``title`` is a heading shown above the block; ``relations.self`` is the label
+    # text naming this module in the diagram ("This module") — both plain text.
+    for name in ("title", "self"):
+        if block.get(name) is not None and not isinstance(block.get(name), str):
+            problems.append(_problem(f"{path}.{name}", f"{name} must be text."))
 
     if btype in ("html", "mermaid") and block.get("kind") is not None:
         kind = block.get("kind")
@@ -795,6 +804,11 @@ def prepared_sections(sections_raw):
     for index, raw in enumerate(sections_raw):
         if not isinstance(raw, dict):
             return None, f"sections[{index}] must be an object."
+        # Name a missing heading before the key is derived: two sections with no
+        # heading would otherwise both slug to "section" and report a key clash.
+        heading = str(raw.get("heading") or "").strip()
+        if not heading:
+            return None, f"sections[{index}]: A section heading is required."
         key = _section_key(raw)
         if key in keys:
             return None, f'A section with the key "{key}" already exists in this template.'
@@ -944,7 +958,7 @@ def add_template_section(template: ProjectTemplate, user, args: dict) -> dict:
     keys = {section.key for section in live_sections(template)}
     fields, problems = validate_section(
         args,
-        section_keys=keys | {str(args.get("key") or "").strip().lower()},
+        section_keys=keys | {_section_key(args)},
         creating=True,
         extra_allowed=_ADD_SECTION_ARGS,
     )

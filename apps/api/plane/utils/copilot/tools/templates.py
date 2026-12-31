@@ -729,7 +729,7 @@ def _validate_add_template_section(user, slug, args):
     keys = {section.key for section in copilot_template_admin.live_sections(template)}
     fields, problems = copilot_template_admin.validate_section(
         args,
-        section_keys=keys | {str(args.get("key") or "").strip().lower()},
+        section_keys=keys | {copilot_template_admin._section_key(args)},
         creating=True,
         extra_allowed=copilot_template_admin._ADD_SECTION_ARGS,
     )
@@ -1075,24 +1075,34 @@ SECTION_FIELDS = {
         "type": "array",
         "description": (
             'The typed output shape, in order. Every block is an object with `type` (one of the '
-            'names below) and an optional `title`; an empty list means free text (Markdown). A '
-            '`ref` points at another section as "<key>.<field>".\n'
-            "- prose: type, title, exact_lines (answer in exactly this many lines), max_lines (at most).\n"
-            "- list: type, title, min_items.\n"
-            "- checklist: type, title, min_items, fixed_items (always-present strings).\n"
-            '- table: type, title, columns, min_rows, fixed_first_rows, row_id_prefix (assigns ids like "R1"), '
-            'role ("tasks" marks a task list). Each column: key, label, ref, optional.\n'
-            "- cards: type, title, id_prefix, title_label, min_cards, fields. Each card field: key, label, "
-            "kind (text|list|table), ref, columns (when kind is table, each with key, label, ref, optional), "
-            "optional, min_items.\n"
-            "- coverage: type, title, source_block (index of a sibling table), from_column, to_column, "
-            "rows_label, columns_label.\n"
-            "- relations: type, title, needs_column, gives_column, what_column, source_block, self (the label "
-            'text naming this module in the diagram, e.g. "This module").\n'
-            "- open_items: type, title (built by code). checks: type, title (built by code).\n"
-            "- html: type, title, kind (html|mermaid|chart), prompt (what the visual must show, in words), "
-            "allow_scripts, allow_api, min_height, enabled.\n"
-            "- mermaid: type, title, prompt, min_height. chart: type, title, prompt, min_height."
+            'names below); an empty list means free text (Markdown). A `ref` points at another '
+            'section as "<key>.<field>". Only the fields marked required must be given — the '
+            'rest are optional.\n'
+            "- prose: type. Optional: title, exact_lines (answer in exactly this many lines), max_lines (at most).\n"
+            "- list: type. Optional: title, min_items.\n"
+            "- checklist: type. Optional: title, min_items, fixed_items (always-present strings).\n"
+            '- table: type, columns (required: at least one, each {key, label, ref?, optional?}). '
+            'Optional: title, min_rows, fixed_first_rows, row_id_prefix (assigns ids like "R1"), '
+            'role ("tasks" marks a task list).\n'
+            "- cards: type, fields (required: at least one {key, label, kind: text|list|table, ref?, "
+            "columns? (a table field's, each {key, label, ref?, optional?}), optional?, min_items?}). "
+            "Optional: title, id_prefix, title_label, min_cards.\n"
+            "- coverage: type. Optional: title, source_block (index of a sibling table), from_column, "
+            "to_column, rows_label, columns_label.\n"
+            "- relations: type. Optional: title, needs_column, gives_column, what_column, "
+            'source_block, self (the label text naming this module in the diagram, e.g. "This module").\n'
+            "- open_items: type (built by code). Optional: title.\n"
+            "- checks: type (built by code). Optional: title.\n"
+            "- html: type. Optional: title, kind (html|mermaid|chart; picks what the model writes — an "
+            "interactive document, a Mermaid diagram or a chart), prompt (what the visual must show, in "
+            "words), allow_scripts, allow_api, min_height, enabled. An html block with neither kind nor "
+            "prompt is ignored unless enabled is true. For kind html: allow_scripts defaults to true "
+            "(the document runs in a sandboxed frame, never same-origin), allow_api defaults to false "
+            "and grants READ-ONLY, allow-listed API access, and min_height is the frame's starting "
+            "height in px.\n"
+            "- mermaid: type. Optional: title, prompt, min_height (same defaults as html; a mermaid "
+            "block's type is its kind, so leave kind out).\n"
+            "- chart: type. Optional: title, prompt, min_height (same defaults as html; its type is its kind)."
         ),
         "items": {"type": "object"},
     },
