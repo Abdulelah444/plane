@@ -121,8 +121,10 @@ test.describe("comment markers @390", () => {
     expect(markers.length).toBeGreaterThan(0);
     expect(markers.every((marker) => marker.layout === "marker")).toBe(true);
     // The marker sits in the right margin beside its line, never the left edge.
+    // Threshold above the old left-fallback measurement (259 at 390) and below
+    // the fixed right-margin position (359), per the measured before/after.
     for (const marker of markers) {
-      expect(marker.viewportLeft).toBeGreaterThanOrEqual(200);
+      expect(marker.viewportLeft).toBeGreaterThanOrEqual(300);
     }
 
     const first = markers[0];
