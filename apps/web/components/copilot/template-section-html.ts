@@ -54,7 +54,8 @@ export function mergeGeneratedSections(
   useGenerated: Record<string, boolean>,
   discarded: Record<string, boolean>
 ): string {
-  // Split the current document into free text (top) and the existing sections.  const freeText: string[] = [];
+  // Split the current document into free text (top) and the existing sections.
+  const freeText: string[] = [];
   const existingByKey = new Map<string, string>();
   const seen = new Set<string>();
   const sectionRe = /<section\b[^>]*data-template-section[^>]*>[\s\S]*?<\/section>/gi;
@@ -71,8 +72,7 @@ export function mergeGeneratedSections(
   const renderSection = (section: TGenerationSection): string => {
     const heading = escapeHtml(section.heading);
     const id = escapeAttr(section.key);
-    const open =
-      `<section data-template-section="true" data-template-id="${escapeAttr(templateId)}" ` + `data-section-id="${id}"`;
+    const open = `<section data-template-section="true" data-template-id="${escapeAttr(templateId)}" data-section-id="${id}"`;
     if (discarded[section.key]) {
       return `${open} data-status="empty"><h2>${heading}</h2><p></p></section>`;
     }
