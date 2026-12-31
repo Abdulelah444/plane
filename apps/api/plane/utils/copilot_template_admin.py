@@ -53,7 +53,26 @@ from plane.db.models import Project, ProjectTemplate, ProjectTemplateSection, Te
 
 #: Block types the renderer knows (``template_blocks.ALLOWED_BLOCK_TYPES``) —
 #: kept in step by :func:`_block_types` so this module cannot drift from it.
-_SECTION_FIELDS = ("heading", "placeholder", "prompt", "blocks", "source", "collector", "rules")
+_SECTION_FIELDS = ("heading", "key", "placeholder", "prompt", "blocks", "source", "collector", "rules")
+
+#: The fields of a template itself, in the order the authoring tools document.
+_TEMPLATE_FIELDS = ("name", "kind", "description", "rules", "icon", "is_default", "sort_order")
+
+#: Tool-level keys a section write may carry alongside the section fields (the
+#: references and position the tool uses, never a section field). Kept here so
+#: ``validate_section`` can reject a genuinely unknown key while the add/update
+#: section tools still hand it their full argument list.
+_TOOL_SECTION_ARGS = frozenset(
+    {"project_id", "template_id", "template", "template_ref", "section_id", "section", "section_key", "order"}
+)
+
+
+def _unknown_args(args: dict, allowed) -> list[str]:
+    """Keys of ``args`` that name no field the caller accepts, in input order."""
+    if not isinstance(args, dict):
+        return []
+    return [key for key in args if key not in allowed]
+
 
 #: The rule fields a structured rule may carry: a kind, the refs it reads, and
 #: the words that make a flag read plainly.
@@ -340,10 +359,25 @@ def validate_template_write(
     """
     from plane.db.models import ProjectTemplate as Model
 
-    fields, error = _template_fields(args, creating=template is None)
+    creating = template is None
+    # A key that is neither a template field nor a reference the tool itself
+    # needs would be dropped silently otherwise — the model's typo must come
+    # back as an error it can fix, exactly like a bad block or column.
+    allowed = set(_TEMPLATE_FIELDS) | {"project_id"}
+    allowed |= {"sections"} if creating else {"template_id", "template", "template_ref"}
+    unknown = _unknown_args(args, allowed)
+    if unknown:
+        return (
+            {},
+            f'A template has no field "{unknown[0]}". It accepts: {", ".join(_TEMPLATE_FIELDS)}'
+            + (", sections" if creating else " (find it by template_id)")
+            + ".",
+            [],
+        )
+
+    fields, error = _template_fields(args, creating=creating)
     if error:
         return {}, error, []
-    creating = template is None
     kind = fields.get("kind") or (template.kind if template else Model.KIND_TASK)
     name = fields.get("name") or (template.name if template else "")
     preview_name = name
@@ -571,6 +605,18 @@ def validate_section(args: dict, *, section_keys: Optional[set[str]], creating: 
     """
     problems: list[dict] = []
     fields: dict = {}
+
+    # A key that names no section field would be dropped silently: a model
+    # writing "prompt_text" or "blocks:" must hear about it, not store nothing.
+    unknown = _unknown_args(args, set(_SECTION_FIELDS) | _TOOL_SECTION_ARGS)
+    if unknown:
+        unknown_text = ", ".join(f'"{name}"' for name in unknown)
+        problems.append(
+            _problem(
+                "unknown_field",
+                f'A section has no field {unknown_text}. It accepts: {", ".join(_SECTION_FIELDS)}.',
+            )
+        )
 
     heading = args.get("heading")
     if heading is not None or creating:

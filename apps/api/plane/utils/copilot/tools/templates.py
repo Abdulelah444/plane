@@ -765,12 +765,17 @@ def _validate_update_template_section(user, slug, args):
     section, error = _section_for(template, args)
     if error:
         return error
-    if args.get("key") is not None:
-        requested = str(args.get("key") or "").strip().lower()
+    # A key cannot change once saved: refs point at it, so a different key is
+    # reported clearly and the existing key is kept. First assignment on a
+    # section with no key is still allowed, unless another section already
+    # claims it.
+    requested_key = args.get("key")
+    if requested_key is not None:
+        requested = str(requested_key or "").strip().lower()
         if section.key and requested != section.key:
             return (
-                f'The key "{section.key}" is stable: cross-section refs point at it. Delete the section '
-                "and add a new one to change it."
+                f'The key "{section.key}" is stable: cross-section refs point at it, so the existing '
+                f'key "{section.key}" is kept unchanged. Delete the section and add a new one to change it.'
             )
         if (
             not section.key
@@ -1656,12 +1661,16 @@ TOOLS = [
                 "description": (
                     "Create a document template — what the Templates settings screen builds. Name, "
                     "kind (task → work items, page → pages), the one-line description shown in the "
-                    "picker, rules (instructions sent with every section), icon and sort_order; "
-                    "the sections can be created in the same call (see add_template_section for "
-                    "their fields) or added afterwards. Only project admins can do this, and the "
-                    "name must be free for that kind. Templates only generate; nothing is written "
-                    "to a document until apply_template or create_document_from_template. "
-                    "Requires approval."
+                    "picker, rules (instructions sent with every section), icon, sort_order and "
+                    "is_default (the template the create form auto-applies for that kind); the "
+                    "sections can be created in the same call (see add_template_section for "
+                    "their fields) or added afterwards. The result lists every template field and "
+                    "each section as it was stored (heading, key, placeholder, source, collector, "
+                    "prompt, blocks, rules), so report them from the result, not from memory. A "
+                    "field outside these names is an error, never dropped. Only project admins "
+                    "can do this, and the name must be free for that kind. Templates only "
+                    "generate; nothing is written to a document until apply_template or "
+                    "create_document_from_template. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1709,10 +1718,12 @@ TOOLS = [
                     "one-line summary in the picker), rules (instructions sent with every "
                     "section), is_default (what the create form auto-applies for that kind), "
                     "icon, sort_order. Only the fields you pass change; its sections are "
-                    "changed with the section tools. A name another live template of that kind "
-                    "uses is refused, and so is a second default of a kind — tell the user which "
-                    "template is the default instead of clearing it (another one must become the "
-                    "default first). Requires approval."
+                    "changed with the section tools. A field outside these names is an error, "
+                    "never dropped. The result lists every template field and section as stored. "
+                    "A name another live template of that kind uses is refused, and so is a "
+                    "second default of a kind — tell the user which template is the default "
+                    "instead of clearing it (another one must become the default first). "
+                    "Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
@@ -1839,10 +1850,12 @@ TOOLS = [
                 "name": "update_template_section",
                 "description": (
                     "Change one section of a template (heading, prompt, placeholder, blocks, "
-                    "source, collector, rules). Only the fields you pass change. The key is "
-                    "immutable once set — refs point at it; delete and re-add the section to "
-                    "change one. Replacing `blocks` replaces the whole list, so pass it in "
-                    "full. Requires approval."
+                    "source, collector, rules). Only the fields you pass change; a field "
+                    "outside these names is an error, never dropped. The key is immutable "
+                    "once saved: refs point at it, so passing a different key is reported "
+                    "clearly and the existing key is kept — delete and re-add the section to "
+                    "change it. Replacing `blocks` replaces the whole list, so pass it in "
+                    "full. The result lists the section as stored. Requires approval."
                 ),
                 "parameters": {
                     "type": "object",
