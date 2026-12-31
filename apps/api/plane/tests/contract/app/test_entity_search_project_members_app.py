@@ -51,7 +51,7 @@ class TestEntitySearchProjectMembers:
         # A unique display name needs no email to disambiguate: it is nulled.
         assert response.data["user_mention"][0]["member__email"] is None
 
-    def test_email_only_when_display_names_are_ambiguous(self, workspace, secret_project):
+    def test_email_only_when_display_names_are_ambiguous(self, workspace, secret_project, create_user):
         # Two active members with the same display name: both carry their email,
         # so the picker can tell them apart.
         create_user.display_name = "Shared Name"
