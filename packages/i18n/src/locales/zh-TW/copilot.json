@@ -91,7 +91,9 @@
       "stop_and_switch": "停止並切換",
       "switch_anyway": "仍然切換",
       "cancel": "取消",
-      "default_model": "預設"
+      "default_model": "預設",
+      "view_document": "檢視",
+      "no_document_sections": "此文件沒有章節。"
     },
     "message_actions": {
       "copy": "複製回答",

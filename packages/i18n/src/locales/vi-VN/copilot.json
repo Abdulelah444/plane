@@ -91,7 +91,9 @@
       "stop_and_switch": "Dừng và chuyển",
       "switch_anyway": "Vẫn chuyển",
       "cancel": "Hủy",
-      "default_model": "Mặc định"
+      "default_model": "Mặc định",
+      "view_document": "Xem",
+      "no_document_sections": "Tài liệu này không có phần nào."
     },
     "message_actions": {
       "copy": "Sao chép câu trả lời",

@@ -91,7 +91,9 @@
       "stop_and_switch": "Zastavit a přepnout",
       "switch_anyway": "Přepnout přesto",
       "cancel": "Zrušit",
-      "default_model": "Výchozí"
+      "default_model": "Výchozí",
+      "view_document": "Zobrazit",
+      "no_document_sections": "Tento dokument nemá žádné oddíly."
     },
     "message_actions": {
       "copy": "Kopírovat odpověď",

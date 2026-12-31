@@ -91,7 +91,9 @@
       "stop_and_switch": "Hentikan dan ganti",
       "switch_anyway": "Tetap ganti",
       "cancel": "Batal",
-      "default_model": "Default"
+      "default_model": "Default",
+      "view_document": "Lihat",
+      "no_document_sections": "Dokumen ini tidak memiliki bagian."
     },
     "message_actions": {
       "copy": "Salin jawaban",

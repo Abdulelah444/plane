@@ -91,7 +91,9 @@
       "stop_and_switch": "Остановить и переключить",
       "switch_anyway": "Всё равно переключить",
       "cancel": "Отмена",
-      "default_model": "По умолчанию"
+      "default_model": "По умолчанию",
+      "view_document": "Просмотр",
+      "no_document_sections": "В этом документе нет разделов."
     },
     "message_actions": {
       "copy": "Копировать ответ",

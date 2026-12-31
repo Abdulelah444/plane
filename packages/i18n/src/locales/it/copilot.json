@@ -91,7 +91,9 @@
       "stop_and_switch": "Ferma e cambia",
       "switch_anyway": "Cambia comunque",
       "cancel": "Annulla",
-      "default_model": "Predefinito"
+      "default_model": "Predefinito",
+      "view_document": "Visualizza",
+      "no_document_sections": "Questo documento non ha sezioni."
     },
     "message_actions": {
       "copy": "Copia risposta",

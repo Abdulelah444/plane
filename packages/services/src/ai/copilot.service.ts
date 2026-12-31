@@ -38,6 +38,7 @@ import type {
   TCopilotAgentRulesPayload,
   TCopilotAgentRunNow,
   TCopilotAttachment,
+  TCopilotDocument,
   TCopilotEffectiveAgentSettings,
   TCopilotMyAgentsSettings,
   TCopilotSessionAttachment,
@@ -1044,7 +1045,11 @@ export class AICopilotService extends APIService {
       /** The provider id chosen in the chat's model picker, overriding the default. */
       provider_id?: string | null;
     }
-  ): Promise<{ turn_id: string; pasted_attachments?: TCopilotSessionAttachment[] }> {
+  ): Promise<{
+    turn_id: string;
+    pasted_attachments?: TCopilotSessionAttachment[];
+    documents?: TCopilotDocument[];
+  }> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, data)
       .then((response) => response?.data)
       .catch((error) => {

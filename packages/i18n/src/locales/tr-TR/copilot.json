@@ -91,7 +91,9 @@
       "stop_and_switch": "Durdur ve değiştir",
       "switch_anyway": "Yine de değiştir",
       "cancel": "İptal",
-      "default_model": "Varsayılan"
+      "default_model": "Varsayılan",
+      "view_document": "Görüntüle",
+      "no_document_sections": "Bu belgede bölüm yok."
     },
     "message_actions": {
       "copy": "Yanıtı kopyala",

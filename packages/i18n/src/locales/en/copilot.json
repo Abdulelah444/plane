@@ -11,6 +11,8 @@
       "chat_history": "Chat history",
       "files_in_this_chat": "Files in this chat",
       "no_files_attached_yet": "No files attached yet.",
+      "view_document": "View",
+      "no_document_sections": "This document has no sections.",
       "new_chat": "New chat",
       "dock_the_copilot": "Dock the copilot",
       "float_the_copilot": "Float the copilot",

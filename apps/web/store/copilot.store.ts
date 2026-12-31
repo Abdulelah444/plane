@@ -22,6 +22,7 @@ import type {
   TAICopilotStreamEvent,
   TCopilotAttachment,
   TCopilotDockSide,
+  TCopilotDocument,
   TCopilotSessionAttachment,
   TCopilotVisual,
   TCopilotVisualFence,
@@ -453,6 +454,8 @@ export interface ICopilotStore {
   sessionVersion: number;
   /** The conversation's chat attachments, restored from the session on load. */
   sessionAttachments: TCopilotSessionAttachment[];
+  /** The conversation's stored documents, restored from the session on load. */
+  sessionDocuments: TCopilotDocument[];
   /** How many earliest messages the server folded into the running summary. */
   summaryMessageCount: number;
   /** The chat history list: past chats plus the active chat, newest first. */
@@ -635,6 +638,7 @@ export class CopilotStore implements ICopilotStore {
   sessionId: string | null = null;
   sessionVersion = 0;
   sessionAttachments: TCopilotSessionAttachment[] = [];
+  sessionDocuments: TCopilotDocument[] = [];
   summaryMessageCount = 0;
   sessions: TAICopilotSessionSummary[] = [];
   isLoadingHistory = false;
@@ -725,6 +729,7 @@ export class CopilotStore implements ICopilotStore {
       sessionId: observable,
       sessionVersion: observable,
       sessionAttachments: observable,
+      sessionDocuments: observable,
       sessions: observable,
       isLoadingHistory: observable,
       isLoadingMoreHistory: observable,
@@ -1100,6 +1105,7 @@ export class CopilotStore implements ICopilotStore {
     this.sessionId = null;
     this.sessionVersion = 0;
     this.sessionAttachments = [];
+    this.sessionDocuments = [];
     this.suggestedPrompt = undefined;
     this.editForms = {};
     if (this.workspaceSlug) {
@@ -1793,7 +1799,7 @@ export class CopilotStore implements ICopilotStore {
     try {
       // Start the turn in the background, then stream its events from Redis so a
       // dropped connection, reload or closed tab resumes instead of losing it.
-      const { turn_id, pasted_attachments } = await copilotService.startCopilotTurn(workspaceSlug, {
+      const { turn_id, pasted_attachments, documents } = await copilotService.startCopilotTurn(workspaceSlug, {
         messages,
         context,
         read_memory,
@@ -1815,6 +1821,19 @@ export class CopilotStore implements ICopilotStore {
             this.sessionAttachments = [...this.sessionAttachments, entry];
           }
         }
+      }
+      // Stored documents belong to the whole conversation; keep the list current
+      // so the document chips and their View pane reflect this turn's parking.
+      if (Array.isArray(documents)) {
+        const seen = new Set(this.sessionDocuments.map((entry) => entry.id));
+        const next = [...this.sessionDocuments];
+        for (const document of documents) {
+          if (!seen.has(document.id)) {
+            seen.add(document.id);
+            next.push(document);
+          }
+        }
+        this.sessionDocuments = next;
       }
       this.activeTurnId = turn_id;
       this.activeTurnSlug = workspaceSlug;
@@ -2346,6 +2365,7 @@ export class CopilotStore implements ICopilotStore {
     this.sessionId = session.session_id;
     this.sessionVersion = session.version;
     this.sessionAttachments = session.attachments ?? [];
+    this.sessionDocuments = session.documents ?? [];
     this.summaryMessageCount = session.summary_message_count ?? 0;
     this.turns = session.messages.map((message, index) => ({
       // A message the server knows keeps its own stable id (round-tripped through
@@ -2763,6 +2783,7 @@ export class CopilotStore implements ICopilotStore {
         this.sessionVersion = 0;
         this.turns = [];
         this.sessionAttachments = [];
+        this.sessionDocuments = [];
         this.summaryMessageCount = 0;
       }
     });

@@ -91,7 +91,9 @@
       "stop_and_switch": "Stoppen en wisselen",
       "switch_anyway": "Toch wisselen",
       "cancel": "Annuleren",
-      "default_model": "Standaard"
+      "default_model": "Standaard",
+      "view_document": "Bekijken",
+      "no_document_sections": "Dit document heeft geen secties."
     },
     "message_actions": {
       "copy": "Antwoord kopiëren",

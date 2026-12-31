@@ -492,6 +492,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     suggestedPrompt,
     workspaceSlug: loadedFor,
     sessionAttachments,
+    sessionDocuments,
     // The saved identity of the chat on screen, for "Copy chat".
     sessionId: currentChatId,
     summaryMessageCount,
@@ -535,6 +536,14 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const [input, setInput] = useState("");
   // Files dropped into the chat, uploaded and referenced by attachment id.
   const [attachments, setAttachments] = useState<TCopilotAttachment[]>([]);
+  // A stored document the user opened with its View action, or null when closed.
+  const [openDocumentId, setOpenDocumentId] = useState<string | null>(null);
+  // The document whose side pane is open, resolved from the open id so a list
+  // that refreshes (a document parked later) re-resolves cleanly.
+  const openDocument = useMemo(
+    () => sessionDocuments.find((doc) => doc.id === openDocumentId) ?? null,
+    [sessionDocuments, openDocumentId]
+  );
   // Entities the user @-mentioned in this message; sent as context layers.
   const [mentions, setMentions] = useState<TCopilotMention[]>([]);
   // The temporary composer feature flag (default ON) until the unified settings model lands.
@@ -1411,6 +1420,50 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             </div>
           )}
 
+          {openDocument && (
+            <div
+              className="flex max-h-72 shrink-0 flex-col overflow-hidden border-b border-subtle bg-layer-2 px-4 py-3"
+              data-testid="copilot-document-pane"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="min-w-0 truncate text-caption-sm-medium text-primary">{openDocument.name}</span>
+                  <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                    {t("copilot.panel.char_count", { count: openDocument.characters.toLocaleString() })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOpenDocumentId(null)}
+                  className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-3"
+                  aria-label={t("copilot.panel.close")}
+                >
+                  <CloseOutline className="size-4" />
+                </button>
+              </div>
+              {openDocument.outline.length === 0 ? (
+                <p className="text-caption-sm-regular text-tertiary">{t("copilot.panel.no_document_sections")}</p>
+              ) : (
+                <ol className="flex flex-col gap-0.5 overflow-y-auto">
+                  {openDocument.outline.map((section) => (
+                    <li
+                      key={section.id}
+                      className="flex items-baseline justify-between gap-2 text-caption-sm-regular text-secondary"
+                    >
+                      <span className="min-w-0 truncate">
+                        <span className="font-mono mr-1.5 text-tertiary">{section.id}</span>
+                        {section.name}
+                      </span>
+                      <span className="shrink-0 text-tertiary">
+                        {t("copilot.panel.char_count", { count: section.size.toLocaleString() })}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+
           <div
             ref={scrollRef}
             onScroll={handleScroll}
@@ -2177,6 +2230,30 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   )}
                   {attachmentError && (
                     <p className="mb-2 text-caption-sm-regular text-danger-primary">{attachmentError}</p>
+                  )}
+
+                  {sessionDocuments.length > 0 && (
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5" data-testid="copilot-documents">
+                      {sessionDocuments.map((doc) => (
+                        <span
+                          key={doc.id}
+                          className="flex items-center gap-1 rounded-full border border-subtle bg-layer-2 py-0.5 pr-1 pl-2 text-caption-sm-regular text-secondary"
+                        >
+                          <span className="max-w-44 truncate">{doc.name}</span>
+                          <span className="shrink-0 text-tertiary">
+                            {t("copilot.panel.char_count", { count: doc.characters.toLocaleString() })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setOpenDocumentId(doc.id)}
+                            className="rounded-full px-2 py-0.5 text-caption-sm-medium text-accent-primary hover:bg-layer-3"
+                            data-testid="copilot-document-view"
+                          >
+                            {t("copilot.panel.view_document")}
+                          </button>
+                        </span>
+                      ))}
+                    </div>
                   )}
 
                   <CopilotComposer

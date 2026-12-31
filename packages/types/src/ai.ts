@@ -202,6 +202,15 @@ export type TCopilotSessionAttachment = {
   characters?: number;
 };
 
+/** A large text stored as a navigable side document for the conversation. */
+export type TCopilotDocument = {
+  id: string;
+  name: string;
+  size: number;
+  characters: number;
+  outline: { id: string; name: string; size: number }[];
+};
+
 export type TAICopilotFeedbackRating = "up" | "down";
 
 /** One rating in the workspace admins' feedback list, with the trace link. */
@@ -269,6 +278,7 @@ export type TAICopilotSessionPayload = {
   summary_message_count?: number;
   messages: TAICopilotSessionMessage[];
   attachments: TCopilotSessionAttachment[];
+  documents?: TCopilotDocument[];
 };
 
 /** One entry in the chat history list. */

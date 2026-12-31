@@ -91,7 +91,9 @@
       "stop_and_switch": "Zatrzymaj i przełącz",
       "switch_anyway": "Przełącz mimo to",
       "cancel": "Anuluj",
-      "default_model": "Domyślny"
+      "default_model": "Domyślny",
+      "view_document": "Wyświetl",
+      "no_document_sections": "Ten dokument nie ma sekcji."
     },
     "message_actions": {
       "copy": "Kopiuj odpowiedź",

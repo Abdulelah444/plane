@@ -91,7 +91,9 @@
       "stop_and_switch": "停止して切り替え",
       "switch_anyway": "それでも切り替える",
       "cancel": "キャンセル",
-      "default_model": "デフォルト"
+      "default_model": "デフォルト",
+      "view_document": "表示",
+      "no_document_sections": "このドキュメントにはセクションがありません。"
     },
     "message_actions": {
       "copy": "回答をコピー",

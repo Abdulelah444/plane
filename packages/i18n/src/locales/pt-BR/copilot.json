@@ -91,7 +91,9 @@
       "stop_and_switch": "Parar e alternar",
       "switch_anyway": "Alternar mesmo assim",
       "cancel": "Cancelar",
-      "default_model": "Padrão"
+      "default_model": "Padrão",
+      "view_document": "Ver",
+      "no_document_sections": "Este documento não tem seções."
     },
     "message_actions": {
       "copy": "Copiar resposta",

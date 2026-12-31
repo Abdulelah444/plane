@@ -91,7 +91,9 @@
       "stop_and_switch": "Stoppen und wechseln",
       "switch_anyway": "Trotzdem wechseln",
       "cancel": "Abbrechen",
-      "default_model": "Standard"
+      "default_model": "Standard",
+      "view_document": "Anzeigen",
+      "no_document_sections": "Dieses Dokument hat keine Abschnitte."
     },
     "message_actions": {
       "copy": "Antwort kopieren",

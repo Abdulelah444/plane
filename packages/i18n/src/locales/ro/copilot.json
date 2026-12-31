@@ -91,7 +91,9 @@
       "stop_and_switch": "Oprește și comută",
       "switch_anyway": "Comută oricum",
       "cancel": "Anulează",
-      "default_model": "Implicit"
+      "default_model": "Implicit",
+      "view_document": "Vizualizare",
+      "no_document_sections": "Acest document nu are secțiuni."
     },
     "message_actions": {
       "copy": "Copiază răspunsul",

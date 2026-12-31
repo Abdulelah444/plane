@@ -91,7 +91,9 @@
       "stop_and_switch": "Зупинити й перемкнути",
       "switch_anyway": "Все одно перемкнути",
       "cancel": "Скасувати",
-      "default_model": "Типова"
+      "default_model": "Типова",
+      "view_document": "Переглянути",
+      "no_document_sections": "Цей документ не має розділів."
     },
     "message_actions": {
       "copy": "Копіювати відповідь",
