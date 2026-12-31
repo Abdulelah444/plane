@@ -421,6 +421,7 @@ class SearchEndpoint(BaseAPIView):
                     users = users.distinct().values(
                         "member__avatar_url",
                         "member__display_name",
+                        "member__email",
                         "member__id",
                     )
 
@@ -635,7 +636,7 @@ class SearchEndpoint(BaseAPIView):
                             )
                         )
                         .order_by("-created_at")
-                        .values("member__avatar_url", "member__display_name", "member__id")[:count]
+                        .values("member__avatar_url", "member__display_name", "member__email", "member__id")[:count]
                     )
                     response_data["user_mention"] = list(users)
 

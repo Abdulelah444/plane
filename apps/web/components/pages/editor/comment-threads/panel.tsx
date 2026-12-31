@@ -1027,6 +1027,13 @@ function PageCommentCard(props: {
       <div className="flex items-start justify-between gap-2">
         {header}
         <div className="flex shrink-0 items-center gap-0.5">
+          {replyCount > 0 && (
+            <span className="text-body-xs-regular text-tertiary" data-testid="comment-card-expanded-reply-count">
+              {replyCount === 1
+                ? t("page_comments.gutter.reply_one")
+                : t("page_comments.gutter.reply_other", { count: replyCount })}
+            </span>
+          )}
           {onResolve && (
             <button
               type="button"
@@ -1146,8 +1153,11 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\
 /** Whether a comment's body mentions a user: a mention chip by id, or "@Name" in its text. */
 const commentMentions = (comment: TPageComment, userId: string | undefined, name: string): boolean => {
   const html = comment.comment_html ?? "";
-  // A mention node stores the mentioned user's id: <mention-component id="..." entity_identifier="user">.
-  if (userId && new RegExp(`<mention-component[^>]*\\sid="${escapeRegExp(userId)}"`, "i").test(html)) return true;
+  // A mention node stores the mentioned user's id in `entity_identifier`
+  // (`id` is the node's per-insert transaction id, a random UUID — never the user).
+  if (userId && new RegExp(`<mention-component[^>]*\\sentity_identifier="${escapeRegExp(userId)}"`, "i").test(html)) {
+    return true;
+  }
   // A plain typed mention ("@Ada") matches the display name in the stripped text or HTML.
   if (!name) return false;
   const pattern = new RegExp(`(^|[^\\w@])@${escapeRegExp(name)}(?![\\w-])`, "i");
@@ -1298,6 +1308,8 @@ function PageThreadDetail(props: {
   const resolvedById = anchor?.resolved_by ?? comments.find((comment) => comment.resolved_by)?.resolved_by ?? null;
   const resolver = resolvedById ? getUserDetails(resolvedById) : undefined;
   const resolverName = resolver?.display_name ?? "";
+  // Replies after the first comment, shown consistently as "N replies".
+  const replyCount = Math.max(0, comments.length - 1);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1340,7 +1352,16 @@ function PageThreadDetail(props: {
             {t("issue.comments.thread.actions.resolve")}
           </button>
         )}
-        <ThreadMenu threadId={threadId} canDelete={canDeleteThread} />
+        <div className="flex items-center gap-2">
+          {replyCount > 0 && (
+            <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-reply-count">
+              {replyCount === 1
+                ? t("page_comments.gutter.reply_one")
+                : t("page_comments.gutter.reply_other", { count: replyCount })}
+            </span>
+          )}
+          <ThreadMenu threadId={threadId} canDelete={canDeleteThread} />
+        </div>
       </div>
       {resolved && (
         <div

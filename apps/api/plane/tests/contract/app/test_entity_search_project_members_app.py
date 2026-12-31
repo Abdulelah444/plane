@@ -48,6 +48,8 @@ class TestEntitySearchProjectMembers:
         assert response.status_code == status.HTTP_200_OK
         ids = [m["member__id"] for m in response.data["user_mention"]]
         assert str(create_user.id) in [str(i) for i in ids]
+        # The email disambiguates two members with the same display name.
+        assert [m.get("member__email") for m in response.data["user_mention"]][0]
 
     def test_non_member_gets_nothing(self, workspace, secret_project):
         outsider = _user(workspace)
