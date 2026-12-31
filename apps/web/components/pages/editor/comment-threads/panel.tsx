@@ -318,22 +318,6 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     [panelWidth, setPanelWidth]
   );
 
-  // Counts for the filter tabs, over every thread regardless of the current
-  // filter or search. A hook, so it must run before the card/closed early returns.
-  const filterCounts = useMemo(() => {
-    const all = getThreads();
-    return {
-      open: all.filter((thread) => !thread.resolved).length,
-      resolved: all.filter((thread) => thread.resolved).length,
-      mine: all.filter((thread) => thread.participantIds?.includes(currentUser?.id ?? "") ?? false).length,
-      mentions: all.filter((thread) =>
-        getCommentsForThread(thread.threadId).some((comment) =>
-          commentMentions(comment, currentUser?.id, currentUser?.display_name ?? "")
-        )
-      ).length,
-    };
-  }, [getThreads, getCommentsForThread, currentUser]);
-
   // Focus the pane when it opens or the active thread changes, without
   // touching the document selection: Escape (below) closes the pane and
   // returns focus to the thread's gutter bubble or the document.
@@ -425,6 +409,21 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   };
   const onHoverThread = (threadId: string | null) => {
     hoverThread?.(threadId);
+  };
+
+  // Counts for the filter tabs, over every thread regardless of the current
+  // filter or search. Computed fresh each render (not memoised): the provider's
+  // getters keep a stable identity as the comment store changes.
+  const allThreads = getThreads();
+  const filterCounts = {
+    open: allThreads.filter((thread) => !thread.resolved).length,
+    resolved: allThreads.filter((thread) => thread.resolved).length,
+    mine: allThreads.filter((thread) => thread.participantIds?.includes(currentUser?.id ?? "") ?? false).length,
+    mentions: allThreads.filter((thread) =>
+      getCommentsForThread(thread.threadId).some((comment) =>
+        commentMentions(comment, currentUser?.id, currentUser?.display_name ?? "")
+      )
+    ).length,
   };
 
   const title = (
