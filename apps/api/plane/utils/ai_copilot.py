@@ -2611,6 +2611,7 @@ def _loop(
                     if clean:
                         if needs_break and assistant_text:
                             assistant_text.append("\n\n")
+                            yield {"type": "text_delta", "text": "\n\n"}
                         needs_break = False
                         assistant_text.append(clean)
                         yield {"type": "text_delta", "text": clean}
@@ -2644,6 +2645,7 @@ def _loop(
         if tail_answer:
             if needs_break and assistant_text:
                 assistant_text.append("\n\n")
+                yield {"type": "text_delta", "text": "\n\n"}
             assistant_text.append(tail_answer)
             yield {"type": "text_delta", "text": tail_answer}
 

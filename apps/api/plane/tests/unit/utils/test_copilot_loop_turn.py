@@ -147,6 +147,22 @@ class TestOneAnswerPerTurn:
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
         assert "".join(texts).count("I'll create the template.") == 2
 
+    def test_text_segments_around_a_tool_call_are_separated_by_a_break(self, monkeypatch):
+        # The model writes "…via a create_template call", then (after the call)
+        # "Nothing to create yet." The two runs must not join as one word.
+        rounds = [
+            [
+                _chunk("Done via the create_template call."),
+                _chunk(tool_calls=[_get_template_call(0)]),
+                _chunk("Nothing to create yet."),
+            ],
+            [_chunk("All good.")],
+        ]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]})
+        joined = "".join(texts)
+        assert "call.\n\nNothing to create yet." in joined
+        assert "call.Nothing" not in joined
+
 
 @pytest.mark.unit
 class TestReadCache:
