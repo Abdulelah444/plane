@@ -252,6 +252,44 @@ class TestCreateTemplate:
         assert not ProjectTemplate.objects.filter(name="Bad field").exists()
 
     @pytest.mark.django_db
+    def test_an_unknown_template_field_is_reported_not_dropped(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {"name": "Quiet typo", "descripiton": "author meant description"},
+        )
+        assert "descripiton" in result["error"]
+        assert 'no field "descripiton"' in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Quiet typo").exists()
+
+    @pytest.mark.django_db
+    def test_an_unknown_field_on_update_is_reported_not_dropped(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template",
+            {"template_id": str(template.id), "is_defualt": True},
+        )
+        assert "is_defualt" in result["error"]
+        template.refresh_from_db()
+        assert template.is_default is False
+
+    @pytest.mark.django_db
+    def test_an_unknown_section_field_is_reported_not_dropped(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Quiet section typo",
+                "sections": [{"heading": "Notes", "prompt_text": "the model meant prompt"}],
+            },
+        )
+        assert "prompt_text" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Quiet section typo").exists()
+
+    @pytest.mark.django_db
     def test_a_table_without_columns_is_rejected(self, project, create_user, template):
         result = _template(
             create_user,
@@ -779,3 +817,255 @@ class TestDiffsAndUndo:
         notes = ProjectTemplateSection.all_objects.get(pk=notes_id)
         assert notes.deleted_at is None
         assert notes.order == 2
+
+
+# ---------------------------------------------------------------------------
+# Every field, field by field (the report's own acceptance test)
+# ---------------------------------------------------------------------------
+
+#: Ten sections that together exercise every template field, every section
+#: field and every block type the renderer knows — including a table with a
+#: ``title`` and row ids, and the relations diagram. Written so ``json.dumps``
+#: of the input equals the JSON the write stores, so the test can compare the
+#: spec against the stored template field by field.
+TEN_SECTION_SPEC = {
+    "name": "Decision record",
+    "kind": "task",
+    "description": "A decision and its trace, from problem to rollout.",
+    "rules": "Prefer the source over assumed names.",
+    "icon": "🧭",
+    "sort_order": 7,
+    "is_default": True,
+    "sections": [
+        {
+            "key": "summary",
+            "heading": "Summary",
+            "placeholder": "One paragraph",
+            "prompt": "One paragraph stating the decision.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {"type": "prose", "title": "Decision", "exact_lines": 1, "max_lines": 4},
+                {"type": "list", "title": "Alternatives", "min_items": 1},
+            ],
+        },
+        {
+            "key": "acceptance",
+            "heading": "Acceptance",
+            "placeholder": "Checklist",
+            "prompt": "The criteria that make the decision true.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {"type": "checklist", "title": "Criteria", "min_items": 1, "fixed_items": ["Ship it."]},
+                {"type": "checks", "title": "Automated checks"},
+            ],
+        },
+        {
+            "key": "matrix",
+            "heading": "Matrix",
+            "placeholder": "A comparison table",
+            "prompt": "Rows compare the options.",
+            "source": "generated",
+            "collector": "",
+            "rules": [
+                {
+                    "kind": "covered_by",
+                    "from": "acceptance",
+                    "field": "name",
+                    "to": "matrix",
+                    "label": "Each criterion appears.",
+                }
+            ],
+            "blocks": [
+                {
+                    "type": "table",
+                    "title": "Options",
+                    "columns": [
+                        {"key": "option", "label": "Option"},
+                        {"key": "cost", "label": "Cost", "ref": "acceptance.name"},
+                    ],
+                    "min_rows": 2,
+                    "row_id_prefix": "R",
+                    "fixed_first_rows": [{"option": "Option", "cost": "Cost"}],
+                    "role": "tasks",
+                }
+            ],
+        },
+        {
+            "key": "people",
+            "heading": "People",
+            "placeholder": "Who decided",
+            "prompt": "One card per person involved.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {
+                    "type": "cards",
+                    "title": "People",
+                    "id_prefix": "P",
+                    "title_label": "Name",
+                    "min_cards": 1,
+                    "fields": [
+                        {"key": "name", "label": "Name", "kind": "text"},
+                        {"key": "roles", "label": "Roles", "kind": "list"},
+                        {"key": "history", "label": "History", "kind": "table", "columns": [
+                            {"key": "when", "label": "When"},
+                            {"key": "what", "label": "What"},
+                        ]},
+                    ],
+                }
+            ],
+        },
+        {
+            "key": "trace",
+            "heading": "Trace",
+            "placeholder": "Coverage",
+            "prompt": "Every requirement maps to a decision.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [{"type": "coverage", "title": "Trace", "from_column": "Requirement", "to_column": "Decision"}],
+        },
+        {
+            "key": "links",
+            "heading": "Links",
+            "placeholder": "Relations",
+            "prompt": "Which decisions depend on which.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {
+                    "type": "relations",
+                    "title": "Relations diagram",
+                    "needs_column": "Depends on",
+                    "gives_column": "Provides",
+                    "what_column": "Decision",
+                    "self": True,
+                }
+            ],
+        },
+        {
+            "key": "open-items",
+            "heading": "Open items",
+            "placeholder": "List of open questions",
+            "prompt": "Open questions raised by this decision.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [{"type": "open_items", "title": "Open items"}],
+        },
+        {
+            "key": "visual",
+            "heading": "Visual",
+            "placeholder": "A dashboard",
+            "prompt": "A visual of the rollout.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {
+                    "type": "html",
+                    "title": "Rollout dashboard",
+                    "kind": "html",
+                    "prompt": "A dashboard of rollout by state.",
+                    "allow_scripts": False,
+                    "allow_api": True,
+                    "min_height": 480,
+                }
+            ],
+        },
+        {
+            "key": "diagrams",
+            "heading": "Diagrams",
+            "placeholder": "Flow and chart",
+            "prompt": "A flow diagram and a chart.",
+            "source": "generated",
+            "collector": "",
+            "rules": [],
+            "blocks": [
+                {"type": "mermaid", "title": "Flow", "prompt": "The rollout flow", "min_height": 300},
+                {"type": "chart", "title": "Load", "prompt": "Load by stage", "min_height": 300},
+            ],
+        },
+        {
+            "key": "collected",
+            "heading": "Collected",
+            "placeholder": "Built by code",
+            "prompt": "",
+            "source": "collected",
+            "collector": "open_items",
+            "rules": [],
+            "blocks": [],
+        },
+    ],
+}
+
+
+@pytest.mark.contract
+class TestEveryFieldRoundTrip:
+    """The acceptance test: every field the spec sets comes back identical."""
+
+    @pytest.mark.django_db
+    def test_ten_sections_round_trip_field_by_field(self, project, create_user):
+        result = _template(create_user, project, "create_template", TEN_SECTION_SPEC)
+        assert "error" not in result, result
+
+        # Template-level fields.
+        for field in ("name", "kind", "description", "rules", "icon", "is_default"):
+            assert result[field] == TEN_SECTION_SPEC[field], field
+        assert float(result["sort_order"]) == TEN_SECTION_SPEC["sort_order"]
+        assert result["section_count"] == 10
+
+        spec_sections = TEN_SECTION_SPEC["sections"]
+        assert [section["heading"] for section in result["sections"]] == [
+            section["heading"] for section in spec_sections
+        ]
+
+        # Section-level fields, field by field. ``blocks`` and ``rules`` are the
+        # exact JSON the write stored; the rest are scalars returned as stored.
+        for spec, stored in zip(spec_sections, result["sections"]):
+            for field in ("heading", "key", "placeholder", "prompt", "source", "collector"):
+                assert stored[field] == spec[field], (spec["heading"], field)
+            assert stored["blocks"] == spec["blocks"], (spec["heading"], "blocks")
+            assert stored["rules"] == spec["rules"], (spec["heading"], "rules")
+
+        # The same, against the database rows (not just the write's report).
+        created = ProjectTemplate.objects.get(pk=result["id"])
+        assert created.description == TEN_SECTION_SPEC["description"]
+        assert created.rules == TEN_SECTION_SPEC["rules"]
+        assert created.is_default is True
+        for spec, stored in zip(spec_sections, created.sections.order_by("order")):
+            assert stored.heading == spec["heading"]
+            assert stored.key == spec["key"]
+            assert stored.prompt == spec["prompt"]
+            assert stored.blocks == spec["blocks"]
+            assert stored.rules == spec["rules"]
+            assert stored.source == spec["source"]
+            assert stored.collector == spec["collector"]
+
+    @pytest.mark.django_db
+    def test_the_report_names_every_section_it_created(self, project, create_user):
+        result = _template(create_user, project, "create_template", TEN_SECTION_SPEC)
+        assert "error" not in result, result
+        # The write's result lists each section with its key and heading, so the
+        # model can report what it made without guessing.
+        assert len(result["sections"]) == 10
+        for section in result["sections"]:
+            section_keys = {
+                "id",
+                "key",
+                "heading",
+                "placeholder",
+                "prompt",
+                "blocks",
+                "source",
+                "collector",
+                "rules",
+                "order",
+            }
+            assert section_keys <= set(section.keys())
