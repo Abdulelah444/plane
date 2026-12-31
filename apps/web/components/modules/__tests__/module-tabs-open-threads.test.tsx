@@ -21,14 +21,17 @@ vi.mock("@plane/i18n", async () => {
   return { useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => lookup(key, params) }) };
 });
 
+const openCount = vi.hoisted(() => ({ value: 2 }));
+
 vi.mock("@/components/pages/editor/comment-threads/open-thread-count", () => ({
-  usePageOpenThreadCount: () => 2,
+  usePageOpenThreadCount: () => openCount.value,
 }));
 
 import { ModuleTabs } from "../module-tabs";
 
 describe("ModuleTabs open-thread count", () => {
-  it("shows the open-thread count on the Page tab label", () => {
+  it("shows the open-thread count as a separate badge, not part of the Page label", () => {
+    openCount.value = 2;
     render(
       <MemoryRouter initialEntries={["/acme/projects/p1/modules/m1"]}>
         <Routes>
@@ -40,6 +43,25 @@ describe("ModuleTabs open-thread count", () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByRole("tab", { name: "Page (2)" })).toBeTruthy();
+    // The label is plain "Page"; the count lives in its own badge.
+    expect(screen.getByRole("tab", { name: "Page" })).toBeTruthy();
+    const badge = screen.getByTestId("module-page-open-thread-badge");
+    expect(badge.textContent).toBe("2");
+  });
+
+  it("shows no badge when there are no open threads", () => {
+    openCount.value = 0;
+    render(
+      <MemoryRouter initialEntries={["/acme/projects/p1/modules/m1"]}>
+        <Routes>
+          <Route
+            path="/:workspaceSlug/projects/:projectId/modules/:moduleId"
+            element={<ModuleTabs workspaceSlug="acme" projectId="p1" moduleId="m1" pageId="page-1" />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId("module-page-open-thread-badge")).toBeNull();
   });
 });
