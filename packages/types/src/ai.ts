@@ -234,6 +234,10 @@ export type TAICopilotSessionMessage = TAICopilotMessage & {
   cards?: unknown[];
   tool_results?: unknown[];
   trace_id?: string;
+  /** The model this assistant turn ran on, so a reload draws the "Switched to" line. */
+  model?: string;
+  /** The provider id this assistant turn ran on (the chat's model override). */
+  provider_id?: string;
   /** The turn's thinking timeline, display-only, collapsed on reload. */
   thinking?: unknown[];
   /** The server-stamped timing, so a reload shows the same "Worked for Ns". */

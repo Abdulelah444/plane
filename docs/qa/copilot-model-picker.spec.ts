@@ -6,11 +6,12 @@
  * live + DB) with two stub providers. It proves:
  *
  *  - the picker opens from the Copilot header and lists the user's providers
- *    (each with its model, context size and capabilities);
- *  - picking a model records "Switched to <model>" in the timeline and applies
- *    from the next message, without restarting the chat;
+ *    (each with its provider label, model, context size and capabilities);
  *  - picking a model without tool support shows the warning first;
- *  - "Set as my default" marks the provider default.
+ *  - switching mid-conversation sends the picked provider id on the next turn,
+ *    keeps the history intact, and shows a "Switched to <model>" line;
+ *  - the switch survives a reload (the line is derived from the stored turns);
+ *  - a new chat after a switch starts back on the default (no provider id).
  *
  *   PLAPP_WEB_URL=http://localhost:3001 PLAPP_PASSWORD=… \
  *     npx playwright test docs/qa/copilot-model-picker.spec.ts
@@ -106,33 +107,106 @@ async function openCopilot(page: Page): Promise<void> {
   await expect(page.getByTestId("copilot-panel")).toBeVisible({ timeout: 30_000 });
 }
 
+/** The provider id of the "No tools" provider, looked up through the API. */
+async function noToolsProviderId(session: Session): Promise<string> {
+  const headers = { Cookie: session.cookie };
+  const list = (await (await fetch(`${WEB}/api/users/me/ai-providers/`, { headers })).json()) as Array<{
+    id: string;
+    model: string;
+  }>;
+  const provider = list.find((p) => p.model === "o1-preview");
+  if (!provider) throw new Error("No-tools provider not found");
+  return provider.id;
+}
+
+/** Send a message and capture the stream request's provider_id. */
+async function sendAndCaptureProviderId(page: Page, text: string): Promise<string | null> {
+  const requestPromise = page.waitForRequest(
+    (request) => request.url().includes("/ai/copilot/stream/") && request.method() === "POST"
+  );
+  const textarea = page.getByTestId("copilot-panel").locator("textarea");
+  await textarea.fill(text);
+  await textarea.press("Enter");
+  const request = await requestPromise;
+  const body = request.postDataJSON() as { provider_id?: string | null };
+  return body.provider_id ?? null;
+}
+
 test.describe("copilot model picker @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("lists models, switches with a timeline line, and warns on no tools", async ({ browser }) => {
+  test("lists providers with label, model and capabilities; warns on no tools", async ({ browser }) => {
     const session = await signIn();
     await configureProviders(session);
     const { context, page } = await openPage(browser, session, { width: 1440, height: 900 });
     try {
       await openCopilot(page);
 
-      // The picker opens and lists both providers.
+      // The header shows the current provider and model.
+      await expect(page.getByTestId("copilot-model-picker")).toContainText("gpt-4o");
+
+      // The picker lists both providers, each with its label and model.
       await page.getByTestId("copilot-model-picker").click();
       await expect(page.getByTestId("copilot-model-list")).toBeVisible();
       await expect(page.getByTestId("copilot-model-option")).toHaveCount(2);
+      await expect(page.getByTestId("copilot-model-option").first()).toContainText("Strong");
+      await expect(page.getByTestId("copilot-model-option").first()).toContainText("gpt-4o");
 
       // Picking the no-tools model warns before switching.
       await page.getByTestId("copilot-model-option").filter({ hasText: "o1-preview" }).click();
       await expect(page.getByTestId("copilot-model-warning")).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
 
-      // Switch anyway: the timeline records the change.
-      await page.getByTestId("copilot-model-switch-anyway").click();
-      await expect(page.getByTestId("copilot-model-switch")).toContainText("o1-preview");
+  test("switching sends the picked provider id, keeps history, and survives a reload", async ({ browser }) => {
+    const session = await signIn();
+    await configureProviders(session);
+    const noToolsId = await noToolsProviderId(session);
+    const { context, page } = await openPage(browser, session, { width: 1440, height: 900 });
+    try {
+      await openCopilot(page);
 
-      // Picking the tools model switches without a warning.
+      // Switch to the no-tools model (confirm the warning).
       await page.getByTestId("copilot-model-picker").click();
-      await page.getByTestId("copilot-model-option").filter({ hasText: "gpt-4o" }).click();
-      await expect(page.getByTestId("copilot-model-switch").last()).toContainText("gpt-4o");
+      await page.getByTestId("copilot-model-option").filter({ hasText: "o1-preview" }).click();
+      await page.getByTestId("copilot-model-switch-anyway").click();
+
+      // The next message carries the picked provider id.
+      const providerId = await sendAndCaptureProviderId(page, "second question");
+      expect(providerId).toBe(noToolsId);
+
+      // Reload: the switch line survives because it is derived from the stored
+      // turns, and the header still shows the picked model.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await openCopilot(page);
+      await expect(page.getByTestId("copilot-model-switch")).toContainText("o1-preview");
+      await expect(page.getByTestId("copilot-model-picker")).toContainText("o1-preview");
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  });
+
+  test("a new chat after a switch starts back on the default (no provider id)", async ({ browser }) => {
+    const session = await signIn();
+    await configureProviders(session);
+    const { context, page } = await openPage(browser, session, { width: 1440, height: 900 });
+    try {
+      await openCopilot(page);
+
+      // Switch to the no-tools model.
+      await page.getByTestId("copilot-model-picker").click();
+      await page.getByTestId("copilot-model-option").filter({ hasText: "o1-preview" }).click();
+      await page.getByTestId("copilot-model-switch-anyway").click();
+
+      // Start a new chat: the override is reset.
+      await page.getByRole("button", { name: "New chat" }).click();
+      await expect(page.getByTestId("copilot-model-picker")).toContainText("gpt-4o");
+
+      // The next message sends no provider id (the default applies).
+      const providerId = await sendAndCaptureProviderId(page, "fresh chat");
+      expect(providerId).toBeNull();
     } finally {
       await context.close();
     }

@@ -1,16 +1,18 @@
 Copilot model picker — text rendering (one line per visible element)
 
 Header (chat view, docked/floating/phone):
-  [★] Copilot   [gpt-4o ▾]   [inbox] [history] [copy] [files] [new] [mode] [min] [close]
+  [★] Copilot   [Strong · gpt-4o ▾]   [inbox] [history] [copy] [files] [new] [mode] [min] [close]
 
 Open picker (desktop, 1440):
   ┌──────────────────────────────────────────────┐
   │ [🔍 Search models________________________]  │
   │                                              │
   │  gpt-4o                        Default       │
+  │  Strong                                       │
   │    128K context · Tools · Images             │
   │                                              │
   │  o1-preview                                   │
+  │  No tools                                     │
   │    200K context · Reasoning                  │
   │    Set as my default                         │
   └──────────────────────────────────────────────┘
@@ -21,9 +23,11 @@ Open picker (phone, 390 — bottom sheet):
   │ [🔍 Search models________________________]  │
   │                                              │
   │  gpt-4o                        Default       │
+  │  Strong                                       │
   │    128K context · Tools · Images             │
   │                                              │
   │  o1-preview                                   │
+  │  No tools                                     │
   │    200K context · Reasoning                  │
   │    Set as my default                         │
   └──────────────────────────────────────────────┘
@@ -36,7 +40,7 @@ Warning (picking a model without tool support):
   │   [Switch anyway]   [Cancel]                 │
   └──────────────────────────────────────────────┘
 
-While a turn runs (picker offers Stop and switch):
+While a turn runs (picker offers Stop and switch, and stays open):
   ┌──────────────────────────────────────────────┐
   │ [🔍 Search models________________________]  │
   │ [Stop and switch]                            │
@@ -44,8 +48,9 @@ While a turn runs (picker offers Stop and switch):
   │  o1-preview                                   │
   └──────────────────────────────────────────────┘
 
-Timeline after switching (in the transcript):
+Timeline after switching (derived from the stored turns, survives reload):
   ───────────── Switched to o1-preview ─────────────
   ───────────── Switched to gpt-4o ─────────────────
 
-Keyboard shortcut: Mod+Shift+M opens the picker.
+Keyboard shortcut: Mod+Shift+M opens the picker (works wherever focus is while
+the panel is open).

@@ -1189,31 +1189,28 @@ describe("window mode", () => {
     expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ dock_side: "left" });
   });
 
-  it("setChatProvider records the model and a 'Switched to' timeline line", () => {
+  it("setChatProvider records the override without faking a turn", () => {
     const store = new CopilotStore();
 
-    store.setChatProvider("p1", "gpt-4o");
+    store.setChatProvider("p1");
 
     expect(store.chatProviderId).toBe("p1");
-    expect(store.turns).toHaveLength(1);
-    expect(store.turns[0].modelSwitch).toBe("gpt-4o");
-    expect(store.turns[0].content).toBe("");
+    expect(store.turns).toHaveLength(0);
   });
 
-  it("setChatProvider(null) clears the override without a timeline line", () => {
+  it("setChatProvider(null) clears the override", () => {
     const store = new CopilotStore();
-    store.setChatProvider("p1", "gpt-4o");
+    store.setChatProvider("p1");
 
     store.setChatProvider(null);
 
     expect(store.chatProviderId).toBeNull();
-    expect(store.turns).toHaveLength(1); // the earlier marker stays
   });
 
   it("send carries the picked provider id to the turn", async () => {
     mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
     const store = new CopilotStore();
-    store.setChatProvider("p1", "gpt-4o");
+    store.setChatProvider("p1");
 
     await store.send("ws", "hello");
 
@@ -1221,20 +1218,34 @@ describe("window mode", () => {
     expect(data.provider_id).toBe("p1");
   });
 
-  it("the model-switch marker is never saved to the transcript", async () => {
-    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
+  it("a new chat resets the override to the default", async () => {
+    mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
     const store = new CopilotStore();
-    store.setChatProvider("p1", "gpt-4o");
+    store.setChatProvider("p1");
 
-    await store.send("ws", "hello");
-    await flush();
+    await store.newChat("ws");
 
-    const { messages } = mocks.saveCopilotSession.mock.calls.at(-1)![1] as {
-      messages: { role: string; content: string }[];
-    };
-    // The marker (empty content) is not among the saved messages.
-    expect(messages.every((message) => message.content.length > 0)).toBe(true);
-    expect(messages.some((message) => message.content === "hello")).toBe(true);
+    expect(store.chatProviderId).toBeNull();
+  });
+
+  it("loading a session restores the override from the last assistant turn", async () => {
+    mocks.getCopilotSession.mockResolvedValue(
+      sessionPayload({
+        session_id: "s1",
+        version: 1,
+        messages: [
+          { role: "user", content: "hello" },
+          { role: "assistant", content: "hi", provider_id: "p1", model: "gpt-4o" },
+        ],
+      })
+    );
+    const store = new CopilotStore();
+
+    await store.loadSession("ws");
+
+    expect(store.chatProviderId).toBe("p1");
+    expect(store.turns[1].model).toBe("gpt-4o");
+    expect(store.turns[1].providerId).toBe("p1");
   });
 
   it("defaults alwaysShowDiffs to on before the preference loads", () => {

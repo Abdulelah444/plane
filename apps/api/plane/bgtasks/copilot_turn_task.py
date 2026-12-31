@@ -174,7 +174,7 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0, "calls": 0}
     # What the model itself was given this turn. Stored on the message so an
     # exported chat can show why the answer came out the way it did.
-    turn_meta = _turn_meta(context, summary)
+    turn_meta = _turn_meta(context, summary, provider)
 
     try:
         for event in generator:
@@ -414,17 +414,23 @@ def _persist(
     )
 
 
-def _turn_meta(context, summary: str) -> dict:
+def _turn_meta(context, summary: str, provider=None) -> dict:
     """What the model was given for this turn: its running summary and the screen.
 
     Bounded so a huge screen payload cannot bloat the message row; the export
-    truncates again anyway, this only caps what is stored.
+    truncates again anyway, this only caps what is stored. ``provider`` records
+    which model the turn ran on, so a reload can show the "Switched to <model>"
+    line where the model changed.
     """
     meta: dict = {}
     if summary:
         meta["summary"] = summary[:8000]
     if isinstance(context, dict) and context.get("screen"):
         meta["screen"] = context["screen"]
+    if provider is not None:
+        meta["model"] = getattr(provider, "model", "") or ""
+        if getattr(provider, "provider_id", None):
+            meta["provider_id"] = str(provider.provider_id)
     return meta
 
 

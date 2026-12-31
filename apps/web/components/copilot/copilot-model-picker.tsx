@@ -28,9 +28,10 @@ function formatContext(tokens: number | undefined): string {
 
 /**
  * The chat's model picker: a header control that lists the user's providers
- * (each with its model, context size and capabilities), lets them pick one for
- * this conversation, and offers "Set as my default". Picking applies from the
- * next message — it never restarts the chat or drops the conversation.
+ * (each with its provider label, model, context size and capabilities), lets
+ * them pick one for this conversation, and offers "Set as my default". Picking
+ * applies from the next message — it never restarts the chat or drops the
+ * conversation.
  */
 export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
   /** True while a turn is running; the picker then offers "Stop and switch". */
@@ -39,8 +40,10 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
   onStop: () => void;
   /** True on a phone (under 820px): the picker opens as a bottom sheet. */
   isMobile: boolean;
+  /** Total characters attached to the chat, for the context-size warning. */
+  attachedCharacters: number;
 }) {
-  const { isStreaming, onStop, isMobile } = props;
+  const { isStreaming, onStop, isMobile, attachedCharacters } = props;
   const { t } = useTranslation();
   const copilot = useCopilot();
   const { chatProviderId, setChatProvider } = copilot;
@@ -52,13 +55,14 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
   // The provider the user is trying to switch to, held while the warning shows.
   const [pending, setPending] = useState<TAIProvider | null>(null);
 
+  // Load the providers when the panel mounts (not only when the picker opens),
+  // so the header shows the current provider and model without a click.
   useEffect(() => {
-    if (!open) return;
     copilotService
       .listProviders()
       .then(setProviders)
       .catch(() => setProviders([]));
-  }, [open]);
+  }, []);
 
   // A keyboard shortcut (handled by the panel) opens the picker via this event.
   useEffect(() => {
@@ -91,9 +95,14 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
     if (capabilities && !capabilities.supports_images) {
       problems.push(t("copilot.panel.no_images_warning", { model: provider.model }));
     }
-    if (provider.context_size && provider.context_size < 32_000) {
+    // The context window must hold what is attached (roughly 4 chars per token),
+    // not just a fixed floor.
+    if (provider.context_size && attachedCharacters > 0 && provider.context_size * 4 < attachedCharacters) {
       problems.push(
-        t("copilot.panel.small_context_warning", { model: provider.model, size: formatContext(provider.context_size) })
+        t("copilot.panel.small_context_warning", {
+          model: provider.model,
+          size: formatContext(provider.context_size),
+        })
       );
     }
     if (problems.length > 0) {
@@ -104,7 +113,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
     setPending(null);
     setWarning(null);
     setOpen(false);
-    setChatProvider(provider.id, provider.model);
+    setChatProvider(provider.id);
   };
 
   const confirmSwitch = () => {
@@ -112,7 +121,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
     setPending(null);
     setWarning(null);
     setOpen(false);
-    setChatProvider(pending.id, pending.model);
+    setChatProvider(pending.id);
   };
 
   const setDefault = async (provider: TAIProvider) => {
@@ -124,7 +133,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
     }
   };
 
-  const label = current ? current.model : t("copilot.panel.model");
+  const label = current ? `${current.label} · ${current.model}` : t("copilot.panel.model");
 
   const list = (
     <div className="flex w-full flex-col gap-1 p-1">
@@ -171,10 +180,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
       {isStreaming && (
         <button
           type="button"
-          onClick={() => {
-            onStop();
-            setOpen(false);
-          }}
+          onClick={onStop}
           className="flex w-full items-center justify-center rounded-sm border border-subtle px-2 py-1 text-caption-sm-medium text-danger-primary hover:bg-layer-2"
           data-testid="copilot-stop-and-switch"
         >
@@ -202,7 +208,10 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
                 data-provider-id={provider.id}
               >
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate text-caption-sm-medium text-primary">{provider.model}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-caption-sm-medium text-primary">{provider.model}</span>
+                    <span className="block truncate text-caption-xs-regular text-tertiary">{provider.label}</span>
+                  </span>
                   {provider.is_default && (
                     <span className="shrink-0 text-caption-xs-regular text-tertiary">
                       {t("copilot.panel.default_model")}
@@ -238,7 +247,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
   const trigger = (
     <button
       type="button"
-      className="flex max-w-32 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
+      className="flex max-w-40 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
       aria-label={t("copilot.panel.change_model")}
       title={t("copilot.panel.change_model")}
       data-testid="copilot-model-picker"
@@ -253,7 +262,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex max-w-32 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
+          className="flex max-w-40 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
           aria-label={t("copilot.panel.change_model")}
           title={t("copilot.panel.change_model")}
           data-testid="copilot-model-picker"

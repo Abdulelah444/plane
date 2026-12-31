@@ -1137,6 +1137,13 @@ class CopilotSessionView(BaseAPIView):
                 entry["finished_at"] = message.finished_at.isoformat()
             if message.duration_seconds:
                 entry["duration_seconds"] = message.duration_seconds
+            # The model the turn ran on (and the provider id), so a reload can
+            # show the "Switched to <model>" line where the model changed.
+            turn_meta = message.turn_meta if isinstance(message.turn_meta, dict) else {}
+            if turn_meta.get("model"):
+                entry["model"] = turn_meta["model"]
+            if turn_meta.get("provider_id"):
+                entry["provider_id"] = turn_meta["provider_id"]
             messages.append(entry)
         return messages
 

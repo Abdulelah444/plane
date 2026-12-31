@@ -29,6 +29,8 @@ const service = vi.hoisted(() => ({
   updateUserCopilotSettings: vi.fn(),
   submitCopilotFeedback: vi.fn(),
   exportCopilotSession: vi.fn(),
+  listProviders: vi.fn(),
+  updateProvider: vi.fn(),
 }));
 
 vi.mock("@plane/services", async (importOriginal) => {
@@ -50,6 +52,8 @@ vi.mock("@plane/services", async (importOriginal) => {
       updateUserCopilotSettings = service.updateUserCopilotSettings;
       submitCopilotFeedback = service.submitCopilotFeedback;
       exportCopilotSession = service.exportCopilotSession;
+      listProviders = service.listProviders;
+      updateProvider = service.updateProvider;
     },
   };
 });
@@ -140,6 +144,8 @@ beforeEach(async () => {
   service.saveCopilotSession.mockResolvedValue(emptySession);
   service.getCopilotSession.mockResolvedValue(emptySession);
   service.exportCopilotSession.mockResolvedValue("# Copilot chat: test\n\n## 👤 User\n\nhi\n");
+  service.listProviders.mockResolvedValue([]);
+  service.updateProvider.mockResolvedValue({});
   service.submitCopilotFeedback.mockImplementation(async (_slug, data) => ({
     id: "f1",
     message_id: data.message_id,

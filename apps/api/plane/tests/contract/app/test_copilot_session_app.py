@@ -70,6 +70,32 @@ class TestCopilotSessionEndpoint:
         assert read.data["messages"][1]["tool_results"][0]["tool"] == "get_project_context"
 
     @pytest.mark.django_db
+    def test_turn_meta_model_and_provider_are_serialized(self, session_client, create_user, workspace, session_url):
+        """The model a turn ran on (and its provider id, stored on the message's
+        turn_meta) is returned so a reload can draw the 'Switched to' line."""
+        session_client.force_authenticate(user=create_user)
+        session_client.put(
+            session_url,
+            {"messages": [{"role": "user", "content": "hi"}]},
+            format="json",
+        )
+        from plane.db.models import CopilotMessage, CopilotSession
+
+        session = CopilotSession.objects.filter(user=create_user, workspace=workspace, is_archived=False).first()
+        assert session is not None
+        CopilotMessage.objects.create(
+            session=session,
+            role=CopilotMessage.ROLE_ASSISTANT,
+            content="hello",
+            sequence=1,
+            turn_meta={"model": "gpt-4o", "provider_id": "p-123"},
+        )
+        read = session_client.get(session_url)
+        assistant = [m for m in read.data["messages"] if m["role"] == "assistant"][0]
+        assert assistant["model"] == "gpt-4o"
+        assert assistant["provider_id"] == "p-123"
+
+    @pytest.mark.django_db
     def test_cards_round_trip_ignores_unknown_status(self, session_client, create_user, workspace, session_url):
         """A stale status from an old client is clamped to 'pending'."""
         session_client.force_authenticate(user=create_user)
