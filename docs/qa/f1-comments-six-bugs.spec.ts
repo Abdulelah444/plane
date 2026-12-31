@@ -322,7 +322,7 @@ test.describe("F1 A4 — work item description marks at the selected range @1440
     const issueApi = `${PROJECT_API}/issues/${issueId}`;
     const issueComments = async (): Promise<Array<{ thread_id?: string }>> => {
       const res = await fetch(`${issueApi}/description-comments/`, {
-        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
+        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf, Origin: WEB, Referer: `${WEB}/` },
       });
       return (await res.json()) as Array<{ thread_id?: string }>;
     };
@@ -376,7 +376,7 @@ test.describe("F1 A4 — work item description marks at the selected range @1440
 
       const readIssue = async (): Promise<string> => {
         const res = await fetch(issueApi, {
-          headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
+          headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf, Origin: WEB, Referer: `${WEB}/` },
         });
         return ((await res.json()) as { description_html: string }).description_html;
       };

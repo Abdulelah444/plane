@@ -98,17 +98,6 @@ const spotWidget = (threadId: string) => {
   return element;
 };
 
-/** Anchor a ProseMirror position in the editor's Yjs document (assoc -1: left). */
-const anchorInYjs = (state: EditorState, pos: number): unknown => {
-  const binding = yBindingOf(state);
-  if (!binding?.type || !binding.mapping) return undefined;
-  try {
-    return absolutePositionToRelativePosition(pos, binding.type, binding.mapping);
-  } catch {
-    return undefined;
-  }
-};
-
 /** Resolve a Yjs anchor in the current state; null when its block is gone. */
 const resolveInYjs = (state: EditorState, rel: unknown): number | null => {
   const binding = yBindingOf(state);
@@ -200,11 +189,25 @@ export const DraftCommentPlugin = (editor?: Editor) =>
           const add: DraftRecord = { ...meta.add };
           // Capture the Yjs anchors from the state the draft was made in: its
           // ends are relative positions, not numbers that a later replace moves.
-          const view = editor ? viewOfEditor(editor) : null;
-          const binding = view ? yBindingOf(view.state) : null;
-          if (view && binding?.type && binding.mapping) {
-            add.startRel = anchorInYjs(view.state, meta.add.from);
-            add.endRel = meta.add.kind === "spot" ? undefined : anchorInYjs(view.state, meta.add.to);
+          // Read the binding from the OLD state: this state is the transaction that
+          // ADDS the draft, and on a collaborative editor the binding's Yjs doc may
+          // already hold a newer document (a remote change queued in the same tick)
+          // than the ProseMirror doc here, so the new state (or the view, which may
+          // not have installed it yet) would measure against the wrong doc — or the
+          // Yjs type for `pos` would not exist and no anchor would be stored.
+          const binding =
+            yBindingOf(_oldState) ?? (editor ? yBindingOf(viewOfEditor(editor)?.state ?? _oldState) : null);
+          if (binding?.doc && binding.type && binding.mapping) {
+            try {
+              add.startRel = absolutePositionToRelativePosition(meta.add.from, binding.type, binding.mapping);
+              add.endRel =
+                meta.add.kind === "spot"
+                  ? undefined
+                  : absolutePositionToRelativePosition(meta.add.to, binding.type, binding.mapping);
+            } catch {
+              add.startRel = undefined;
+              add.endRel = undefined;
+            }
           }
           drafts = [...drafts.filter((draft) => draft.threadId !== add.threadId), add];
         } else if (meta && "remove" in meta) {
