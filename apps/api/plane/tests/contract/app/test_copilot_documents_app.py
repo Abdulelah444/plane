@@ -101,3 +101,31 @@ class TestLargeReadResultParked:
         documents = session_documents(create_user, workspace.slug)
         assert documents, "the large read text should have been parked as a document"
         assert documents[0]["characters"] == len(big)
+
+
+@pytest.mark.unit
+class TestDocumentToolsRegisteredAndInstructed:
+    def test_the_four_document_tools_are_read_tools(self):
+        from plane.utils.copilot.base import registry
+
+        for name in ("document_outline", "document_read", "document_find", "document_quote"):
+            tool = registry.get(name)
+            assert tool is not None, f"{name} is not registered"
+            assert tool.is_read, f"{name} should be a read tool"
+
+    def test_the_system_prompt_carries_the_workflow_rules(self):
+        from plane.utils.ai_copilot import SYSTEM_PROMPT
+
+        # Start from the outline, checklist it, quote verbatim, check at the end,
+        # and only summarise on request.
+        for phrase in (
+            "document_outline",
+            "document_read",
+            "document_find",
+            "document_quote",
+            "checklist",
+            "word for word",
+            "The document stays the source of truth",
+            "summary",
+        ):
+            assert phrase in SYSTEM_PROMPT, f"system prompt is missing {phrase!r}"
