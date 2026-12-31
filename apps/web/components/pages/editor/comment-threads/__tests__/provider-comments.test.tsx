@@ -302,6 +302,25 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.activeThreadId).toBeNull();
   });
 
+  it("starts a draft when the mark at the selection belongs to a fully-deleted thread", async () => {
+    // A stale mark left in the live doc by a since-deleted thread must not block
+    // a new draft on that range.
+    editorState.threadAtSelection = "gone";
+    storeState.comments = [comment({ id: "c1", thread_id: "gone", is_deleted: true })];
+    renderProvider();
+
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({
+        text: "The document names no tests",
+        prefix: "a",
+        suffix: "b",
+      });
+    });
+
+    expect(ctx.pendingQuotes).toHaveLength(1);
+    expect(ctx.activeThreadId).toBeNull();
+  });
+
   it("closing the panel drops an unposted draft and its mark", async () => {
     renderProvider();
     act(() => {

@@ -481,14 +481,23 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       // box focused) rather than starting a second one. The match is by the actual
       // range in the document, so the same words appearing twice never collide.
       const existingId = getEditor()?.getCommentThreadAtSelection?.() ?? null;
-      if (existingId) {
+      // A mark whose comments are all deleted (a thread removed since the live
+      // doc was saved) is stale: it must not block a new draft on that range.
+      const hasRealThread = existingId
+        ? (commentStore?.getComments() ?? []).some(
+            (comment) =>
+              !comment.is_deleted &&
+              (comment.thread_id === existingId || comment.anchors?.some((anchor) => anchor.thread_id === existingId))
+          )
+        : false;
+      if (existingId && hasRealThread) {
         setFocusReplyThreadId(existingId);
         openThread(existingId);
         return;
       }
       beginDraft(quote);
     },
-    [beginDraft, openThread]
+    [beginDraft, openThread, commentStore]
   );
 
   /** "Start a new thread here": always a fresh draft, even on a range that already has one. */
