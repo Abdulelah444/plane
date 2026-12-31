@@ -945,7 +945,7 @@ TEN_SECTION_SPEC = {
                     "needs_column": "Depends on",
                     "gives_column": "Provides",
                     "what_column": "Decision",
-                    "self": True,
+                    "self": "This module",
                 }
             ],
         },
@@ -1069,3 +1069,182 @@ class TestEveryFieldRoundTrip:
                 "order",
             }
             assert section_keys <= set(section.keys())
+
+
+# ---------------------------------------------------------------------------
+# Every accepted field is described, and the shipped starter round-trips
+# ---------------------------------------------------------------------------
+
+STARTER_PATH = "apps/web/components/project/templates/starters/module-design-document.json"
+
+
+@pytest.mark.contract
+class TestEveryFieldValidation:
+    """The report's follow-up: nothing accepted is undocumented, nothing unknown is dropped."""
+
+    @pytest.mark.django_db
+    def test_every_accepted_field_name_is_in_the_tool_description(self):
+        """The block/column/field/rule names the model is sent cover all it may set."""
+        import re
+
+        from plane.utils.copilot.tools.templates import SECTION_FIELDS
+        from plane.utils import copilot_template_admin as admin
+
+        text = (
+            SECTION_FIELDS["blocks"]["description"] + "\n" + SECTION_FIELDS["rules"]["description"]
+        ).lower()
+
+        names = set()
+        for fields in admin._BLOCK_FIELDS.values():
+            names.update(fields)
+        names.update(admin._COLUMN_FIELDS)
+        names.update(admin._FIELD_FIELDS)
+        names.update(admin.RULE_FIELDS)
+        # The block ``type`` itself, and every collector, are named too.
+        names.update(admin._FIELD_KINDS)
+        names.add("type")
+
+        for name in sorted(names):
+            assert re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text), f'"{name}" is not described in the tool schema'
+
+    @pytest.mark.django_db
+    def test_the_shipped_starter_round_trips_field_by_field(self, project, create_user):
+        import json
+
+        from pathlib import Path
+
+        # apps/api/plane/tests/contract/app/ -> repo root is six directories up.
+        repo_root = Path(__file__).resolve().parents[6]
+        with open(repo_root / STARTER_PATH) as handle:
+            starter = json.load(handle)
+
+        # The shipped starter still carries the old prose ``coverage`` field,
+        # which was migrated into ``rules``; the export shape (what the tool
+        # receives) leaves it out.
+        spec = {key: starter[key] for key in ("name", "kind", "description", "rules", "icon") if key in starter}
+        spec["sections"] = [
+            {
+                key: value
+                for key, value in section.items()
+                if key in ("key", "heading", "placeholder", "prompt", "blocks", "source", "collector", "rules")
+            }
+            for section in starter["sections"]
+        ]
+
+        result = _template(create_user, project, "create_template", spec)
+        assert "error" not in result, result
+        assert result["name"] == spec["name"]
+        assert result["kind"] == spec["kind"]
+        assert result["description"] == spec["description"]
+        assert result["rules"] == spec["rules"]
+
+        stored = ProjectTemplate.objects.get(pk=result["id"])
+        assert stored.sections.count() == len(spec["sections"])
+        for expected, section in zip(spec["sections"], stored.sections.order_by("order")):
+            for field, value in expected.items():
+                assert getattr(section, field) == value, (expected["heading"], field)
+
+    @pytest.mark.django_db
+    def test_a_ref_to_a_later_section_is_accepted(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Forward refs",
+                "sections": [
+                    {
+                        "heading": "Links",
+                        "blocks": [{"type": "table", "columns": [
+                            {"key": "a", "label": "A", "ref": "later.name"}
+                        ]}],
+                    },
+                    {"key": "later", "heading": "Later", "blocks": [{"type": "list"}]},
+                ],
+            },
+        )
+        assert "error" not in result, result
+        section = ProjectTemplateSection.objects.get(template_id=result["id"], key="links")
+        assert section.blocks[0]["columns"][0]["ref"] == "later.name"
+
+    @pytest.mark.django_db
+    def test_a_ref_to_a_missing_key_is_still_an_error(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Missing ref",
+                "sections": [
+                    {"heading": "Links", "blocks": [{"type": "table", "columns": [
+                        {"key": "a", "label": "A", "ref": "ghost.name"}
+                    ]}]},
+                ],
+            },
+        )
+        assert "names no section" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Missing ref").exists()
+
+    @pytest.mark.django_db
+    def test_a_stray_tool_key_inside_create_sections_is_rejected(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Stray order",
+                "sections": [{"heading": "Notes", "order": 0, "template_id": "x"}],
+            },
+        )
+        assert "order" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Stray order").exists()
+
+    @pytest.mark.django_db
+    def test_a_card_field_table_column_is_validated(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {
+                "name": "Bad field column",
+                "sections": [
+                    {
+                        "heading": "Records",
+                        "blocks": [
+                            {
+                                "type": "cards",
+                                "fields": [
+                                    {"key": "rows", "label": "Rows", "kind": "table",
+                                     "columns": [{"key": "w", "label": "W", "widht": 3}]},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        # "widht" is not a column field; the typo is reported, not stored.
+        assert "column has no field" in result["error"]
+        assert "widht" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Bad field column").exists()
+
+    @pytest.mark.django_db
+    def test_updating_a_section_with_order_names_the_reorder_tool(self, project, create_user, template):
+        result = _template(
+            create_user,
+            project,
+            "update_template_section",
+            {"template_id": str(template.id), "section_id": "notes", "order": 3},
+        )
+        assert "reorder_template_sections" in result["error"]
+
+    @pytest.mark.django_db
+    def test_an_overlong_icon_is_rejected(self, project, create_user):
+        result = _template(
+            create_user,
+            project,
+            "create_template",
+            {"name": "Long icon", "icon": "📐" * 256},
+        )
+        assert "icon is longer than 255" in result["error"]
+        assert not ProjectTemplate.objects.filter(name="Long icon").exists()
