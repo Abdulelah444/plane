@@ -77,9 +77,10 @@ type Props = {
  *
  * Starting returns at once and progress arrives over SSE, so a slow local model
  * cannot hold a request open. Each section shows queued/generating/done/failed
- * with elapsed time, a skeleton while generating, per-section Accept/Discard and
- * Accept all. Typed text in a section is never overwritten: only sections the
- * user accepts are applied.
+ * with elapsed time, a skeleton while generating, and a per-section
+ * Discard / "Replace my text" / "Keep mine" choice. Accept is one action for the
+ * whole run: it hands the run and the per-section decisions to the host, which
+ * merges them into the editor in a single write.
  */
 export const TemplateGenerationPanel = observer(function TemplateGenerationPanel(props: Props) {
   const { workspaceSlug, projectId, templateId, targetKind, targetId, onAccept, onClose } = props;
