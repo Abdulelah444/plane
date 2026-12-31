@@ -147,12 +147,26 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
   }) => {
     const session = await signIn();
     const created: string[] = [];
-    const threadId = await seedThread(session, PARAGRAPH, "<p>First thread</p>");
-    created.push(threadId);
     const { context, page } = await openPage(browser, session);
     try {
-      // Comment the SAME range: no second draft; the existing thread opens with
-      // its reply box focused.
+      // Create the first thread on the paragraph through the UI, so its mark is
+      // placed in the live document (an API-created thread updates only the
+      // stored HTML, not the Yjs doc the editor reads).
+      await selectLine(page, PARAGRAPH);
+      await page.getByTestId("editor-selection-comment").click();
+      const draft = page.getByTestId("comment-gutter-draft-card");
+      await expect(draft).toBeVisible({ timeout: 15_000 });
+      const threadId = await page
+        .locator('[data-testid="comment-gutter-bubble"][data-draft="true"]')
+        .getAttribute("data-thread-id");
+      expect(threadId).toBeTruthy();
+      created.push(threadId as string);
+      await page.keyboard.type("First thread", { delay: 10 });
+      await page.keyboard.press("Enter");
+      await expect(draft).toHaveCount(0, { timeout: 15_000 });
+
+      // Comment the SAME range again: no second draft; the existing thread opens
+      // with its reply box focused.
       await selectLine(page, PARAGRAPH);
       await page.getByTestId("editor-selection-comment").click();
       await expect(page.getByTestId("page-thread-panel")).toBeVisible({ timeout: 10_000 });
@@ -160,10 +174,8 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
       await expect(page.getByTestId("page-thread-panel-composer").locator(".ProseMirror")).toBeFocused({
         timeout: 10_000,
       });
-      // No second thread was created.
-      const list = await api(session, "GET", "/comment-threads/");
-      const threads = (await list.json()) as Array<{ thread_id?: string; id?: string }> | { threads?: unknown[] };
-      expect(threads).toBeTruthy();
+      // Still only the one thread (no duplicate was created).
+      await expect(page.getByTestId("comment-gutter-draft-card")).toHaveCount(0);
 
       // "Start a new thread here" is offered on the same range and creates a fresh draft.
       await page.getByTestId("page-thread-panel-close").click();

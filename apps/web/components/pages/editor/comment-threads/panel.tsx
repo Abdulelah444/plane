@@ -202,6 +202,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     selectionActions,
     isSheet,
     focusReplyThreadId,
+    isReplyFocusPending,
   } = usePageCommentThreads();
   // A selection inside these composers carries the page body's own actions: Comment (quote it into
   // the composer, anchored on the page) and "Ask copilot" from the selection bar.
@@ -240,7 +241,14 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   // returns focus to the thread's gutter bubble or the document.
   useEffect(() => {
     if (!isPanelOpen || card) return;
+    // A dedup "Comment" opens this thread with its reply composer focused; do
+    // not steal focus back to the pane when that reply focus is pending (read a
+    // ref, since this effect runs before the batched state update commits).
+    if (isReplyFocusPending(activeThreadId)) return;
     panelRef.current?.focus({ preventScroll: true });
+    // `isReplyFocusPending` reads a ref; it is not a dependency (a fresh identity
+    // each render would re-run this effect and steal focus on every keystroke).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPanelOpen, activeThreadId, card]);
 
   useEffect(() => {

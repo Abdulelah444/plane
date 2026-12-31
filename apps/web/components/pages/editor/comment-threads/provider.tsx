@@ -95,6 +95,8 @@ export type TPageCommentThreadsContext = {
    * mounts (after a dedup "Comment" opened an existing thread). Cleared on use.
    */
   focusReplyThreadId: string | null;
+  /** Whether a reply-focus is pending for the given thread (reads a ref: safe in effects). */
+  isReplyFocusPending: (threadId: string | null) => boolean;
   /** Collapse the expanded card without closing the thread. */
   collapseThreadCard: () => void;
   /** Whether the margin gutter (cards or markers) is shown; highlights stay when hidden. */
@@ -217,6 +219,16 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const replaceAttemptedRef = useRef<Set<string>>(new Set());
   const replaceInFlightRef = useRef(false);
   const presentThreadsRef = useRef<string>("");
+  // Reply-focus request readable synchronously (the panel's focus effect runs
+  // before a batched state update commits, so it must read the ref, not state).
+  const focusReplyThreadIdRef = useRef<string | null>(null);
+  const requestReplyFocus = useCallback((threadId: string | null) => {
+    focusReplyThreadIdRef.current = threadId;
+    setFocusReplyThreadId(threadId);
+  }, []);
+  const isReplyFocusPending = useCallback((threadId: string | null): boolean => {
+    return Boolean(threadId) && focusReplyThreadIdRef.current === threadId;
+  }, []);
   // hooks
   const { t } = useTranslation();
   const commentStore = usePageCommentStore();
@@ -242,6 +254,18 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     });
     return () => commentStore.clear();
   }, [commentStore, workspaceSlug, projectId, pageId]);
+
+  // Leaving the page drops any un-posted draft mark (so it does not linger in
+  // the shared document for the next visitor).
+  useEffect(() => {
+    return () => {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- read the refs only on unmount
+      const editor = editorRefHolder.current?.current;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- read the ref only on unmount
+      const draftIds = [...draftIdsRef.current];
+      for (const draftId of draftIds) editor?.removeCommentThread?.(draftId);
+    };
+  }, []);
 
   // The Copilot replies and their approval cards in this document's threads.
   const refreshCopilotRuns = useCallback(async () => {
@@ -380,8 +404,6 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       setExpandedThreadId(threadId);
       setIsPanelOpen(true);
       markThreadRead(threadId);
-      // Keep a pending reply-focus only for the thread it targets.
-      setFocusReplyThreadId((current) => (current === threadId ? current : null));
     },
     [markThreadRead]
   );
@@ -426,14 +448,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const openThreads = useCallback(() => {
     setActiveThreadId(null);
-    setFocusReplyThreadId(null);
+    requestReplyFocus(null);
     setIsPanelOpen(true);
-  }, []);
+  }, [requestReplyFocus]);
 
   const closeThread = useCallback(() => {
     setActiveThreadId(null);
     setExpandedThreadId(null);
-    setFocusReplyThreadId(null);
+    requestReplyFocus(null);
     setPendingSpot((current) => {
       if (current && current.kind === "spot") getEditor()?.removeCommentThread?.(current.threadId);
       return null;
@@ -444,7 +466,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       return [];
     });
     setIsPanelOpen(false);
-  }, []);
+  }, [requestReplyFocus]);
 
   const toggleGutter = useCallback(() => setGutterVisible((visible) => !visible), []);
 
@@ -454,26 +476,29 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   isPanelOpenRef.current = isPanelOpen;
 
   /** Start a fresh draft for a selected quote (marks the selection, opens the draft). */
-  const beginDraft = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
-    // Each selection is a distinct quote with its own thread id; a second
-    // selection must not replace the first. The selection is marked right away
-    // (a draft mark), so the gutter places a draft card at that line with the
-    // composer focused; dropping the draft removes the mark again.
-    const threadId = generateThreadId();
-    const marked = getEditor()?.setCommentThreadOnSelection?.(threadId) ?? false;
-    setPendingSpot(null);
-    setPendingQuotes((current) => [...current, { threadId, ...quote }]);
-    setActiveThreadId(null);
-    setFocusReplyThreadId(null);
-    setExpandedThreadId(threadId);
-    // A panel already open stays open and shows the new draft in its pending
-    // composer; only a closed panel stays closed (the gutter shows the draft).
-    if (marked && !isPanelOpenRef.current) {
-      setIsPanelOpen(false);
-    } else {
-      setIsPanelOpen(true);
-    }
-  }, []);
+  const beginDraft = useCallback(
+    (quote: Omit<TPagePendingQuote, "threadId">) => {
+      // Each selection is a distinct quote with its own thread id; a second
+      // selection must not replace the first. The selection is marked right away
+      // (a draft mark), so the gutter places a draft card at that line with the
+      // composer focused; dropping the draft removes the mark again.
+      const threadId = generateThreadId();
+      const marked = getEditor()?.setCommentThreadOnSelection?.(threadId) ?? false;
+      setPendingSpot(null);
+      setPendingQuotes((current) => [...current, { threadId, ...quote }]);
+      setActiveThreadId(null);
+      requestReplyFocus(null);
+      setExpandedThreadId(threadId);
+      // A panel already open stays open and shows the new draft in its pending
+      // composer; only a closed panel stays closed (the gutter shows the draft).
+      if (marked && !isPanelOpenRef.current) {
+        setIsPanelOpen(false);
+      } else {
+        setIsPanelOpen(true);
+      }
+    },
+    [requestReplyFocus]
+  );
 
   /** "Comment" on a selection: open the existing thread if it covers the range, else draft. */
   const startCommentOnQuote = useCallback(
@@ -492,13 +517,13 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           )
         : false;
       if (existingId && hasRealThread) {
-        setFocusReplyThreadId(existingId);
         openThread(existingId);
+        requestReplyFocus(existingId);
         return;
       }
       beginDraft(quote);
     },
-    [beginDraft, openThread, commentStore]
+    [beginDraft, openThread, commentStore, requestReplyFocus]
   );
 
   /** "Start a new thread here": always a fresh draft, even on a range that already has one. */
@@ -717,6 +742,28 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     }
   }, [commentStore, refreshPresentThreads]);
 
+  // Remove comment marks left in the live document by an un-posted draft: a
+  // mark whose thread has no comment (and is not a current draft) must not
+  // survive a reload or leaving the page.
+  const stripStaleDraftMarks = useCallback(() => {
+    const editor = getEditor();
+    if (!editor?.getCommentThreadPositions || !editor.removeCommentThread) return;
+    const draftIds = draftIdsRef.current;
+    const threadIdsInDoc = Object.keys(editor.getCommentThreadPositions());
+    const liveThreadIds = new Set<string>();
+    for (const comment of commentStore?.getComments() ?? []) {
+      if (comment.is_deleted) continue;
+      if (comment.thread_id) liveThreadIds.add(comment.thread_id);
+      for (const anchor of comment.anchors ?? []) if (anchor.thread_id) liveThreadIds.add(anchor.thread_id);
+    }
+    for (const threadId of threadIdsInDoc) {
+      if (draftIds.includes(threadId)) continue;
+      if (liveThreadIds.has(threadId)) continue;
+      editor.removeCommentThread(threadId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- draftIdsRef/commentStore read live
+  }, []);
+
   // Subscribe to document changes once the editor is mounted, and run the
   // anchor re-placement pass when comments load or the editor arrives.
   const commentSignature = (commentStore?.getComments() ?? [])
@@ -735,6 +782,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       if (cancelled) return;
       if (!started) {
         started = true;
+        stripStaleDraftMarks();
         refreshPresentThreads();
         void tryReplaceAnchors();
       }
@@ -748,7 +796,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     // `docVersion` is deliberately not a dependency: the subscription lives as
     // long as the editor does, and the re-place pass is gated per thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors]);
+  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors, stripStaleDraftMarks]);
 
   const getAnchorPositions = useCallback((): Record<string, number> => {
     const editor = getEditor();
@@ -1121,6 +1169,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       activeThreadId,
       expandedThreadId,
       focusReplyThreadId,
+      isReplyFocusPending,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
@@ -1172,6 +1221,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       activeThreadId,
       expandedThreadId,
       focusReplyThreadId,
+      isReplyFocusPending,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
