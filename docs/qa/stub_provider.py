@@ -72,6 +72,9 @@ class Handler(BaseHTTPRequestHandler):
           turn can read the file the user attached. The id has the shape the
           server prints; its length varies, so match the whole ``attachment id:``
           token rather than the dashed uuid alone;
+        * ``"arguments": "{\\"document_id\\": \\"$document_id\\"}"`` — the id of
+          the first ``document id: <id>`` the request's messages mention, so a
+          turn can read a stored document with ``document_read``;
         * ``"arguments": "$last_tool_result"`` — the ``text`` of the last
           ``<tool_result>`` in the conversation (the ``read_attachment`` result the
           model just got), so ``create_template`` receives exactly the spec file
@@ -84,6 +87,10 @@ class Handler(BaseHTTPRequestHandler):
         messages = req.get("messages") or []
         att_match = re.search(
             r"attachment id:\s*([0-9A-Za-z_-]+)",
+            " ".join(str(m.get("content") or "") for m in messages),
+        )
+        doc_match = re.search(
+            r"document id:\s*([0-9A-Za-z_-]+)",
             " ".join(str(m.get("content") or "") for m in messages),
         )
 
@@ -120,6 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                     arguments = spec_text
                     Handler.last_spec_text = spec_text
                 arguments = arguments.replace("$attachment_id", att_match.group(1) if att_match else "")
+                arguments = arguments.replace("$document_id", doc_match.group(1) if doc_match else "")
                 merge_env = call.get("merge_env")
                 if isinstance(merge_env, dict) and merge_env:
                     parsed = json.loads(arguments)

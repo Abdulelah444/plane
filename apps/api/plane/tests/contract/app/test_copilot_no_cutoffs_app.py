@@ -41,77 +41,79 @@ def _provider(user, *, context_window, model="gpt-4o", label="stub"):
 
 
 @pytest.mark.contract
-class TestOversizedPasteBecomesAttachment:
+class TestOversizedPasteBecomesDocument:
     @pytest.mark.django_db
     def test_a_message_that_fits_is_sent_whole(self, create_user, workspace):
         provider = _provider(create_user, context_window=128_000)
         content = "x" * 12_000
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], provider
         )
-        assert pasted == []
+        assert documents == []
         assert messages[0]["content"] == content
 
     @pytest.mark.django_db
-    def test_an_oversized_message_becomes_an_attachment(self, create_user, workspace):
+    def test_an_oversized_message_becomes_a_document(self, create_user, workspace):
         provider = _provider(create_user, context_window=1_000)
         content = "x" * 200_000
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], provider
         )
-        assert len(pasted) == 1
-        assert pasted[0]["characters"] == len(content)
-        # The message content is replaced with a note naming the attachment.
-        assert "read_attachment" in messages[0]["content"]
-        assert str(pasted[0]["id"]) in messages[0]["content"]
-        # The attachment is a real FileAsset the model can read.
-        asset = FileAsset.objects.get(pk=pasted[0]["id"])
-        assert asset.entity_type == FileAsset.EntityTypeContext.COPILOT_ATTACHMENT
+        assert len(documents) == 1
+        assert documents[0]["characters"] == len(content)
+        # The message content is replaced with a note naming the document.
+        assert "document_outline" in messages[0]["content"]
+        assert str(documents[0]["id"]) in messages[0]["content"]
+        # No attachment is created for a paste: it lives only in the store.
+        assert FileAsset.objects.filter(
+            user=create_user, entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT
+        ).count() == 0
 
     @pytest.mark.django_db
     def test_two_models_get_different_budgets(self, create_user, workspace):
         small = _provider(create_user, context_window=4_096, model="gpt-4", label="small")
         content = "x" * 20_000  # ~5,000 tokens: fits 200k, not 4k
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], small
         )
-        assert len(pasted) == 1
+        assert len(documents) == 1
 
         large = _provider(create_user, context_window=200_000, model="claude", label="large")
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], large
         )
-        assert pasted == []
+        assert documents == []
         assert messages[0]["content"] == content
 
     @pytest.mark.django_db
     def test_a_200000_character_paste_is_read_in_parts_to_its_last_line(self, create_user, workspace):
-        """A 200,000-character paste becomes an attachment, read in parts to the end."""
-        from plane.utils.copilot_attachment import read_attachment
+        """A 200,000-character paste becomes a document, read in parts to the end."""
+        from plane.utils import copilot_documents
 
         last_line = "THE VERY LAST LINE OF THE PASTE"
         content = "x" * 200_000 + "\n" + last_line
 
         provider = _provider(create_user, context_window=1_000)
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], provider
         )
-        assert len(pasted) == 1
-        attachment_id = pasted[0]["id"]
+        assert len(documents) == 1
+        doc = copilot_documents.resolve_document(create_user, workspace.slug, documents[0]["id"])
 
-        # The attachment is read in parts: page with the cursor until truncated
-        # is false, and the last line is reachable on the final page.
+        # The document is read in parts: page with the cursor until truncated is
+        # false, and the last line is reachable on the final page.
         seen = []
-        cursor = None
+        section_id = documents[0]["outline"][0]["id"]
+        result = copilot_documents.read_section(doc.text, section_id)
+        seen.append(result.get("text") or "")
+        cursor = result.get("cursor")
         for _ in range(200):
-            page = read_attachment(create_user, workspace.slug, attachment_id, cursor=cursor)
-            assert "error" not in page, page
-            seen.append(page.get("text") or "")
-            if not page.get("truncated"):
+            if not cursor:
                 break
-            cursor = page.get("cursor")
-        else:
-            raise AssertionError("the attachment never finished paging")
+            result = copilot_documents.read_cursor(doc.text, cursor)
+            assert "error" not in result, result
+            seen.append(result.get("text") or "")
+            cursor = result.get("cursor")
 
         full = "".join(seen)
         assert last_line in full
@@ -120,55 +122,35 @@ class TestOversizedPasteBecomesAttachment:
 @pytest.mark.contract
 class TestPastedTextIsNotDuplicatedAcrossTurns:
     """The long message stays in the transcript, so every later turn re-sends
-    it: converting it again must reuse the existing attachment, not create a
+    it: converting it again must reuse the existing document, not create a
     duplicate each turn."""
 
     @pytest.mark.django_db
-    def test_the_same_pasted_text_reuses_its_attachment(self, create_user, workspace):
-        from plane.db.models import FileAsset
+    def test_the_same_pasted_text_reuses_its_document(self, create_user, workspace):
+        from plane.db.models import CopilotDocument
 
         provider = _provider(create_user, context_window=1_000)
         content = "z" * 200_000
         messages = [{"role": "user", "content": content}]
 
-        first_messages, first_pasted = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
-        second_messages, second_pasted = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
+        first_messages, first_documents = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
+        second_messages, second_documents = _convert_oversized_messages(create_user, workspace.slug, messages, provider)
 
-        assert len(first_pasted) == len(second_pasted) == 1
-        assert first_pasted[0]["id"] == second_pasted[0]["id"]
+        assert len(first_documents) == len(second_documents) == 1
+        assert first_documents[0]["id"] == second_documents[0]["id"]
         assert first_messages[0]["content"] == second_messages[0]["content"]
-        assert FileAsset.objects.filter(workspace=workspace, attributes__pasted_text=True).count() == 1
+        assert CopilotDocument.objects.filter(session__workspace=workspace).count() == 1
 
     @pytest.mark.django_db
-    def test_a_legacy_row_without_hash_is_only_reused_when_its_content_matches(
-        self, create_user, workspace, monkeypatch
-    ):
-        from plane.db.models import FileAsset
-        from plane.utils import copilot_attachment
-
-        # A legacy pasted row: no stored hash, content "a" * 200,000.
-        legacy = FileAsset.objects.create(
-            attributes={"name": "Pasted text", "type": "text/plain", "size": 200_000, "pasted_text": True},
-            asset="legacy-pasted-text",
-            size=200_000,
-            user=create_user,
-            created_by=create_user,
-            updated_by=create_user,
-            entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
-            workspace=workspace,
-            is_uploaded=True,
-        )
-        monkeypatch.setattr(copilot_attachment, "read_bytes", lambda asset: b"a" * 200_000)
+    def test_a_different_text_of_the_same_size_is_a_new_document(self, create_user, workspace):
+        from plane.db.models import CopilotDocument
 
         provider = _provider(create_user, context_window=1_000)
-        # A DIFFERENT text of the same byte size.
-        content = "b" * 200_000
-        messages, pasted = _convert_oversized_messages(
-            create_user, workspace.slug, [{"role": "user", "content": content}], provider
+        _, first_docs = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": "a" * 200_000}], provider
         )
-
-        assert len(pasted) == 1
-        assert pasted[0]["id"] != str(legacy.id)
-        asset = FileAsset.objects.get(pk=pasted[0]["id"])
-        assert asset.attributes.get("pasted_text") is True
-        assert asset.attributes.get("pasted_hash") != legacy.attributes.get("pasted_hash")
+        _, second_docs = _convert_oversized_messages(
+            create_user, workspace.slug, [{"role": "user", "content": "b" * 200_000}], provider
+        )
+        assert first_docs[0]["id"] != second_docs[0]["id"]
+        assert CopilotDocument.objects.filter(session__workspace=workspace).count() == 2

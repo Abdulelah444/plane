@@ -94,8 +94,8 @@ def _sanitize_messages(raw) -> tuple[list[dict] | None, str | None]:
     no fixed message cap — so the worker can budget it against the provider's
     context window and summarise the older turns, instead of silently dropping
     them. A message is never cut mid-word: it is kept whole, and a user message
-    too large for the model's input is turned into a chat attachment (see
-    :func:`_attachment_for_oversized_message`) instead.
+    too large for the model's input is turned into a stored document (see
+    :func:`_convert_oversized_messages`) instead.
     """
     if not isinstance(raw, list) or not raw:
         return None, "messages is required"
@@ -133,130 +133,21 @@ def _message_fits(content: str, provider) -> bool:
     return estimate_tokens(content) <= conversation_budget(provider)
 
 
-def _attachment_for_oversized_message(user, slug: str, content: str) -> dict | None:
-    """Store an oversized pasted message as a chat attachment, or ``None``.
-
-    The pasted text is written as a ``FileAsset`` (``COPILOT_ATTACHMENT``) on the
-    user's active session, exactly like a dropped file, so ``session_attachments``
-    lists it on every turn and the model reads it through ``read_attachment``
-    (paged). Returns the compact ``{id, name, type, size, characters}`` entry the
-    client shows as a "Pasted text, N characters" chip; ``None`` when storage
-    fails, so the caller can fall back to sending the text inline.
-    """
-    from uuid import uuid4
-
-    from django.core.files.base import ContentFile
-
-    from plane.utils.path_validator import sanitize_filename
-
-    workspace = Workspace.objects.filter(slug=slug).first()
-    if workspace is None:
-        return None
-    session = CopilotSession.objects.filter(
-        user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
-    ).first()
-    if session is None:
-        session = CopilotSession.objects.create(workspace=workspace, user=user)
-
-    import hashlib
-
-    from plane.utils.copilot_attachment import read_bytes
-
-    name = "Pasted text"
-    data = content.encode("utf-8")
-    pasted_hash = hashlib.sha256(data).hexdigest()
-    # Reuse the attachment when this chat already holds the same pasted text: a
-    # long message stays in the transcript, so every later turn would otherwise
-    # create a duplicate attachment.
-    for existing in FileAsset.objects.filter(
-        session=session,
-        entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
-        user=user,
-        workspace=workspace,
-        is_deleted=False,
-        is_uploaded=True,
-    ).order_by("created_at"):
-        existing_attrs = existing.attributes or {}
-        if not existing_attrs.get("pasted_text"):
-            continue
-        # Match only on the content hash. A legacy row saved before the hash
-        # existed is hashed from its stored bytes and matched only if equal —
-        # never by size, which would let a different text of the same size be
-        # replaced by the old one.
-        existing_hash = existing_attrs.get("pasted_hash")
-        if not existing_hash:
-            stored = read_bytes(existing) if existing.asset else None
-            if stored is None:
-                continue
-            existing_hash = hashlib.sha256(stored).hexdigest()
-        if existing_hash != pasted_hash:
-            continue
-        needs_backfill = (
-            not existing_attrs.get("pasted_hash")
-            or existing_attrs.get("characters") != len(content)
-        )
-        if needs_backfill:
-            existing.attributes = {
-                **existing_attrs,
-                "pasted_hash": existing_hash,
-                "characters": len(content),
-            }
-            existing.save(update_fields=["attributes"])
-        return {
-            "id": str(existing.id),
-            "name": existing_attrs.get("name") or name,
-            "type": "text/plain",
-            "size": existing_attrs.get("size") or len(data),
-            "characters": len(content),
-        }
-
-    asset = FileAsset.objects.create(
-        attributes={
-            "name": name,
-            "type": "text/plain",
-            "size": len(data),
-            "pasted_text": True,
-            "pasted_hash": pasted_hash,
-            "characters": len(content),
-        },
-        asset=f"{uuid4().hex}-pasted-text",
-        size=len(data),
-        user=user,
-        created_by=user,
-        updated_by=user,
-        entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT,
-        workspace=workspace,
-        session=session,
-    )
-    try:
-        asset.asset.save(sanitize_filename(name) or "pasted-text", ContentFile(data), save=False)
-        asset.is_uploaded = True
-        asset.save(update_fields=["asset", "is_uploaded"])
-    except Exception as exc:  # noqa: BLE001 - storage failure falls back to inline
-        log_exception(exc)
-        asset.delete()
-        return None
-    return {
-        "id": str(asset.id),
-        "name": name,
-        "type": "text/plain",
-        "size": len(data),
-        "characters": len(content),
-    }
-
-
 def _convert_oversized_messages(user, slug: str, messages: list[dict], provider) -> tuple[list[dict], list[dict]]:
-    """Turn any user message too large for the model into a chat attachment.
+    """Turn any user message too large for the model into a stored document.
 
-    Each oversized user message is stored as a ``FileAsset`` and its content is
-    replaced with a one-line note naming the attachment, so the model reads the
-    full text through ``read_attachment`` instead of receiving a silent cut. The
-    returned attachment entries are what the client shows as "Pasted text, N
-    characters" chips. A message that cannot be stored (storage failure) is left
-    whole, so the user's words are never dropped.
+    Each oversized user message is stored as a side document and its content is
+    replaced with a one-line note naming the document, so the model reads the
+    full text through `document_outline` / `document_read` / `document_find` /
+    `document_quote` instead of receiving a silent cut. The returned document
+    entries are what the client shows as document chips. A message that cannot
+    be stored (storage failure) is left whole, so the user's words are never
+    dropped.
     """
+    from plane.utils import copilot_documents
+
     converted: list[dict] = []
-    pasted: list[dict] = []
+    documents: list[dict] = []
     for message in messages:
         if message.get("role") != "user" or not isinstance(message.get("content"), str):
             converted.append(message)
@@ -265,33 +156,27 @@ def _convert_oversized_messages(user, slug: str, messages: list[dict], provider)
         if _message_fits(content, provider):
             converted.append(message)
             continue
-        attachment = _attachment_for_oversized_message(user, slug, content)
-        if attachment is None:
+        try:
+            document = copilot_documents.register_text(user, slug, "Pasted text", content)
+        except Exception:  # noqa: BLE001 - a storage failure falls back to inline
+            document = None
+        if document is None:
             # Storage failed: keep the text whole rather than dropping it.
             converted.append(message)
             continue
-        pasted.append(attachment)
-        # Also register the paste as a side document so the model can navigate it
-        # with document_outline / document_read / document_find / document_quote,
-        # never reading it front to back. Best-effort: a document registration
-        # failure keeps the attachment path above.
-        try:
-            from plane.utils import copilot_documents
-
-            copilot_documents.register_text(user, slug, "Pasted text", content)
-        except Exception:  # noqa: BLE001 - the attachment still carries the text
-            pass
+        documents.append(document)
         converted.append(
             {
                 "role": "user",
                 "content": (
-                    f"I pasted a long text ({len(content):,} characters). It is attached to this chat as "
-                    f"\"{attachment['name']}\" (attachment id: {attachment['id']}). Read it with "
-                    f"`read_attachment` before answering."
+                    f"I pasted a long text ({len(content):,} characters). It is stored as a document "
+                    f"(document id: {document['id']}) with an outline. Read it by starting with "
+                    f"`document_outline`, then `document_read` one section at a time, `document_find` "
+                    f"for a passage, or `document_quote` to copy text word for word."
                 ),
             }
         )
-    return converted, pasted
+    return converted, documents
 
 
 def _enqueue_turn(request, slug, kind, payload) -> CopilotTurn:
@@ -481,9 +366,9 @@ class CopilotStreamEndpoint(BaseAPIView):
             return problem
 
         # A user message too large for the model's input is never cut: it becomes
-        # a chat attachment the model reads through ``read_attachment``. The
-        # message content is replaced with a one-line note naming the attachment.
-        messages, pasted_attachments = _convert_oversized_messages(request.user, slug, messages, provider)
+        # a side document the model navigates with the document tools. The
+        # message content is replaced with a one-line note naming the document.
+        messages, _pasted_documents = _convert_oversized_messages(request.user, slug, messages, provider)
 
         # Refuse a turn that would spend the day's token budget before enqueuing,
         # so the user sees the clear error immediately instead of a dead turn.
@@ -525,7 +410,7 @@ class CopilotStreamEndpoint(BaseAPIView):
             },
         )
         return Response(
-            {"turn_id": str(turn.id), "pasted_attachments": pasted_attachments, "documents": documents},
+            {"turn_id": str(turn.id), "documents": documents},
             status=status.HTTP_201_CREATED,
         )
 

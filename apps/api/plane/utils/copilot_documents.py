@@ -377,14 +377,22 @@ def register_text(user, slug: str, name: str, text: str) -> Optional[dict]:
     """Store ``text`` as a document on the user's live session, returning its entry.
 
     Nothing here paraphrases or pages: the full text is written once and the
-    outline precomputed. ``None`` when there is no session to attach it to.
+    outline precomputed. Reuses an existing document whose text is identical (the
+    oversized pasted message is re-sent every turn, and a repeated large tool
+    result should not be stored twice). ``None`` when there is no session.
     """
+    import hashlib
+
     from plane.db.models import CopilotDocument
 
     text = text or ""
     session = session_for(user, slug)
     if session is None:
         return None
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    for existing in CopilotDocument.objects.filter(session=session, characters=len(text)).only("id", "text"):
+        if hashlib.sha256(existing.text.encode("utf-8")).hexdigest() == digest:
+            return document_entry(existing)
     document = CopilotDocument.objects.create(
         session=session,
         name=(name or "Document").strip()[:255] or "Document",

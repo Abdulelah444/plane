@@ -19,7 +19,6 @@ from plane.db.models import CopilotDocument, CopilotSession, FileAsset
 from plane.utils.ai_provider import ResolvedAIProvider
 from plane.utils.copilot_documents import register_text, resolve_document, session_documents
 
-
 def _provider(create_user, context_window=128_000, model="stub-model"):
     from plane.db.models import UserAIProvider
     from plane.license.utils.encryption import encrypt_data
@@ -46,30 +45,43 @@ def _provider(create_user, context_window=128_000, model="stub-model"):
 @pytest.mark.contract
 class TestOversizedMessageBecomesDocument:
     @pytest.mark.django_db
-    def test_an_oversized_message_becomes_a_document_and_an_attachment(self, create_user, workspace):
+    def test_an_oversized_message_becomes_a_document_not_an_attachment(self, create_user, workspace):
         provider = _provider(create_user, context_window=1_000)
         content = "## Section 1\nblock one\n\n## Section 2\nblock two\n" + ("x" * 40_000)
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], provider
         )
-        assert len(pasted) == 1
-        documents = session_documents(create_user, workspace.slug)
+        # A document is registered, and only a document — no FileAsset.
         assert len(documents) == 1
         assert documents[0]["name"] == "Pasted text"
         assert documents[0]["characters"] == len(content)
+        assert FileAsset.objects.filter(
+            user=create_user, entity_type=FileAsset.EntityTypeContext.COPILOT_ATTACHMENT
+        ).count() == 0
+        # The note points at the document tools, not read_attachment.
+        assert "document_outline" in messages[0]["content"]
+        assert "read_attachment" not in messages[0]["content"]
         # The document's outline lists every heading, so the model can navigate.
-        assert any(item["id"] == "h1" for item in documents[0]["outline"])
+        assert any(item["id"] == "h1" for item in session_documents(create_user, workspace.slug)[0]["outline"])
 
     @pytest.mark.django_db
     def test_a_message_that_fits_is_sent_whole_and_registers_no_document(self, create_user, workspace):
         provider = _provider(create_user, context_window=128_000)
         content = "Short message, no document needed."
-        messages, pasted = _convert_oversized_messages(
+        messages, documents = _convert_oversized_messages(
             create_user, workspace.slug, [{"role": "user", "content": content}], provider
         )
-        assert pasted == []
+        assert documents == []
         assert messages[0]["content"] == content
         assert session_documents(create_user, workspace.slug) == []
+
+    @pytest.mark.django_db
+    def test_repeated_oversized_paste_is_not_stored_twice(self, create_user, workspace):
+        provider = _provider(create_user, context_window=1_000)
+        content = "## Section 1\nblock one\n" + ("x" * 20_000)
+        for _ in range(2):
+            _convert_oversized_messages(create_user, workspace.slug, [{"role": "user", "content": content}], provider)
+        assert len(session_documents(create_user, workspace.slug)) == 1
 
 
 @pytest.mark.contract
@@ -112,6 +124,18 @@ class TestDocumentToolsRegisteredAndInstructed:
             tool = registry.get(name)
             assert tool is not None, f"{name} is not registered"
             assert tool.is_read, f"{name} should be a read tool"
+
+    def test_a_turn_with_documents_offers_the_document_tools(self):
+        from plane.utils.ai_copilot import tool_schemas
+
+        names = {schema["function"]["name"] for schema in tool_schemas(set(), None, {"documents"})}
+        assert {"document_outline", "document_read", "document_find", "document_quote"} <= names
+
+    def test_a_turn_without_documents_does_not_offer_the_document_tools(self):
+        from plane.utils.ai_copilot import tool_schemas
+
+        names = {schema["function"]["name"] for schema in tool_schemas(set(), None, set())}
+        assert "document_outline" not in names
 
     def test_the_system_prompt_carries_the_workflow_rules(self):
         from plane.utils.ai_copilot import SYSTEM_PROMPT

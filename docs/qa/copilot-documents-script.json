@@ -1,0 +1,44 @@
+{
+  "reads": {
+    "match": "stored as a document",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_stub_doc_read",
+                  "name": "document_read",
+                  "arguments": "{\"doc_id\": \"$document_id\", \"section\": \"h4\"}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I read section 4 of the pasted text."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "ok"
+        }
+      }
+    ]
+  }
+}

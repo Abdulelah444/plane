@@ -833,6 +833,8 @@ def run_read_tool(user, slug: str, name: str, args: dict) -> dict:
     if entry is None or entry.run is None:
         closest = _closest_tool_names(name)
         hint = f" Did you mean {', '.join(closest)}?" if closest else ""
+        if name.startswith("document_"):
+            hint = ' Call `load_tools` with area "documents" to load the document tools.'
         return {"error": f"Unknown tool: {name}.{hint}"}
     return entry.run(user, slug, args)
 
@@ -968,6 +970,27 @@ def _store_large_read(user, slug: str, tool: str, args: dict, result: dict, cap:
         f"section, `document_find` for a passage, or `document_quote` to copy it verbatim."
     )
     return trimmed
+
+
+#: The tools that operate on a stored document, so a step line can carry the
+#: document/section the panel should highlight in the document's side pane.
+DOCUMENT_TOOL_NAMES = ("document_outline", "document_read", "document_find", "document_quote")
+
+
+def _document_step_fields(tool: str, args: dict) -> dict:
+    """Extra fields for a document tool's ``step`` event, for the View pane.
+
+    Carries ``document_id`` (every document tool) and ``section`` (read/quote,
+    whose step highlights one row of the outline), so the panel never has to
+    parse a human-facing line back into an outline id.
+    """
+    if not isinstance(args, dict) or tool not in DOCUMENT_TOOL_NAMES:
+        return {}
+    fields: dict = {"document_id": args.get("doc_id")}
+    section = args.get("section")
+    if tool in ("document_read", "document_quote") and isinstance(section, str) and section:
+        fields["section"] = section
+    return fields
 
 
 def execute_action(user, slug: str, tool: str, args: dict) -> dict:
@@ -3203,6 +3226,7 @@ def _loop(
                         # The tool that ran, so the panel can hide an internal
                         # one (``load_tools``) instead of narrating the plumbing.
                         "tool": item["call"]["name"],
+                        **_document_step_fields(item["call"]["name"], item["args"]),
                         **({"internal": True} if item["call"]["name"] == "load_tools" else {}),
                     }
                     read_span = start_tool_span(item["call"]["name"], item["args"])
@@ -3246,6 +3270,7 @@ def _loop(
                     ),
                     "call_id": item["call"].get("id"),
                     "tool": item["call"]["name"],
+                    **_document_step_fields(item["call"]["name"], item["args"]),
                     **({"internal": True} if item["call"]["name"] == "load_tools" else {}),
                 }
                 read_span = start_tool_span(item["call"]["name"], item["args"])
@@ -3517,6 +3542,10 @@ def _propose_turn(
             disabled_tools=disabled_tools,
             cap=cap,
             context=context,
+            # A conversation with stored documents gets the document tools
+            # offered up front, so the model navigates them without first
+            # having to discover `load_tools("documents")`.
+            loaded_areas={"documents"} if session_documents else None,
             max_tokens=getattr(provider, "max_tokens", None),
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
             origin=origin,
@@ -3721,6 +3750,8 @@ def _resume_turn(
     # as a read result, so re-derive the areas it loaded: the continuation keeps
     # those tools available, exactly as the pre-approval rounds did.
     loaded_areas = _loaded_areas_from_turn(turn)
+    if session_documents:
+        loaded_areas.add("documents")
 
     with turn_span(slug=slug, kind="resume", model=provider.model, user_id=getattr(user, "pk", None)):
         for event in run_loop(

@@ -641,7 +641,15 @@ export type TAICopilotStreamEvent = {
   | { type: "text_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
   | { type: "reasoning_done"; seconds?: number }
-  | { type: "step"; text: string; call_id?: string; tool?: string; internal?: boolean }
+  | {
+      type: "step";
+      text: string;
+      call_id?: string;
+      tool?: string;
+      internal?: boolean;
+      document_id?: string;
+      section?: string;
+    }
   | {
       type: "tool_result";
       tool: string;

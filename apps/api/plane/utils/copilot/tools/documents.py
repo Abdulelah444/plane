@@ -356,9 +356,11 @@ TOOLS = [
     ),
     _doc_tool(
         "document_find",
-        "Find passages in a stored document that match a query, exact words or "
-        "close in meaning. Each match carries its section id and a literal "
-        "excerpt, so you can then read or quote that section.",
+        "Find passages in a stored document that match a query. Exact-word "
+        "matches are reported first; when none match, a meaning match is "
+        "reported by word overlap, which is approximate — not semantic search. "
+        "Each match carries its section id and a literal excerpt, so you can "
+        "then read or quote that section.",
         _run_document_find,
         _activity_document_find,
     ),
