@@ -672,21 +672,8 @@ def _validate_create_template(user, slug, args):
     fields, error, _changes = copilot_template_admin.validate_template_write(project, args)
     if error:
         return error
-    sections = args.get("sections") or []
-    if not isinstance(sections, list):
-        return "sections must be a list of section objects."
-    keys: set[str] = set()
-    for index, raw in enumerate(sections):
-        if not isinstance(raw, dict):
-            return f"sections[{index}] must be an object."
-        section_fields, problems = copilot_template_admin.validate_section(raw, section_keys=keys, creating=True)
-        if problems:
-            return f"sections[{index}]: " + copilot_template_admin._problems_message(problems)
-        key = section_fields.get("key") or copilot_template_admin.slugify_heading(section_fields["heading"])
-        if key in keys:
-            return f'A section with the key "{key}" already exists in this template.'
-        keys.add(key)
-    return None
+    _prepared, error = copilot_template_admin.prepared_sections(args.get("sections") or [])
+    return error
 
 
 def _validate_update_template(user, slug, args):
@@ -741,7 +728,10 @@ def _validate_add_template_section(user, slug, args):
         return error
     keys = {section.key for section in copilot_template_admin.live_sections(template)}
     fields, problems = copilot_template_admin.validate_section(
-        args, section_keys=keys | {str(args.get("key") or "").strip().lower()}, creating=True
+        args,
+        section_keys=keys | {str(args.get("key") or "").strip().lower()},
+        creating=True,
+        extra_allowed=copilot_template_admin._ADD_SECTION_ARGS,
     )
     if problems:
         return copilot_template_admin._problems_message(problems)
@@ -765,6 +755,8 @@ def _validate_update_template_section(user, slug, args):
     section, error = _section_for(template, args)
     if error:
         return error
+    if args.get("order") is not None:
+        return "A section's order is set with reorder_template_sections, not here."
     # A key cannot change once saved: refs point at it, so a different key is
     # reported clearly and the existing key is kept. First assignment on a
     # section with no key is still allowed, unless another section already
@@ -773,10 +765,7 @@ def _validate_update_template_section(user, slug, args):
     if requested_key is not None:
         requested = str(requested_key or "").strip().lower()
         if section.key and requested != section.key:
-            return (
-                f'The key "{section.key}" is stable: cross-section refs point at it, so the existing '
-                f'key "{section.key}" is kept unchanged. Delete the section and add a new one to change it.'
-            )
+            return copilot_template_admin._stable_key_message(section.key)
         if (
             not section.key
             and requested
@@ -784,7 +773,9 @@ def _validate_update_template_section(user, slug, args):
         ):
             return f'A section with the key "{requested}" already exists in this template.'
     keys = {item.key for item in copilot_template_admin.live_sections(template) if item.key}
-    fields, problems = copilot_template_admin.validate_section(args, section_keys=keys, creating=False)
+    fields, problems = copilot_template_admin.validate_section(
+        args, section_keys=keys, creating=False, extra_allowed=copilot_template_admin._UPDATE_SECTION_ARGS
+    )
     if problems:
         return copilot_template_admin._problems_message(problems)
     if not fields:
@@ -1083,24 +1074,25 @@ SECTION_FIELDS = {
     "blocks": {
         "type": "array",
         "description": (
-            "The typed output shape, in order. Known types: prose; list; checklist "
-            "(fixed_items); table (columns: [{key,label,ref?}], min_rows?, row_id_prefix?); "
-            "cards (id_prefix?, title_label?, fields: [{key,label,kind: text|list|table,ref?}]); "
-            "coverage (from_column, to_column, source_block?); relations (needs_column, "
-            "gives_column, what_column); open_items and checks (built by code); and the three "
-            "visual blocks html / mermaid / chart. "
-            'A `ref` points at another section as \\"<key>.<field>\\". An empty list means free '
-            "text (Markdown).\n"
-            "A VISUAL block says what the picture is, so the generator can draw it: "
-            '{type: \\"html\\", title?, kind: \\"html\\"|\\"mermaid\\"|\\"chart\\", prompt: '
-            '\\"what the visual must show, in words\\", allow_scripts?, allow_api?, min_height?, '
-            "enabled?}. `kind` picks what the model writes — an interactive document, a Mermaid "
-            "diagram or a chart — and `prompt` is the instruction it gets (a block with neither is "
-            "ignored unless `enabled` is true). For kind html: `allow_scripts` defaults to true "
-            "(the document runs in a sandboxed frame, never same-origin), `allow_api` defaults to "
-            "false and grants READ-ONLY, allow-listed API access, and `min_height` is the frame's "
-            "starting height in px. A mermaid or chart block takes the same fields except `kind` "
-            "(its type is its kind)."
+            'The typed output shape, in order. Every block is an object with `type` (one of the '
+            'names below) and an optional `title`; an empty list means free text (Markdown). A '
+            '`ref` points at another section as "<key>.<field>".\n'
+            "- prose: type, title, exact_lines (answer in exactly this many lines), max_lines (at most).\n"
+            "- list: type, title, min_items.\n"
+            "- checklist: type, title, min_items, fixed_items (always-present strings).\n"
+            '- table: type, title, columns, min_rows, fixed_first_rows, row_id_prefix (assigns ids like "R1"), '
+            'role ("tasks" marks a task list). Each column: key, label, ref, optional.\n'
+            "- cards: type, title, id_prefix, title_label, min_cards, fields. Each card field: key, label, "
+            "kind (text|list|table), ref, columns (when kind is table, each with key, label, ref, optional), "
+            "optional, min_items.\n"
+            "- coverage: type, title, source_block (index of a sibling table), from_column, to_column, "
+            "rows_label, columns_label.\n"
+            "- relations: type, title, needs_column, gives_column, what_column, source_block, self (the label "
+            'text naming this module in the diagram, e.g. "This module").\n'
+            "- open_items: type, title (built by code). checks: type, title (built by code).\n"
+            "- html: type, title, kind (html|mermaid|chart), prompt (what the visual must show, in words), "
+            "allow_scripts, allow_api, min_height, enabled.\n"
+            "- mermaid: type, title, prompt, min_height. chart: type, title, prompt, min_height."
         ),
         "items": {"type": "object"},
     },
@@ -1117,9 +1109,11 @@ SECTION_FIELDS = {
     "rules": {
         "type": "array",
         "description": (
-            "Structured checks that produce flags for a person to judge: "
-            "[{kind: covered_by|has_at_least_one|appears_exactly_once, from, field, to, "
-            "target_field?, link_field?, kind_field?, kind_value?, label}]"
+            "Structured checks that produce flags for a person to judge. Each rule is an object with: "
+            "kind (covered_by | has_at_least_one | appears_exactly_once), id (optional stable id), "
+            "from (source section key), field (the field to match), to (target section key), "
+            "target_field, link_field, kind_field, kind_value, source_id_field, case_label (the words "
+            "naming the case in a covered_by rule's message), label (human summary)."
         ),
         "items": {"type": "object"},
     },

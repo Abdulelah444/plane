@@ -58,12 +58,15 @@ _SECTION_FIELDS = ("heading", "key", "placeholder", "prompt", "blocks", "source"
 #: The fields of a template itself, in the order the authoring tools document.
 _TEMPLATE_FIELDS = ("name", "kind", "description", "rules", "icon", "is_default", "sort_order")
 
-#: Tool-level keys a section write may carry alongside the section fields (the
-#: references and position the tool uses, never a section field). Kept here so
-#: ``validate_section`` can reject a genuinely unknown key while the add/update
-#: section tools still hand it their full argument list.
-_TOOL_SECTION_ARGS = frozenset(
-    {"project_id", "template_id", "template", "template_ref", "section_id", "section", "section_key", "order"}
+#: Tool-level keys a section *add* may carry alongside the section fields. A
+#: key outside this set and ``_SECTION_FIELDS`` is rejected, so a section can
+#: never silently drop a field.
+_ADD_SECTION_ARGS = frozenset({"project_id", "template_id", "template", "template_ref", "order"})
+
+#: Tool-level keys a section *update* carries: the same references, minus
+#: ``order`` (an update has no position; reordering is its own tool).
+_UPDATE_SECTION_ARGS = frozenset(
+    {"project_id", "template_id", "template", "template_ref", "section_id", "section", "section_key"}
 )
 
 
@@ -75,7 +78,9 @@ def _unknown_args(args: dict, allowed) -> list[str]:
 
 
 #: The rule fields a structured rule may carry: a kind, the refs it reads, and
-#: the words that make a flag read plainly.
+#: the words that make a flag read plainly. ``source_id_field`` and
+#: ``case_label`` are read by :mod:`plane.utils.template_rules` (a
+#: ``covered_by`` rule), so they must be accepted and documented.
 RULE_FIELDS = (
     "id",
     "kind",
@@ -86,6 +91,8 @@ RULE_FIELDS = (
     "link_field",
     "kind_field",
     "kind_value",
+    "source_id_field",
+    "case_label",
     "label",
 )
 
@@ -329,7 +336,10 @@ def _template_fields(args, *, creating: bool) -> tuple[dict, Optional[str]]:
 
     icon = args.get("icon")
     if icon is not None:
-        fields["icon"] = str(icon).strip()[:255]
+        icon = str(icon).strip()
+        if len(icon) > 255:
+            return {}, "The template icon is longer than 255 characters."
+        fields["icon"] = icon
 
     if args.get("is_default") is not None:
         if not isinstance(args.get("is_default"), bool):
@@ -457,6 +467,56 @@ def _problem(path: str, message: str) -> dict:
     return {"path": path, "message": message}
 
 
+def _check_ref(problems: list[dict], value, where: str, section_keys: Optional[set[str]]) -> None:
+    """One ``ref`` field checked: it must name ``<section-key>.<field>`` in this template."""
+    if not value:
+        return
+    text = str(value)
+    section_key = text.split(".", 1)[0] if "." in text else ""
+    if "." not in text or not section_key:
+        problems.append(_problem(where, f'A ref "{text}" must look like "section-key.field".'))
+    elif section_keys is not None and section_key not in section_keys:
+        problems.append(
+            _problem(
+                where,
+                f'A ref "{text}" names no section of this template'
+                + (f" (its sections are: {', '.join(sorted(section_keys))})" if section_keys else ""),
+            )
+        )
+
+
+def _column_problems(columns, where: str, section_keys: Optional[set[str]]) -> list[dict]:
+    """Checks for one list of table columns (a table block, or a table card field)."""
+    problems: list[dict] = []
+    if not isinstance(columns, list) or not columns:
+        problems.append(_problem(where, "A table needs columns (at least one)."))
+        return problems
+    seen: set[str] = set()
+    for column_index, column in enumerate(columns):
+        at = f"{where}[{column_index}]"
+        if not isinstance(column, dict):
+            problems.append(_problem(at, "Each column must be an object."))
+            continue
+        key = str(column.get("key") or "").strip()
+        if not key:
+            problems.append(_problem(f"{at}.key", "Each column needs a key."))
+        elif key in seen:
+            problems.append(_problem(f"{at}.key", f'Column key "{key}" is used twice.'))
+        seen.add(key)
+        unknown = [name for name in column if name not in _COLUMN_FIELDS]
+        if unknown:
+            problems.append(
+                _problem(
+                    f"{at}.{unknown[0]}",
+                    f'A column has no field "{unknown[0]}". It accepts: {", ".join(_COLUMN_FIELDS)}.',
+                )
+            )
+        _check_ref(problems, column.get("ref"), f"{at}.ref", section_keys)
+        if column.get("optional") is not None and not isinstance(column.get("optional"), bool):
+            problems.append(_problem(f"{at}.optional", "optional must be true or false."))
+    return problems
+
+
 def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list[dict]:
     """Problems with one block descriptor (empty when the renderer can use it)."""
     known = _block_types()
@@ -481,22 +541,6 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                 f'A {btype} block has no field "{unknown[0]}". Fields it accepts: {", ".join(allowed)}.',
             )
         )
-
-    def check_ref(value, where):
-        if not value:
-            return
-        text = str(value)
-        section_key = text.split(".", 1)[0] if "." in text else ""
-        if "." not in text or not section_key:
-            problems.append(_problem(where, f'A ref "{text}" must look like "section-key.field".'))
-        elif section_keys is not None and section_key not in section_keys:
-            problems.append(
-                _problem(
-                    where,
-                    f'A ref "{text}" names no section of this template'
-                    + (f" (its sections are: {', '.join(sorted(section_keys))})" if section_keys else ""),
-                )
-            )
 
     for name in ("min_items", "min_rows", "min_cards", "exact_lines", "max_lines", "min_height"):
         if block.get(name) is not None and not isinstance(block.get(name), int):
@@ -525,33 +569,7 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
             problems.append(_problem(f"{path}.fixed_items", "fixed_items must be a list of strings."))
 
     if btype == "table":
-        columns = block.get("columns")
-        if not isinstance(columns, list) or not columns:
-            problems.append(_problem(f"{path}.columns", "A table needs columns (at least one)."))
-        else:
-            seen = set()
-            for column_index, column in enumerate(columns):
-                where = f"{path}.columns[{column_index}]"
-                if not isinstance(column, dict):
-                    problems.append(_problem(where, "Each column must be an object."))
-                    continue
-                key = str(column.get("key") or "").strip()
-                if not key:
-                    problems.append(_problem(f"{where}.key", "Each column needs a key."))
-                elif key in seen:
-                    problems.append(_problem(f"{where}.key", f'Column key "{key}" is used twice.'))
-                seen.add(key)
-                unknown = [name for name in column if name not in _COLUMN_FIELDS]
-                if unknown:
-                    problems.append(
-                        _problem(
-                            f"{where}.{unknown[0]}",
-                            f'A column has no field "{unknown[0]}". It accepts: {", ".join(_COLUMN_FIELDS)}.',
-                        )
-                    )
-                check_ref(column.get("ref"), f"{where}.ref")
-                if column.get("optional") is not None and not isinstance(column.get("optional"), bool):
-                    problems.append(_problem(f"{where}.optional", "optional must be true or false."))
+        problems.extend(_column_problems(block.get("columns"), f"{path}.columns", section_keys))
         first_rows = block.get("fixed_first_rows")
         if first_rows is not None and not (
             isinstance(first_rows, list) and all(isinstance(row, dict) for row in first_rows)
@@ -586,29 +604,41 @@ def _validate_block(index: int, block, section_keys: Optional[set[str]]) -> list
                 kind = field.get("kind", "text")
                 if kind not in _FIELD_KINDS:
                     problems.append(_problem(f"{where}.kind", f"kind must be one of: {', '.join(_FIELD_KINDS)}."))
-                if kind == "table" and not (isinstance(field.get("columns"), list) and field.get("columns")):
-                    problems.append(_problem(f"{where}.columns", "A table field needs columns."))
+                if kind == "table":
+                    # The columns of a table field are checked exactly like a table
+                    # block's, so a typo ("widht") cannot survive to rendering.
+                    problems.extend(_column_problems(field.get("columns"), f"{where}.columns", section_keys))
                 if field.get("optional") is not None and not isinstance(field.get("optional"), bool):
                     problems.append(_problem(f"{where}.optional", "optional must be true or false."))
                 if field.get("min_items") is not None and not isinstance(field.get("min_items"), int):
                     problems.append(_problem(f"{where}.min_items", "min_items must be a whole number."))
-                check_ref(field.get("ref"), f"{where}.ref")
+                _check_ref(problems, field.get("ref"), f"{where}.ref", section_keys)
 
     return problems
 
 
-def validate_section(args: dict, *, section_keys: Optional[set[str]], creating: bool) -> tuple[dict, list[dict]]:
+def validate_section(
+    args: dict,
+    *,
+    section_keys: Optional[set[str]],
+    creating: bool,
+    extra_allowed: frozenset[str] = frozenset(),
+) -> tuple[dict, list[dict]]:
     """``(fields, problems)`` for a section write.
 
     ``section_keys`` is every live key of the template (the section itself
     included), used to point a bad ``ref`` at the keys that do exist.
+    ``extra_allowed`` is the tool-level keys (``project_id``, references,
+    ``order``) the caller itself consumes; a section nested under
+    ``create_template`` passes none, so only section fields are accepted.
     """
     problems: list[dict] = []
     fields: dict = {}
 
     # A key that names no section field would be dropped silently: a model
-    # writing "prompt_text" or "blocks:" must hear about it, not store nothing.
-    unknown = _unknown_args(args, set(_SECTION_FIELDS) | _TOOL_SECTION_ARGS)
+    # writing "prompt_text" or a stray reference must hear about it, not store
+    # nothing.
+    unknown = _unknown_args(args, set(_SECTION_FIELDS) | extra_allowed)
     if unknown:
         unknown_text = ", ".join(f'"{name}"' for name in unknown)
         problems.append(
@@ -736,6 +766,50 @@ def _key_clash(template, key: str, *, exclude_id=None) -> bool:
     return queryset.exists()
 
 
+def _stable_key_message(key: str) -> str:
+    """The one message both the precheck and the write return when a key cannot change."""
+    return (
+        f'The key "{key}" is stable: cross-section refs point at it, so the existing key "{key}" '
+        "is kept unchanged. Delete the section and add a new one to change it."
+    )
+
+
+def _section_key(raw: dict) -> str:
+    """A section's key from its arguments — the explicit key, else its slugged heading."""
+    key = str(raw.get("key") or "").strip().lower()
+    return key or slugify_heading(raw.get("heading"))
+
+
+def prepared_sections(sections_raw):
+    """``(prepared, error)`` for a template's sections, refs checked against every key.
+
+    The keys are all computed before any section is validated, so a ``ref`` may
+    point at a *later* section, or at the section itself, exactly as ``rows`` and
+    ``rules`` allow in a saved template. A ref to a key that does not exist is
+    still an error. Neither the precheck nor the write keeps its own copy of this
+    loop — this is the single source.
+    """
+    if not isinstance(sections_raw, list):
+        return None, "sections must be a list of section objects."
+    keys: list[str] = []
+    for index, raw in enumerate(sections_raw):
+        if not isinstance(raw, dict):
+            return None, f"sections[{index}] must be an object."
+        key = _section_key(raw)
+        if key in keys:
+            return None, f'A section with the key "{key}" already exists in this template.'
+        keys.append(key)
+
+    all_keys = set(keys)
+    prepared: list[dict] = []
+    for index, raw in enumerate(sections_raw):
+        section_fields, problems = validate_section(raw, section_keys=all_keys, creating=True)
+        if problems:
+            return None, f"sections[{index}]: " + _problems_message(problems)
+        prepared.append({**section_fields, "key": keys[index]})
+    return prepared, None
+
+
 def _next_order(template) -> int:
     orders = [section.order for section in live_sections(template)]
     return (max(orders) + 1) if orders else 0
@@ -757,24 +831,9 @@ def create_template(project: Project, user, args: dict) -> dict:
     if error:
         return {"error": error}
 
-    sections_raw = args.get("sections") or []
-    if not isinstance(sections_raw, list):
-        return {"error": "sections must be a list of section objects."}
-    # Validate every section before anything is written, so a bad block in the
-    # last one cannot leave a half-built template behind.
-    prepared: list[dict] = []
-    keys: set[str] = set()
-    for index, raw in enumerate(sections_raw):
-        if not isinstance(raw, dict):
-            return {"error": f"sections[{index}] must be an object."}
-        section_fields, problems = validate_section(raw, section_keys=keys, creating=True)
-        if problems:
-            return {"error": f"sections[{index}]: " + _problems_message(problems)}
-        key = section_fields.get("key") or slugify_heading(section_fields["heading"])
-        if key in keys:
-            return {"error": f'A section with the key "{key}" already exists in this template.'}
-        keys.add(key)
-        prepared.append({**section_fields, "key": key})
+    prepared, error = prepared_sections(args.get("sections") or [])
+    if error:
+        return {"error": error}
 
     template = ProjectTemplate(
         project=project,
@@ -884,7 +943,10 @@ def add_template_section(template: ProjectTemplate, user, args: dict) -> dict:
     """Append one section, or insert it at ``order`` and make room."""
     keys = {section.key for section in live_sections(template)}
     fields, problems = validate_section(
-        args, section_keys=keys | {str(args.get("key") or "").strip().lower()}, creating=True
+        args,
+        section_keys=keys | {str(args.get("key") or "").strip().lower()},
+        creating=True,
+        extra_allowed=_ADD_SECTION_ARGS,
     )
     if problems:
         return {"error": _problems_message(problems)}
@@ -916,15 +978,12 @@ def add_template_section(template: ProjectTemplate, user, args: dict) -> dict:
 @transaction.atomic
 def update_template_section(template: ProjectTemplate, section, user, args: dict) -> dict:
     """Change one section. Its ``key`` is immutable once set."""
+    if args.get("order") is not None:
+        return {"error": "A section's order is set with reorder_template_sections, not here."}
     if "key" in args and args.get("key") is not None:
         requested = str(args.get("key") or "").strip().lower()
         if section.key and requested and requested != section.key:
-            return {
-                "error": (
-                    f'The key "{section.key}" is stable: cross-section refs point at it. To change it, '
-                    "delete this section and add a new one (or duplicate the template)."
-                )
-            }
+            return {"error": _stable_key_message(section.key)}
         if section.key and not requested:
             return {"error": f'The key "{section.key}" cannot be cleared once set.'}
         if not section.key and requested:
@@ -934,7 +993,9 @@ def update_template_section(template: ProjectTemplate, section, user, args: dict
                 return {"error": f'A section with the key "{requested}" already exists in this template.'}
 
     keys = {item.key for item in live_sections(template) if item.key}
-    fields, problems = validate_section(args, section_keys=keys, creating=False)
+    fields, problems = validate_section(
+        args, section_keys=keys, creating=False, extra_allowed=_UPDATE_SECTION_ARGS
+    )
     if problems:
         return {"error": _problems_message(problems)}
     if not fields:
