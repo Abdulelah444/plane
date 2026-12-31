@@ -67,6 +67,8 @@ vi.mock("../provider", () => {
     markThreadUnread: vi.fn(),
     deleteThread: vi.fn(),
     expandedThreadId: "t1",
+    focusReplyThreadId: null,
+    isReplyFocusPending: () => false,
     collapseThreadCard: vi.fn(),
     isGutterVisible: true,
     setGutterVisible: vi.fn(),

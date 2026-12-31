@@ -26,16 +26,25 @@ import {
   getCommentThreadAtSelection,
   getCommentThreadLocations,
   getCommentThreadPositions,
+  getDraftCommentAnchor,
   getSelectedPlainText,
   getSelectionContext,
+  insertCommentSpotAtPosition,
   revealCommentThread,
   scrollToCommentThread,
   setActiveCommentThread,
   setCommentThreadAriaLabels,
+  setCommentMarkOnRange,
   setCommentThreadOnSelection,
   removeCommentThread,
   setResolvedCommentThreads,
 } from "./comment-thread";
+import {
+  getDraftCommentThreads,
+  removeDraftComment,
+  setDraftCommentOnSelection,
+  setDraftSpotAtCaret,
+} from "@/plugins/draft-comment";
 import { insertContentAtSavedSelection } from "./insert-content-at-cursor-position";
 import { scrollSummary, scrollToNodeViaDOMCoordinates } from "./scroll-to-node";
 
@@ -209,6 +218,37 @@ export const getEditorRefHelpers = (args: TArgs): EditorRefApi => {
     newCommentAtCaret: (threadId) => {
       if (!editor) return null;
       return insertCommentSpotAtSelection(editor, threadId);
+    },
+    setDraftCommentOnSelection: (threadId) => {
+      if (!editor) return false;
+      return setDraftCommentOnSelection(editor, threadId);
+    },
+    setDraftSpotAtCaret: (threadId) => {
+      if (!editor) return null;
+      if (!setDraftSpotAtCaret(editor, threadId)) return null;
+      // The caller needs the caret's context to store on the comment; read it here
+      // while the selection is still at the caret.
+      return { threadId, ...getSelectionContext(editor) };
+    },
+    removeDraftComment: (threadId) => {
+      if (!editor) return false;
+      return removeDraftComment(editor, threadId);
+    },
+    getDraftCommentThreads: () => {
+      if (!editor) return [];
+      return getDraftCommentThreads(editor);
+    },
+    getDraftCommentAnchor: (threadId) => {
+      if (!editor) return null;
+      return getDraftCommentAnchor(editor, threadId);
+    },
+    setCommentMarkOnRange: (threadId, from, to) => {
+      if (!editor) return false;
+      return setCommentMarkOnRange(editor, threadId, from, to);
+    },
+    insertCommentSpotAtPosition: (threadId, pos) => {
+      if (!editor) return false;
+      return insertCommentSpotAtPosition(editor, threadId, pos);
     },
     getSelectionContext: () => {
       if (!editor) return { prefix: "", suffix: "" };

@@ -43,12 +43,28 @@ const { storeState, editorState } = vi.hoisted(() => {
       prefix: string;
       suffix: string;
     } | null,
-    newCommentAtCaret: vi.fn((..._args: unknown[]) => editor.insertSpotResult),
+    setDraftSpotAtCaret: vi.fn((..._args: unknown[]) => editor.insertSpotResult),
     revealCommentThread: vi.fn(() => true),
     setResolvedCommentThreads: vi.fn(),
     setCommentThreadAriaLabels: vi.fn(),
     setActiveCommentThread: vi.fn(),
     setCommentThreadOnSelection: vi.fn(() => true),
+    setDraftCommentOnSelection: vi.fn(() => true),
+    removeDraftComment: vi.fn(),
+    // The draft's mapped range at post time (null unless a test sets one).
+    draftAnchor: null as {
+      threadId: string;
+      kind: "range" | "spot";
+      from: number;
+      to: number;
+      quotedText: string;
+      prefix: string;
+      suffix: string;
+    } | null,
+    getDraftCommentAnchor: vi.fn(() => editor.draftAnchor),
+    getDraftCommentThreads: vi.fn(() => [] as unknown[]),
+    setCommentMarkOnRange: vi.fn(() => true),
+    insertCommentSpotAtPosition: vi.fn(() => true),
     emitRealTimeUpdate: vi.fn(),
     hasCommentThread: vi.fn(() => true),
     removeCommentThread: vi.fn(),
@@ -125,7 +141,12 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     storeState.createComment.mockResolvedValue({ id: "new", anchors: [] });
     editorState.insertSpotResult = { threadId: "spot-1", prefix: "before", suffix: "after" };
     editorState.threadAtSelection = null;
-    editorState.newCommentAtCaret.mockClear();
+    editorState.draftAnchor = null;
+    editorState.setDraftSpotAtCaret.mockClear();
+    editorState.setDraftCommentOnSelection.mockClear();
+    editorState.removeDraftComment.mockClear();
+    editorState.setCommentMarkOnRange.mockClear();
+    editorState.insertCommentSpotAtPosition.mockClear();
     editorState.revealCommentThread.mockClear();
     (requestPageCommentMark as unknown as ReturnType<typeof vi.fn>).mockClear();
   });
@@ -181,13 +202,68 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(requestPageCommentMark).not.toHaveBeenCalled();
   });
 
+  it("posts a range comment by placing the mark at the draft's mapped range, not by re-finding text", async () => {
+    editorState.draftAnchor = {
+      threadId: "r1",
+      kind: "range",
+      from: 8,
+      to: 14,
+      quotedText: "Friday",
+      prefix: "x",
+      suffix: "y",
+    };
+    renderProvider();
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "range", threadId: "r1", quotedText: "stale", prefix: "old", suffix: "old" } }
+      );
+    });
+
+    // The anchor is rebuilt from the draft's current range, never the captured text.
+    expect(storeState.createComment).toHaveBeenCalledWith("acme", "p1", "page-1", {
+      comment_html: "<p>hi</p>",
+      anchors: [{ thread_id: "r1", kind: "range", quoted_text: "Friday", prefix: "x", suffix: "y" }],
+    });
+    // The mark lands on the exact mapped range, so the text path is never asked.
+    expect(editorState.setCommentMarkOnRange).toHaveBeenCalledWith("r1", 8, 14);
+    expect(requestPageCommentMark).not.toHaveBeenCalled();
+    expect(editorState.removeDraftComment).toHaveBeenCalledWith("r1");
+  });
+
+  it("posts a spot comment by inserting the node at the draft's mapped position", async () => {
+    editorState.draftAnchor = {
+      threadId: "s1",
+      kind: "spot",
+      from: 9,
+      to: 9,
+      quotedText: "",
+      prefix: "before",
+      suffix: "after",
+    };
+    renderProvider();
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "spot", threadId: "s1", prefix: "old", suffix: "old" } }
+      );
+    });
+
+    expect(editorState.insertCommentSpotAtPosition).toHaveBeenCalledWith("s1", 9);
+    expect(requestPageCommentMark).not.toHaveBeenCalled();
+    expect(storeState.createComment).toHaveBeenCalledWith("acme", "p1", "page-1", {
+      comment_html: "<p>hi</p>",
+      anchors: [{ thread_id: "s1", kind: "spot", quoted_text: "", prefix: "before", suffix: "after" }],
+    });
+  });
+
   it("inserts a spot at the caret and opens a draft card in the margin", async () => {
     renderProvider();
     act(() => ctx.startCommentAtCaret());
 
-    expect(editorState.newCommentAtCaret).toHaveBeenCalled();
-    // The spot node is in the body, so the gutter shows a draft card at that
-    // line with the composer focused; the panel stays closed.
+    expect(editorState.setDraftSpotAtCaret).toHaveBeenCalled();
+    // The spot glyph is a local decoration, so the gutter shows a draft card at
+    // that line with the composer focused; the panel stays closed.
     expect(ctx.isPanelOpen).toBe(false);
     expect(ctx.activeThreadId).toBeNull();
     expect(ctx.expandedThreadId).toBe("spot-1");
@@ -195,13 +271,13 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.pendingSpot).toEqual({ kind: "spot", threadId: "spot-1", prefix: "before", suffix: "after" });
   });
 
-  it("marks a selected quote as a range draft card in the margin and cancels it with its mark", async () => {
+  it("marks a selected quote as a local range draft in the margin and cancels its decoration", async () => {
     renderProvider();
     act(() => {
       ctx.selectionActions.onCommentSelection?.({ text: "Friday", prefix: "a", suffix: "b" });
     });
 
-    expect(editorState.setCommentThreadOnSelection).toHaveBeenCalledTimes(1);
+    expect(editorState.setDraftCommentOnSelection).toHaveBeenCalledTimes(1);
     const draftId = ctx.pendingQuotes[0]?.threadId;
     expect(draftId).toBeTruthy();
     expect(ctx.isDraftThread(draftId)).toBe(true);
@@ -209,7 +285,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.isPanelOpen).toBe(false);
 
     act(() => ctx.cancelDraft(draftId));
-    expect(editorState.removeCommentThread).toHaveBeenCalledWith(draftId);
+    expect(editorState.removeDraftComment).toHaveBeenCalledWith(draftId);
     expect(ctx.pendingQuotes).toHaveLength(0);
     expect(ctx.isDraftThread(draftId)).toBe(false);
   });
@@ -321,7 +397,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.activeThreadId).toBeNull();
   });
 
-  it("closing the panel drops an unposted draft and its mark", async () => {
+  it("closing the panel drops an unposted draft and its decoration", async () => {
     renderProvider();
     act(() => {
       ctx.selectionActions.onCommentSelection?.({ text: "Unposted", prefix: "a", suffix: "b" });
@@ -329,26 +405,13 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     const draftId = ctx.pendingQuotes[0]?.threadId;
     expect(draftId).toBeTruthy();
     expect(ctx.isDraftThread(draftId)).toBe(true);
-    editorState.removeCommentThread.mockClear();
+    editorState.removeDraftComment.mockClear();
 
     act(() => ctx.closeThread());
 
     expect(ctx.pendingQuotes).toHaveLength(0);
     expect(ctx.isDraftThread(draftId)).toBe(false);
-    expect(editorState.removeCommentThread).toHaveBeenCalledWith(draftId);
-  });
-
-  it("removes a leftover draft mark (a mark with no comment) on load", async () => {
-    // A mark in the document whose thread has no comment is a stale draft.
-    editorState.getCommentThreadPositions = vi.fn(() => ({ "stale-draft": 5 }) as Record<string, number>);
-    editorState.removeCommentThread.mockClear();
-    storeState.comments = [];
-    renderProvider();
-
-    await waitFor(() => expect(editorState.removeCommentThread).toHaveBeenCalledWith("stale-draft"), {
-      timeout: 2000,
-    });
-    editorState.getCommentThreadPositions = vi.fn(() => ({}) as Record<string, number>);
+    expect(editorState.removeDraftComment).toHaveBeenCalledWith(draftId);
   });
 
   it("groups range and spot threads into one list with their kind", async () => {

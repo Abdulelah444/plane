@@ -255,17 +255,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     return () => commentStore.clear();
   }, [commentStore, workspaceSlug, projectId, pageId]);
 
-  // Leaving the page drops any un-posted draft mark (so it does not linger in
-  // the shared document for the next visitor).
-  useEffect(() => {
-    return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- read the refs only on unmount
-      const editor = editorRefHolder.current?.current;
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- read the ref only on unmount
-      const draftIds = [...draftIdsRef.current];
-      for (const draftId of draftIds) editor?.removeCommentThread?.(draftId);
-    };
-  }, []);
+  // A draft is a local (in-memory) decoration, never written to the document, so
+  // reload, crash or leaving the page needs no cleanup.
 
   // The Copilot replies and their approval cards in this document's threads.
   const refreshCopilotRuns = useCallback(async () => {
@@ -457,12 +448,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     setExpandedThreadId(null);
     requestReplyFocus(null);
     setPendingSpot((current) => {
-      if (current && current.kind === "spot") getEditor()?.removeCommentThread?.(current.threadId);
+      if (current?.threadId) getEditor()?.removeDraftComment?.(current.threadId);
       return null;
     });
-    // An unposted draft leaves nothing behind: drop its mark with the panel.
+    // An unposted draft leaves nothing behind: drop its decoration with the panel.
     setPendingQuotes((current) => {
-      for (const quote of current) getEditor()?.removeCommentThread?.(quote.threadId);
+      for (const quote of current) getEditor()?.removeDraftComment?.(quote.threadId);
       return [];
     });
     setIsPanelOpen(false);
@@ -480,10 +471,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     (quote: Omit<TPagePendingQuote, "threadId">) => {
       // Each selection is a distinct quote with its own thread id; a second
       // selection must not replace the first. The selection is marked right away
-      // (a draft mark), so the gutter places a draft card at that line with the
-      // composer focused; dropping the draft removes the mark again.
+      // (a local draft decoration), so the gutter places a draft card at that line
+      // with the composer focused; dropping the draft removes the decoration.
       const threadId = generateThreadId();
-      const marked = getEditor()?.setCommentThreadOnSelection?.(threadId) ?? false;
+      const marked = getEditor()?.setDraftCommentOnSelection?.(threadId) ?? false;
       setPendingSpot(null);
       setPendingQuotes((current) => [...current, { threadId, ...quote }]);
       setActiveThreadId(null);
@@ -532,12 +523,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [beginDraft]
   );
 
-  /** Insert a spot at the caret in the live editor; null when there is no live editor or caret. */
+  /** Anchor a local spot draft at the caret; null when there is no live editor or caret. */
   const insertSpotAtCaret = useCallback(() => {
     const editor = getEditor();
-    const insert = editor?.newCommentAtCaret;
+    const insert = editor?.setDraftSpotAtCaret;
     if (!editor || !insert) return null;
-    return insert();
+    return insert(generateThreadId());
   }, []);
 
   const startCommentAtCaret = useCallback(() => {
@@ -545,14 +536,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     setPendingQuotes([]);
     setActiveThreadId(null);
     if (spot) {
-      // The spot node is already in the body, so the gutter shows a draft card
-      // at that line with the composer focused.
+      // The spot glyph is a local decoration in the body, so the gutter shows a
+      // draft card at that line with the composer focused.
       setPendingSpot({ kind: "spot", threadId: spot.threadId, prefix: spot.prefix, suffix: spot.suffix });
       setExpandedThreadId(spot.threadId);
       setIsPanelOpen(false);
     } else {
-      // No live caret to insert a spot at: fall back to the caret's text
-      // context so the panel composer can still anchor the thread.
+      // No live caret to anchor a spot at: fall back to the caret's text context
+      // so the panel composer can still anchor the thread.
       const context = getEditor()?.getSelectionContext?.();
       setPendingSpot(
         context ? { kind: "spot", threadId: generateThreadId(), prefix: context.prefix, suffix: context.suffix } : null
@@ -564,15 +555,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const newCommentAtCaret = useCallback(() => insertSpotAtCaret(), [insertSpotAtCaret]);
 
   const removePendingQuote = useCallback((threadId: string) => {
-    // Dropping a pending quote also drops its (not yet committed) mark.
-    getEditor()?.removeCommentThread?.(threadId);
+    // Dropping a pending quote also drops its local draft decoration.
+    getEditor()?.removeDraftComment?.(threadId);
     setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
     setExpandedThreadId((current) => (current === threadId ? null : current));
   }, []);
 
   const clearPendingQuotes = useCallback(() => {
     setPendingQuotes((current) => {
-      for (const quote of current) getEditor()?.removeCommentThread?.(quote.threadId);
+      for (const quote of current) getEditor()?.removeDraftComment?.(quote.threadId);
       setExpandedThreadId((expanded) => (current.some((quote) => quote.threadId === expanded) ? null : expanded));
       return [];
     });
@@ -584,9 +575,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     [pendingQuotes, pendingSpot]
   );
 
-  /** Drop a draft (Esc, empty post): remove the draft state and its mark from the body. */
+  /** Drop a draft (Esc, empty post): remove the draft state and its local decoration. */
   const cancelDraft = useCallback((threadId: string) => {
-    getEditor()?.removeCommentThread?.(threadId);
+    getEditor()?.removeDraftComment?.(threadId);
     setPendingQuotes((current) => current.filter((quote) => quote.threadId !== threadId));
     setPendingSpot((current) => (current && current.threadId === threadId ? null : current));
     setExpandedThreadId((current) => (current === threadId ? null : current));
@@ -742,30 +733,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     }
   }, [commentStore, refreshPresentThreads]);
 
-  // Remove comment marks left in the live document by an un-posted draft: a
-  // mark whose thread has no comment (and is not a current draft) must not
-  // survive a reload or leaving the page.
-  const stripStaleDraftMarks = useCallback(() => {
-    const editor = getEditor();
-    if (!editor?.getCommentThreadPositions || !editor.removeCommentThread) return;
-    const draftIds = draftIdsRef.current;
-    const threadIdsInDoc = Object.keys(editor.getCommentThreadPositions());
-    const liveThreadIds = new Set<string>();
-    for (const comment of commentStore?.getComments() ?? []) {
-      if (comment.is_deleted) continue;
-      if (comment.thread_id) liveThreadIds.add(comment.thread_id);
-      for (const anchor of comment.anchors ?? []) if (anchor.thread_id) liveThreadIds.add(anchor.thread_id);
-    }
-    for (const threadId of threadIdsInDoc) {
-      if (draftIds.includes(threadId)) continue;
-      if (liveThreadIds.has(threadId)) continue;
-      editor.removeCommentThread(threadId);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- draftIdsRef/commentStore read live
-  }, []);
-
   // Subscribe to document changes once the editor is mounted, and run the
-  // anchor re-placement pass when comments load or the editor arrives.
+  // anchor re-placement pass when comments load or the editor arrives. Drafts
+  // are local decorations and never need re-placement or stripping.
   const commentSignature = (commentStore?.getComments() ?? [])
     .map(
       (comment) => `${comment.thread_id ?? ""}:${(comment.anchors ?? []).map((anchor) => anchor.thread_id).join(",")}`
@@ -782,7 +752,6 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       if (cancelled) return;
       if (!started) {
         started = true;
-        stripStaleDraftMarks();
         refreshPresentThreads();
         void tryReplaceAnchors();
       }
@@ -796,7 +765,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     // `docVersion` is deliberately not a dependency: the subscription lives as
     // long as the editor does, and the re-place pass is gated per thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors, stripStaleDraftMarks]);
+  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors]);
 
   const getAnchorPositions = useCallback((): Record<string, number> => {
     const editor = getEditor();
@@ -942,7 +911,25 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           ...(threadId ? { thread_id: threadId } : {}),
         });
       }
+      // The draft the selection anchored, followed through edits. Posting anchors
+      // THIS mapped range (never re-finding the quote text), so a repeated quote or
+      // an edit typed before it while the draft was open lands on the right words.
+      const draftAnchor = target.threadId ? (getEditor()?.getDraftCommentAnchor?.(target.threadId) ?? null) : null;
+      const anchorThreadId = draftAnchor?.threadId ?? target.threadId ?? generateThreadId();
+
       let spotTarget = target.kind === "spot" ? target : null;
+      let quotedText = target.kind === "range" ? target.quotedText : "";
+      let prefix = target.prefix ?? "";
+      let suffix = target.suffix ?? "";
+      if (draftAnchor) {
+        quotedText = draftAnchor.quotedText;
+        prefix = draftAnchor.prefix;
+        suffix = draftAnchor.suffix;
+        spotTarget =
+          draftAnchor.kind === "spot"
+            ? { kind: "spot", threadId: anchorThreadId, prefix: draftAnchor.prefix, suffix: draftAnchor.suffix }
+            : null;
+      }
       if (spotTarget && !spotTarget.prefix.trim() && !spotTarget.suffix.trim()) {
         // An empty page leaves no caret context; the server needs one side of
         // prefix/suffix for a spot, so an empty document anchors to the start.
@@ -963,18 +950,18 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       }
       const anchor: TPageCommentAnchorInput = spotTarget
         ? {
-            thread_id: spotTarget.threadId,
+            thread_id: anchorThreadId,
             kind: "spot",
             quoted_text: "",
             prefix: spotTarget.prefix,
             suffix: spotTarget.suffix,
           }
         : {
-            thread_id: target.threadId ?? generateThreadId(),
+            thread_id: anchorThreadId,
             kind: "range",
-            quoted_text: target.kind === "range" ? target.quotedText : "",
-            prefix: target.prefix ?? "",
-            suffix: target.suffix ?? "",
+            quoted_text: quotedText,
+            prefix,
+            suffix,
           };
       const comment = await commentStore.createComment(workspaceSlug, projectId, pageId, {
         comment_html,
@@ -986,11 +973,22 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           ? { kind: "spot" as const, quoted_text: "", prefix: anchor.prefix ?? "", suffix: anchor.suffix ?? "" }
           : { quoted_text: anchor.quoted_text ?? "", prefix: anchor.prefix ?? "", suffix: anchor.suffix ?? "" }),
       };
+
+      // Write the persisted mark/node at the draft's current range when we still
+      // hold it; the decoration is then superseded and can go.
+      let placed = false;
+      if (draftAnchor) {
+        placed =
+          draftAnchor.kind === "spot"
+            ? (getEditor()?.insertCommentSpotAtPosition?.(anchorThreadId, draftAnchor.from) ?? false)
+            : (getEditor()?.setCommentMarkOnRange?.(anchorThreadId, draftAnchor.from, draftAnchor.to) ?? false);
+        getEditor()?.removeDraftComment?.(anchorThreadId);
+      }
+
       if (kind === "issue") {
-        // A work item description is plain HTML: the mark endpoint places the
-        // wrapper in the stored body (creating the comment already asked the
-        // server to do so; this reports back whether the quote was found, and
-        // keeps the editor's copy and the stored one in step).
+        // A work item description is plain HTML: the mark endpoint also writes the
+        // wrapper into the stored body (this reports back whether the quote was
+        // found, and keeps the editor's copy and the stored one in step).
         try {
           const result = await issueCommentService.placeDescriptionCommentMarks(workspaceSlug, projectId, pageId, [
             mark,
@@ -1009,11 +1007,10 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
             message: t("issue.comments.thread.resolve.error"),
           });
         }
-      } else {
-        // The body belongs to the live server, and its Yjs document is the only
-        // copy that survives the next save. Ask it to place the mark in that
-        // document; every editor then receives it through normal document sync,
-        // so a concurrent edit merges instead of overwriting the highlight.
+      } else if (!placed) {
+        // No live range left to anchor (the quote was edited away, or a spot with
+        // no live editor): fall back to the server's text placement, which reports
+        // unplaced rather than guessing.
         const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
         const requested = requestPageCommentMark(emit, mark);
         if (!requested) {
@@ -1023,11 +1020,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
             message: t("issue.comments.thread.resolve.error"),
           });
         } else {
-          // The highlight lands through the collaboration connection, a moment
-          // after the request. Waiting for it means the reader finds out here
-          // rather than noticing later that a quote was never highlighted.
-          const placed = await waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)));
-          if (!placed) {
+          const landed = await waitForPageCommentMark(() => Boolean(getEditor()?.hasCommentThread(anchor.thread_id)));
+          if (!landed) {
             setToast({
               title: t("common.error.label"),
               type: "warning",

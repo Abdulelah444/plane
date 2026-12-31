@@ -15,7 +15,8 @@ import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import type { TCustomComponentsMetaData } from "@plane/utils";
 import type { TCommentAnchorTarget } from "@plane/types";
 // helper types
-import type { TCommentThreadLocation } from "@/helpers/comment-thread";
+import type { TCommentDraftAnchor, TCommentThreadLocation } from "@/helpers/comment-thread";
+import type { DraftComment } from "@/plugins/draft-comment";
 // extension types
 import type { TTextAlign } from "@/extensions";
 import type { TDocumentSource } from "@/extensions/data-block/document-url";
@@ -241,10 +242,24 @@ export type CoreEditorRefApi = {
    * editor has no spot node.
    */
   newCommentAtCaret: (threadId?: string) => { threadId: string; prefix: string; suffix: string } | null;
-  /** Apply one comment thread's mark to the selection. */
+  /** Apply one comment thread's mark to the selection (a real, persisted mark). */
   setCommentThreadOnSelection: (threadId: string) => boolean;
   /** Remove one comment thread's mark from the whole document. */
   removeCommentThread: (threadId: string) => boolean;
+  /** Anchor a local-only quoted-range draft on the selection (never in the document). */
+  setDraftCommentOnSelection: (threadId: string) => boolean;
+  /** Anchor a local-only caret-spot draft at the caret; returns its id and context, or null off a caret. */
+  setDraftSpotAtCaret: (threadId: string) => { threadId: string; prefix: string; suffix: string } | null;
+  /** Drop one local draft (range highlight or spot glyph). */
+  removeDraftComment: (threadId: string) => boolean;
+  /** Every local draft currently anchored (range or spot) with its mapped range. */
+  getDraftCommentThreads: () => DraftComment[];
+  /** A draft's current range and fresh quote/context, or null when the draft is gone. */
+  getDraftCommentAnchor: (threadId: string) => TCommentDraftAnchor | null;
+  /** Apply a persisted comment mark over an explicit range (posting a range draft). */
+  setCommentMarkOnRange: (threadId: string, from: number, to: number) => boolean;
+  /** Insert a persisted comment spot node at an explicit position (posting a spot draft). */
+  insertCommentSpotAtPosition: (threadId: string, pos: number) => boolean;
   /** Scroll the first rendered range of a thread into view. */
   scrollToCommentThread: (threadId: string, behavior?: ScrollBehavior) => boolean;
   /** Briefly flash every rendered range of a thread. */
