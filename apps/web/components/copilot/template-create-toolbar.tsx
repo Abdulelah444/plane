@@ -122,6 +122,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
           workspaceSlug={workspaceSlug}
           projectId={projectId ?? ""}
           templateId={selectedId}
+          templateName={templates.find((candidate) => candidate.id === selectedId)?.name}
           onClose={() => setIsFilling(false)}
           onAccept={({ run, useGenerated, discarded }) => {
             // Merge into the live description in one write: free text stays on

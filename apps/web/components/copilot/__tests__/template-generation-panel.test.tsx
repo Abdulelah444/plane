@@ -34,6 +34,28 @@ vi.mock("@plane/services", async (importOriginal) => {
 // The panel follows its run outside itself; the tracker talks to the service too.
 vi.mock("@/store/generation-tracker.store", () => ({ generationTracker: { start: vi.fn(), update: vi.fn() } }));
 
+// The window reads the workspace id for the read-only editor; without a workspace
+// the draft is not rendered, which is what these tests exercise.
+vi.mock("@/hooks/store/use-workspace", () => ({ useWorkspace: () => ({ getWorkspaceBySlug: () => undefined }) }));
+
+// The read-only editor is heavy (ProseMirror); the panel only mounts it when a
+// section has content and a workspace id, so a stub is enough here.
+vi.mock("@/components/editor/rich-text", () => ({ RichTextEditor: () => null }));
+
+// The phone breakpoint is read through matchMedia; jsdom has none.
+if (typeof window !== "undefined" && !window.matchMedia) {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia;
+}
+
 import { TemplateGenerationPanel } from "@/components/copilot/template-generation-panel";
 
 const section = (over: Record<string, unknown>) => ({
@@ -92,37 +114,43 @@ const openFinishedRun = async () => {
   await screen.findByText("Requests");
 };
 
-describe("template generation panel outcomes", () => {
+describe("template generation window outcomes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("shows a partly filled section with a warning and what is missing", async () => {
+  it("lists every section with its status word", async () => {
     await openFinishedRun();
+    // The list shows each heading and its status word.
+    expect(screen.getAllByText("Needs").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Requests").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Visual document").length).toBeGreaterThan(0);
     expect(screen.getByText("Partly filled")).toBeTruthy();
-    expect(screen.getByText(/^Partly filled — still missing:/)).toBeTruthy();
-    expect(screen.getByText(/Who may call: a value is required/)).toBeTruthy();
+    expect(screen.getByText("Failed")).toBeTruthy();
   });
 
-  it("shows a failed section with its real reason", async () => {
+  it("shows the selected section's failure reason in the detail pane", async () => {
     await openFinishedRun();
-    expect(screen.getByText("Visual document")).toBeTruthy();
+    // Select the failed section to see its reason in the right pane.
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.click(screen.getAllByText("Visual document")[0]);
     expect(screen.getByText("The AI provider timed out")).toBeTruthy();
-  });
-
-  it("counts a partly filled section as done on the document", async () => {
-    await openFinishedRun();
-    // A partial section has content, so it is offered for keep/replace and regenerate.
-    const keepButtons = screen.getAllByRole("button", { name: "Keep mine" });
-    expect(keepButtons.length).toBe(2);
-  });
-
-  it("shows a failed section with a readable sentence and its reason behind details", async () => {
-    await openFinishedRun();
-    expect(screen.getByText("Visual document")).toBeTruthy();
     expect(screen.getByText(/The model did not return a usable answer/)).toBeTruthy();
-    // The raw reason is hidden behind the details toggle, not on the face.
-    expect(screen.getByText("details")).toBeTruthy();
+  });
+
+  it("offers Discard and Keep mine for the selected section with content", async () => {
+    await openFinishedRun();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    // The first section ("Needs") is auto-selected; it has content.
+    await userEvent.click(screen.getAllByText("Needs")[0]);
+    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
+  });
+
+  it("labels Accept with the count of sections that will be written", async () => {
+    await openFinishedRun();
+    // Two sections have content (Needs done, Requests partial); the failed one does not.
+    expect(screen.getByRole("button", { name: "Accept 2 sections" })).toBeTruthy();
   });
 
   it("accepts once and passes the whole run with per-section decisions", async () => {
@@ -144,8 +172,8 @@ describe("template generation panel outcomes", () => {
     await userEvent.type(screen.getByPlaceholderText(/paste the source/i), "A source document.");
     await userEvent.click(screen.getByRole("button", { name: "Generate" }));
     await screen.findByText("Requests");
-    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
-    await userEvent.click(screen.getByRole("button", { name: "Accept" }));
+    await userEvent.click(screen.getByRole("button", { name: "Accept 2 sections" }));
+    await userEvent.click(screen.getByRole("button", { name: "Accept 2 sections" }));
     expect(onAccept).toHaveBeenCalledTimes(1);
     const result = onAccept.mock.calls[0][0];
     expect(result.run).toBe(RUN);

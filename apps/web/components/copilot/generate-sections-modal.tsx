@@ -106,6 +106,7 @@ export const GenerateSectionsModal = observer(function GenerateSectionsModal(pro
                   workspaceSlug={workspaceSlug}
                   projectId={projectId ?? ""}
                   templateId={template?.id ?? ""}
+                  templateName={template?.name}
                   targetKind="page"
                   onClose={onClose}
                   onAccept={({ run, useGenerated, discarded }) => {

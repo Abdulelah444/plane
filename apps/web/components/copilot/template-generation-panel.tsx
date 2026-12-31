@@ -4,46 +4,55 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
+import { Icon } from "@makeplane/propel/components/icon";
+import { IconButton } from "@makeplane/propel/components/icon-button";
+import { LinearProgress } from "@makeplane/propel/components/linear-progress";
+import {
+  Dialog,
+  DialogActions,
+  DialogAside,
+  DialogClose,
+  DialogCloseGroup,
+  DialogContent,
+  DialogInfo,
+  DialogMain,
+  DialogPanes,
+  DialogTitle,
+  DialogToolbar,
+} from "@makeplane/propel/components/dialog";
+import {
+  ArrowNarrowLeftOutline,
+  CircleDashedOutline,
+  CircleOutline,
+  CloseCircleOutline,
+  CloseOutline,
+  FlagOutline,
+  InfoOutline,
+  MinimizeOutline,
+  StopCircleOutline,
+  TickCircleOutline,
+  WarningCircleOutline,
+} from "@makeplane/propel/icons";
 import { API_BASE_URL } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { TemplateGenerationService } from "@plane/services";
 import type { TGenerationRun, TGenerationSection } from "@plane/services";
 import { cn } from "@plane/utils";
+// components
+import { RichTextEditor } from "@/components/editor/rich-text";
 // store
 import { generationTracker } from "@/store/generation-tracker.store";
-import { visualBlocksIn } from "./section-visuals";
-import { VisualBlockPreview } from "./visual-block-preview";
+import { useWorkspace } from "@/hooks/store/use-workspace";
 
 const generationService = new TemplateGenerationService();
 
-/**
- * A generated section's draft, as a person can look at it.
- *
- * The renderer's own HTML (tables, task lists, callouts) is shown as it was
- * written; a returned visual block — a Mermaid diagram, a chart, an interactive
- * document — is drawn through the shared sandbox viewer instead of being
- * injected, because for an interactive document a preview is the only way an
- * author can tell whether it works (plan 2d).
- */
-const SectionDraft = ({ html }: { html: string }) => {
-  const { visuals, rest } = visualBlocksIn(html);
-  return (
-    <div className="preview mt-1 flex max-h-64 flex-col gap-2 overflow-auto rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary">
-      {visuals.map(({ id, visual }) => (
-        <VisualBlockPreview key={id} block={visual} />
-      ))}
-      {rest.trim() && <div dangerouslySetInnerHTML={{ __html: rest }} />}
-    </div>
-  );
-};
-
 const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
-  generating: "Generating…",
+  generating: "Writing",
   done: "Done",
   failed: "Failed",
   stopped: "Stopped",
@@ -54,10 +63,53 @@ const hasDraft = (section: TGenerationSection) => section.status === "done" || s
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
+/** The status icon for a section row, so colour is never the only signal. */
+const StatusIcon = ({
+  section,
+  discarded,
+  useGen,
+}: {
+  section: TGenerationSection;
+  discarded: boolean;
+  useGen: boolean;
+}) => {
+  if (discarded) return <CloseCircleOutline className="size-4 text-tertiary" />;
+  if (useGen) return <TickCircleOutline className="size-4 text-success-primary" />;
+  switch (section.status) {
+    case "done":
+      return <TickCircleOutline className="size-4 text-success-primary" />;
+    case "partial":
+      return <WarningCircleOutline className="size-4 text-warning-primary" />;
+    case "failed":
+      return <CloseCircleOutline className="size-4 text-danger-primary" />;
+    case "stopped":
+      return <StopCircleOutline className="size-4 text-tertiary" />;
+    case "generating":
+      return <CircleDashedOutline className="size-4 animate-spin text-accent-primary" />;
+    default:
+      return <CircleOutline className="size-4 text-tertiary" />;
+  }
+};
+
+/** The word shown for a section's status, including the user's per-section decisions. */
+const statusWord = (
+  section: TGenerationSection,
+  discarded: boolean,
+  useGen: boolean,
+  t: (k: string) => string
+): string => {
+  if (discarded) return "Discarded";
+  if (useGen) return "Kept mine";
+  if (section.status === "partial") return t("copilot.template_generation.status_partial");
+  return STATUS_LABEL[section.status] ?? section.status;
+};
+
 type Props = {
   workspaceSlug: string;
   projectId: string;
   templateId: string;
+  /** The template's name, for the window header. */
+  templateName?: string;
   targetKind?: "issue" | "page";
   targetId?: string;
   /**
@@ -73,18 +125,24 @@ type Props = {
 };
 
 /**
- * Run a generation and show its progress.
+ * Run a generation and show its progress in a dedicated window.
+ *
+ * The window is a full-height two-pane dialog: the section list on the left, the
+ * selected section's draft on the right at document width (rendered by the
+ * editor's own read-only renderer, so tables, cards, checklists and diagrams look
+ * exactly as they will in the final document). A pinned header carries the
+ * template, source, model and progress; a pinned footer carries Stop / Accept.
  *
  * Starting returns at once and progress arrives over SSE, so a slow local model
- * cannot hold a request open. Each section shows queued/generating/done/failed
- * with elapsed time, a skeleton while generating, and a per-section
- * Discard / "Replace my text" / "Keep mine" choice. Accept is one action for the
- * whole run: it hands the run and the per-section decisions to the host, which
- * merges them into the editor in a single write.
+ * cannot hold a request open. Accept is one action for the whole run: it hands the
+ * run and the per-section decisions to the host, which merges them into the editor
+ * in a single write.
  */
 export const TemplateGenerationPanel = observer(function TemplateGenerationPanel(props: Props) {
-  const { workspaceSlug, projectId, templateId, targetKind, targetId, onAccept, onClose } = props;
+  const { workspaceSlug, projectId, templateId, templateName, targetKind, targetId, onAccept, onClose } = props;
   const { t } = useTranslation();
+  const { getWorkspaceBySlug } = useWorkspace();
+  const workspaceId = getWorkspaceBySlug(workspaceSlug)?.id;
 
   const [source, setSource] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -99,10 +157,27 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [staleFrom, setStaleFrom] = useState<string | null>(null);
   const [cascading, setCascading] = useState(false);
   const [streamDegraded, setStreamDegraded] = useState(false);
-  // Which sections' drafts the user has opened to watch them being written.
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  // The section whose draft is shown in the right pane. The section being written
+  // is auto-selected unless the user picked another.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [userPicked, setUserPicked] = useState(false);
+  // On a phone the list and the section view are two steps.
+  const [mobileView, setMobileView] = useState<"list" | "section">("list");
+  const [isPhone, setIsPhone] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+
+  // The phone breakpoint (under 820px) drives the two-step list/section layout.
+  useLayoutEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const query = window.matchMedia("(max-width: 819px)");
+    const update = () => setIsPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   const closeStream = useCallback(() => {
     streamRef.current?.close();
@@ -129,7 +204,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         setRun(latest);
         // Keep polling while the run is live OR a section is still being written:
         // a stopped run finishes the section it was on, and the panel must show
-        // that section's real final state rather than freeze on "Generating…".
+        // that section's real final state rather than freeze on "Writing".
         const stillGenerating = latest.sections.some((section) => section.status === "generating");
         if (latest.status !== "running" && latest.status !== "pending" && !stillGenerating) stopPolling();
       } catch {
@@ -310,284 +385,470 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const runningSection = run?.sections.find((section) => section.status === "generating");
   const doneCount = run?.sections.filter((section) => section.status === "done").length ?? 0;
   const partialCount = run?.sections.filter((section) => section.status === "partial").length ?? 0;
-  const failedCount = run?.sections.filter((section) => section.status === "failed").length ?? 0;
   const total = run?.sections.length ?? 0;
   const isRunning = run?.status === "running" || run?.status === "pending";
+  const finishedCount = doneCount + partialCount;
+  const openItems = run?.open_items ?? [];
+  const flags = run?.checks ?? [];
+
+  // The section shown in the right pane: the user's pick, else the one being written.
+  const selectedSection = useMemo(() => {
+    if (!run) return null;
+    if (selectedKey) {
+      const picked = run.sections.find((section) => section.key === selectedKey);
+      if (picked) return picked;
+    }
+    return runningSection ?? run.sections[0] ?? null;
+  }, [run, selectedKey, runningSection]);
+
+  // Auto-select the section being written, unless the user picked another.
+  useEffect(() => {
+    if (userPicked || !runningSection) return;
+    setSelectedKey(runningSection.key);
+  }, [runningSection, userPicked]);
+
+  // Keep the selected row in view while it is being written.
+  useEffect(() => {
+    if (!selectedKey || !listRef.current) return;
+    const row = listRef.current.querySelector<HTMLElement>(`[data-section-key="${selectedKey}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+  }, [selectedKey]);
+
+  // Announce progress once per finished section.
+  const [announcement, setAnnouncement] = useState("");
+  const lastAnnounced = useRef(0);
+  useEffect(() => {
+    if (!run) return;
+    const finished = run.sections.filter((section) => section.status === "done" || section.status === "partial").length;
+    if (finished > lastAnnounced.current) {
+      lastAnnounced.current = finished;
+      const justFinished = run.sections.find((section) => section.status === "done" || section.status === "partial");
+      setAnnouncement(
+        justFinished
+          ? `${justFinished.heading} finished. ${finished} of ${run.sections.length} sections.`
+          : `${finished} of ${run.sections.length} sections.`
+      );
+    }
+  }, [run]);
+
+  const selectSection = (key: string) => {
+    setSelectedKey(key);
+    setUserPicked(true);
+    setMobileView("section");
+  };
+
+  const openSection = (key: string) => {
+    setSelectedKey(key);
+    setUserPicked(true);
+    setMobileView("section");
+  };
+
+  // Keyboard: arrows move in the list, Enter opens, shortcuts for the actions.
+  const onListKeyDown = (event: React.KeyboardEvent) => {
+    if (!run) return;
+    const keys = run.sections.map((section) => section.key);
+    const index = keys.indexOf(selectedSection?.key ?? "");
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? Math.min(index + 1, keys.length - 1) : Math.max(index - 1, 0);
+      setSelectedKey(keys[next]);
+      setUserPicked(true);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (selectedSection) openSection(selectedSection.key);
+    }
+  };
+
+  const acceptCount = run?.sections.filter((section) => hasDraft(section) && !discarded[section.key]).length ?? 0;
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1/40 p-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-body-sm-medium text-primary">{t("copilot.template_generation.title")}</span>
-        {run && (
-          <span className="text-caption-sm-regular text-tertiary">
-            {run.provider || run.model ? `${run.provider || run.model} · ` : ""}
-            {doneCount}/{total}
-            {partialCount > 0 && (
-              <span className="text-warning-primary">
-                {" "}
-                · {t("copilot.template_generation.partly_filled_count", { count: partialCount })}
-              </span>
-            )}
-            {failedCount > 0 && (
-              <span className="text-danger-primary">
-                {" "}
-                · {t("copilot.template_generation.failed_count", { count: failedCount })}
-              </span>
-            )}
-          </span>
-        )}
-        {run && isRunning && runningSection && (
-          <span className="text-caption-sm-regular text-accent-primary">· {runningSection.heading}</span>
-        )}
-        {streamDegraded && run && isRunning && (
-          <span className="text-caption-sm-regular text-tertiary">· live updates unavailable, checking…</span>
-        )}
-        <button
-          type="button"
-          className="ml-auto rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-          onClick={() => {
-            closeStream();
-            stopPolling();
-            onClose();
-          }}
-        >
-          Close
-        </button>
-      </div>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      disablePointerDismissal
+    >
+      <DialogContent size="xl" height="fixed">
+        <div className="sr-only">
+          <DialogTitle>{t("copilot.template_generation.title")}</DialogTitle>
+        </div>
+        {/* Progress is announced once per finished section, never on every poll. */}
+        <div aria-live="polite" className="sr-only">
+          {announcement}
+        </div>
 
-      {!run && (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInput}
-              type="file"
-              className="hidden"
-              accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json"
-              onChange={(e) => {
-                const chosen = e.target.files?.[0] ?? null;
-                setFile(chosen);
-                if (chosen) setSource("");
+        {/* Header (pinned): template · source · model · progress · current section · minimise · close. */}
+        <DialogToolbar>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 items-center gap-2 text-body-xs-regular">
+              <span className="truncate text-primary">{templateName ?? t("copilot.template_generation.title")}</span>
+              {run && (
+                <span className="truncate text-tertiary">
+                  {run.source_name ? `${run.source_name} · ${run.source_chars.toLocaleString()} chars` : ""}
+                  {run.provider || run.model ? ` · ${run.provider || run.model}` : ""}
+                </span>
+              )}
+            </div>
+            {run && (
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                  {finishedCount} of {total} sections
+                </span>
+                <LinearProgress
+                  value={total ? (finishedCount / total) * 100 : 0}
+                  size="sm"
+                  variant="brand"
+                  showValue={false}
+                  aria-label="Generation progress"
+                />
+                {isRunning && runningSection && (
+                  <span className="shrink-0 text-caption-sm-regular text-accent-primary">
+                    · {runningSection.heading}
+                  </span>
+                )}
+                {streamDegraded && isRunning && (
+                  <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                    · live updates unavailable, checking…
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton
+              variant="ghost"
+              size="xs"
+              icon={<Icon icon={MinimizeOutline} />}
+              aria-label="Minimise"
+              onClick={() => {
+                closeStream();
+                stopPolling();
+                onClose();
               }}
             />
-            <Button
-              variant="secondary"
-              size="sm"
-              stretch="auto"
-              label="Choose file"
-              onClick={() => fileInput.current?.click()}
-            />
-            {file && <span className="truncate text-caption-sm-regular text-tertiary">{file.name}</span>}
-            <span className="text-caption-sm-regular text-tertiary">
-              md, txt, html, pdf, docx, csv, json · up to 10 MB
-            </span>
+            <DialogCloseGroup>
+              <IconButton
+                variant="ghost"
+                size="xs"
+                icon={<Icon icon={CloseOutline} />}
+                aria-label="Close"
+                render={<DialogClose />}
+              />
+            </DialogCloseGroup>
           </div>
-          <textarea
-            className="min-h-24 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-            placeholder="Paste the source document, or choose a file above…"
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value);
-              if (e.target.value) setFile(null);
-            }}
-            disabled={Boolean(file)}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="primary"
-              size="sm"
-              stretch="auto"
-              label="Generate"
-              loading={isStarting}
-              onClick={() => void start()}
-            />
-          </div>
-        </>
-      )}
+        </DialogToolbar>
 
-      {run && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2">
-          {run.source_truncated && (
-            <p className="text-caption-sm-regular text-warning-primary">
-              The source was cut to {run.source_limit.toLocaleString()} of {run.source_chars.toLocaleString()}{" "}
-              characters.
-            </p>
-          )}
-
-          <ol className="vertical-scrollbar m-0 flex max-h-64 list-none flex-col gap-1 overflow-auto p-0">
-            {run.sections.map((section) => {
-              const hasContent = hasDraft(section);
-              const isPartial = section.status === "partial";
-              const isDiscarded = Boolean(discarded[section.key]);
-              const useGen = Boolean(useGenerated[section.key]);
-              return (
-                <li
-                  key={section.key}
-                  className={cn(
-                    "flex flex-col gap-1 rounded-sm border p-1.5",
-                    section.status === "failed"
-                      ? "border-danger-subtle"
-                      : isPartial
-                        ? "border-warning-subtle"
-                        : "border-subtle",
-                    isDiscarded && "opacity-50"
-                  )}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-body-sm-medium text-primary">{section.heading}</span>
-                    <span
-                      className={cn(
-                        "rounded-full px-1.5 py-0.5 text-caption-sm-regular",
-                        section.status === "failed"
-                          ? "bg-danger-subtle text-danger-primary"
-                          : isPartial
-                            ? "bg-warning-subtle text-warning-primary"
-                            : section.status === "done"
-                              ? "bg-layer-2 text-success-primary"
-                              : "bg-layer-2 text-tertiary"
-                      )}
-                    >
-                      {isPartial
-                        ? t("copilot.template_generation.status_partial")
-                        : (STATUS_LABEL[section.status] ?? section.status)}
-                    </span>
-                    {section.elapsed_ms > 0 && (
-                      <span className="text-caption-sm-regular text-tertiary">{seconds(section.elapsed_ms)}</span>
-                    )}
-                    <div className="ml-auto flex flex-wrap items-center gap-1">
-                      {hasContent && !isDiscarded && (
-                        <>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            stretch="auto"
-                            label="Discard"
-                            onClick={() => setDiscarded((prev) => ({ ...prev, [section.key]: true }))}
-                          />
-                          <Button
-                            variant={useGen ? "primary" : "secondary"}
-                            size="sm"
-                            stretch="auto"
-                            label={
-                              useGen
-                                ? t("copilot.template_generation.replace_my_text")
-                                : t("copilot.template_generation.keep_mine")
-                            }
-                            onClick={() => setUseGenerated((prev) => ({ ...prev, [section.key]: !prev[section.key] }))}
-                          />
-                        </>
-                      )}
-                      {(hasContent || section.status === "failed") && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          stretch="auto"
-                          label="Regenerate"
-                          loading={regenerating === section.key}
-                          onClick={() => void regenerate(section)}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  {section.status === "generating" && (
-                    // A skeleton in place: the section's shape while it is written.
-                    <div className="flex flex-col gap-1 py-1" aria-hidden>
-                      <div className="h-2 w-2/3 animate-pulse rounded bg-layer-2" />
-                      <div className="h-2 w-1/2 animate-pulse rounded bg-layer-2" />
-                      <div className="h-2 w-5/6 animate-pulse rounded bg-layer-2" />
-                      <div className="h-2 w-1/3 animate-pulse rounded bg-layer-2" />
-                    </div>
-                  )}
-                  {hasContent && !isDiscarded && section.html && (
-                    // Show what was written as soon as it lands, so the document
-                    // can be watched being built rather than waiting for accept.
-                    <details className="group" open={revealed[section.key] ?? false}>
-                      <summary
-                        className="cursor-pointer list-none text-caption-sm-regular text-tertiary hover:text-primary"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          setRevealed((prev) => ({ ...prev, [section.key]: !(prev[section.key] ?? false) }));
-                        }}
-                      >
-                        {revealed[section.key] ? "Hide the draft" : "Show the draft"}
-                      </summary>
-                      {revealed[section.key] && (
-                        // Our renderer's own HTML: tables, task lists, escaped
-                        // values — and its visual blocks, drawn by the viewer.
-                        <SectionDraft html={section.html} />
-                      )}
-                    </details>
-                  )}
-                  {isPartial && section.error && (
-                    // Partly filled says what it has and what is still missing, so
-                    // the section is never taken for a complete one.
-                    <p className="text-caption-sm-regular text-warning-primary">
-                      {t("copilot.template_generation.partly_filled")} {section.error}
-                    </p>
-                  )}
-                  {section.status === "failed" && (
-                    <div className="flex flex-col gap-1">
-                      <p className="text-caption-sm-regular text-danger-primary">
-                        {t("copilot.template_generation.failed_sentence", { attempts: section.attempts || 3 })}
-                      </p>
-                      {section.error && (
-                        <details className="group">
-                          <summary className="cursor-pointer list-none text-caption-sm-regular text-tertiary hover:text-primary">
-                            {t("copilot.template_generation.details")}
-                          </summary>
-                          <p className="text-caption-sm-regular text-tertiary">{section.error}</p>
-                        </details>
-                      )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ol>
-
-          {stale.length > 0 && (
-            <div className="flex flex-col gap-1 rounded-sm border border-warning-subtle bg-warning-subtle/30 p-1.5">
-              <span className="text-caption-sm-regular text-warning-primary">
-                Regenerating “{staleFrom}” may have left {stale.map((item) => item.heading).join(", ")} out of date.
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  stretch="auto"
-                  label={`Regenerate ${stale.length} dependant${stale.length === 1 ? "" : "s"}`}
-                  loading={cascading}
-                  onClick={() => void regenerateDependants()}
+        {!run ? (
+          // Source input, before the run starts.
+          <DialogMain>
+            <div className="flex flex-col gap-3 px-4 py-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  className="hidden"
+                  accept=".md,.markdown,.txt,.html,.htm,.pdf,.docx,.csv,.json"
+                  onChange={(e) => {
+                    const chosen = e.target.files?.[0] ?? null;
+                    setFile(chosen);
+                    if (chosen) setSource("");
+                  }}
                 />
                 <Button
                   variant="secondary"
                   size="sm"
                   stretch="auto"
-                  label="Keep as they are"
-                  onClick={() => setStale([])}
+                  label="Choose file"
+                  onClick={() => fileInput.current?.click()}
+                />
+                {file && <span className="truncate text-caption-sm-regular text-tertiary">{file.name}</span>}
+                <span className="text-caption-sm-regular text-tertiary">
+                  md, txt, html, pdf, docx, csv, json · up to 10 MB
+                </span>
+              </div>
+              <textarea
+                className="min-h-24 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
+                placeholder="Paste the source document, or choose a file above…"
+                value={source}
+                onChange={(e) => {
+                  setSource(e.target.value);
+                  if (e.target.value) setFile(null);
+                }}
+                disabled={Boolean(file)}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  stretch="auto"
+                  label="Generate"
+                  loading={isStarting}
+                  onClick={() => void start()}
                 />
               </div>
+              {error && <p className="text-caption-sm-regular text-danger-primary">{error}</p>}
             </div>
-          )}
+          </DialogMain>
+        ) : (
+          <>
+            <DialogPanes>
+              {/* Left pane: the section list. On a phone it is the first step. */}
+              {(!isPhone || mobileView === "list") && (
+                <DialogAside tabIndex={0}>
+                  <ol
+                    ref={listRef}
+                    role="list"
+                    aria-label="Sections"
+                    className="m-0 flex list-none flex-col gap-1 p-0"
+                    onKeyDown={onListKeyDown}
+                  >
+                    {run.sections.map((section) => {
+                      const isPartial = section.status === "partial";
+                      const isDiscarded = Boolean(discarded[section.key]);
+                      const useGen = Boolean(useGenerated[section.key]);
+                      const isSelected = selectedSection?.key === section.key;
+                      return (
+                        <li
+                          key={section.key}
+                          data-section-key={section.key}
+                          role="listitem"
+                          className={cn(
+                            "flex cursor-pointer flex-col gap-1 rounded-sm border p-1.5",
+                            isSelected ? "border-accent-strong bg-layer-2" : "border-subtle",
+                            section.status === "failed" && !isSelected && "border-danger-subtle",
+                            isPartial && !isSelected && "border-warning-subtle",
+                            isDiscarded && "opacity-50"
+                          )}
+                          onClick={() => selectSection(section.key)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              openSection(section.key);
+                            }
+                          }}
+                          tabIndex={0}
+                          aria-current={isSelected ? "true" : undefined}
+                        >
+                          <div className="flex items-center gap-2">
+                            <StatusIcon section={section} discarded={isDiscarded} useGen={useGen} />
+                            <span className="min-w-0 flex-1 truncate text-body-sm-medium text-primary">
+                              {section.heading}
+                            </span>
+                            {section.elapsed_ms > 0 && (
+                              <span className="shrink-0 text-caption-sm-regular text-tertiary">
+                                {seconds(section.elapsed_ms)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 pl-6">
+                            <span
+                              className={cn(
+                                "text-caption-sm-regular",
+                                section.status === "failed"
+                                  ? "text-danger-primary"
+                                  : isPartial
+                                    ? "text-warning-primary"
+                                    : section.status === "done"
+                                      ? "text-success-primary"
+                                      : "text-tertiary"
+                              )}
+                            >
+                              {statusWord(section, isDiscarded, useGen, t)}
+                            </span>
+                          </div>
+                          {section.status === "generating" && (
+                            <div className="flex flex-col gap-1 py-1 pl-6" aria-hidden>
+                              <div className="h-2 w-2/3 animate-pulse rounded bg-layer-2" />
+                              <div className="h-2 w-1/2 animate-pulse rounded bg-layer-2" />
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </DialogAside>
+              )}
 
-          {run.open_items && run.open_items.length > 0 && isRunning && (
-            <p className="text-caption-sm-regular text-tertiary">
-              {run.open_items.length} open question{run.open_items.length === 1 ? "" : "s"} so far.
-            </p>
-          )}
+              {/* Right pane: the selected section at document width. On a phone it is the second step. */}
+              {(!isPhone || mobileView === "section") && (
+                <DialogMain>
+                  <div ref={detailRef} className="vertical-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto">
+                    {selectedSection && (
+                      <div className="flex flex-col gap-3 px-4 py-3">
+                        {/* Per-section actions above the draft. */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {isPhone && (
+                            <IconButton
+                              variant="ghost"
+                              size="xs"
+                              icon={<Icon icon={ArrowNarrowLeftOutline} />}
+                              aria-label="Back to sections"
+                              onClick={() => setMobileView("list")}
+                            />
+                          )}
+                          <h2 className="text-body-md-medium text-primary">{selectedSection.heading}</h2>
+                          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                            {hasDraft(selectedSection) && !discarded[selectedSection.key] && (
+                              <>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  stretch="auto"
+                                  label="Discard"
+                                  onClick={() => setDiscarded((prev) => ({ ...prev, [selectedSection.key]: true }))}
+                                />
+                                <Button
+                                  variant={useGenerated[selectedSection.key] ? "primary" : "secondary"}
+                                  size="sm"
+                                  stretch="auto"
+                                  label={
+                                    useGenerated[selectedSection.key]
+                                      ? t("copilot.template_generation.replace_my_text")
+                                      : t("copilot.template_generation.keep_mine")
+                                  }
+                                  onClick={() =>
+                                    setUseGenerated((prev) => ({
+                                      ...prev,
+                                      [selectedSection.key]: !prev[selectedSection.key],
+                                    }))
+                                  }
+                                />
+                              </>
+                            )}
+                            {discarded[selectedSection.key] && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                stretch="auto"
+                                label="Restore"
+                                onClick={() => setDiscarded((prev) => ({ ...prev, [selectedSection.key]: false }))}
+                              />
+                            )}
+                            {(hasDraft(selectedSection) || selectedSection.status === "failed") && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                stretch="auto"
+                                label="Regenerate"
+                                loading={regenerating === selectedSection.key}
+                                onClick={() => void regenerate(selectedSection)}
+                              />
+                            )}
+                          </div>
+                        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {isRunning && (
-              <Button variant="secondary" size="sm" stretch="auto" label="Stop" onClick={() => void stop()} />
+                        {selectedSection.status === "generating" && (
+                          <div className="flex flex-col gap-1 py-1" aria-hidden>
+                            <div className="h-2 w-2/3 animate-pulse rounded bg-layer-2" />
+                            <div className="h-2 w-1/2 animate-pulse rounded bg-layer-2" />
+                            <div className="h-2 w-5/6 animate-pulse rounded bg-layer-2" />
+                            <div className="h-2 w-1/3 animate-pulse rounded bg-layer-2" />
+                          </div>
+                        )}
+
+                        {selectedSection.status === "failed" && (
+                          <div className="flex flex-col gap-1">
+                            <p className="text-caption-sm-regular text-danger-primary">
+                              {t("copilot.template_generation.failed_sentence", {
+                                attempts: selectedSection.attempts || 3,
+                              })}
+                            </p>
+                            {selectedSection.error && (
+                              <p className="text-caption-sm-regular text-tertiary">{selectedSection.error}</p>
+                            )}
+                          </div>
+                        )}
+
+                        {selectedSection.status === "partial" && selectedSection.error && (
+                          <p className="text-caption-sm-regular text-warning-primary">
+                            {t("copilot.template_generation.partly_filled")} {selectedSection.error}
+                          </p>
+                        )}
+
+                        {hasDraft(selectedSection) &&
+                          !discarded[selectedSection.key] &&
+                          selectedSection.html &&
+                          workspaceId && (
+                            <RichTextEditor
+                              key={selectedSection.key}
+                              editable={false}
+                              containerClassName="p-0! border-none"
+                              editorClassName="p-0!"
+                              id={`section-${selectedSection.key}`}
+                              initialValue={selectedSection.html}
+                              projectId={projectId}
+                              workspaceId={workspaceId}
+                              workspaceSlug={workspaceSlug}
+                            />
+                          )}
+                      </div>
+                    )}
+                  </div>
+                </DialogMain>
+              )}
+            </DialogPanes>
+
+            {stale.length > 0 && (
+              <div className="flex flex-col gap-1 border-t border-warning-subtle bg-warning-subtle/30 px-4 py-2">
+                <span className="text-caption-sm-regular text-warning-primary">
+                  Regenerating “{staleFrom}” may have left {stale.map((item) => item.heading).join(", ")} out of date.
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label={`Regenerate ${stale.length} dependant${stale.length === 1 ? "" : "s"}`}
+                    loading={cascading}
+                    onClick={() => void regenerateDependants()}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    stretch="auto"
+                    label="Keep as they are"
+                    onClick={() => setStale([])}
+                  />
+                </div>
+              </div>
             )}
-            {!isRunning && (doneCount > 0 || partialCount > 0) && (
-              <Button variant="primary" size="sm" stretch="auto" label="Accept" onClick={accept} />
-            )}
-          </div>
-        </div>
-      )}
 
-      {error && <p className="text-caption-sm-regular text-danger-primary">{error}</p>}
-    </div>
+            {/* Footer (pinned): Stop / Accept / Close without accepting. */}
+            <DialogActions>
+              <DialogInfo>
+                {openItems.length > 0 && (
+                  <span className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
+                    <InfoOutline className="size-4" />
+                    {openItems.length} open question{openItems.length === 1 ? "" : "s"}
+                  </span>
+                )}
+                {flags.length > 0 && (
+                  <span className="flex items-center gap-1 text-caption-sm-regular text-warning-primary">
+                    <FlagOutline className="size-4" />
+                    {flags.length} flag{flags.length === 1 ? "" : "s"}
+                  </span>
+                )}
+              </DialogInfo>
+              {isRunning && (
+                <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={() => void stop()} />
+              )}
+              {!isRunning && acceptCount > 0 && (
+                <Button
+                  variant="primary"
+                  size="md"
+                  stretch="auto"
+                  label={`Accept ${acceptCount} section${acceptCount === 1 ? "" : "s"}`}
+                  onClick={accept}
+                />
+              )}
+              <Button variant="secondary" size="md" stretch="auto" label="Close without accepting" onClick={onClose} />
+            </DialogActions>
+          </>
+        )}
+
+        {error && run && <p className="px-4 py-2 text-caption-sm-regular text-danger-primary">{error}</p>}
+      </DialogContent>
+    </Dialog>
   );
 });
