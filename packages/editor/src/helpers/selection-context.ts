@@ -246,10 +246,14 @@ const dataBlockAt = (editor: Editor): { kind: string; data: unknown; blockId: st
   // Last: the nearest block node in document order, if the selection is right beside it.
   let nearest: { kind: string; data: unknown; blockId: string } | null = null;
   let nearestDistance = Number.POSITIVE_INFINITY;
+  // The block-parent depth is computed once: a full-document selection (Ctrl+A) resolves
+  // to the document root, whose parent is not a textblock, so `depthOfBlockParent` would
+  // return -1 and `$from.start(-1)` throws. Fall back to the selection's own range then.
+  const blockDepth = depthOfBlockParent($from);
+  const from = blockDepth >= 0 ? $from.start(blockDepth) : $from.pos;
+  const to = blockDepth >= 0 ? $from.end(blockDepth) : $from.pos;
   editor.state.doc.descendants((node, pos) => {
     if (node.type.name !== "dataBlock") return true;
-    const from = $from.start(depthOfBlockParent($from));
-    const to = $from.end(depthOfBlockParent($from));
     // The block's outer edges: `pos - 1` is just before its opening token and
     // `pos + node.nodeSize` just after its closing token.
     const distance = Math.min(Math.abs(pos - 1 - to), Math.abs(pos + node.nodeSize - from));

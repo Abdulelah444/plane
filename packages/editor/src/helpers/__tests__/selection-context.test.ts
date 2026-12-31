@@ -199,6 +199,25 @@ describe("the context sent with a selection", () => {
     expect(context.selection_shape).toBe("a few words (3)");
   });
 
+  it("does not throw on a full-document selection over a data block", () => {
+    // Ctrl+A selects the whole document: the selection resolves to the document root,
+    // whose parent is not a textblock, so the nearest-block walk must not call
+    // `$from.start(-1)` (which throws) when a data block is present.
+    const data = {
+      kind: "cards",
+      title: "Requests",
+      cards: [{ id: "R1", title: "Create an invitation", fields: [] }],
+    };
+    const instance = createEditor(
+      "<p>before</p>" +
+        `<div data-block="true" data-block-kind="cards" data-block-id="blk-1" data-block-data="${JSON.stringify(data).replace(/"/g, "&quot;")}"></div>` +
+        "<p>after</p>"
+    );
+    instance.commands.selectAll();
+
+    expect(() => readSelectionContext(instance, "before\nafter")).not.toThrow();
+  });
+
   it("describes a selection's shape in words", () => {
     expect(describeSelectionShape("one")).toBe("a few words (1)");
     expect(describeSelectionShape("a b c d")).toBe("a sentence (4 words)");
