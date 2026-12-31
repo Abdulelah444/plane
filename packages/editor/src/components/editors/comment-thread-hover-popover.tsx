@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 // constants
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 // types
@@ -33,17 +33,21 @@ export function CommentThreadHoverPopover({
 }) {
   const timerRef = useRef<number | null>(null);
   const detailRef = useRef<HoverDetail | null>(null);
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+  // The timer must survive an effect re-run: the page editor is re-created on
+  // every provider re-render (a new editor object flips the effect's deps), so
+  // clearing it on cleanup would cancel the delay before it ever fires. It is
+  // only cancelled on leaf (pointerout) or true unmount.
+  useEffect(() => () => clearTimer(), [clearTimer]);
 
   useEffect(() => {
     if (editor.isDestroyed) return;
     const dom = editor.view.dom;
-
-    const clearTimer = () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
 
     /** Every thread whose highlight contains the pointer, in document order. */
     const overlappingThreads = (x: number, y: number): string[] => {
@@ -131,12 +135,11 @@ export function CommentThreadHoverPopover({
     dom.addEventListener("keydown", onKeyDown);
 
     return () => {
-      clearTimer();
       dom.removeEventListener("mouseover", onPointerOver);
       dom.removeEventListener("mouseout", onPointerOut);
       dom.removeEventListener("keydown", onKeyDown);
     };
-  }, [editor, onCommentThreadHoverDetail]);
+  }, [editor, onCommentThreadHoverDetail, clearTimer]);
 
   return null;
 }
