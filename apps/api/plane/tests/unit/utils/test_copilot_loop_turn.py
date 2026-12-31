@@ -155,8 +155,9 @@ class TestOneAnswerPerTurn:
         joined = "".join(texts)
         assert joined.count("Nothing to create yet because the document stops early") == 1
 
-    def test_a_repeated_passage_inside_longer_text_is_left_out(self, monkeypatch):
-        # The repeated answer inside longer new text is dropped; the new text stays.
+    def test_a_repeated_passage_inside_longer_text_is_shown_as_written(self, monkeypatch):
+        # The repeated answer inside longer new text is NOT removed: the round
+        # starts with new text, so it is emitted exactly as the model sent it.
         answer = "Nothing to create yet because the document stops early."
         rounds = [
             [_chunk(answer), _chunk(tool_calls=[_get_template_call(0)])],
@@ -164,9 +165,18 @@ class TestOneAnswerPerTurn:
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
         joined = "".join(texts)
-        assert "I checked." in joined
-        assert "Tell me more." in joined
+        assert f"I checked. {answer} Tell me more." in joined
+
+    def test_a_whole_repeated_round_leading_longer_text_drops_only_the_repeat(self, monkeypatch):
+        # Round 1 announces an intent (continues). Round 2 begins with the whole of
+        # round 1 (which ends on ".") then more text after whitespace: drop the
+        # repeated lead, keep the rest verbatim.
+        answer = "I'll create the template."
+        rounds = [[_chunk(answer)], [_chunk(f"{answer} Tell me more.")]]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch)
+        joined = "".join(texts)
         assert joined.count(answer) == 1
+        assert "Tell me more." in joined
 
     def test_a_repeat_that_brings_a_new_read_keeps_working(self, monkeypatch):
         # A repeated status line that accompanies a NEW read is dropped, but the

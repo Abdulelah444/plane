@@ -216,16 +216,35 @@ class TestAgentLoop:
         assert ai_copilot._has_final_content("Nothing to create yet.")
         assert not ai_copilot._has_final_content("I'll create the template now.")
 
-    def test_a_repeated_passage_is_caught_across_rounds_not_within_a_reply(self):
-        prior = ["Nothing to create yet because the document stops early."]
-        assert ai_copilot._repeats_passage("Nothing to create yet because the document stops early.", prior)
-        assert not ai_copilot._repeats_passage("Nothing to create yet because the document stops early.", [])
-        # A longer reply that folds in the prior passage is still a repeat.
-        assert ai_copilot._repeats_passage(
-            "The template has ten sections. Nothing to create yet because the document stops early.", prior
+    def test_start_of_round_repeat_decision(self):
+        answer = "Nothing to create yet because the document stops early."
+        prior = [(answer, ai_copilot._normalize(answer))]
+        # Still a prefix of the earlier round: hold.
+        assert ai_copilot._start_of_round_repeat_decision("Nothing to create", prior) == (
+            "hold",
+            "",
+            "Nothing to create",
         )
-        # A reply that merely repeats a short line inside itself is NOT a repeat.
-        assert not ai_copilot._repeats_passage("| Name | State |\n| --- | --- |\n| Name | State |", prior)
+        # Equal to the whole earlier round: hold (the round may end there).
+        assert ai_copilot._start_of_round_repeat_decision(
+            "Nothing to create yet because the document stops early.", prior
+        )[0] == "hold"
+        # More text after the earlier round (which ends on ".") and whitespace: drop
+        # the repeated leading part, emit only what follows.
+        action, emit, _hold = ai_copilot._start_of_round_repeat_decision(
+            "Nothing to create yet because the document stops early. Tell me more.", prior
+        )
+        assert action == "drop"
+        assert emit == " Tell me more."
+        # A repeated line inside one reply is not a repeat of an earlier round.
+        assert ai_copilot._start_of_round_repeat_decision("| Name | State |\n| --- | --- |", prior)[0] == "emit"
+        # With no earlier rounds nothing is held.
+        assert ai_copilot._start_of_round_repeat_decision("Hello.", []) == ("emit", "Hello.", "")
+
+    def test_trailing_markdown_after_a_question_is_still_a_question(self):
+        assert not ai_copilot._announces_action("I'll create the page. **What name?**")
+        assert not ai_copilot._announces_action("I'll create the page. What name?_")
+        assert ai_copilot._asks_question("**What name?**")
 
     def test_activity_lines_are_specific(self):
         line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)

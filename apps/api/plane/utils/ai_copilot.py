@@ -2277,19 +2277,46 @@ _FINAL_CONTENT_RE = re.compile(
 _SENTENCE_BOUNDARY_RE = re.compile(r"[.!?\n]")
 
 
+# Trailing Markdown / quote / bracket marks ignored when judging how a reply ends
+# ("**What name?**" still ends on a question).
+_TRAILING_MARKUP = "*_\"'`)]}”’»"
+
+
+def _strip_trailing_markup(text: str) -> str:
+    return (text or "").rstrip().rstrip(_TRAILING_MARKUP).rstrip()
+
+
 def _last_sentence(text: str) -> str:
     """The final sentence of ``text``, *keeping its terminator*.
 
     Keeping the terminator is the point: a closing "?" must still be visible, or
     the question rule never matches and the loop nudges a model that already
-    asked the user something.
+    asked the user something. Trailing Markdown/closing marks after the terminator
+    ("**What name?**") stay with the sentence and are ignored when judging the end.
     """
     body = (text or "").strip()
     if not body:
         return ""
-    # Split *after* each terminator, so the terminator stays with its sentence.
-    parts = [p.strip() for p in re.split(r"(?<=[.!?\n])\s*", body) if p.strip()]
-    return parts[-1] if parts else body
+    # A sentence ends at . ! ? (or newline) when only closing markup follows it
+    # before whitespace/end; the terminator stays with its sentence.
+    start = 0
+    last = body
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if ch in ".!?\n":
+            j = i + 1
+            while j < n and body[j] in _TRAILING_MARKUP:
+                j += 1
+            if j == n or body[j].isspace():
+                last = body[start:j].strip()
+                start = j
+                i = j
+                continue
+        i += 1
+    tail = body[start:].strip()
+    return tail or last
 
 
 def _asks_question(text: str) -> bool:
@@ -2297,9 +2324,10 @@ def _asks_question(text: str) -> bool:
 
     A turn ends when the model asks a question: continuing would nudge it to
     self-answer. Detected by a closing question mark or a question lead-in, so
-    "Would you like me to create that?" never loops.
+    "Would you like me to create that?" never loops. Trailing Markdown/quote
+    marks are ignored so "**What name?**" still reads as a question.
     """
-    return _QUESTION_RE.search(text) is not None
+    return _QUESTION_RE.search(_strip_trailing_markup(text)) is not None
 
 
 def _has_final_content(text: str) -> bool:
@@ -2316,84 +2344,61 @@ def _normalize(text: str) -> str:
     return " ".join((text or "").lower().split())
 
 
-# Shorter than this, a repeated *passage* inside a longer reply is not a loop — it
-# is a shared phrase or a one-word sign-off, which a normal reply repeats freely.
-# A whole round that equals an earlier one is compared regardless of length.
-_MIN_REPEAT_PASSAGE = 24
+def _punct_terminated(text: str) -> bool:
+    """Whether a round's text ends on a sentence terminator (. ! ?) or closing mark."""
+    return _strip_trailing_markup(text).endswith((".", "!", "?"))
 
 
-def _repeats_passage(text: str, prior: list[str]) -> bool:
-    """Whether ``text`` re-states a passage already written in an earlier round.
 
-    A model that loops writes again, in a *later round*, a passage it already gave
-    this turn. Compared only across rounds, and only as whole passages: a repeated
-    table row, list line, heading or code line *inside one reply* is normal and
-    never read as a loop. A whole round identical to an earlier one is a repeat at
-    any length; a *passage embedded* in longer new text is only a repeat once it is
-    long enough to be a real passage, not a shared word.
+
+def _raw_prefix_for_norm(text: str, target_norm: str) -> str | None:
+    """The smallest raw prefix of ``text`` whose normalized form is ``target_norm``."""
+    for end in range(1, len(text) + 1):
+        if _normalize(text[:end]) == target_norm:
+            return text[:end]
+    return None
+
+
+def _start_of_round_repeat_decision(
+    pending: str, prior: list[tuple[str, str]]
+) -> tuple[str, str, str]:
+    """Decide what a later round's held text should do, using only its *start*.
+
+    ``pending`` is the raw text received so far in this round while filtering is
+    still active. ``prior`` is the list of ``(raw, normalized)`` texts of the
+    earlier rounds this turn.
+
+    Returns ``(action, emit, hold)`` where ``action`` is one of:
+
+    - ``"hold"``: ``pending`` is still a prefix of (or exactly) an earlier round;
+      keep holding it (emit nothing yet).
+    - ``"emit"``: ``pending`` diverged from every earlier round; release ``emit``
+      **exactly as received** and stop filtering this round.
+    - ``"drop"``: the repeated leading part equals an earlier round, and more
+      text follows after sentence-ending punctuation and whitespace; ``emit`` is
+      what follows (drop the repeated part).
+
+    The text is never rebuilt or edited: every emitted slice is an exact piece of
+    what the model sent.
     """
-    if not text or not prior:
-        return False
-    folded = _normalize(text)
-    for previous in prior:
-        previous_folded = _normalize(previous)
-        if not previous_folded:
-            continue
-        # A whole round equal to an earlier one is a repeat at any length.
-        if folded == previous_folded:
-            return True
-        # A prior passage folded into longer new text: only once it is substantial.
-        if len(previous_folded) >= _MIN_REPEAT_PASSAGE and previous_folded in folded:
-            return True
-    return False
-
-
-_WORD_RE = re.compile(r"\S+\s*")
-
-
-def _filter_repeat_stream(buf: str, prior_norm: list[str]) -> tuple[str, str]:
-    """Split a later round's buffered text into ``(emit_now, hold)``.
-
-    A prior passage that has *fully* appeared in ``buf`` is dropped (it was
-    already shown this turn). A trailing fragment that is still a *prefix* of a
-    prior passage is held back — it may grow into a repeat — and emitted later
-    if it diverges. Everything else is emitted now, so normal replies still
-    stream live.
-
-    ``prior_norm`` are the normalized passages already written this turn. Matching
-    is on words, so a fragment is never split mid-word.
-    """
-    if not prior_norm or not buf:
-        return buf, ""
-    tokens = _WORD_RE.findall(buf)
-    words = [t.strip().lower() for t in tokens]
-    # Index of the drop spans (prior passages that fully appear as word runs).
-    drop = [False] * len(tokens)
-    for passage in prior_norm:
-        p_words = passage.split()
-        if not p_words:
-            continue
-        span = len(p_words)
-        for start in range(0, len(words) - span + 1):
-            if words[start : start + span] == p_words:
-                for k in range(start, start + span):
-                    drop[k] = True
-    # The trailing words not yet emitted that are a prefix of a prior passage.
-    hold_from = len(tokens)
-    for passage in prior_norm:
-        p_words = passage.split()
-        for length in range(1, min(len(p_words), len(tokens)) + 1):
-            tail = words[len(tokens) - length :]
-            if tail == p_words[:length]:
-                hold_from = min(hold_from, len(tokens) - length)
-    emit_tokens = []
-    for i, token in enumerate(tokens):
-        if i >= hold_from:
-            break
-        if not drop[i]:
-            emit_tokens.append(token)
-    hold = "".join(tokens[hold_from:]) if hold_from < len(tokens) else ""
-    return "".join(emit_tokens), hold
+    norm = _normalize(pending)
+    if not norm:
+        return "hold", "", pending
+    # Still a prefix of, or equal to, an earlier round: hold.
+    for _raw, prior_norm in prior:
+        if prior_norm.startswith(norm):
+            return "hold", "", pending
+    # Does pending begin with a whole earlier round (then more text follows)?
+    for raw, prior_norm in prior:
+        if prior_norm and norm.startswith(prior_norm) and len(norm) > len(prior_norm):
+            prefix_raw = _raw_prefix_for_norm(pending, prior_norm)
+            if prefix_raw is None:
+                continue
+            remainder = pending[len(prefix_raw) :]
+            if _punct_terminated(raw) and remainder[:1].isspace():
+                return "drop", remainder, ""
+    # Otherwise it diverged: release it exactly as received.
+    return "emit", pending, ""
 
 
 def _stop_on_repeat() -> str:
@@ -2689,14 +2694,16 @@ def _loop(
             return
 
         assistant_text: list[str] = []
-        # Earlier rounds' text, normalized, so a passage already shown this turn is
-        # caught when it reappears (and dropped from the reply).
-        prior_norm = [_normalize(t) for t in round_texts if t]
-        # Text held back this round while it is still a prefix of a prior passage.
+        # Earlier rounds' text as (raw, normalized), so a later round that begins by
+        # repeating one can be recognised and held back.
+        prior_pairs = [(t, _normalize(t)) for t in round_texts if t]
+        # Only a later round filters, and only its first text: while the text so far
+        # still matches the start of an earlier round it is held, released the moment
+        # it differs. Once released it is never touched again.
+        filter_active = bool(prior_pairs)
         held = ""
-        # The round's raw text as produced (before the repeat filter drops any of
-        # it), so a round whose text was all a repeat is recognised, not mistaken
-        # for a round that wrote nothing.
+        # The round's raw text as produced (all of it, held or emitted), so a round
+        # whose text was all a repeat is recognised, not mistaken for no text.
         raw_round: list[str] = []
         # Tool call fragments arrive split across chunks; accumulate by index.
         tool_calls: dict[int, dict] = {}
@@ -2747,18 +2754,27 @@ def _loop(
                         yield {"type": "reasoning_delta", "text": thinking}
                     if clean:
                         raw_round.append(clean)
-                        # Route text through the repeat filter: a passage already
-                        # written this turn is dropped, a trailing prefix of one is
-                        # held back until it diverges, and the rest streams live.
-                        emit, held = _filter_repeat_stream(held + clean, prior_norm)
-                        if emit:
+                        # A later round's leading text that still matches the start
+                        # of an earlier round is held; the moment it differs it is
+                        # released exactly as received and never touched again.
+                        if filter_active:
+                            action, emit_text, held = _start_of_round_repeat_decision(
+                                held + clean, prior_pairs
+                            )
+                            if action == "hold":
+                                emit_text = ""
+                            else:
+                                filter_active = False
+                        else:
+                            emit_text = clean
+                        if emit_text:
                             if needs_break and emitted_text:
                                 assistant_text.append("\n\n")
                                 yield {"type": "text_delta", "text": "\n\n"}
                             needs_break = False
-                            assistant_text.append(emit)
+                            assistant_text.append(emit_text)
                             emitted_text = True
-                            yield {"type": "text_delta", "text": emit}
+                            yield {"type": "text_delta", "text": emit_text}
                 for call in delta.tool_calls or []:
                     if emitted_text:
                         needs_break = True
@@ -2787,23 +2803,32 @@ def _loop(
         if tail_thinking:
             yield {"type": "reasoning_delta", "text": tail_thinking}
         if tail_answer:
-            raw_round.append(tail_answer)
-            emit, held = _filter_repeat_stream(held + tail_answer, prior_norm)
-            if emit:
+            clean = tail_answer
+            raw_round.append(clean)
+            if filter_active:
+                action, emit_text, held = _start_of_round_repeat_decision(held + clean, prior_pairs)
+                if action == "hold":
+                    emit_text = ""
+                else:
+                    filter_active = False
+            else:
+                emit_text = clean
+            if emit_text:
                 if needs_break and emitted_text:
                     assistant_text.append("\n\n")
                     yield {"type": "text_delta", "text": "\n\n"}
                 needs_break = False
-                assistant_text.append(emit)
+                assistant_text.append(emit_text)
                 emitted_text = True
-                yield {"type": "text_delta", "text": emit}
+                yield {"type": "text_delta", "text": emit_text}
 
-        # Whatever the repeat filter still held back (a trailing prefix of a prior
-        # passage) is released at the round's end — unless the whole round was a
-        # repeat of a prior passage, in which case it is dropped (already shown).
+        # Still holding at the round's end: if it equals a whole earlier round, the
+        # round ended on a repeat, so drop it; if it is only a prefix that never
+        # grew into one, release it exactly as received.
         if held:
-            whole_round_repeats = _normalize("".join(raw_round)) in prior_norm
-            if not whole_round_repeats:
+            if _normalize(held) in {prior_norm for _raw, prior_norm in prior_pairs}:
+                held = ""
+            else:
                 if needs_break and emitted_text:
                     assistant_text.append("\n\n")
                     yield {"type": "text_delta", "text": "\n\n"}
@@ -2811,7 +2836,8 @@ def _loop(
                 assistant_text.append(held)
                 emitted_text = True
                 yield {"type": "text_delta", "text": held}
-            held = ""
+                held = ""
+            filter_active = False
 
         # ``fallback``: the provider showed no reasoning of its own, so ask for a
         # short working note in plain words before the tools run and before the
