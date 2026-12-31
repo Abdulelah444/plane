@@ -24,6 +24,94 @@ const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT_ID = process.env.PLAPP_PROJECT_ID ?? "eb58c722-8647-43cb-bdaa-eb95a027cc47";
 const PAGE_ID = process.env.PLAPP_PAGE_ID ?? "03d851bd-3d80-4354-b2c5-b08639af52dc";
 const PAGE_PATH = `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
+
+/** A page of this test's own (its own body, so no other run's marks can leak in). */
+const OWN_PAGE_HTML =
+  "<h1>F1 own page</h1>" +
+  "<p>The Tenancy module owns who belongs to which workspace and what they may do.</p>" +
+  "<p>It is the only module that knows the difference between an invitation that has been sent and a person who has actually joined.</p>" +
+  "<p>The release train leaves at noon. The release train leaves at noon.</p>";
+
+async function createOwnPage(session: Session, name: string): Promise<{ id: string; path: string }> {
+  const res = await fetch(`${PROJECT_API}/pages/`, {
+    method: "POST",
+    headers: {
+      Cookie: session.cookie,
+      "X-CSRFTOKEN": session.csrf,
+      "Content-Type": "application/json",
+      Origin: WEB,
+      Referer: `${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/`,
+    },
+    body: JSON.stringify({ name, description_html: OWN_PAGE_HTML }),
+  });
+  const text = await res.text();
+  expect(res.status, text).toBe(201);
+  const id = (JSON.parse(text) as { id: string }).id;
+  return { id, path: `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${id}` };
+}
+
+async function deleteOwnPage(session: Session, pageId: string): Promise<void> {
+  await fetch(`${PROJECT_API}/pages/${pageId}/`, {
+    method: "DELETE",
+    headers: {
+      Cookie: session.cookie,
+      "X-CSRFTOKEN": session.csrf,
+      Origin: WEB,
+      Referer: `${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/`,
+    },
+  }).catch(() => undefined);
+}
+
+/**
+ * Select exactly `needle`'s first occurrence in the page body with a DOM Range (no
+ * soft-wrap keyboard guesswork), then open the selection bar.
+ */
+async function selectExactWords(page: Page, needle: string): Promise<string> {
+  const body = page.locator(".ProseMirror").nth(1);
+  await body.waitFor({ timeout: 20_000 });
+  const selected = await body.evaluate((element, text) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const value = node.textContent ?? "";
+      const at = value.indexOf(text);
+      if (at >= 0) {
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + text.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        return selection?.toString() ?? "";
+      }
+      node = walker.nextNode();
+    }
+    return "";
+  }, needle);
+  expect(selected).toBe(needle);
+  await body.dispatchEvent("mouseup");
+  await expect(page.getByTestId("editor-selection-comment")).toBeVisible({ timeout: 10_000 });
+  return selected;
+}
+
+/** Open the OWN page at `pagePath` for a session and wait for the body editor. */
+async function openOwnPage(browser: Browser, session: Session, pagePath: string) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addCookies([
+    {
+      name: "session-id",
+      value: session.cookie.split(";")[0].slice("session-id=".length),
+      domain: new URL(WEB).hostname,
+      path: "/",
+    },
+  ]);
+  const page = await context.newPage();
+  await page.goto(`${WEB}${pagePath}`, { waitUntil: "domcontentloaded" });
+  await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(2500);
+  return { context, page };
+}
+
 const COMMENTS_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
 const PROJECT_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}`;
 const QA_USER_ID = process.env.PLAPP_QA_USER_ID ?? "85e1bdfb-5763-4866-ba44-8911c2df1376";
@@ -246,18 +334,35 @@ test.describe("F1 B1 — highlights survive delayed/failed comments fetch @1440"
 
   test("a delayed then failed comments request keeps highlights, including after a reload", async ({ browser }) => {
     const session = await signIn();
+    const own = await createOwnPage(session, `F1 B1 ${Date.now()}`);
     let threadId = "";
     try {
-      // A posted thread seeded through the API on the page (the mark goes into the
+      // A posted thread seeded on this test's own page (the mark goes into the
       // stored body and the live document when the page loads).
-      threadId = await seedThread(session, ONLY_LINE, "<p>Keep my highlight</p>");
-      // Load once with comments working so the mark is in the live document.
-      const { context: warm, page: warmPage } = await openPage(browser, session);
+      const ownApi = `${PROJECT_API}/pages/${own.id}`;
+      const seeded = await fetch(`${ownApi}/comments/`, {
+        method: "POST",
+        headers: {
+          Cookie: session.cookie,
+          "X-CSRFTOKEN": session.csrf,
+          "Content-Type": "application/json",
+          Origin: WEB,
+          Referer: `${WEB}${own.path}`,
+        },
+        body: JSON.stringify({
+          comment_html: "<p>Keep my highlight</p>",
+          anchor: { thread_id: crypto.randomUUID(), quoted_text: ONLY_LINE },
+        }),
+      });
+      const seededText = await seeded.text();
+      expect(seeded.status, seededText).toBe(201);
+      threadId = (JSON.parse(seededText) as { thread_id: string }).thread_id;
+
+      // Warm load with comments working, so the mark is in the live document.
+      const { context: warm, page: warmPage } = await openOwnPage(browser, session, own.path);
       await expect(
         warmPage.locator(".ProseMirror").nth(1).locator(`mark[data-comment-thread-id="${threadId}"]`)
-      ).toBeVisible({
-        timeout: 20_000,
-      });
+      ).toBeVisible({ timeout: 20_000 });
       await warm.close();
 
       // (1) Delayed comments request: the highlight is there before and after the response.
@@ -275,15 +380,13 @@ test.describe("F1 B1 — highlights survive delayed/failed comments fetch @1440"
         if (route.request().method() === "GET") await page.waitForTimeout(4000);
         await route.continue();
       });
-      await page.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${WEB}${own.path}`, { waitUntil: "domcontentloaded" });
       const editor = page.locator(".ProseMirror").nth(1);
       await editor.waitFor({ timeout: 60_000 });
       await page.waitForTimeout(2500);
-      // Before the delayed comments response: the mark is in the document.
       const markOnLoad = editor.locator(`mark[data-comment-thread-id="${threadId}"]`);
       await expect(markOnLoad).toBeVisible({ timeout: 20_000 });
       await page.waitForTimeout(3000);
-      // After the delayed comments response too.
       await expect(markOnLoad).toBeVisible({ timeout: 10_000 });
       await context.close();
 
@@ -305,7 +408,7 @@ test.describe("F1 B1 — highlights survive delayed/failed comments fetch @1440"
         }
         await route.continue();
       });
-      await failPage.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await failPage.goto(`${WEB}${own.path}`, { waitUntil: "domcontentloaded" });
       const failEditor = failPage.locator(".ProseMirror").nth(1);
       await failEditor.waitFor({ timeout: 60_000 });
       await failPage.waitForTimeout(3500);
@@ -323,14 +426,14 @@ test.describe("F1 B1 — highlights survive delayed/failed comments fetch @1440"
         },
       ]);
       const okPage = await okContext.newPage();
-      await okPage.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await okPage.goto(`${WEB}${own.path}`, { waitUntil: "domcontentloaded" });
       const okEditor = okPage.locator(".ProseMirror").nth(1);
       await okEditor.waitFor({ timeout: 60_000 });
       await okPage.waitForTimeout(3000);
       await expect(okEditor.locator(`mark[data-comment-thread-id="${threadId}"]`)).toBeVisible({ timeout: 15_000 });
       await okContext.close();
     } finally {
-      if (threadId) await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+      await deleteOwnPage(session, own.id);
     }
   });
 });
@@ -347,7 +450,8 @@ test.describe("F1 B2 — two users: a draft survives the other person's typing @
   }) => {
     const session = await signIn();
     const second = await signIn("f1-second@example.com", "QaPass123!");
-    const { context: contextA, page: pageA } = await openPage(browser, session);
+    const own = await createOwnPage(session, `F1 B2 ${Date.now()}`);
+    const { context: contextA, page: pageA } = await openOwnPage(browser, session, own.path);
     const contextB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await contextB.addCookies([
       {
@@ -360,39 +464,46 @@ test.describe("F1 B2 — two users: a draft survives the other person's typing @
     const pageB = await contextB.newPage();
     let threadId = "";
     try {
-      await pageB.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await pageB.goto(`${WEB}${own.path}`, { waitUntil: "domcontentloaded" });
       await pageB.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
       await pageB.waitForTimeout(2500);
 
-      // A selects the ONLY_LINE and has an open draft (not posted).
-      await selectLine(pageA, ONLY_LINE);
+      // A selects exactly ONLY_LINE and has an open draft (not posted).
+      await selectExactWords(pageA, ONLY_LINE);
       await pageA.getByTestId("editor-selection-comment").click();
       await expect(pageA.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
       threadId = (await pageA
         .locator('[data-testid="comment-gutter-bubble"][data-draft="true"]')
         .getAttribute("data-thread-id")) as string;
       expect(threadId).toBeTruthy();
+      // Before B types: the draft must already cover the selected words.
+      const draftTextBefore = await pageA.evaluate(
+        () => document.querySelector(".comment-thread-draft")?.textContent ?? ""
+      );
+      expect(draftTextBefore).toBe(ONLY_LINE);
 
-      // B types at the very start of the page (an edit BEFORE A's draft) and checks it lands.
+      // B types at the very start of the page (an edit BEFORE A's draft).
       const editorB = pageB.locator(".ProseMirror").nth(1);
       const heading = editorB.locator("h1").first();
       await heading.click();
       await pageB.keyboard.press("Home");
       await pageB.keyboard.type("TWOUSER ", { delay: 15 });
       await expect(editorB.locator("h1").first()).toContainText("TWOUSER", { timeout: 15_000 });
-      // A receives B's edit; the draft is still there, on its words.
+      // A receives B's edit; the draft is still there, on the same words.
       await expect(pageA.locator(".ProseMirror").nth(1).locator("h1").first()).toContainText("TWOUSER", {
         timeout: 20_000,
       });
       await expect(pageA.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
-      const draftAnchor = await pageA.evaluate(() => {
-        const sel = document.querySelector(".comment-thread-draft");
-        return sel?.textContent ?? "";
-      });
-      expect(draftAnchor).toBe(ONLY_LINE);
+      const draftTextAfter = await pageA.evaluate(
+        () => document.querySelector(".comment-thread-draft")?.textContent ?? ""
+      );
+      expect(draftTextAfter).toBe(ONLY_LINE);
 
       // A posts: the mark lands on its words (the draft's range), not somewhere else.
-      await pageA.locator(".comment-thread-draft").click();
+      // The draft card's composer is auto-focused when the draft is created (and
+      // stays the focused element), so typing goes into the draft, not the body.
+      const draftComposer = pageA.getByTestId("comment-gutter-draft-card").locator(".ProseMirror");
+      await expect(draftComposer).toBeFocused({ timeout: 10_000 });
       await pageA.keyboard.type("Two-user draft comment", { delay: 10 });
       await pageA.keyboard.press("Enter");
       await expect(pageA.getByTestId("comment-gutter-draft-card")).toHaveCount(0, { timeout: 15_000 });
@@ -410,9 +521,9 @@ test.describe("F1 B2 — two users: a draft survives the other person's typing @
         timeout: 20_000,
       });
     } finally {
-      if (threadId) await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
       await contextA.close();
       await contextB.close();
+      await deleteOwnPage(session, own.id);
     }
   });
 });
