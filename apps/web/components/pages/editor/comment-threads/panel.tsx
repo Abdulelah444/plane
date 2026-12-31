@@ -202,7 +202,6 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     selectionActions,
     isSheet,
     focusReplyThreadId,
-    clearReplyFocus,
   } = usePageCommentThreads();
   // A selection inside these composers carries the page body's own actions: Comment (quote it into
   // the composer, anchored on the page) and "Ask copilot" from the selection bar.
@@ -379,7 +378,6 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       onReveal={() => revealThread(threadId)}
       selectionActions={composerSelectionActions}
       autoFocusReply={focusReplyThreadId === threadId}
-      onReplyFocused={() => clearReplyFocus()}
       onSubmitComment={async (data) => {
         // One reply path: the thread id is reused for every kind of thread
         // (range or spot).
@@ -1284,8 +1282,6 @@ function PageThreadDetail(props: {
   selectionActions?: TEditorSelectionActions;
   /** Whether the reply composer must take focus on mount (a dedup "Comment" opened this thread). */
   autoFocusReply?: boolean;
-  /** Called once the reply composer has taken focus (clears the focus request). */
-  onReplyFocused?: () => void;
 }) {
   const {
     currentUserId,
@@ -1306,7 +1302,6 @@ function PageThreadDetail(props: {
     onSubmitComment,
     selectionActions,
     autoFocusReply = false,
-    onReplyFocused,
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
@@ -1324,13 +1319,9 @@ function PageThreadDetail(props: {
   const replyCount = Math.max(0, comments.length - 1);
 
   // The reply composer takes focus on mount when a dedup "Comment" opened this
-  // thread; clear the request after the next paint so a later re-render never
-  // yanks focus back into the composer.
-  useEffect(() => {
-    if (!autoFocusReply) return;
-    const handle = window.requestAnimationFrame(() => onReplyFocused?.());
-    return () => window.cancelAnimationFrame(handle);
-  }, [autoFocusReply, onReplyFocused]);
+  // thread (passed as `autoFocus` to CommentCreate below). The request is
+  // cleared by the provider when the panel closes or another thread opens, so
+  // a later re-render cannot yank focus back into the composer.
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
