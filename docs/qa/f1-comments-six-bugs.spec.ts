@@ -33,7 +33,7 @@ const ONLY_LINE = "It is the only module that knows the difference between an in
 
 type Session = { cookie: string; csrf: string };
 
-async function signIn(): Promise<Session> {
+async function signIn(email = EMAIL, password = PASSWORD): Promise<Session> {
   const { csrf_token } = (await (await fetch(`${WEB}/auth/get-csrf-token/`)).json()) as { csrf_token: string };
   const res = await fetch(`${WEB}/auth/sign-in/`, {
     method: "POST",
@@ -44,7 +44,7 @@ async function signIn(): Promise<Session> {
       Origin: WEB,
       Referer: `${WEB}/`,
     },
-    body: new URLSearchParams({ email: EMAIL, password: PASSWORD }),
+    body: new URLSearchParams({ email, password }),
     redirect: "manual",
   });
   const list = (res.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]);
@@ -233,6 +233,186 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
       expect(await threadIds()).toEqual(before);
     } finally {
       await context.close();
+    }
+  });
+});
+
+// ===========================================================================
+// B1 (requirement a): opening a page with a slow or failed comments fetch
+// never removes a posted thread's highlight from the shared document.
+// ===========================================================================
+test.describe("F1 B1 — highlights survive delayed/failed comments fetch @1440", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a delayed then failed comments request keeps highlights, including after a reload", async ({ browser }) => {
+    const session = await signIn();
+    let threadId = "";
+    try {
+      // A posted thread seeded through the API on the page (the mark goes into the
+      // stored body and the live document when the page loads).
+      threadId = await seedThread(session, ONLY_LINE, "<p>Keep my highlight</p>");
+      // Load once with comments working so the mark is in the live document.
+      const { context: warm, page: warmPage } = await openPage(browser, session);
+      await expect(
+        warmPage.locator(".ProseMirror").nth(1).locator(`mark[data-comment-thread-id="${threadId}"]`)
+      ).toBeVisible({
+        timeout: 20_000,
+      });
+      await warm.close();
+
+      // (1) Delayed comments request: the highlight is there before and after the response.
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addCookies([
+        {
+          name: "session-id",
+          value: session.cookie.split(";")[0].slice("session-id=".length),
+          domain: new URL(WEB).hostname,
+          path: "/",
+        },
+      ]);
+      const page = await context.newPage();
+      await page.route("**/comments/?", async (route) => {
+        if (route.request().method() === "GET") await page.waitForTimeout(4000);
+        await route.continue();
+      });
+      await page.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      const editor = page.locator(".ProseMirror").nth(1);
+      await editor.waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2500);
+      // Before the delayed comments response: the mark is in the document.
+      const markOnLoad = editor.locator(`mark[data-comment-thread-id="${threadId}"]`);
+      await expect(markOnLoad).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(3000);
+      // After the delayed comments response too.
+      await expect(markOnLoad).toBeVisible({ timeout: 10_000 });
+      await context.close();
+
+      // (2) Failed comments request: the highlight remains after the 500 too.
+      const failContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await failContext.addCookies([
+        {
+          name: "session-id",
+          value: session.cookie.split(";")[0].slice("session-id=".length),
+          domain: new URL(WEB).hostname,
+          path: "/",
+        },
+      ]);
+      const failPage = await failContext.newPage();
+      await failPage.route("**/comments/?", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({ status: 500, body: "boom" });
+          return;
+        }
+        await route.continue();
+      });
+      await failPage.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      const failEditor = failPage.locator(".ProseMirror").nth(1);
+      await failEditor.waitFor({ timeout: 60_000 });
+      await failPage.waitForTimeout(3500);
+      await expect(failEditor.locator(`mark[data-comment-thread-id="${threadId}"]`)).toBeVisible({ timeout: 10_000 });
+      await failContext.close();
+
+      // (3) Reload with comments working again: the highlight is still there.
+      const okContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await okContext.addCookies([
+        {
+          name: "session-id",
+          value: session.cookie.split(";")[0].slice("session-id=".length),
+          domain: new URL(WEB).hostname,
+          path: "/",
+        },
+      ]);
+      const okPage = await okContext.newPage();
+      await okPage.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      const okEditor = okPage.locator(".ProseMirror").nth(1);
+      await okEditor.waitFor({ timeout: 60_000 });
+      await okPage.waitForTimeout(3000);
+      await expect(okEditor.locator(`mark[data-comment-thread-id="${threadId}"]`)).toBeVisible({ timeout: 15_000 });
+      await okContext.close();
+    } finally {
+      if (threadId) await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+    }
+  });
+});
+
+// ===========================================================================
+// B2 (requirement b): two users on the same page; one has an open draft and
+// the other edits; the draft stays on its words and posts there.
+// ===========================================================================
+test.describe("F1 B2 — two users: a draft survives the other person's typing @1440", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("one user's open draft stays on its words after another user edits before it, and posts there", async ({
+    browser,
+  }) => {
+    const session = await signIn();
+    const second = await signIn("f1-second@example.com", "QaPass123!");
+    const { context: contextA, page: pageA } = await openPage(browser, session);
+    const contextB = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await contextB.addCookies([
+      {
+        name: "session-id",
+        value: second.cookie.split(";")[0].slice("session-id=".length),
+        domain: new URL(WEB).hostname,
+        path: "/",
+      },
+    ]);
+    const pageB = await contextB.newPage();
+    let threadId = "";
+    try {
+      await pageB.goto(`${WEB}${PAGE_PATH}`, { waitUntil: "domcontentloaded" });
+      await pageB.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+      await pageB.waitForTimeout(2500);
+
+      // A selects the ONLY_LINE and has an open draft (not posted).
+      await selectLine(pageA, ONLY_LINE);
+      await pageA.getByTestId("editor-selection-comment").click();
+      await expect(pageA.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
+      threadId = (await pageA
+        .locator('[data-testid="comment-gutter-bubble"][data-draft="true"]')
+        .getAttribute("data-thread-id")) as string;
+      expect(threadId).toBeTruthy();
+
+      // B types at the very start of the page (an edit BEFORE A's draft) and checks it lands.
+      const editorB = pageB.locator(".ProseMirror").nth(1);
+      const heading = editorB.locator("h1").first();
+      await heading.click();
+      await pageB.keyboard.press("Home");
+      await pageB.keyboard.type("TWOUSER ", { delay: 15 });
+      await expect(editorB.locator("h1").first()).toContainText("TWOUSER", { timeout: 15_000 });
+      // A receives B's edit; the draft is still there, on its words.
+      await expect(pageA.locator(".ProseMirror").nth(1).locator("h1").first()).toContainText("TWOUSER", {
+        timeout: 20_000,
+      });
+      await expect(pageA.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
+      const draftAnchor = await pageA.evaluate(() => {
+        const sel = document.querySelector(".comment-thread-draft");
+        return sel?.textContent ?? "";
+      });
+      expect(draftAnchor).toBe(ONLY_LINE);
+
+      // A posts: the mark lands on its words (the draft's range), not somewhere else.
+      await pageA.locator(".comment-thread-draft").click();
+      await pageA.keyboard.type("Two-user draft comment", { delay: 10 });
+      await pageA.keyboard.press("Enter");
+      await expect(pageA.getByTestId("comment-gutter-draft-card")).toHaveCount(0, { timeout: 15_000 });
+      await pageA.waitForTimeout(2500);
+
+      // The posted mark in A's document covers the draft's words on the edited document.
+      const markedText = await pageA.evaluate((id) => {
+        const marks = Array.from(document.querySelectorAll(`.ProseMirror mark[data-comment-thread-id="${id}"]`));
+        return marks.map((m) => (m.textContent ?? "").trim());
+      }, threadId);
+      expect(markedText.join(" ")).toContain(ONLY_LINE);
+
+      // And B sees the posted highlight (synced through the shared document).
+      await expect(pageB.locator(`.ProseMirror mark[data-comment-thread-id="${threadId}"]`).first()).toBeVisible({
+        timeout: 20_000,
+      });
+    } finally {
+      if (threadId) await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
+      await contextA.close();
+      await contextB.close();
     }
   });
 });
