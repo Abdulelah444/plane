@@ -7,6 +7,7 @@
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { Tab, Tabs, TabsList } from "@makeplane/propel/components/tabs";
+import { ChatOutline } from "@makeplane/propel/icons";
 import { useTranslation } from "@plane/i18n";
 // hooks
 import { usePageOpenThreadCount } from "@/components/pages/editor/comment-threads/open-thread-count";
@@ -32,8 +33,19 @@ export const ModuleTabs = observer(function ModuleTabs(props: Props) {
   const activeTab = useModuleTab();
   const basePath = `/${workspaceSlug}/projects/${projectId}/modules/${moduleId}`;
   const openThreadCount = usePageOpenThreadCount(workspaceSlug, projectId, pageId);
-  const pageLabel =
-    openThreadCount > 0 ? t("module.tabs.page_with_count", { count: openThreadCount }) : t("module.tabs.page");
+  // The open-thread count is a small badge (with a comment icon) beside the
+  // "Page" label; the label itself is always just "Page".
+  const pageBadge =
+    openThreadCount > 0 ? (
+      <span
+        className="bg-subtle inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption-xs-regular text-secondary"
+        data-testid="module-page-open-thread-badge"
+        aria-hidden="true"
+      >
+        <ChatOutline className="size-3" aria-hidden />
+        {openThreadCount}
+      </span>
+    ) : null;
 
   return (
     <Tabs variant="underline" value={activeTab}>
@@ -46,7 +58,13 @@ export const ModuleTabs = observer(function ModuleTabs(props: Props) {
             nativeButton={false}
             render={<Link href={basePath} />}
           />
-          <Tab value="page" label={pageLabel} nativeButton={false} render={<Link href={`${basePath}?tab=page`} />} />
+          <Tab
+            value="page"
+            label={t("module.tabs.page")}
+            icon={pageBadge}
+            nativeButton={false}
+            render={<Link href={`${basePath}?tab=page`} />}
+          />
         </TabsList>
       </div>
     </Tabs>
