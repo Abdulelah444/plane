@@ -277,9 +277,9 @@ class TestWireShape:
         _, events = _run(monkeypatch, rounds)
         reasoning = [e for e in events if e["type"] == "reasoning_delta"]
         assert reasoning and all(set(e) == {"type", "text"} for e in reasoning)
-        # Existing events keep their shape; done gains only ``thinking`` (and the
-        # turn's own ``trace_id``).
-        assert set(events[-1]) == {"type", "proposed", "usage", "thinking", "trace_id"}
+        # Existing events keep their shape; done gains ``thinking``, the turn's
+        # own ``trace_id``, and the model/provider it ran on.
+        assert set(events[-1]) == {"type", "proposed", "usage", "thinking", "trace_id", "model", "provider_id"}
         assert json.dumps(events, default=str)  # serialisable for the Redis stream
 
 

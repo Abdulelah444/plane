@@ -96,6 +96,43 @@ class TestCopilotSessionEndpoint:
         assert assistant["provider_id"] == "p-123"
 
     @pytest.mark.django_db
+    def test_snapshot_save_keeps_the_model_and_provider(self, session_client, create_user, workspace, session_url):
+        """A worker-saved message's model/provider survives the client's snapshot
+        save (which deletes and recreates every message row)."""
+        session_client.force_authenticate(user=create_user)
+        from plane.db.models import CopilotMessage, CopilotSession
+
+        session = CopilotSession.objects.filter(user=create_user, workspace=workspace, is_archived=False).first()
+        if session is None:
+            session_client.put(session_url, {"messages": [{"role": "user", "content": "hi"}]}, format="json")
+            session = CopilotSession.objects.filter(user=create_user, workspace=workspace, is_archived=False).first()
+        CopilotMessage.objects.create(
+            session=session,
+            role=CopilotMessage.ROLE_ASSISTANT,
+            content="hello",
+            sequence=1,
+            turn_meta={"model": "gpt-4o", "provider_id": "p-123"},
+        )
+
+        # The client re-sends the transcript (with the model/provider it read back).
+        saved = session_client.put(
+            session_url,
+            {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "hello", "model": "gpt-4o", "provider_id": "p-123"},
+                ]
+            },
+            format="json",
+        )
+        assert saved.status_code == status.HTTP_200_OK
+
+        read = session_client.get(session_url)
+        assistant = [m for m in read.data["messages"] if m["role"] == "assistant"][0]
+        assert assistant["model"] == "gpt-4o"
+        assert assistant["provider_id"] == "p-123"
+
+    @pytest.mark.django_db
     def test_cards_round_trip_ignores_unknown_status(self, session_client, create_user, workspace, session_url):
         """A stale status from an old client is clamped to 'pending'."""
         session_client.force_authenticate(user=create_user)

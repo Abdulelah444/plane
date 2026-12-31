@@ -645,7 +645,15 @@ export type TAICopilotStreamEvent = {
   | TAICopilotCardStatusEvent
   | { type: "error"; message: string }
   | { type: "stopped" }
-  | { type: "done"; proposed: TAICopilotAction[]; stopped?: boolean }
+  | {
+      type: "done";
+      proposed: TAICopilotAction[];
+      stopped?: boolean;
+      /** The model this turn ran on, so the live turn shows the switch line. */
+      model?: string;
+      /** The provider id this turn ran on (the chat's model override). */
+      provider_id?: string | null;
+    }
 );
 
 /** A read-tool lookup the copilot performed, surfaced for transparency. */

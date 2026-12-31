@@ -160,7 +160,7 @@ test.describe("copilot model picker @1440", () => {
     }
   });
 
-  test("switching sends the picked provider id, keeps history, and survives a reload", async ({ browser }) => {
+  test("switching sends the picked provider id, shows the line live, and survives a reload", async ({ browser }) => {
     const session = await signIn();
     await configureProviders(session);
     const noToolsId = await noToolsProviderId(session);
@@ -177,8 +177,14 @@ test.describe("copilot model picker @1440", () => {
       const providerId = await sendAndCaptureProviderId(page, "second question");
       expect(providerId).toBe(noToolsId);
 
-      // Reload: the switch line survives because it is derived from the stored
-      // turns, and the header still shows the picked model.
+      // The "Switched to <model>" line appears at once, without a reload, once
+      // the reply finishes (the done event carries the model).
+      await expect(page.getByTestId("copilot-model-switch")).toContainText("o1-preview", { timeout: 30_000 });
+
+      // Wait for the transcript save to land, then reload: the line survives
+      // because it is derived from the stored turns, and the header still shows
+      // the picked model.
+      await page.waitForTimeout(3000);
       await page.reload({ waitUntil: "domcontentloaded" });
       await openCopilot(page);
       await expect(page.getByTestId("copilot-model-switch")).toContainText("o1-preview");

@@ -3356,8 +3356,17 @@ def _propose_turn(
             thinking_override=thinking_override,
             provider=provider,
         ):
-            if event.get("type") == "done" and not event.get("trace_id"):
-                yield {**event, "trace_id": current_trace_id()}
+            if event.get("type") == "done":
+                # The model (and provider) this turn ran on, so the live turn can
+                # show the "Switched to <model>" line without a reload.
+                enriched = {
+                    **event,
+                    "model": provider.model,
+                    "provider_id": str(provider.provider_id) if getattr(provider, "provider_id", None) else None,
+                }
+                if not event.get("trace_id"):
+                    enriched["trace_id"] = current_trace_id()
+                yield enriched
             else:
                 yield event
 
@@ -3557,8 +3566,17 @@ def _resume_turn(
             parallel_tool_calls=_supports_parallel_tool_calls(provider),
             provider=provider,
         ):
-            if event.get("type") == "done" and not event.get("trace_id"):
-                yield {**event, "trace_id": current_trace_id()}
+            if event.get("type") == "done":
+                # The model (and provider) this turn ran on, so the live turn can
+                # show the "Switched to <model>" line without a reload.
+                enriched = {
+                    **event,
+                    "model": provider.model,
+                    "provider_id": str(provider.provider_id) if getattr(provider, "provider_id", None) else None,
+                }
+                if not event.get("trace_id"):
+                    enriched["trace_id"] = current_trace_id()
+                yield enriched
             else:
                 yield event
 

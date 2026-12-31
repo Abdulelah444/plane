@@ -1456,6 +1456,10 @@ export class CopilotStore implements ICopilotStore {
       turn.state = e.stopped ? "stopped" : "complete";
       if (e.stopped) turn.stopped = true;
       turn.steps = [];
+      // The model (and provider) this turn ran on, so the live turn shows the
+      // "Switched to <model>" line at once, without a reload.
+      if (typeof e.model === "string" && e.model) turn.model = e.model;
+      if (typeof e.provider_id === "string" && e.provider_id) turn.providerId = e.provider_id;
       // A settled answer offers its follow-ups; a stopped or failed one does not,
       // and Resend/Regenerate clear them while the rerun streams.
       turn.followUps =
@@ -2300,6 +2304,8 @@ export class CopilotStore implements ICopilotStore {
     cards?: unknown[];
     tool_results?: unknown[];
     trace_id?: string;
+    model?: string;
+    provider_id?: string;
   })[] =>
     this.turns.map((turn) => ({
       id: turn.id,
@@ -2307,6 +2313,10 @@ export class CopilotStore implements ICopilotStore {
       content: turn.content,
       error: turn.error,
       trace_id: turn.traceId,
+      // The model/provider the turn ran on, round-tripped so the snapshot save
+      // keeps the "Switched to <model>" line.
+      model: turn.model,
+      provider_id: turn.providerId,
       cards: turn.actions.map((a) => ({
         id: a.id,
         tool: a.tool,

@@ -1248,6 +1248,21 @@ describe("window mode", () => {
     expect(store.turns[1].providerId).toBe("p1");
   });
 
+  it("the done event sets the model and provider on the live turn", async () => {
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
+    mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
+      handlers.onEvent({ type: "text_delta", text: "an answer" });
+      handlers.onEvent({ type: "done", proposed: [], model: "gpt-4o", provider_id: "p1" });
+    });
+    const store = new CopilotStore();
+
+    await store.send("ws", "hello");
+
+    const assistant = store.turns[1];
+    expect(assistant.model).toBe("gpt-4o");
+    expect(assistant.providerId).toBe("p1");
+  });
+
   it("defaults alwaysShowDiffs to on before the preference loads", () => {
     const store = new CopilotStore();
     expect(store.alwaysShowDiffs).toBe(true);

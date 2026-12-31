@@ -173,6 +173,34 @@ class TestProposeTurnToolRound:
         assert "tool_result" in types
         assert types[-1] == "done"
 
+    def test_done_event_carries_the_model_and_provider(self, monkeypatch):
+        """The done event names the model (and provider) the turn ran on, so the
+        live turn can show the 'Switched to <model>' line without a reload."""
+        chunks_round1 = [_FakeChunk([_FakeChoice(_FakeDelta(content="Done."))])]
+
+        fake = _FakeClient([chunks_round1, _note_round()])
+        monkeypatch.setattr(ai_copilot, "OpenAI", lambda **kw: fake)
+
+        provider_obj = type(
+            "P",
+            (),
+            {
+                "api_key": "k",
+                "base_url": "https://x/v1",
+                "model": "gpt-4o",
+                "label": "x",
+                "source": "user",
+                "provider_id": "p-123",
+            },
+        )()
+
+        events = list(ai_copilot.propose_turn(provider_obj, _FakeUser(), "ws", [{"role": "user", "content": "hi"}]))
+
+        done = events[-1]
+        assert done["type"] == "done"
+        assert done["model"] == "gpt-4o"
+        assert done["provider_id"] == "p-123"
+
     def test_streamed_arguments_are_split_and_reassembled(self, monkeypatch):
         """Arguments arrive in fragments; name must not be concatenated wrongly."""
         chunks_round1 = [

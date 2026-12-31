@@ -1046,6 +1046,10 @@ class CopilotSessionView(BaseAPIView):
             error = message.get("error")
             client_id = message.get("id")
             trace_id = message.get("trace_id")
+            # The model (and provider) the turn ran on, round-tripped so the
+            # snapshot save does not drop the "Switched to <model>" line.
+            model = message.get("model")
+            provider_id = message.get("provider_id")
             sanitized.append(
                 {
                     "role": role,
@@ -1058,6 +1062,8 @@ class CopilotSessionView(BaseAPIView):
                     # The turn's thinking timeline, display-only. The model never
                     # reads it back: it is not part of ``content``.
                     "thinking": self._sanitize_thinking(message.get("thinking")),
+                    "model": model[:255] if isinstance(model, str) else "",
+                    "provider_id": provider_id[:255] if isinstance(provider_id, str) else "",
                 }
             )
         return sanitized, None
@@ -1265,7 +1271,21 @@ class CopilotSessionView(BaseAPIView):
             session.title = first_user[: self.TITLE_LENGTH]
         CopilotMessage.objects.filter(session=session).delete()
         CopilotMessage.objects.bulk_create(
-            [CopilotMessage(session=session, sequence=index, **item) for index, item in enumerate(sanitized)]
+            [
+                CopilotMessage(
+                    session=session,
+                    sequence=index,
+                    # The model/provider the turn ran on, folded into turn_meta so
+                    # the snapshot save keeps the "Switched to <model>" line.
+                    turn_meta=(
+                        {"model": item["model"], "provider_id": item["provider_id"]}
+                        if item.get("model") or item.get("provider_id")
+                        else {}
+                    ),
+                    **{key: value for key, value in item.items() if key not in ("model", "provider_id")},
+                )
+                for index, item in enumerate(sanitized)
+            ]
         )
         session.version += 1
         session.save(update_fields=["title", "version", "updated_at"])
