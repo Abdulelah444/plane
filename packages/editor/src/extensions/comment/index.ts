@@ -7,6 +7,8 @@
 import { Mark, mergeAttributes } from "@tiptap/core";
 // constants
 import { CORE_EXTENSIONS } from "@/constants/extension";
+// plugins
+import { DraftCommentPlugin } from "@/plugins/draft-comment";
 
 export const COMMENT_MARK_ATTRIBUTE = "data-comment-thread-id";
 
@@ -107,6 +109,12 @@ export const CommentMark = Mark.create<CommentMarkOptions>({
         },
       },
     };
+  },
+
+  addProseMirrorPlugins() {
+    // Local-only draft anchors (a quoted range or a caret spot) stay out of the
+    // document — and therefore out of the Yjs shared state — until they are posted.
+    return [DraftCommentPlugin()];
   },
 
   addCommands() {

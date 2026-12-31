@@ -28,16 +28,27 @@ export {
   getCommentThreadAtSelection,
   getCommentThreadLocations,
   getCommentThreadPositions,
+  getDraftCommentAnchor,
   getSelectedPlainText,
   getSelectionContext,
   getCommentTargetAtSelection,
+  insertCommentSpotAtPosition,
   removeCommentThread,
   revealCommentThread,
   scrollToCommentThread,
+  setCommentMarkOnRange,
   setResolvedCommentThreads,
   setCommentThreadOnSelection,
 } from "@/helpers/comment-thread";
-export type { TCommentThreadLocation } from "@/helpers/comment-thread";
+export type { TCommentDraftAnchor, TCommentThreadLocation } from "@/helpers/comment-thread";
+export {
+  DRAFT_COMMENT_CLASS,
+  getDraftCommentThreads,
+  removeDraftComment,
+  setDraftCommentOnSelection,
+  setDraftSpotAtCaret,
+} from "@/plugins/draft-comment";
+export type { DraftComment } from "@/plugins/draft-comment";
 export {
   collectCommentGutterItems,
   sortGutterBubbles,

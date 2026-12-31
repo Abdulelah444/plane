@@ -110,7 +110,7 @@ export const CommentCreate = observer(function CommentCreate(props: TCommentCrea
   // mount before the request arrives, so focus when either changes, not only
   // on mount.
   useEffect(() => {
-    if (autoFocus && isEditorReady) editorRef.current?.focus();
+    if (autoFocus && isEditorReady) editorRef.current?.focus(undefined);
   }, [autoFocus, isEditorReady]);
   // store hooks
   const workspaceStore = useWorkspace();

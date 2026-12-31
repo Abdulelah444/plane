@@ -9,6 +9,7 @@ import type { TCommentAnchorTarget } from "@plane/types";
 // local imports
 import { CORE_EDITOR_META } from "@/constants/meta";
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
+import { getDraftCommentThreads } from "@/plugins/draft-comment";
 
 /**
  * DOM attribute and class the comment-thread highlight relies on. The attribute
@@ -249,6 +250,63 @@ export function getCommentThreadPositions(editor: Editor): Record<string, number
 export function setCommentThreadOnSelection(editor: Editor, threadId: string): boolean {
   if (!threadId) return false;
   return editor.chain().setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true).focus().setCommentMark(threadId).run();
+}
+
+/** Context (prefix/suffix) around an arbitrary `[from, to]` range, for a fresh anchor. */
+function getContextAround(editor: Editor, from: number, to: number): { prefix: string; suffix: string } {
+  const { state } = editor;
+  const size = state.doc.content.size;
+  const textBefore = state.doc.textBetween(Math.max(0, from - 32), from, "\n", "\n");
+  const textAfter = state.doc.textBetween(to, Math.min(size, to + 32), "\n", "\n");
+  return { prefix: textBefore.slice(-32), suffix: textAfter.slice(0, 32) };
+}
+
+/** The anchor for one draft thread at its current (mapped) position, or null when gone. */
+export type TCommentDraftAnchor = {
+  threadId: string;
+  kind: "range" | "spot";
+  from: number;
+  to: number;
+  quotedText: string;
+  prefix: string;
+  suffix: string;
+};
+
+/** Read a draft's current range and derive its fresh quote/context from the document. */
+export function getDraftCommentAnchor(editor: Editor, threadId: string): TCommentDraftAnchor | null {
+  const draft = getDraftCommentThreads(editor).find((item) => item.threadId === threadId);
+  if (!draft) return null;
+  if (draft.kind === "spot") {
+    const { prefix, suffix } = getContextAround(editor, draft.from, draft.from);
+    return { threadId, kind: "spot", from: draft.from, to: draft.to, quotedText: "", prefix, suffix };
+  }
+  const quotedText = editor.state.doc.textBetween(draft.from, draft.to, "\n", "\n");
+  const { prefix, suffix } = getContextAround(editor, draft.from, draft.to);
+  return { threadId, kind: "range", from: draft.from, to: draft.to, quotedText, prefix, suffix };
+}
+
+/** Apply a comment mark over an explicit range (the range a draft sits on at post time). */
+export function setCommentMarkOnRange(editor: Editor, threadId: string, from: number, to: number): boolean {
+  if (!threadId || from >= to) return false;
+  const markType = editor.state.schema.marks.comment;
+  if (!markType) return false;
+  const tr = editor.state.tr;
+  tr.addMark(from, to, markType.create({ threadId }));
+  tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
+  editor.view.dispatch(tr);
+  return true;
+}
+
+/** Insert a zero-width comment spot node at an explicit position (posting a draft spot). */
+export function insertCommentSpotAtPosition(editor: Editor, threadId: string, pos: number): boolean {
+  if (!threadId) return false;
+  const spotType = editor.state.schema.nodes.commentSpot;
+  if (!spotType) return false;
+  const tr = editor.state.tr;
+  tr.insert(pos, spotType.create({ threadId }));
+  tr.setMeta(CORE_EDITOR_META.SKIP_ON_CHANGE, true);
+  editor.view.dispatch(tr);
+  return true;
 }
 
 /** Remove one thread's comment mark and spot marker from the whole document. */

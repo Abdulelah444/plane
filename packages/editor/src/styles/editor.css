@@ -554,6 +554,37 @@ span[data-name][data-type="emoji"] img {
   outline-offset: 1px;
 }
 
+/* An un-posted draft: a local-only decoration that follows edits and is never
+   written into the document, so it looks like the anchor it will become. */
+.ProseMirror .comment-thread-draft {
+  background-color: var(--editor-colors-comment-highlight, rgba(250, 204, 21, 0.2));
+  border-radius: 2px;
+  outline: 1px dashed var(--editor-colors-comment-spot, rgba(250, 204, 21, 0.9));
+  outline-offset: 1px;
+}
+/* A draft caret spot: the same zero-width glyph, dashed to mark it as un-posted. */
+.ProseMirror comment-spot.comment-thread-draft {
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  position: relative;
+  vertical-align: -0.15em;
+  cursor: pointer;
+  outline: none;
+}
+.ProseMirror comment-spot.comment-thread-draft::after {
+  content: "";
+  position: absolute;
+  top: 0.1em;
+  left: 0.1em;
+  width: 0.85em;
+  height: 0.85em;
+  border-radius: 3px 3px 3px 1px;
+  box-shadow: 0 0 0 1px var(--editor-colors-comment-spot-border, rgba(180, 130, 0, 0.5));
+  border: 1px dashed var(--editor-colors-comment-spot, rgba(250, 204, 21, 0.9));
+  background-color: transparent;
+}
+
 /* A spot comment: a zero-width inline marker drawn as a small comment glyph at
    the caret. The element itself takes no width, so it never shifts the text. */
 .ProseMirror comment-spot[data-comment-thread-id] {

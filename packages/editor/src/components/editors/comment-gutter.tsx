@@ -14,6 +14,7 @@ import { collectCommentGutterItems, placeGutterCards, sortGutterBubbles } from "
 import type { TCommentGutterBubble } from "@/helpers/comment-gutter";
 import { COMMENT_MARK_ATTRIBUTE } from "@/extensions/comment";
 import { setActiveCommentThread, revealCommentThread } from "@/helpers/comment-thread";
+import { getDraftCommentThreads } from "@/plugins/draft-comment";
 
 /** Width of a gutter card; the narrow fallback marker is a fixed square. */
 const CARD_WIDTH = 300;
@@ -103,7 +104,17 @@ export function CommentGutter({
 
   const measure = useCallback(() => {
     if (editor.isDestroyed) return;
-    const items = collectCommentGutterItems(editor.state.doc);
+    // Persisted threads come from the document; local drafts are decorations outside
+    // the document, so they are appended from the draft plugin (same card layout).
+    const items = [
+      ...collectCommentGutterItems(editor.state.doc),
+      ...getDraftCommentThreads(editor).map((draft) => ({
+        threadId: draft.threadId,
+        pos: draft.from,
+        kind: draft.kind,
+        resolved: false,
+      })),
+    ];
     const view = editor.view;
     const dom = view.dom;
     if (!dom) return;
