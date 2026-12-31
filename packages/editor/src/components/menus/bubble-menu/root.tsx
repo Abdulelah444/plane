@@ -33,7 +33,12 @@ import { CORE_EXTENSIONS } from "@/constants/extension";
 // extensions
 import { isCellSelection } from "@/extensions/table/table/utilities/helpers";
 // helpers
-import { getSelectedPlainText, getSelectionContext, getCommentTargetAtSelection } from "@/helpers/comment-thread";
+import {
+  getSelectedPlainText,
+  getSelectionContext,
+  getCommentTargetAtSelection,
+  getCommentThreadAtSelection,
+} from "@/helpers/comment-thread";
 // types
 import type { IEditorPropsExtended, TAIHandler, TEditorCommands, TEditorSelectionActions, TExtensions } from "@/types";
 // local imports
@@ -69,6 +74,8 @@ export type EditorStateType = {
   italic: boolean;
   underline: boolean;
   strikethrough: boolean;
+  /** Thread id the selection currently overlaps, if any (for "Start a new thread here"). */
+  existingThreadAtSelection: string | null;
   left: boolean;
   right: boolean;
   center: boolean;
@@ -136,6 +143,7 @@ export function EditorBubbleMenu(props: Props) {
       italic: formattingItems.italic.isActive(),
       underline: formattingItems.underline.isActive(),
       strikethrough: formattingItems.strikethrough.isActive(),
+      existingThreadAtSelection: getCommentThreadAtSelection(currentEditor),
       left: formattingItems["text-align"].isActive({ alignment: "left" }),
       right: formattingItems["text-align"].isActive({ alignment: "right" }),
       center: formattingItems["text-align"].isActive({ alignment: "center" }),
@@ -173,6 +181,15 @@ export function EditorBubbleMenu(props: Props) {
     const { prefix, suffix } = getSelectionContext(editor);
     const target = getCommentTargetAtSelection(editor);
     selectionActions.onCommentSelection(target ? { text, prefix, suffix, target } : { text, prefix, suffix });
+  }, [editor, selectionActions]);
+
+  const handleStartNewThreadSelection = useCallback(() => {
+    if (!selectionActions?.onStartNewThreadSelection) return;
+    const text = getSelectedPlainText(editor);
+    if (!text.trim()) return;
+    const { prefix, suffix } = getSelectionContext(editor);
+    const target = getCommentTargetAtSelection(editor);
+    selectionActions.onStartNewThreadSelection(target ? { text, prefix, suffix, target } : { text, prefix, suffix });
   }, [editor, selectionActions]);
 
   // The one AI entry point: a single button that opens the suggestion dropdown. The row of
@@ -384,6 +401,23 @@ export function EditorBubbleMenu(props: Props) {
                   >
                     <Icon icon={ChatOutline} />
                   </ToolbarButton>
+                  {selectionActions.onStartNewThreadSelection &&
+                    selectionActions.newThreadLabel &&
+                    editorState.existingThreadAtSelection && (
+                      <ToolbarButton
+                        type="button"
+                        size="sm"
+                        labeled={false}
+                        aria-label={selectionActions.newThreadLabel}
+                        data-testid="editor-selection-new-thread"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStartNewThreadSelection();
+                        }}
+                      >
+                        <Icon icon={ChatOutline} />
+                      </ToolbarButton>
+                    )}
                 </ToolbarGroup>
               </>
             )}

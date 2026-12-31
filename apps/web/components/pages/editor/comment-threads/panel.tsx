@@ -201,6 +201,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     destroyComment,
     selectionActions,
     isSheet,
+    focusReplyThreadId,
+    clearReplyFocus,
   } = usePageCommentThreads();
   // A selection inside these composers carries the page body's own actions: Comment (quote it into
   // the composer, anchored on the page) and "Ask copilot" from the selection bar.
@@ -376,6 +378,8 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       onReopen={() => reopenThread(threadId)}
       onReveal={() => revealThread(threadId)}
       selectionActions={composerSelectionActions}
+      autoFocusReply={focusReplyThreadId === threadId}
+      onReplyFocused={() => clearReplyFocus()}
       onSubmitComment={async (data) => {
         // One reply path: the thread id is reused for every kind of thread
         // (range or spot).
@@ -532,11 +536,13 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
                   {thread.authorName}
                 </span>
                 {thread.createdAt && <CommentTime iso={thread.createdAt} testId="page-thread-list-item-time" />}
-                <span className="shrink-0" data-testid="page-thread-list-item-count">
-                  {thread.replyCount === 1
-                    ? t("page_comments.gutter.reply_one")
-                    : t("page_comments.gutter.reply_other", { count: thread.replyCount })}
-                </span>
+                {thread.replyCount > 0 && (
+                  <span className="shrink-0" data-testid="page-thread-list-item-count">
+                    {thread.replyCount === 1
+                      ? t("page_comments.gutter.reply_one")
+                      : t("page_comments.gutter.reply_other", { count: thread.replyCount })}
+                  </span>
+                )}
               </span>
               <span
                 className={`mt-1 block truncate text-body-xs-regular text-tertiary ${thread.orphaned ? "opacity-60" : ""}`}
@@ -1276,6 +1282,10 @@ function PageThreadDetail(props: {
   onSubmitComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
   /** What the reply composer's selection bar offers besides "Ask copilot". */
   selectionActions?: TEditorSelectionActions;
+  /** Whether the reply composer must take focus on mount (a dedup "Comment" opened this thread). */
+  autoFocusReply?: boolean;
+  /** Called once the reply composer has taken focus (clears the focus request). */
+  onReplyFocused?: () => void;
 }) {
   const {
     currentUserId,
@@ -1295,6 +1305,8 @@ function PageThreadDetail(props: {
     onReveal,
     onSubmitComment,
     selectionActions,
+    autoFocusReply = false,
+    onReplyFocused,
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
@@ -1310,6 +1322,15 @@ function PageThreadDetail(props: {
   const resolverName = resolver?.display_name ?? "";
   // Replies after the first comment, shown consistently as "N replies".
   const replyCount = Math.max(0, comments.length - 1);
+
+  // The reply composer takes focus on mount when a dedup "Comment" opened this
+  // thread; clear the request after the next paint so a later re-render never
+  // yanks focus back into the composer.
+  useEffect(() => {
+    if (!autoFocusReply) return;
+    const handle = window.requestAnimationFrame(() => onReplyFocused?.());
+    return () => window.cancelAnimationFrame(handle);
+  }, [autoFocusReply, onReplyFocused]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1397,6 +1418,8 @@ function PageThreadDetail(props: {
             workspaceSlug={workspaceSlug}
             entityId={props.pageId}
             projectId={projectId}
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- a dedup "Comment" opens this thread ready to reply
+            autoFocus={autoFocusReply}
             quotes={quotes.length > 0 ? quotes : undefined}
             selectionActions={selectionActions}
             onSubmitQuote={quotes.length > 0 ? async (data) => onSubmitComment(data) : undefined}

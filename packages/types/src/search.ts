@@ -17,7 +17,8 @@ export type TSearchEntities = "user_mention" | "issue" | "project" | "cycle" | "
 export type TUserSearchResponse = {
   member__avatar_url: IUser["avatar_url"];
   member__display_name: IUser["display_name"];
-  member__email: IUser["email"];
+  /** Present only when another result shares the same display name (to disambiguate). */
+  member__email: IUser["email"] | null;
   member__id: IUser["id"];
 };
 

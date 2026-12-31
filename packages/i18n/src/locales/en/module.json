@@ -14,7 +14,8 @@
       "label": "Module tabs",
       "work_items": "Work items",
       "page": "Page",
-      "page_with_count": "Page ({count})"
+      "page_with_count": "Page ({count})",
+      "page_open_threads": "{count} open threads"
     },
     "page": {
       "empty": {

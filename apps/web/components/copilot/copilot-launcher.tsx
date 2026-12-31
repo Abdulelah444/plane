@@ -55,17 +55,50 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   }, [workspaceSlug, loadSuggestionCount]);
 
   // Where the launcher is actually drawn. A stored point of (0,0) on first run
-  // means "unset", which snaps to the bottom-right on mount.
-  const [drawn, setDrawn] = useState<TCopilotLauncherPoint | null>(() =>
-    point.x === 0 && point.y === 0 ? null : point
-  );
+  // means "unset", which snaps to the bottom-right on mount. `base` is the
+  // user's own position (un-nudged, persisted); `drawn` is `base` nudged clear
+  // of any open side panel, so closing a panel returns the launcher to `base`.
+  const [base, setBase] = useState<TCopilotLauncherPoint | null>(() => (point.x === 0 && point.y === 0 ? null : point));
+
+  // The nudged position, recomputed from `base` whenever a side panel opens,
+  // closes or resizes — never on ordinary DOM changes (keystrokes etc.).
+  const [drawn, setDrawn] = useState<TCopilotLauncherPoint | null>(null);
+
+  const applyNudge = useCallback(() => {
+    setDrawn((previous) => {
+      const current = previous ?? base;
+      if (!current) return null;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const constrained = {
+        x: Math.min(Math.max(current.x, 20), vw - 20),
+        y: Math.min(Math.max(current.y, 20), vh - 20),
+      };
+      return nudgeAwayFromSidePanels(constrained);
+    });
+  }, [base]);
 
   // On first mount with no stored position, place at the default bottom-right.
   useEffect(() => {
-    if (drawn) return;
+    if (base) return;
     if (typeof window === "undefined") return;
-    setDrawn(nudgeAwayFromSidePanels({ x: window.innerWidth - 40, y: window.innerHeight - 40 }));
-  }, [drawn]);
+    const initial = { x: window.innerWidth - 40, y: window.innerHeight - 40 };
+    setBase(initial);
+    setDrawn(nudgeAwayFromSidePanels(initial));
+  }, [base]);
+
+  // React to a side panel opening, closing or resizing (the comment panel emits
+  // this), and to the viewport resize — not to every DOM mutation.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    applyNudge();
+    window.addEventListener("resize", applyNudge);
+    window.addEventListener("plane:side-panel-change", applyNudge);
+    return () => {
+      window.removeEventListener("resize", applyNudge);
+      window.removeEventListener("plane:side-panel-change", applyNudge);
+    };
+  }, [applyNudge]);
 
   const dragState = useRef<{
     pointerId: number;
@@ -89,8 +122,9 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         y: next.y,
       };
       const nudged = nudgeAwayFromPrimaryButtons(snapped);
-      setDrawn(nudged);
+      setBase(nudged);
       setPoint(nudged);
+      setDrawn(nudged);
     },
     [setPoint]
   );
@@ -102,7 +136,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      origin: drawn ?? { x: 0, y: 0 },
+      origin: base ?? { x: 0, y: 0 },
       moved: false,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

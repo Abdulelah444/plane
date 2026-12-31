@@ -39,6 +39,7 @@ vi.mock("@plane/i18n", async () => {
 
 const panel = vi.hoisted(() => ({
   activeThreadId: null as string | null,
+  focusReplyThreadId: null as string | null,
   isPanelOpen: true,
   pendingQuotes: [] as Array<{ threadId: string; text: string; prefix: string; suffix: string }>,
   pendingSpot: null as { kind: "spot"; threadId: string; prefix: string; suffix: string } | null,
@@ -77,6 +78,7 @@ const panel = vi.hoisted(() => ({
   isThreadUnread: (_threadId: string): boolean => false,
   unreadThreadIds: [] as string[],
   setEditorRef: vi.fn(),
+  clearReplyFocus: vi.fn(),
   anchorPositions: {} as Record<string, number>,
 }));
 

@@ -90,6 +90,13 @@ export type TPageCommentThreadsContext = {
   activeThreadId: string | null;
   /** The thread whose card is expanded in the margin gutter. */
   expandedThreadId: string | null;
+  /**
+   * When set, the reply composer of this thread must take focus as soon as it
+   * mounts (after a dedup "Comment" opened an existing thread). Cleared on use.
+   */
+  focusReplyThreadId: string | null;
+  /** Clear the reply-focus request once the composer has taken focus. */
+  clearReplyFocus: () => void;
   /** Collapse the expanded card without closing the thread. */
   collapseThreadCard: () => void;
   /** Whether the margin gutter (cards or markers) is shown; highlights stay when hidden. */
@@ -194,6 +201,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [pendingSpot, setPendingSpot] = useState<TPageCommentTarget | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const [focusReplyThreadId, setFocusReplyThreadId] = useState<string | null>(null);
+  const clearReplyFocus = useCallback(() => setFocusReplyThreadId(null), []);
   const collapseThreadCard = useCallback(() => setExpandedThreadId(null), []);
   const [isGutterVisible, setGutterVisible] = useState(true);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
@@ -221,6 +230,12 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     ...pendingQuotes.map((quote) => quote.threadId),
     ...(pendingSpot?.threadId ? [pendingSpot.threadId] : []),
   ];
+
+  // Tell floating surfaces (the Copilot launcher) when a docked side panel
+  // opens/closes, so they can move clear — without watching the whole DOM.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("plane:side-panel-change"));
+  }, [isPanelOpen, compact]);
 
   // Load the page's comments once per page.
   useEffect(() => {
@@ -437,22 +452,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const isPanelOpenRef = useRef(isPanelOpen);
   isPanelOpenRef.current = isPanelOpen;
 
-  const startCommentOnQuote = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
-    // A range is already covered by an open thread whose quote is exactly this
-    // text: open that thread (reply box) instead of starting a second one. A
-    // second thread on the same range takes an explicit "Start a new thread".
-    const existing = Array.from(
-      (commentStore?.getComments() ?? [])
-        .flatMap((comment) => comment.anchors ?? [])
-        .filter((anchor) => !anchor.resolved_at)
-    ).find((anchor) => anchor.quoted_text.trim() === quote.text.trim() && quote.text.trim() !== "");
-    if (existing?.thread_id) {
-      openThread(existing.thread_id);
-      // shortcut: the selection bar has only one Comment slot, so a second thread
-      // on this same range needs an explicit "Start a new thread here" affordance
-      // that is not built yet. Until then an existing thread always wins.
-      return;
-    }
+  /** Start a fresh draft for a selected quote (marks the selection, opens the draft). */
+  const beginDraft = useCallback((quote: Omit<TPagePendingQuote, "threadId">) => {
     // Each selection is a distinct quote with its own thread id; a second
     // selection must not replace the first. The selection is marked right away
     // (a draft mark), so the gutter places a draft card at that line with the
@@ -462,6 +463,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     setPendingSpot(null);
     setPendingQuotes((current) => [...current, { threadId, ...quote }]);
     setActiveThreadId(null);
+    setFocusReplyThreadId(null);
     setExpandedThreadId(threadId);
     // A panel already open stays open and shows the new draft in its pending
     // composer; only a closed panel stays closed (the gutter shows the draft).
@@ -470,8 +472,30 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     } else {
       setIsPanelOpen(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- commentStore/openThread are stable
   }, []);
+
+  /** "Comment" on a selection: open the existing thread if it covers the range, else draft. */
+  const startCommentOnQuote = useCallback(
+    (quote: Omit<TPagePendingQuote, "threadId">) => {
+      // A selection already inside an open thread's mark opens that thread (reply
+      // box focused) rather than starting a second one. The match is by the actual
+      // range in the document, so the same words appearing twice never collide.
+      const existingId = getEditor()?.getCommentThreadAtSelection?.() ?? null;
+      if (existingId) {
+        setFocusReplyThreadId(existingId);
+        openThread(existingId);
+        return;
+      }
+      beginDraft(quote);
+    },
+    [beginDraft, openThread]
+  );
+
+  /** "Start a new thread here": always a fresh draft, even on a range that already has one. */
+  const startNewThreadOnQuote = useCallback(
+    (quote: Omit<TPagePendingQuote, "threadId">) => beginDraft(quote),
+    [beginDraft]
+  );
 
   /** Insert a spot at the caret in the live editor; null when there is no live editor or caret. */
   const insertSpotAtCaret = useCallback(() => {
@@ -976,6 +1000,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         ? {
             commentLabel: t("issue.comments.thread.actions.comment"),
             onCommentSelection: ({ text, prefix, suffix }) => startCommentOnQuote({ text, prefix, suffix }),
+            newThreadLabel: t("issue.comments.thread.actions.new_thread"),
+            onStartNewThreadSelection: ({ text, prefix, suffix }) => startNewThreadOnQuote({ text, prefix, suffix }),
             // A gutter card/marker or highlight click opens the thread and reveals it, without a dialog.
             onCommentThreadClick: (threadId) => {
               openThread(threadId);
@@ -998,6 +1024,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       enabled,
       t,
       startCommentOnQuote,
+      startNewThreadOnQuote,
       openThread,
       hoverThread,
       activeThreadId,
@@ -1083,6 +1110,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       deleteThread,
       activeThreadId,
       expandedThreadId,
+      focusReplyThreadId,
+      clearReplyFocus,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
@@ -1133,6 +1162,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       deleteThread,
       activeThreadId,
       expandedThreadId,
+      focusReplyThreadId,
+      clearReplyFocus,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
