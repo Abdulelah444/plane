@@ -651,6 +651,10 @@ export class CopilotStore implements ICopilotStore {
   private expiryTimer: ReturnType<typeof setInterval> | null = null;
   /** The context of the last sent turn, replayed so a retry sees the same entity. */
   private lastContext: Record<string, unknown> | undefined = undefined;
+  /** The session load in flight, if any. ``send`` awaits it so a message typed
+   * while the panel is still loading is sent with the older history and saved
+   * after it instead of being wiped when the load's payload replaces ``turns``. */
+  private loadPromise: Promise<void> | null = null;
   /** The work item last looked at, so a Place with none open still has a target. */
   private lastWorkItemIdentifier: string | undefined = undefined;
   /** The issue store the panel's host supplied, for writing a placed visual. */
@@ -1600,16 +1604,6 @@ export class CopilotStore implements ICopilotStore {
       parts: [],
       contextLabel: copilotScreenLabel(context),
     };
-    const history = [...this.history(), { role: "user" as const, content: message }];
-    const read_memory = this.readMemory();
-    this.rememberWorkItem(context);
-
-    // A new question retires the previous answer's follow-up chips, so only the
-    // newest answer ever offers them.
-    for (const previous of this.turns) {
-      if (previous.role === "assistant" && previous.followUps) previous.followUps = undefined;
-    }
-
     const assistantTurn: TCopilotTurn = {
       id: nextTurnId("assistant"),
       role: "assistant",
@@ -1622,7 +1616,33 @@ export class CopilotStore implements ICopilotStore {
       startedAt: Date.now(),
     };
 
+    // Show the turn at once, then wait for a session load that is still in
+    // flight. That load replaces ``turns`` with the server's messages, so the
+    // optimistic pair is re-anchored after them and the message is sent with the
+    // full older history — never wiped, and never saved ahead of the older rows.
     this.turns = [...this.turns, userTurn, assistantTurn];
+    const pendingLoad = this.loadPromise;
+    if (pendingLoad) {
+      await pendingLoad;
+      runInAction(() => {
+        this.turns = [...this.turns, userTurn, assistantTurn];
+      });
+    }
+
+    // The user turn is now part of ``turns``, so ``history()`` already carries
+    // this message; appending it again would duplicate it.
+    const history = this.history();
+    const read_memory = this.readMemory();
+    this.rememberWorkItem(context);
+
+    // A new question retires the previous answer's follow-up chips, so only the
+    // newest answer ever offers them.
+    runInAction(() => {
+      for (const previous of this.turns) {
+        if (previous.role === "assistant" && previous.followUps) previous.followUps = undefined;
+      }
+    });
+
     this.lastContext = context;
     // Persist so a Retry after a reload replays into the same screen context.
     writeContext(workspaceSlug, context);
@@ -2286,7 +2306,18 @@ export class CopilotStore implements ICopilotStore {
    * Load the persisted conversation for a workspace. Switches the panel to
    * that workspace's history (the copilot is per-workspace).
    */
-  loadSession = async (workspaceSlug: string) => {
+  loadSession = (workspaceSlug: string): Promise<void> => {
+    const promise = this.performLoadSession(workspaceSlug);
+    this.loadPromise = promise;
+    // Clear the reference once this particular load settles, so a later send
+    // never awaits a load that already finished (or was superseded).
+    void promise.finally(() => {
+      if (this.loadPromise === promise) this.loadPromise = null;
+    });
+    return promise;
+  };
+
+  private performLoadSession = async (workspaceSlug: string) => {
     this.workspaceSlug = workspaceSlug;
     this.turns = [];
     this.isLoadingSession = true;

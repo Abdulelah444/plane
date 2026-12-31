@@ -147,6 +147,69 @@ describe("failed turns", () => {
   });
 });
 
+describe("send during a pending load", () => {
+  it("shows the message at once and sends it after the older messages, in order", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const sent = store.send("ws", "hello again");
+
+    // The turn appears immediately, before the older conversation has loaded.
+    expect(store.turns.map((turn) => turn.content)).toEqual(["hello again", ""]);
+
+    settleLoad(
+      sessionPayload({
+        session_id: "s1",
+        version: 4,
+        messages: [
+          { role: "user", content: "first question" },
+          { role: "assistant", content: "first answer" },
+        ],
+      })
+    );
+    await Promise.all([loading, sent]);
+    await flush();
+
+    // The older conversation comes first, then the new turn, in order.
+    expect(store.turns.map((turn) => turn.content)).toEqual(["first question", "first answer", "hello again", ""]);
+    // The model saw the full earlier history, ending in the new question.
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["first question", "first answer", "hello again"]);
+  });
+
+  it("still sends the message when the load fails", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const gate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession.mockReturnValue(gate as Promise<never>);
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const sent = store.send("ws", "hello");
+
+    rejectLoad({ error: "nope" });
+    await loading;
+    await sent;
+    await flush();
+
+    // The load failure is recorded, but the message was still sent and shown.
+    expect(store.sessionLoadError).toBeTruthy();
+    expect(store.turns.map((turn) => turn.content)).toEqual(["hello", ""]);
+    const { messages } = mocks.startCopilotTurn.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    expect(messages.map((message) => message.content)).toEqual(["hello"]);
+  });
+});
+
 describe("stopping a turn", () => {
   it("marks the assistant turn stopped when the stream emits a stopped event", async () => {
     mocks.streamCopilotTurnEvents.mockImplementation(async (_slug, _turnId, handlers) => {
