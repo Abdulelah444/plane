@@ -759,6 +759,8 @@ export class AICopilotService extends APIService {
       decision: TAICopilotDecision;
       /** The conversation's visuals, so the continuation's message keeps them. */
       imported_visuals?: TCopilotVisual[];
+      /** The provider id chosen in the chat's model picker, overriding the default. */
+      provider_id?: string | null;
     },
     handlers: {
       onEvent: (event: TAICopilotStreamEvent) => void;
@@ -1039,6 +1041,8 @@ export class AICopilotService extends APIService {
        * draw the same diagram.
        */
       imported_visuals?: TCopilotVisual[];
+      /** The provider id chosen in the chat's model picker, overriding the default. */
+      provider_id?: string | null;
     }
   ): Promise<{ turn_id: string; pasted_attachments?: TCopilotSessionAttachment[] }> {
     return this.post(`/api/workspaces/${workspaceSlug}/ai/copilot/stream/`, data)

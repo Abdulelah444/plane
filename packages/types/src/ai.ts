@@ -38,6 +38,14 @@ export type TAIProvider = {
   task_overrides: TAIProviderTask[];
   is_default: boolean;
   has_key: boolean;
+  /** The effective context window in tokens (configured, or auto-detected). */
+  context_size?: number;
+  /** What the model supports, derived from its name. */
+  capabilities?: {
+    supports_tools: boolean;
+    supports_images: boolean;
+    supports_reasoning: boolean;
+  };
   /** Only present when a health check was requested on the detail endpoint. */
   endpoint_reachable?: boolean | null;
   created_at: string;
