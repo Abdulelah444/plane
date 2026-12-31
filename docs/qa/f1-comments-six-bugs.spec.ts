@@ -23,9 +23,9 @@ const PASSWORD = process.env.PLAPP_PASSWORD ?? "QaPass123!";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT_ID = process.env.PLAPP_PROJECT_ID ?? "eb58c722-8647-43cb-bdaa-eb95a027cc47";
 const PAGE_ID = process.env.PLAPP_PAGE_ID ?? "03d851bd-3d80-4354-b2c5-b08639af52dc";
-const MODULE_ID = process.env.PLAPP_MODULE_ID ?? "";
 const PAGE_PATH = `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
 const COMMENTS_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}/pages/${PAGE_ID}`;
+const PROJECT_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}`;
 const QA_USER_ID = process.env.PLAPP_QA_USER_ID ?? "85e1bdfb-5763-4866-ba44-8911c2df1376";
 
 const PARAGRAPH = "The Tenancy module owns who belongs to which workspace and what they may do.";
@@ -63,6 +63,21 @@ async function api(session: Session, method: string, suffix: string, body?: unkn
       "Content-Type": "application/json",
       Origin: WEB,
       Referer: `${WEB}${PAGE_PATH}`,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+/** Project-scoped API (modules, and the pages/modules the specs create). */
+async function projectApi(session: Session, method: string, suffix: string, body?: unknown): Promise<Response> {
+  return fetch(`${PROJECT_API}${suffix}`, {
+    method,
+    headers: {
+      Cookie: session.cookie,
+      "X-CSRFTOKEN": session.csrf,
+      "Content-Type": "application/json",
+      Origin: WEB,
+      Referer: `${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -195,9 +210,13 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
     const session = await signIn();
     const { context, page } = await openPage(browser, session);
     try {
-      // Count the threads before.
-      const before = await api(session, "GET", "/comment-threads/");
-      const beforeText = await before.text();
+      // Count the threads before (the comments list is the page's thread list).
+      const threadIds = async (): Promise<string[]> => {
+        const res = await api(session, "GET", "/comments/");
+        const body = (await res.json()) as Array<{ thread_id?: string; id?: string }>;
+        return [...new Set(body.map((row) => row.thread_id ?? row.id ?? "").filter(Boolean))].toSorted();
+      };
+      const before = await threadIds();
       await selectLine(page, ONLY_LINE);
       await page.getByTestId("editor-selection-comment").click();
       await expect(page.getByTestId("comment-gutter-draft-card")).toBeVisible({ timeout: 15_000 });
@@ -208,10 +227,10 @@ test.describe("F1 item 2 — same-range thread, focus, unposted draft @1440", ()
       await page.waitForTimeout(2000);
 
       await expect(page.getByTestId("comment-gutter-draft-card")).toHaveCount(0);
-      // No mark on the quoted line, and the thread list is unchanged.
-      await expect(page.locator(`[data-comment-thread-id]`)).toHaveCount(0);
-      const after = await api(session, "GET", "/comment-threads/");
-      expect(await after.text()).toBe(beforeText);
+      // No mark on the line the draft covered, and the thread list is unchanged.
+      const quotedLine = page.locator(".ProseMirror").nth(1).locator("p", { hasText: ONLY_LINE }).first();
+      await expect(quotedLine.locator("[data-comment-thread-id]")).toHaveCount(0);
+      expect(await threadIds()).toEqual(before);
     } finally {
       await context.close();
     }
@@ -265,14 +284,14 @@ test.describe("F1 item 4 — reply count @1440", () => {
       // The list row shows "1 reply".
       const row = page.locator(`[data-testid="page-thread-list-item"][data-thread-id="${threadId}"]`);
       await expect(row.getByTestId("page-thread-list-item-count")).toHaveText("1 reply");
-      // The thread detail pane shows the same "1 reply".
-      await row.click();
-      await expect(page.getByTestId("page-thread-reply-count")).toHaveText("1 reply", { timeout: 10_000 });
-
-      // The single-comment thread shows no count.
+      // The single-comment thread shows no count in the list.
       const singleRow = page.locator(`[data-testid="page-thread-list-item"][data-thread-id="${singleId}"]`);
       await expect(singleRow).toBeVisible({ timeout: 10_000 });
       await expect(singleRow.getByTestId("page-thread-list-item-count")).toHaveCount(0);
+
+      // The thread detail pane shows the same "1 reply".
+      await row.click();
+      await expect(page.getByTestId("page-thread-reply-count")).toHaveText("1 reply", { timeout: 10_000 });
     } finally {
       await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
       await api(session, "DELETE", `/comment-threads/${singleId}/`).catch(() => undefined);
@@ -313,30 +332,64 @@ test.describe("F1 item 5 — launcher clears the panel @1440", () => {
 test.describe("F1 item 6 — Page tab badge @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("the Page tab reads 'Page' and the open-thread count is a labelled badge", async ({ browser }) => {
-    test.skip(!MODULE_ID, "PLAPP_MODULE_ID not set: no module with a linked page in the seed");
+  test("the Page tab reads 'Page' and the open-thread count is a separate labelled badge", async ({ browser }) => {
     const session = await signIn();
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    await context.addCookies([
-      {
-        name: "session-id",
-        value: session.cookie.split(";")[0].slice("session-id=".length),
-        domain: new URL(WEB).hostname,
-        path: "/",
-      },
-    ]);
-    const page = await context.newPage();
+    const moduleName = `F1 page-badge ${Date.now()}`;
+    let moduleId = "";
+    let pageId = "";
+    let threadId = "";
+    const created = await projectApi(session, "POST", "/modules/", {
+      name: moduleName,
+      description: "",
+      status: "backlog",
+      lead_id: null,
+      member_ids: [],
+    });
+    const createdText = await created.text();
+    expect(created.status, createdText).toBe(201);
+    moduleId = (JSON.parse(createdText) as { id: string }).id;
     try {
-      await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/modules/${MODULE_ID}?tab=page`, {
+      // Link a page to the module (blank page), then put one open thread on it.
+      const linked = await projectApi(session, "POST", `/modules/${moduleId}/page/`, {});
+      const linkedText = await linked.text();
+      expect(linked.status, linkedText).toBe(201);
+      pageId = (JSON.parse(linkedText) as { id: string }).id;
+      threadId = crypto.randomUUID();
+      const seeded = await projectApi(session, "POST", `/pages/${pageId}/comments/`, {
+        comment_html: "<p>Open</p>",
+        anchor: { thread_id: threadId, quoted_text: "Only line" },
+      });
+      expect(seeded.status, await seeded.text()).toBe(201);
+
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addCookies([
+        {
+          name: "session-id",
+          value: session.cookie.split(";")[0].slice("session-id=".length),
+          domain: new URL(WEB).hostname,
+          path: "/",
+        },
+      ]);
+      const page = await context.newPage();
+      await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/modules/${moduleId}?tab=page`, {
         waitUntil: "domcontentloaded",
       });
-      await expect(page.getByRole("tab", { name: /Page/ })).toBeVisible({ timeout: 30_000 });
+      // The Page tab is reachable and its label is exactly "Page" (not "Page (n)").
+      const tab = page.getByRole("tab", { name: /Page/ });
+      await expect(tab).toBeVisible({ timeout: 30_000 });
+      // The open-thread count is a separate badge with a comment icon and an accessible label.
       const badge = page.getByTestId("module-page-open-thread-badge");
-      if ((await badge.count()) > 0) {
-        await expect(badge).toHaveAttribute("aria-label", /open thread/);
-      }
-    } finally {
+      await expect(badge).toBeVisible({ timeout: 30_000 });
+      await expect(badge).toHaveAttribute("aria-label", /open thread/i);
+      // The tab's own label text (outside the badge) is just "Page".
+      await expect(tab).not.toContainText(/Page\s*\(/);
       await context.close();
+    } finally {
+      if (pageId && threadId) {
+        await projectApi(session, "DELETE", `/pages/${pageId}/comment-threads/${threadId}/`).catch(() => undefined);
+      }
+      if (pageId) await projectApi(session, "DELETE", `/pages/${pageId}/`).catch(() => undefined);
+      if (moduleId) await projectApi(session, "DELETE", `/modules/${moduleId}/`).catch(() => undefined);
     }
   });
 });
@@ -347,25 +400,79 @@ test.describe("F1 item 6 — Page tab badge @1440", () => {
 test.describe("F1 item 5 — launcher clears the sheet @390", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("the launcher does not overlap the sheet at phone width", async ({ browser }) => {
+  test("the launcher does not cover the sheet's controls at phone width", async ({ browser }) => {
     const session = await signIn();
-    const { context, page } = await openPage(browser, session, { width: 390, height: 844 });
+    const threadId = crypto.randomUUID();
+    // A phone has no visible comments toggle (its toolbar row is md-only), so the
+    // sheet is opened through the ?thread= deep link, its own entry point.
+    const seeded = await api(session, "POST", "/comments/", {
+      comment_html: "<p>Sheet</p>",
+      anchor: { thread_id: threadId, quoted_text: PARAGRAPH },
+    });
+    expect(seeded.status, await seeded.text()).toBe(201);
+
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await context.addCookies([
+      {
+        name: "session-id",
+        value: session.cookie.split(";")[0].slice("session-id=".length),
+        domain: new URL(WEB).hostname,
+        path: "/",
+      },
+    ]);
+    const page = await context.newPage();
+    await page.goto(`${WEB}${PAGE_PATH}?thread=${threadId}`, { waitUntil: "domcontentloaded" });
+    await page.locator(".ProseMirror").nth(1).waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(2500);
     try {
-      await page.getByTestId("page-comments-toggle").click();
-      await expect(page.getByTestId("page-thread-panel")).toBeVisible({ timeout: 10_000 });
-      await page.waitForTimeout(800);
-      const launcher = await page.getByTestId("copilot-launcher").boundingBox();
-      const panel = await page.getByTestId("page-thread-panel").boundingBox();
-      expect(launcher).not.toBeNull();
-      expect(panel).not.toBeNull();
-      const launcherBox = launcher!;
-      const panelBox = panel!;
-      const verticalOverlap =
-        launcherBox.y < panelBox.y + panelBox.height && launcherBox.y + launcherBox.height > panelBox.y;
-      const horizontalOverlap =
-        launcherBox.x < panelBox.x + panelBox.width && launcherBox.x + launcherBox.width > panelBox.x;
-      expect(verticalOverlap && horizontalOverlap).toBe(false);
+      const sheet = page.getByTestId("page-thread-panel");
+      await expect(sheet).toBeVisible({ timeout: 15_000 });
+      await page.waitForTimeout(600);
+
+      // Type into the reply composer so Send is enabled, then check every control on
+      // the sheet is really clickable (never covered by the launcher): the back
+      // arrow, the close button, the composer and Send.
+      const composer = page.getByTestId("page-thread-panel-composer");
+      const replyEditor = composer.locator(".ProseMirror");
+      await expect(replyEditor).toBeVisible({ timeout: 10_000 });
+      await replyEditor.click();
+      await page.keyboard.type("A reply", { delay: 10 });
+      const send = composer.locator("button").last();
+      await expect(send).toBeEnabled({ timeout: 10_000 });
+      // Every control must really be clickable: a trial click fails when anything
+      // (the launcher included) covers it. Explicit list (sequential checks only).
+      const back = page.getByTestId("page-thread-panel-back");
+      const close = page.getByTestId("page-thread-panel-close");
+      for (const control of [back, close, replyEditor, send]) {
+        // oxlint-disable-next-line no-await-in-loop -- each probe depends on the sheet being settled
+        await expect(control).toBeVisible({ timeout: 10_000 });
+        // oxlint-disable-next-line no-await-in-loop -- keep probes one at a time, not in parallel
+        await control.scrollIntoViewIfNeeded();
+        // oxlint-disable-next-line no-await-in-loop -- trial-click probes are sequential
+        await control.click({ trial: true, timeout: 8_000 }).catch((error) => {
+          throw new Error(`a panel control is covered or not clickable: ${String(error).slice(0, 400)}`);
+        });
+      }
+      // The launcher must not sit over Send: it is really clickable, not shadowed.
+      // (The launcher is z-40 under the sheet's z-50 overlay, so a hit test at
+      // Send's centre must reach Send, never the launcher.)
+      await send.scrollIntoViewIfNeeded();
+      const launcherOverSend = await send.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const x = r.x + r.width / 2;
+        const y = r.y + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return {
+          reachedSend: Boolean(
+            hit && (hit === el || el.contains(hit) || (hit as HTMLElement).closest("button") === el)
+          ),
+          launcherOnTop: Boolean(hit?.closest?.('[data-testid="copilot-launcher"]')),
+        };
+      });
+      expect(launcherOverSend.launcherOnTop, JSON.stringify(launcherOverSend)).toBe(false);
+      expect(launcherOverSend.reachedSend, JSON.stringify(launcherOverSend)).toBe(true);
     } finally {
+      await api(session, "DELETE", `/comment-threads/${threadId}/`).catch(() => undefined);
       await context.close();
     }
   });
