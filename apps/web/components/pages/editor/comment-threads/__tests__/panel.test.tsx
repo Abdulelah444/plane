@@ -83,11 +83,13 @@ const panel = vi.hoisted(() => ({
 }));
 
 vi.mock("../provider", () => {
+  const isReplyFocusPending = (threadId: string | null) => panel.focusReplyThreadId === threadId;
   const context = () => ({
     ...panel,
     selectionActions: {},
     getCommentsForThread: (threadId: string) => panel.comments[threadId] ?? [],
     getAnchorPositions: () => panel.anchorPositions,
+    isReplyFocusPending,
     getThreads: () => panel.threads,
     getOpenThreadCount: () => panel.openCount,
     isThreadResolved: (threadId: string) => Boolean(panel.resolved[threadId]),

@@ -338,6 +338,19 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(editorState.removeCommentThread).toHaveBeenCalledWith(draftId);
   });
 
+  it("removes a leftover draft mark (a mark with no comment) on load", async () => {
+    // A mark in the document whose thread has no comment is a stale draft.
+    editorState.getCommentThreadPositions = vi.fn(() => ({ "stale-draft": 5 }) as Record<string, number>);
+    editorState.removeCommentThread.mockClear();
+    storeState.comments = [];
+    renderProvider();
+
+    await waitFor(() => expect(editorState.removeCommentThread).toHaveBeenCalledWith("stale-draft"), {
+      timeout: 2000,
+    });
+    editorState.getCommentThreadPositions = vi.fn(() => ({}) as Record<string, number>);
+  });
+
   it("groups range and spot threads into one list with their kind", async () => {
     storeState.comments = [
       comment({
