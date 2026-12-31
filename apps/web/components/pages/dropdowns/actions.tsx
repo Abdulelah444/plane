@@ -32,9 +32,11 @@ import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import { ContextMenu, getRenderableItems, resolveItemVariant } from "@plane/blocks/context-menu";
 // components
 import { useAskCopilotMenuItem } from "@/components/copilot/ask-copilot-menu-item";
+import type { TModulePageContext } from "@/components/pages/module-page-context";
 import { DeletePageModal } from "@/components/pages/modals/delete-page-modal";
 // hooks
 import { usePageOperations } from "@/hooks/use-page-operations";
+import { usePageDeletion } from "@/hooks/use-page-deletion";
 // plane web hooks
 import type { EPageStoreType } from "@/hooks/store";
 import { usePageFlag } from "@/hooks/use-page-flag";
@@ -57,15 +59,17 @@ export type TPageActions =
   | "move";
 
 type Props = {
-  extraOptions?: (TContextMenuItem & { key: TPageActions })[];
-  optionsOrder: TPageActions[];
+  extraOptions?: (TContextMenuItem & { key: string })[];
+  optionsOrder: string[];
   page: TPageInstance;
   parentRef?: React.RefObject<HTMLElement | null>;
   storeType: EPageStoreType;
+  /** Present when the page is embedded in a module's Page tab. */
+  moduleContext?: TModulePageContext;
 };
 
 export const PageActions = observer(function PageActions(props: Props) {
-  const { extraOptions, optionsOrder, page, parentRef, storeType } = props;
+  const { extraOptions, optionsOrder, page, parentRef, storeType, moduleContext } = props;
   // plane hooks
   const { t } = useTranslation();
   // states
@@ -81,6 +85,8 @@ export const PageActions = observer(function PageActions(props: Props) {
   const { pageOperations } = usePageOperations({
     page,
   });
+  // module-aware deletion: a blank page created from the module deletes with one click
+  const { isEmpty, performDelete } = usePageDeletion({ page, storeType, moduleContext });
   // derived values
   const {
     access,
@@ -102,7 +108,7 @@ export const PageActions = observer(function PageActions(props: Props) {
   // menu items
   const MENU_ITEMS = useMemo(
     function MENU_ITEMS() {
-      const menuItems: (TContextMenuItem & { key: TPageActions })[] = [
+      const menuItems: (TContextMenuItem & { key: string })[] = [
         {
           key: "toggle-lock",
           action: () => {
@@ -156,7 +162,12 @@ export const PageActions = observer(function PageActions(props: Props) {
         {
           key: "delete",
           action: () => {
-            setDeletePageModal(true);
+            // A blank page created from the module tab deletes with one click, no confirmation.
+            if (moduleContext && isEmpty) {
+              void performDelete();
+            } else {
+              setDeletePageModal(true);
+            }
           },
           title: "Delete",
           icon: DeleteOutline,
@@ -192,14 +203,17 @@ export const PageActions = observer(function PageActions(props: Props) {
       isMovePageEnabled,
       pageOperations,
       askCopilotMenuItem,
+      moduleContext,
+      isEmpty,
+      performDelete,
     ]
   );
   // arrange options
-  const arrangedOptions = useMemo<(TContextMenuItem & { key: TPageActions })[]>(
+  const arrangedOptions = useMemo<(TContextMenuItem & { key: string })[]>(
     () =>
       optionsOrder
         .map((key) => MENU_ITEMS.find((item) => item.key === key))
-        .filter((item): item is TContextMenuItem & { key: TPageActions } => !!item),
+        .filter((item): item is TContextMenuItem & { key: string } => !!item),
     [optionsOrder, MENU_ITEMS]
   );
 
@@ -210,6 +224,7 @@ export const PageActions = observer(function PageActions(props: Props) {
         onClose={() => setDeletePageModal(false)}
         page={page}
         storeType={storeType}
+        moduleContext={moduleContext}
       />
       {parentRef && <ContextMenu parentRef={parentRef} items={arrangedOptions} />}
       <Menu>

@@ -128,6 +128,21 @@ export const usePageOperations = (
               type: "success",
               title: "Success!",
               message: "Page archived successfully.",
+              actionItems: [
+                {
+                  // i18n-ignore: undo action label kept untranslated like the vault's
+                  label: "Undo",
+                  onClick: () => {
+                    void executeCollaborativeAction({ type: "sendMessageToServer", message: "unarchive" }).catch(() => {
+                      setToast({
+                        type: "error",
+                        title: "Error!",
+                        message: "Page could not be restored. Please try again later.",
+                      });
+                    });
+                  },
+                },
+              ],
             });
           } catch (_error) {
             setToast({

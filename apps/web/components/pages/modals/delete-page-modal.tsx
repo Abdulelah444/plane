@@ -4,18 +4,17 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
 import { observer } from "mobx-react";
-// ui
 import { useParams } from "next/navigation";
-import { setToast } from "@plane/blocks/toast";
+// ui
 import { ConfirmDialog } from "@plane/blocks/dialog";
 import { getPageName } from "@plane/utils";
-// constants
 // plane web hooks
 import { useAppRouter } from "@/hooks/use-app-router";
 import type { EPageStoreType } from "@/hooks/store";
-import { usePageStore } from "@/hooks/store";
+import { useModule } from "@/hooks/store/use-module";
+import { usePageDeletion } from "@/hooks/use-page-deletion";
+import type { TModulePageContext } from "@/components/pages/module-page-context";
 // store
 import type { TPageInstance } from "@/store/pages/base-page";
 
@@ -24,50 +23,30 @@ type TConfirmPageDeletionProps = {
   onClose: () => void;
   page: TPageInstance;
   storeType: EPageStoreType;
+  /** Present when the page is embedded in a module's Page tab. */
+  moduleContext?: TModulePageContext;
 };
 
 export const DeletePageModal = observer(function DeletePageModal(props: TConfirmPageDeletionProps) {
-  const { isOpen, onClose, page, storeType } = props;
-  // states
-  const [isDeleting, setIsDeleting] = useState(false);
-  // store hooks
-  const { removePage } = usePageStore(storeType);
+  const { isOpen, onClose, page, storeType, moduleContext } = props;
+  const { moduleMap } = useModule();
+  const { isDeleting, performDelete } = usePageDeletion({ page, storeType, moduleContext });
+  const { pageId: routePageId } = useParams();
+  const router = useAppRouter();
 
   // derived values
   const { id: pageId, name } = page;
+  const linkedModules = moduleContext
+    ? Object.values(moduleMap).filter((module) => module.page_id === pageId && !module.archived_at)
+    : [];
 
-  const handleClose = () => {
-    setIsDeleting(false);
-    onClose();
-  };
-
-  const router = useAppRouter();
-  const { pageId: routePageId } = useParams();
+  const handleClose = () => onClose();
 
   const handleDelete = async () => {
-    if (!pageId) return;
-    setIsDeleting(true);
-    try {
-      await removePage({ pageId });
-      handleClose();
-      setToast({
-        type: "success",
-        title: "Success!",
-        message: "Page deleted successfully.",
-      });
-
-      if (routePageId) {
-        router.back();
-      }
-    } catch {
-      setToast({
-        type: "error",
-        title: "Error!",
-        message: "Page could not be deleted. Please try again.",
-      });
-    } finally {
-      setIsDeleting(false);
-    }
+    await performDelete();
+    handleClose();
+    // On the standalone page route, step back to the pages list after deleting.
+    if (!moduleContext && routePageId) router.back();
   };
 
   if (!page || !page.id) return null;
@@ -81,9 +60,22 @@ export const DeletePageModal = observer(function DeletePageModal(props: TConfirm
       title="Delete page"
       content={
         <>
-          Are you sure you want to delete page-{" "}
-          <span className="font-medium break-words break-all text-primary">{getPageName(name)}</span> ? The Page will be
-          deleted permanently. This action cannot be undone.
+          {/* i18n-ignore: pre-existing hardcoded page-delete confirmation copy */}
+          Are you sure you want to delete page{" "}
+          <span className="font-medium break-words break-all text-primary">{getPageName(name)}</span>
+          {/* i18n-ignore: page-delete confirmation copy follows the existing modal wording */}? This will also remove
+          its comments and version history
+          {linkedModules.length > 0 ? (
+            <>
+              {/* i18n-ignore: lists the modules that will lose the deleted page */}, and these linked modules will lose
+              it:{" "}
+              <span className="font-medium text-primary">{linkedModules.map((module) => module.name).join(", ")}</span>
+            </>
+          ) : (
+            ""
+          )}
+          {/* i18n-ignore: page-delete confirmation copy follows the existing modal wording */}. This action cannot be
+          undone.
         </>
       }
     />

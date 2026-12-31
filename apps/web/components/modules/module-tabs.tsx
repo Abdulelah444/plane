@@ -33,18 +33,28 @@ export const ModuleTabs = observer(function ModuleTabs(props: Props) {
   const activeTab = useModuleTab();
   const basePath = `/${workspaceSlug}/projects/${projectId}/modules/${moduleId}`;
   const openThreadCount = usePageOpenThreadCount(workspaceSlug, projectId, pageId);
-  // The open-thread count is a small badge (with a comment icon) beside the
-  // "Page" label; the label itself is always just "Page".
+  // The linked-page count is a small badge beside the "Page" label; the open
+  // thread count (with its comment icon) is a second, optional badge.
   const pageBadge =
-    openThreadCount > 0 ? (
+    pageId || openThreadCount > 0 ? (
       <span
         className="bg-subtle inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption-xs-regular text-secondary"
-        data-testid="module-page-open-thread-badge"
+        data-testid={openThreadCount > 0 ? "module-page-open-thread-badge" : "module-page-count-badge"}
         role="img"
-        aria-label={t("module.tabs.page_open_threads", { count: openThreadCount })}
+        aria-label={
+          openThreadCount > 0
+            ? t("module.tabs.page_open_threads", { count: openThreadCount })
+            : t("module.tabs.page_with_count", { count: 1 })
+        }
       >
-        <ChatOutline className="size-3" aria-hidden />
-        <span aria-hidden>{openThreadCount}</span>
+        {openThreadCount > 0 ? (
+          <>
+            <ChatOutline className="size-3" aria-hidden />
+            <span aria-hidden>{openThreadCount}</span>
+          </>
+        ) : (
+          <span aria-hidden>1</span>
+        )}
       </span>
     ) : null;
 

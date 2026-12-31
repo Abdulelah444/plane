@@ -136,7 +136,9 @@ describe("ModuleIssuesHeader tabs", () => {
     expect(screen.queryAllByRole("button", { name: "Analytics" })).toEqual([]);
     expect(screen.queryByRole("button", { name: "Add work item" })).toBeNull();
     // the Page tab keeps the module tabs and shows its own page action
-    expect(screen.getByRole("tab", { name: "Page" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: /Page/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByTestId("unlink-page")).toBeTruthy();
+    // the linked page's count badges the Page tab
+    expect(screen.getByTestId("module-page-count-badge")).toBeTruthy();
   });
 });

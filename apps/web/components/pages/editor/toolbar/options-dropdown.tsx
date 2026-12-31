@@ -9,6 +9,7 @@ import { observer } from "mobx-react";
 import { ClipboardOutline, ExportOutline, HistoryOutline } from "@makeplane/propel/icons";
 // plane imports
 import { setToast } from "@plane/blocks/toast";
+import type { TContextMenuItem } from "@plane/blocks/context-menu";
 import { Switch } from "@makeplane/propel/components/switch";
 // hooks
 import { useAppRouter } from "@/hooks/use-app-router";
@@ -20,6 +21,7 @@ import type { EPageStoreType } from "@/hooks/store";
 // store
 import type { TPageInstance } from "@/store/pages/base-page";
 // local imports
+import type { TModulePageContext } from "../../module-page-context";
 import { PageActions } from "../../dropdowns";
 import { ExportPageModal } from "../../modals/export-page-modal";
 import { PAGE_NAVIGATION_PANE_TABS_QUERY_PARAM } from "../../navigation-pane";
@@ -27,10 +29,14 @@ import { PAGE_NAVIGATION_PANE_TABS_QUERY_PARAM } from "../../navigation-pane";
 type Props = {
   page: TPageInstance;
   storeType: EPageStoreType;
+  /** Extra rows for the page's "..." dropdown (module-specific actions). */
+  extraOptions?: TContextMenuItem[];
+  /** Present when the page is embedded in a module's Page tab. */
+  moduleContext?: TModulePageContext;
 };
 
 export const PageOptionsDropdown = observer(function PageOptionsDropdown(props: Props) {
-  const { page, storeType } = props;
+  const { page, storeType, extraOptions, moduleContext } = props;
   // states
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   // navigation
@@ -140,7 +146,7 @@ export const PageOptionsDropdown = observer(function PageOptionsDropdown(props: 
         pageTitle={name ?? ""}
       />
       <PageActions
-        extraOptions={EXTRA_MENU_OPTIONS}
+        extraOptions={[...(extraOptions ?? []), ...(EXTRA_MENU_OPTIONS as TContextMenuItem[])] as TContextMenuItem[]}
         optionsOrder={[
           "full-screen",
           "sticky-toolbar",
@@ -151,9 +157,11 @@ export const PageOptionsDropdown = observer(function PageOptionsDropdown(props: 
           "delete",
           "toggle-access",
           "export",
+          ...(extraOptions?.map((option) => option.key) ?? []),
         ]}
         page={page}
         storeType={storeType}
+        moduleContext={moduleContext}
       />
     </>
   );

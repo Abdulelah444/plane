@@ -354,6 +354,7 @@ const ModulePageLinked = observer(function ModulePageLinked(props: Props & { pag
       projectId={projectId}
       pageId={pageId}
       embedded
+      moduleContext={{ workspaceSlug, projectId, moduleId }}
       onDeleted={handleDeleted}
     />
   );
