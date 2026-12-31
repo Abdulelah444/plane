@@ -2313,31 +2313,36 @@ export class CopilotStore implements ICopilotStore {
     tool_results?: unknown[];
     trace_id?: string;
   })[] =>
-    this.turns.map((turn) => ({
-      id: turn.id,
-      role: turn.role,
-      content: turn.content,
-      error: turn.error,
-      trace_id: turn.traceId,
-      cards: turn.actions.map((a) => ({
-        id: a.id,
-        tool: a.tool,
-        arguments: a.arguments,
-        description: a.description,
-        status: a.status,
-        proposed_at: a.proposed_at,
-        expires_at: a.expires_at,
-        error: a.error,
-        result: a.result,
-        applied: a.applied,
-      })),
-      tool_results: turn.toolResults.map((t) => ({
-        id: t.id,
-        tool: t.tool,
-        arguments: t.arguments,
-        result: t.result,
-      })),
-    }));
+    this.turns
+      // A model-switch marker is a render-only divider (empty content), never a
+      // message: it must not be saved to the transcript or it would reload as an
+      // empty bubble.
+      .filter((turn) => !turn.modelSwitch)
+      .map((turn) => ({
+        id: turn.id,
+        role: turn.role,
+        content: turn.content,
+        error: turn.error,
+        trace_id: turn.traceId,
+        cards: turn.actions.map((a) => ({
+          id: a.id,
+          tool: a.tool,
+          arguments: a.arguments,
+          description: a.description,
+          status: a.status,
+          proposed_at: a.proposed_at,
+          expires_at: a.expires_at,
+          error: a.error,
+          result: a.result,
+          applied: a.applied,
+        })),
+        tool_results: turn.toolResults.map((t) => ({
+          id: t.id,
+          tool: t.tool,
+          arguments: t.arguments,
+          result: t.result,
+        })),
+      }));
 
   /**
    * Replace the visible turns and active-session identity from a server payload.

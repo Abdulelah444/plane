@@ -1221,6 +1221,22 @@ describe("window mode", () => {
     expect(data.provider_id).toBe("p1");
   });
 
+  it("the model-switch marker is never saved to the transcript", async () => {
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
+    const store = new CopilotStore();
+    store.setChatProvider("p1", "gpt-4o");
+
+    await store.send("ws", "hello");
+    await flush();
+
+    const { messages } = mocks.saveCopilotSession.mock.calls.at(-1)![1] as {
+      messages: { role: string; content: string }[];
+    };
+    // The marker (empty content) is not among the saved messages.
+    expect(messages.every((message) => message.content.length > 0)).toBe(true);
+    expect(messages.some((message) => message.content === "hello")).toBe(true);
+  });
+
   it("defaults alwaysShowDiffs to on before the preference loads", () => {
     const store = new CopilotStore();
     expect(store.alwaysShowDiffs).toBe(true);
