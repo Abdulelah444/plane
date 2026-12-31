@@ -612,9 +612,9 @@ def _read_cache_key(tool: str, args) -> tuple:
 
 
 def _replay_cached(result) -> dict:
-    """A cached read result, marked so the model knows it was not re-run."""
+    """A cached read result, marked so the model knows it was not re-run this turn."""
     if isinstance(result, dict) and "error" not in result:
-        return {**result, "cached": True, "note": "Same call already answered in this conversation; result replayed."}
+        return {**result, "cached": True, "note": "Same call already answered this turn; result replayed."}
     return result
 
 
@@ -664,7 +664,6 @@ def _dedup_intent(intent, line: str) -> str:
             return _intent_line(intent, line)
         if left in right or right in left:
             return line
-
         # "Listing the projects" vs "Listing projects": same once the articles
         # go. Strip them and compare the remaining words, in order.
         def strip_articles(s: str) -> str:
@@ -2275,14 +2274,22 @@ _FINAL_CONTENT_RE = re.compile(
 )
 
 # Where one sentence ends; used to judge only how a reply *closes*.
-_SENTENCE_END_RE = re.compile(r"[.!?\n]+")
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?\n]")
 
 
 def _last_sentence(text: str) -> str:
-    """The final sentence of ``text``: the part that decides whether it is done."""
-    parts = [p.strip() for p in _SENTENCE_END_RE.split(text or "")]
-    last = next((p for p in reversed(parts) if p), "")
-    return last
+    """The final sentence of ``text``, *keeping its terminator*.
+
+    Keeping the terminator is the point: a closing "?" must still be visible, or
+    the question rule never matches and the loop nudges a model that already
+    asked the user something.
+    """
+    body = (text or "").strip()
+    if not body:
+        return ""
+    # Split *after* each terminator, so the terminator stays with its sentence.
+    parts = [p.strip() for p in re.split(r"(?<=[.!?\n])\s*", body) if p.strip()]
+    return parts[-1] if parts else body
 
 
 def _asks_question(text: str) -> bool:
@@ -2304,18 +2311,14 @@ def _has_final_content(text: str) -> bool:
     return _FINAL_CONTENT_RE.search(text) is not None
 
 
-def _fold_sentence(sentence: str) -> str:
-    """A case/whitespace/punctuation-insensitive key for a sentence."""
-    return " ".join(sentence.lower().split()).rstrip(".!?")
-
-
 def _normalize(text: str) -> str:
     """A case-/whitespace-insensitive rendering, for comparing whole rounds."""
     return " ".join((text or "").lower().split())
 
 
-# Shorter than this, a repeated passage is not a loop — it is a shared word like
-# "the", "a", or a one-word sign-off, which a normal reply repeats freely.
+# Shorter than this, a repeated *passage* inside a longer reply is not a loop — it
+# is a shared phrase or a one-word sign-off, which a normal reply repeats freely.
+# A whole round that equals an earlier one is compared regardless of length.
 _MIN_REPEAT_PASSAGE = 24
 
 
@@ -2325,23 +2328,72 @@ def _repeats_passage(text: str, prior: list[str]) -> bool:
     A model that loops writes again, in a *later round*, a passage it already gave
     this turn. Compared only across rounds, and only as whole passages: a repeated
     table row, list line, heading or code line *inside one reply* is normal and
-    never read as a loop. ``text`` is the new round; ``prior`` is the text of the
-    rounds already answered.
+    never read as a loop. A whole round identical to an earlier one is a repeat at
+    any length; a *passage embedded* in longer new text is only a repeat once it is
+    long enough to be a real passage, not a shared word.
     """
     if not text or not prior:
         return False
     folded = _normalize(text)
-    if len(folded) < _MIN_REPEAT_PASSAGE:
-        return False
     for previous in prior:
         previous_folded = _normalize(previous)
-        if len(previous_folded) < _MIN_REPEAT_PASSAGE:
+        if not previous_folded:
             continue
-        # The round re-emitted a prior passage whole, or folded a prior passage
-        # into a longer reply.
-        if folded == previous_folded or previous_folded in folded:
+        # A whole round equal to an earlier one is a repeat at any length.
+        if folded == previous_folded:
+            return True
+        # A prior passage folded into longer new text: only once it is substantial.
+        if len(previous_folded) >= _MIN_REPEAT_PASSAGE and previous_folded in folded:
             return True
     return False
+
+
+_WORD_RE = re.compile(r"\S+\s*")
+
+
+def _filter_repeat_stream(buf: str, prior_norm: list[str]) -> tuple[str, str]:
+    """Split a later round's buffered text into ``(emit_now, hold)``.
+
+    A prior passage that has *fully* appeared in ``buf`` is dropped (it was
+    already shown this turn). A trailing fragment that is still a *prefix* of a
+    prior passage is held back — it may grow into a repeat — and emitted later
+    if it diverges. Everything else is emitted now, so normal replies still
+    stream live.
+
+    ``prior_norm`` are the normalized passages already written this turn. Matching
+    is on words, so a fragment is never split mid-word.
+    """
+    if not prior_norm or not buf:
+        return buf, ""
+    tokens = _WORD_RE.findall(buf)
+    words = [t.strip().lower() for t in tokens]
+    # Index of the drop spans (prior passages that fully appear as word runs).
+    drop = [False] * len(tokens)
+    for passage in prior_norm:
+        p_words = passage.split()
+        if not p_words:
+            continue
+        span = len(p_words)
+        for start in range(0, len(words) - span + 1):
+            if words[start : start + span] == p_words:
+                for k in range(start, start + span):
+                    drop[k] = True
+    # The trailing words not yet emitted that are a prefix of a prior passage.
+    hold_from = len(tokens)
+    for passage in prior_norm:
+        p_words = passage.split()
+        for length in range(1, min(len(p_words), len(tokens)) + 1):
+            tail = words[len(tokens) - length :]
+            if tail == p_words[:length]:
+                hold_from = min(hold_from, len(tokens) - length)
+    emit_tokens = []
+    for i, token in enumerate(tokens):
+        if i >= hold_from:
+            break
+        if not drop[i]:
+            emit_tokens.append(token)
+    hold = "".join(tokens[hold_from:]) if hold_from < len(tokens) else ""
+    return "".join(emit_tokens), hold
 
 
 def _stop_on_repeat() -> str:
@@ -2358,12 +2410,19 @@ def _announces_action(text: str) -> bool:
     result. The check judges how the reply *closes*, not the whole text: a
     preamble ("There are 3 open items.") or a stray past-tense word ("created")
     does not hide an intent announced at the end, while a closing question or a
-    closing "nothing left to do" ends the turn.
+    closing "nothing left to do" ends the turn. A closing sentence that is itself
+    an intent continues, even if it happens to contain "complete" ("Let me check
+    the complete list.").
     """
     if _ACTION_ANNOUNCE_RE.search(text) is None:
         return False
     tail = _last_sentence(text)
-    return not _asks_question(tail) and not _has_final_content(tail)
+    if _asks_question(tail):
+        return False
+    # A closing sentence that is itself an intent is not a conclusion.
+    if _ACTION_ANNOUNCE_RE.search(tail) is not None:
+        return True
+    return not _has_final_content(tail)
 
 
 def _workspace_for_slug(slug: str):
@@ -2539,12 +2598,17 @@ def _loop(
     # How many cross-round cache replays this turn seen so far, so a model stuck
     # re-asking one read *within this turn* can be cut off before it burns the
     # budget.
-    cache_hits: int = 0
+    cache_hits: dict = {}
     # The text of each round already answered this turn, in order, so a model that
     # re-emits a passage it already wrote (in a later round) is stopped. Compared
     # as whole rounds — never line-by-line — so a repeated table header, list line
     # or heading inside one reply is left alone.
     round_texts: list[str] = []
+    # Every tool call already made this turn (by cache key for reads, name+args for
+    # writes), so a later round that only repeats an earlier call is recognised as
+    # bringing nothing new — the repeat stop may fire — while a round that makes a
+    # genuinely new call keeps working.
+    seen_call_keys: set = set()
     # Whether any answer text has been committed this turn (drives the paragraph
     # break between text segments even when they sit in different rounds).
     emitted_text = False
@@ -2625,6 +2689,15 @@ def _loop(
             return
 
         assistant_text: list[str] = []
+        # Earlier rounds' text, normalized, so a passage already shown this turn is
+        # caught when it reappears (and dropped from the reply).
+        prior_norm = [_normalize(t) for t in round_texts if t]
+        # Text held back this round while it is still a prefix of a prior passage.
+        held = ""
+        # The round's raw text as produced (before the repeat filter drops any of
+        # it), so a round whose text was all a repeat is recognised, not mistaken
+        # for a round that wrote nothing.
+        raw_round: list[str] = []
         # Tool call fragments arrive split across chunks; accumulate by index.
         tool_calls: dict[int, dict] = {}
         # Where this round's thinking comes from: a native reasoning field, an
@@ -2673,13 +2746,19 @@ def _loop(
                     if thinking:
                         yield {"type": "reasoning_delta", "text": thinking}
                     if clean:
-                        if needs_break and emitted_text:
-                            assistant_text.append("\n\n")
-                            yield {"type": "text_delta", "text": "\n\n"}
+                        raw_round.append(clean)
+                        # Route text through the repeat filter: a passage already
+                        # written this turn is dropped, a trailing prefix of one is
+                        # held back until it diverges, and the rest streams live.
+                        emit, held = _filter_repeat_stream(held + clean, prior_norm)
+                        if emit:
+                            if needs_break and emitted_text:
+                                assistant_text.append("\n\n")
+                                yield {"type": "text_delta", "text": "\n\n"}
                             needs_break = False
-                        assistant_text.append(clean)
-                        emitted_text = True
-                        yield {"type": "text_delta", "text": clean}
+                            assistant_text.append(emit)
+                            emitted_text = True
+                            yield {"type": "text_delta", "text": emit}
                 for call in delta.tool_calls or []:
                     if emitted_text:
                         needs_break = True
@@ -2708,13 +2787,31 @@ def _loop(
         if tail_thinking:
             yield {"type": "reasoning_delta", "text": tail_thinking}
         if tail_answer:
-            if needs_break and emitted_text:
-                assistant_text.append("\n\n")
-                yield {"type": "text_delta", "text": "\n\n"}
+            raw_round.append(tail_answer)
+            emit, held = _filter_repeat_stream(held + tail_answer, prior_norm)
+            if emit:
+                if needs_break and emitted_text:
+                    assistant_text.append("\n\n")
+                    yield {"type": "text_delta", "text": "\n\n"}
                 needs_break = False
-            assistant_text.append(tail_answer)
-            emitted_text = True
-            yield {"type": "text_delta", "text": tail_answer}
+                assistant_text.append(emit)
+                emitted_text = True
+                yield {"type": "text_delta", "text": emit}
+
+        # Whatever the repeat filter still held back (a trailing prefix of a prior
+        # passage) is released at the round's end — unless the whole round was a
+        # repeat of a prior passage, in which case it is dropped (already shown).
+        if held:
+            whole_round_repeats = _normalize("".join(raw_round)) in prior_norm
+            if not whole_round_repeats:
+                if needs_break and emitted_text:
+                    assistant_text.append("\n\n")
+                    yield {"type": "text_delta", "text": "\n\n"}
+                needs_break = False
+                assistant_text.append(held)
+                emitted_text = True
+                yield {"type": "text_delta", "text": held}
+            held = ""
 
         # ``fallback``: the provider showed no reasoning of its own, so ask for a
         # short working note in plain words before the tools run and before the
@@ -2737,15 +2834,25 @@ def _loop(
             **{f"usage_{key}": value for key, value in round_usage.items()},
         )
 
-        # A round that re-emits a passage it already wrote this turn is a loop:
-        # stop before dispatching more calls and tell the user why, instead of
-        # running another identical round or leaving an empty reply. Compared as a
-        # whole round, so a repeated table header, list line or heading inside one
-        # reply is never mistaken for a loop.
+        # The repeat filter already dropped any passage the model re-wrote this
+        # turn. A round whose *whole* text was such a repeat, and that makes no
+        # call it has not made yet, brought nothing new: stop. A round that brings
+        # a new call keeps working (the repeat filter dropped only the repeated
+        # line). When the repeat is dropped and an answer is already shown, end
+        # quietly; only a user who would otherwise see nothing gets the sentence.
         round_text = "".join(assistant_text).strip()
-        if round_text and _repeats_passage(round_text, round_texts):
-            yield {"type": "text_delta", "text": "\n\n"}
-            yield {"type": "text_delta", "text": _stop_on_repeat()}
+        produced_text = "".join(raw_round).strip()
+        # Did this round make a call it has not made yet this turn? (by tool name
+        # and arguments) — a round that brings a new call keeps working even if its
+        # text repeated an earlier line; a round that only repeats is a loop.
+        round_call_keys = {
+            (slot["name"], " ".join((slot["arguments"] or "").split())) for slot in tool_calls.values()
+        }
+        has_new_call = bool(round_call_keys - seen_call_keys)
+        seen_call_keys.update(round_call_keys)
+        if not round_text and produced_text and not has_new_call:
+            if not emitted_text:
+                yield {"type": "text_delta", "text": _stop_on_repeat()}
             break
         if round_text:
             round_texts.append(round_text)
@@ -2843,14 +2950,12 @@ def _loop(
         # is resolved here, once, on the connection that will serve the read.
         # A continuation of a read already named in this turn (another page of
         # the same document) reuses that name instead of looking it up again.
-        # ``signatures`` is for naming (drops the paging position); ``cache_keys``
+        # ``signature`` is for naming (drops the paging position); ``cache_keys``
         # is for the result cache (keeps every result-changing argument).
-        signatures: dict[int, tuple] = {}
         cache_keys: dict[int, tuple] = {}
         for index in read_indices:
             item = parsed[index]
             signature = _read_signature(item["call"]["name"], item["args"])
-            signatures[index] = signature
             cache_keys[index] = _read_cache_key(item["call"]["name"], item["args"])
             _prime_activity_line(item["call"]["name"], item["args"], user, slug, fresh=signature not in turn_reads)
             turn_reads.add(signature)
@@ -2871,7 +2976,7 @@ def _loop(
                 key = cache_keys[index]
                 if key in read_cache:
                     read_results[index] = _replay_cached(read_cache[key])
-                    cache_hits += 1
+                    cache_hits[key] = cache_hits.get(key, 0) + 1
                 elif key in first_by_key:
                     pass
                 else:
@@ -2939,7 +3044,7 @@ def _loop(
                 key = cache_keys[index]
                 if key in read_cache:
                     read_results[index] = _replay_cached(read_cache[key])
-                    cache_hits += 1
+                    cache_hits[key] = cache_hits.get(key, 0) + 1
                     continue
                 yield {
                     "type": "step",
@@ -3114,7 +3219,7 @@ def _loop(
         # turn (across rounds, after it has seen the results). A couple of replays
         # is harmless; more means it is stuck — stop and say why, never an empty
         # reply.
-        if cache_hits >= MAX_CACHE_REPLAYS:
+        if any(count >= MAX_CACHE_REPLAYS for count in cache_hits.values()):
             yield {
                 "type": "text_delta",
                 "text": (

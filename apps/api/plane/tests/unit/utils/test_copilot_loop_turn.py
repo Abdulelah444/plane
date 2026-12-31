@@ -128,10 +128,10 @@ class TestOneAnswerPerTurn:
         assert "I'll create the template." in "".join(texts)
         assert "Done: the template is created." in "".join(texts)
 
-    def test_a_repeated_round_is_stopped(self, monkeypatch):
+    def test_a_repeated_round_is_dropped_and_the_turn_stops(self, monkeypatch):
         # Round 1 announces an intent (continues); round 2 re-emits the same
-        # sentence, which is a repeat across rounds, so the turn stops and round 3
-        # never runs. Live streaming already showed round 1 and round 2.
+        # sentence, which the repeat filter drops, and round 3 never runs. An
+        # answer was already shown, so the turn ends quietly (no stop sentence).
         rounds = [
             [_chunk("I'll create the template.")],
             [_chunk("I'll create the template.")],
@@ -139,12 +139,12 @@ class TestOneAnswerPerTurn:
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
         joined = "".join(texts)
+        assert joined.count("I'll create the template.") == 1
         assert "A third time." not in joined
-        assert "stop to avoid repeating" in joined
+        assert "stop to avoid repeating" not in joined
 
-    def test_a_repeated_passage_streamed_word_by_word_is_stopped(self, monkeypatch):
-        # The same answer in three rounds, wrapped in tool calls, each streamed
-        # verbatim word by word: the turn must stop, and never show a third copy.
+    def test_a_repeated_round_word_by_word_shows_once(self, monkeypatch):
+        # Same answer word by word: the repeat is dropped, never shown three times.
         answer = "Nothing to create yet because the document stops early."
         rounds = [
             _word_by_word(answer) + [_chunk(tool_calls=[_get_template_call(0)])],
@@ -153,7 +153,33 @@ class TestOneAnswerPerTurn:
         ]
         texts, _, _, _ = _run_turn(rounds, monkeypatch)
         joined = "".join(texts)
-        assert joined.count("Nothing to create yet because the document stops early") == 2
+        assert joined.count("Nothing to create yet because the document stops early") == 1
+
+    def test_a_repeated_passage_inside_longer_text_is_left_out(self, monkeypatch):
+        # The repeated answer inside longer new text is dropped; the new text stays.
+        answer = "Nothing to create yet because the document stops early."
+        rounds = [
+            [_chunk(answer), _chunk(tool_calls=[_get_template_call(0)])],
+            [_chunk(f"I checked. {answer} Tell me more.")],
+        ]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch)
+        joined = "".join(texts)
+        assert "I checked." in joined
+        assert "Tell me more." in joined
+        assert joined.count(answer) == 1
+
+    def test_a_repeat_that_brings_a_new_read_keeps_working(self, monkeypatch):
+        # A repeated status line that accompanies a NEW read is dropped, but the
+        # turn carries on and answers.
+        rounds = [
+            [_chunk("Let me check the next document."), _chunk(tool_calls=[_get_template_call(0, template_id="a")])],
+            [_chunk("Let me check the next document."), _chunk(tool_calls=[_get_template_call(0, template_id="b")])],
+            [_chunk("The final answer about b.")],
+        ]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch)
+        joined = "".join(texts)
+        assert joined.count("Let me check the next document.") == 1
+        assert "The final answer about b." in joined
 
     def test_two_tables_in_one_reply_are_shown_whole_and_once(self, monkeypatch):
         # A repeated table header and separator inside ONE reply is normal: nothing
@@ -237,6 +263,23 @@ class TestReadCache:
         _, _, reads, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]})
         assert reads == 3
 
+    def test_revisiting_different_reads_does_not_stop_the_turn(self, monkeypatch):
+        # Reading a, b, c then each once more: each key is replayed only once, so the
+        # per-key doom check does not trip and the turn still answers.
+        abc = [
+            _get_template_call(0, template_id="a"),
+            _get_template_call(1, template_id="b"),
+            _get_template_call(2, template_id="c"),
+        ]
+        rounds = [
+            [_chunk(tool_calls=abc)],
+            [_chunk(tool_calls=abc)],
+            [_chunk("FINAL ANSWER about a, b and c.")],
+        ]
+        texts, _, _, _ = _run_turn(rounds, monkeypatch, read_payload={"sections": ["A"]})
+        assert "FINAL ANSWER about a, b and c." in "".join(texts)
+        assert "keep re-reading" not in "".join(texts)
+
 
 @pytest.mark.unit
 class TestAnnounceDetection:
@@ -248,3 +291,14 @@ class TestAnnounceDetection:
     def test_a_closing_question_or_conclusion_stops(self):
         assert not ai_copilot._announces_action("I'll create it once you confirm. Which name do you want")
         assert not ai_copilot._announces_action("I'm going to create the template. Nothing to create yet.")
+        # A closing sentence ending in "?" is a question, never an intent — the
+        # terminator must be kept when judging the last sentence.
+        assert not ai_copilot._announces_action("I'll create the page. What name?")
+        assert not ai_copilot._announces_action("I'll create the template. Is that OK?")
+        assert not ai_copilot._announces_action("I'll update the item. Ready?")
+        assert not ai_copilot._announces_action("Let me create it once you choose: weekly or monthly?")
+
+    def test_a_closing_intent_continues_even_with_a_conclusion_word(self):
+        # "complete" here is part of the intent ("check the complete list"), not a
+        # conclusion: the closing sentence is itself an intent, so the turn continues.
+        assert ai_copilot._announces_action("Let me check the complete list.")
