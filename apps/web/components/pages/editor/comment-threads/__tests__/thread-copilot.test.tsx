@@ -42,6 +42,27 @@ const panel = vi.hoisted(() => ({
   decideThreadCard: vi.fn(async () => true),
   // Stable across renders: the panel's anchor effect sets state from it.
   anchorPositions: {} as Record<string, number>,
+  threads: [
+    {
+      threadId: "t1",
+      kind: "range",
+      quotedText: "Please @copilot check this",
+      authorId: "u1",
+      commentCount: 2,
+      resolved: false,
+      orphaned: false,
+      participantIds: ["u1", "bot-1"],
+    },
+  ] as Array<{
+    threadId: string;
+    kind: "range" | "spot";
+    quotedText: string;
+    authorId: string;
+    commentCount: number;
+    resolved: boolean;
+    orphaned: boolean;
+    participantIds?: string[];
+  }>,
 }));
 
 vi.mock("../provider", () => {
@@ -76,7 +97,7 @@ vi.mock("../provider", () => {
     hoveredThreadId: null,
     getAnchorPositions: () => panel.anchorPositions,
     getCommentsForThread: (threadId: string) => panel.comments[threadId] ?? [],
-    getThreads: () => [],
+    getThreads: () => panel.threads,
     getOpenThreadCount: () => 1,
     isThreadResolved: () => false,
     isThreadOrphaned: () => false,
@@ -126,6 +147,9 @@ vi.mock("@/hooks/store/use-workspace", () => ({
 }));
 vi.mock("@/hooks/use-window-size", () => ({
   default: () => [1440, 900],
+}));
+vi.mock("@/hooks/use-local-storage", () => ({
+  default: () => ({ storedValue: 380, setValue: vi.fn() }),
 }));
 
 import { PageCommentPanel } from "../panel";
