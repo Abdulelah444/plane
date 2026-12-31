@@ -43,10 +43,12 @@ describe("ModuleTabs open-thread count", () => {
       </MemoryRouter>
     );
 
-    // The label is plain "Page"; the count lives in its own badge.
-    expect(screen.getByRole("tab", { name: "Page" })).toBeTruthy();
+    // The label is plain "Page"; the count lives in its own badge, which is
+    // announced to screen readers with a translated label.
+    expect(screen.getByRole("tab", { name: /Page/ })).toBeTruthy();
     const badge = screen.getByTestId("module-page-open-thread-badge");
     expect(badge.textContent).toBe("2");
+    expect(badge.getAttribute("aria-label")).toBe("2 open threads");
   });
 
   it("shows no badge when there are no open threads", () => {

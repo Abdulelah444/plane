@@ -59,6 +59,23 @@ export type TEditorSelectionActions = {
     suffix: string;
     target?: TCommentAnchorTarget;
   }) => void;
+  /**
+   * Label for a second, explicit "Start a new thread here" action. Shown only
+   * when the selection overlaps an existing thread (the "Comment" action opens
+   * that thread instead); omitted means no such override is offered.
+   */
+  newThreadLabel?: string;
+  /**
+   * Called when the user explicitly starts a second thread on a range an open
+   * thread already covers. Unlike `onCommentSelection` (which opens the
+   * existing thread), this always creates a fresh draft.
+   */
+  onStartNewThreadSelection?: (selection: {
+    text: string;
+    prefix: string;
+    suffix: string;
+    target?: TCommentAnchorTarget;
+  }) => void;
   /** Called when the reader clicks a comment-thread highlight in the body. */
   onCommentThreadClick?: (threadId: string) => void;
   /** Called when a thread is hovered/focused in the body or margin (null on leave). */

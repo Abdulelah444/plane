@@ -190,7 +190,10 @@ export function nudgeAwayFromPrimaryButtons(
 export function nudgeAwayFromSidePanels(point: TCopilotLauncherPoint): TCopilotLauncherPoint {
   if (typeof window === "undefined") return point;
   let x = point.x;
-  const launcherHalf = 40; // roughly half the launcher's width plus padding
+  // Measure the launcher's real half-width (the pill carries the label and a
+  // badge, so it is wider than the old 40px assumption). Fall back to 40px.
+  const launcherEl = document.querySelector<HTMLElement>('[data-testid="copilot-launcher"]');
+  const launcherHalf = launcherEl ? launcherEl.getBoundingClientRect().width / 2 : 40;
   for (const el of document.querySelectorAll<HTMLElement>('aside[data-variant="docked"]')) {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;

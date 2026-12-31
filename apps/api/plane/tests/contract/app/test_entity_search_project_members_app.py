@@ -48,8 +48,22 @@ class TestEntitySearchProjectMembers:
         assert response.status_code == status.HTTP_200_OK
         ids = [m["member__id"] for m in response.data["user_mention"]]
         assert str(create_user.id) in [str(i) for i in ids]
-        # The email disambiguates two members with the same display name.
-        assert [m.get("member__email") for m in response.data["user_mention"]][0]
+        # A unique display name needs no email to disambiguate: it is nulled.
+        assert response.data["user_mention"][0]["member__email"] is None
+
+    def test_email_only_when_display_names_are_ambiguous(self, workspace, secret_project):
+        # Two active members with the same display name: both carry their email,
+        # so the picker can tell them apart.
+        create_user.display_name = "Shared Name"
+        create_user.save()
+        twin = _user(workspace)
+        twin.display_name = "Shared Name"
+        twin.save()
+        ProjectMember.objects.create(project=secret_project, member=twin, workspace=workspace, role=15, is_active=True)
+        response = _search(create_user, workspace, secret_project)
+        assert response.status_code == status.HTTP_200_OK
+        merged = {m["member__display_name"]: m for m in response.data["user_mention"]}
+        assert merged["Shared Name"]["member__email"] is not None
 
     def test_non_member_gets_nothing(self, workspace, secret_project):
         outsider = _user(workspace)

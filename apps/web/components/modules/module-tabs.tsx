@@ -40,10 +40,11 @@ export const ModuleTabs = observer(function ModuleTabs(props: Props) {
       <span
         className="bg-subtle inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-caption-xs-regular text-secondary"
         data-testid="module-page-open-thread-badge"
-        aria-hidden="true"
+        role="img"
+        aria-label={t("module.tabs.page_open_threads", { count: openThreadCount })}
       >
         <ChatOutline className="size-3" aria-hidden />
-        {openThreadCount}
+        <span aria-hidden>{openThreadCount}</span>
       </span>
     ) : null;
 

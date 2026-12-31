@@ -56,8 +56,9 @@ export const useEditorMention = (args: TArgs) => {
               entity_identifier: user.member__id,
               entity_name: "user_mention",
               title: user.member__display_name,
-              // Email tells two people with the same display name apart.
-              subTitle: user.member__email,
+              // Email is only supplied (by the server) when two results share a
+              // display name; it tells them apart. Null means no disambiguation needed.
+              subTitle: user.member__email ?? undefined,
             }));
             suggestionSections.push({
               key: "users",

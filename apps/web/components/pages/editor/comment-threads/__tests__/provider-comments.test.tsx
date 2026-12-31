@@ -54,6 +54,9 @@ const { storeState, editorState } = vi.hoisted(() => {
     removeCommentThread: vi.fn(),
     getSelectionContext: vi.fn(() => ({ prefix: "before", suffix: "after" })),
     getCommentThreadPositions: vi.fn((): Record<string, number> => ({}) as Record<string, number>),
+    // The thread at the current selection, if any (null = no overlap).
+    threadAtSelection: null as string | null,
+    getCommentThreadAtSelection: vi.fn(() => editor.threadAtSelection),
   };
   return { storeState: state, editorState: editor };
 });
@@ -121,6 +124,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     storeState.createComment.mockReset();
     storeState.createComment.mockResolvedValue({ id: "new", anchors: [] });
     editorState.insertSpotResult = { threadId: "spot-1", prefix: "before", suffix: "after" };
+    editorState.threadAtSelection = null;
     editorState.newCommentAtCaret.mockClear();
     editorState.revealCommentThread.mockClear();
     (requestPageCommentMark as unknown as ReturnType<typeof vi.fn>).mockClear();
@@ -225,7 +229,10 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     expect(ctx.isDraftThread(ctx.pendingQuotes[0]?.threadId)).toBe(true);
   });
 
-  it("opens the existing thread instead of a second one when the range already has an open thread", async () => {
+  it("opens the existing thread when the selection overlaps its range, and focuses its reply", async () => {
+    // The editor reports the selection is already inside thread r1's mark: same
+    // words elsewhere still start a draft, but this exact range reuses r1.
+    editorState.threadAtSelection = "r1";
     storeState.comments = [
       comment({
         id: "c1",
@@ -234,7 +241,7 @@ describe("PageCommentThreadsProvider.submitComment", () => {
           {
             thread_id: "r1",
             kind: "range",
-            quoted_text: "The document names no tests for this module yet",
+            quoted_text: "The document names no tests",
             prefix: "",
             suffix: "",
             resolved_at: null,
@@ -248,17 +255,51 @@ describe("PageCommentThreadsProvider.submitComment", () => {
 
     act(() => {
       ctx.selectionActions.onCommentSelection?.({
-        text: "The document names no tests for this module yet",
+        text: "The document names no tests",
         prefix: "a",
         suffix: "b",
       });
     });
 
-    // No draft was created; the existing thread is opened instead.
+    // No draft was created; the existing thread is opened instead, with its reply requested.
     expect(ctx.pendingQuotes).toHaveLength(0);
     expect(ctx.activeThreadId).toBe("r1");
     expect(ctx.isPanelOpen).toBe(true);
+    expect(ctx.focusReplyThreadId).toBe("r1");
     expect(editorState.setCommentThreadOnSelection).not.toHaveBeenCalled();
+  });
+
+  it("starts a draft when the selection does not overlap an existing thread (repeated text)", async () => {
+    // Same words, but the editor reports no thread at the selection: a fresh draft.
+    editorState.threadAtSelection = null;
+    renderProvider();
+
+    act(() => {
+      ctx.selectionActions.onCommentSelection?.({
+        text: "The document names no tests",
+        prefix: "x",
+        suffix: "y",
+      });
+    });
+
+    expect(ctx.pendingQuotes).toHaveLength(1);
+    expect(ctx.activeThreadId).toBeNull();
+  });
+
+  it("Start a new thread here always creates a draft even when the selection overlaps a thread", async () => {
+    editorState.threadAtSelection = "r1";
+    renderProvider();
+
+    act(() => {
+      ctx.selectionActions.onStartNewThreadSelection?.({
+        text: "The document names no tests",
+        prefix: "a",
+        suffix: "b",
+      });
+    });
+
+    expect(ctx.pendingQuotes).toHaveLength(1);
+    expect(ctx.activeThreadId).toBeNull();
   });
 
   it("closing the panel drops an unposted draft and its mark", async () => {

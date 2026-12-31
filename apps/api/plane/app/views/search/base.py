@@ -44,6 +44,20 @@ from plane.db.models import (
 )
 
 
+def _only_ambiguous_emails(members: list[dict]) -> list[dict]:
+    """Null out `member__email` for members whose display name is unique in the
+    result set. The email is only needed (and only sent) to tell two people
+    with the same display name apart."""
+    name_counts: dict[str, int] = {}
+    for member in members:
+        name = member.get("member__display_name") or ""
+        name_counts[name] = name_counts.get(name, 0) + 1
+    for member in members:
+        if name_counts.get(member.get("member__display_name") or "", 0) < 2:
+            member["member__email"] = None
+    return members
+
+
 class GlobalSearchEndpoint(BaseAPIView):
     """Endpoint to search across multiple fields in the workspace and
     also show related workspace if found
@@ -425,7 +439,7 @@ class SearchEndpoint(BaseAPIView):
                         "member__id",
                     )
 
-                    response_data["user_mention"] = list(users[:count])
+                    response_data["user_mention"] = _only_ambiguous_emails(list(users[:count]))
 
                 elif query_type == "project":
                     fields = ["name", "identifier"]
@@ -638,7 +652,7 @@ class SearchEndpoint(BaseAPIView):
                         .order_by("-created_at")
                         .values("member__avatar_url", "member__display_name", "member__email", "member__id")[:count]
                     )
-                    response_data["user_mention"] = list(users)
+                    response_data["user_mention"] = _only_ambiguous_emails(list(users))
 
                 elif query_type == "project":
                     fields = ["name", "identifier"]
