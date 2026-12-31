@@ -1189,6 +1189,38 @@ describe("window mode", () => {
     expect(mocks.updateUserCopilotSettings).toHaveBeenCalledWith({ dock_side: "left" });
   });
 
+  it("setChatProvider records the model and a 'Switched to' timeline line", () => {
+    const store = new CopilotStore();
+
+    store.setChatProvider("p1", "gpt-4o");
+
+    expect(store.chatProviderId).toBe("p1");
+    expect(store.turns).toHaveLength(1);
+    expect(store.turns[0].modelSwitch).toBe("gpt-4o");
+    expect(store.turns[0].content).toBe("");
+  });
+
+  it("setChatProvider(null) clears the override without a timeline line", () => {
+    const store = new CopilotStore();
+    store.setChatProvider("p1", "gpt-4o");
+
+    store.setChatProvider(null);
+
+    expect(store.chatProviderId).toBeNull();
+    expect(store.turns).toHaveLength(1); // the earlier marker stays
+  });
+
+  it("send carries the picked provider id to the turn", async () => {
+    mocks.startCopilotTurn.mockResolvedValueOnce({ turn_id: "t1" });
+    const store = new CopilotStore();
+    store.setChatProvider("p1", "gpt-4o");
+
+    await store.send("ws", "hello");
+
+    const data = (mocks.startCopilotTurn.mock.calls[0] as [string, unknown])[1] as { provider_id?: string };
+    expect(data.provider_id).toBe("p1");
+  });
+
   it("defaults alwaysShowDiffs to on before the preference loads", () => {
     const store = new CopilotStore();
     expect(store.alwaysShowDiffs).toBe(true);
