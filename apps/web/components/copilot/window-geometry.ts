@@ -181,3 +181,21 @@ export function nudgeAwayFromPrimaryButtons(
     y: clamp(center.y, 32, vh - 32),
   };
 }
+
+/**
+ * Move a launcher point clear of any open side panel that docks on the right
+ * (the comment panel), so the launcher never covers its bottom-right controls
+ * (the comment composer's Send button). Returns the adjusted point.
+ */
+export function nudgeAwayFromSidePanels(point: TCopilotLauncherPoint): TCopilotLauncherPoint {
+  if (typeof window === "undefined") return point;
+  let x = point.x;
+  const launcherHalf = 40; // roughly half the launcher's width plus padding
+  for (const el of document.querySelectorAll<HTMLElement>('aside[data-variant="docked"]')) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (x + launcherHalf > rect.left) x = rect.left - launcherHalf;
+  }
+  const vw = window.innerWidth;
+  return { ...point, x: clamp(x, 32, vw - 32) };
+}
