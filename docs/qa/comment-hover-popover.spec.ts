@@ -40,6 +40,7 @@ const COMMENTS_API = `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT_ID}/
 const PARAGRAPHS = {
   what: "The Tenancy module owns who belongs to which workspace and what they may do.",
   customer: "Customer admins use it to invite people and change their roles",
+  difference: "It is the only module that knows the difference between an invitation",
 } as const;
 
 type Session = { cookie: string; csrf: string };
@@ -82,6 +83,12 @@ async function api(session: Session, method: string, suffix: string, body?: unkn
 async function addReply(session: Session, threadId: string, text: string): Promise<void> {
   const reply = await api(session, "POST", "/comments/", { comment_html: `<p>${text}</p>`, thread_id: threadId });
   expect(reply.status, await reply.text()).toBe(201);
+}
+
+async function commentsOf(session: Session, threadId: string): Promise<Array<{ id: string; thread_id: string }>> {
+  const res = await api(session, "GET", "/comments/");
+  const rows = (await res.json()) as Array<{ id: string; thread_id: string }>;
+  return rows.filter((row) => row.thread_id === threadId);
 }
 
 async function deleteThread(session: Session, threadId: string): Promise<void> {
@@ -182,14 +189,17 @@ test.describe("comment highlight hover popover @1440", () => {
       await replyBox.locator(".ProseMirror").click();
       await page.keyboard.type("From the popover", { delay: 10 });
       await replyBox.getByRole("button", { name: "Comment" }).click();
-      await expect(replyBox).toHaveCount(0, { timeout: 15_000 });
+      // The reply lands on the thread: 3 comments (first + reply one + from the popover)
+      // and the popover's reply count goes from 1 to 2.
+      await expect.poll(async () => (await commentsOf(session, threadId)).length, { timeout: 15_000 }).toBe(3);
+      await expect(popover.getByTestId("comment-hover-reply-count")).toContainText("2 replies", { timeout: 15_000 });
     } finally {
       await cleanupThreads(page, session, created);
       await context.close();
     }
   });
 
-  test("clicking the highlight opens the thread in the margin card", async ({ browser }) => {
+  test("clicking the highlight opens the thread in the side panel, and never closes it", async ({ browser }) => {
     const { context, page } = await openPage(browser, session);
     const created: string[] = [];
     try {
@@ -198,8 +208,16 @@ test.describe("comment highlight hover popover @1440", () => {
 
       const mark = page.locator(`.ProseMirror mark[data-comment-thread-id="${threadId}"]`).first();
       await expect(mark).toBeAttached({ timeout: 20_000 });
-      await mark.click();
-      await expect(bubble(page, threadId)).toHaveAttribute("data-expanded", "true", { timeout: 10_000 });
+      // Click near the left edge of the highlight, clear of the selection bar.
+      await mark.click({ position: { x: 8, y: 10 } });
+      // The thread opens in the docked panel with its first comment.
+      const panel = page.locator('[data-testid="page-thread-panel"][data-variant="docked"]');
+      await expect(panel).toBeVisible({ timeout: 10_000 });
+      await expect(panel.getByTestId("page-thread-comment").first()).toContainText("Click me");
+
+      // Clicking the highlight again (panel already open) keeps the panel open.
+      await mark.click({ position: { x: 8, y: 10 } });
+      await expect(panel).toBeVisible({ timeout: 5_000 });
     } finally {
       await cleanupThreads(page, session, created);
       await context.close();
@@ -219,7 +237,7 @@ test.describe("comment highlight hover popover @390", () => {
     const desktop = await openPage(browser, session);
     let threadId: string;
     try {
-      threadId = await createRangeThread(desktop.page, PARAGRAPHS.what, "Phone hover");
+      threadId = await createRangeThread(desktop.page, PARAGRAPHS.difference, "Phone hover");
     } finally {
       await desktop.context.close();
     }
@@ -240,19 +258,17 @@ test.describe("comment highlight hover popover @390", () => {
 });
 
 async function cleanupThreads(page: Page, session: Session, ids: string[]): Promise<void> {
+  // Close any open surface so the next step sees the page cleanly, then delete
+  // the thread through the API (the UI delete path is blocked while the panel
+  // hides the gutter). Each test anchors on its own paragraph, so a leftover
+  // mark from an API delete never collides with the next test.
+  const closePanel = page.getByTestId("page-thread-panel-close");
+  if (await closePanel.isVisible().catch(() => false)) await closePanel.click().catch(() => undefined);
+  await page
+    .getByTestId("comment-hover-close")
+    .click({ timeout: 500 })
+    .catch(() => undefined);
   for (const id of ids) {
-    try {
-      if ((await bubble(page, id).count()) > 0) {
-        const card = bubble(page, id);
-        await card.locator("button").first().click();
-        await card.getByTestId("page-thread-menu").click();
-        await page.getByRole("menuitem", { name: "Delete thread" }).click();
-        await expect(card).toHaveCount(0, { timeout: 15_000 });
-      } else {
-        await deleteThread(session, id);
-      }
-    } catch {
-      await deleteThread(session, id).catch(() => undefined);
-    }
+    await deleteThread(session, id).catch(() => undefined);
   }
 }
