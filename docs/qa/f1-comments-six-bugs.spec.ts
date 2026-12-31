@@ -301,6 +301,121 @@ test.describe("F1 item 4 — reply count @1440", () => {
 });
 
 // ===========================================================================
+// A4: work item description — repeated words, one mark (no text re-finding).
+// ===========================================================================
+test.describe("F1 A4 — work item description marks at the selected range @1440", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("commenting on the second of two identical phrases highlights only that range and survives save + reload", async ({
+    browser,
+  }) => {
+    const session = await signIn();
+    // A fresh work item of this test's own (deleted in finally) with one repeated phrase.
+    const created = await projectApi(session, "POST", "/issues/", {
+      name: `F1 repeated words ${Date.now()}`,
+      description_html: "<p>first half, the same words, middle, the same words, last</p>",
+      priority: "none",
+    });
+    const createdText = await created.text();
+    expect(created.status, createdText).toBe(201);
+    const issueId = (JSON.parse(createdText) as { id: string }).id;
+    const issueApi = `${PROJECT_API}/issues/${issueId}`;
+    const issueComments = async (): Promise<Array<{ thread_id?: string }>> => {
+      const res = await fetch(`${issueApi}/description-comments/`, {
+        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
+      });
+      return (await res.json()) as Array<{ thread_id?: string }>;
+    };
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addCookies([
+        {
+          name: "session-id",
+          value: session.cookie.split(";")[0].slice("session-id=".length),
+          domain: new URL(WEB).hostname,
+          path: "/",
+        },
+      ]);
+      const page = await context.newPage();
+      await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT_ID}/issues/${issueId}`, {
+        waitUntil: "domcontentloaded",
+      });
+      const editor = page.locator(".ProseMirror").filter({ hasText: "first half, the same words" }).first();
+      await editor.waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2500);
+
+      // Select the SECOND "the same words" and press Comment.
+      const selected = await editor.evaluate((element) => {
+        const paragraph = element.querySelector("p") ?? element;
+        const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+        const node = walker.nextNode();
+        const text = node?.textContent ?? "";
+        const needle = "the same words";
+        const first = text.indexOf(needle);
+        const at = text.indexOf(needle, first + needle.length);
+        const range = document.createRange();
+        range.setStart(node as Node, at);
+        range.setEnd(node as Node, at + needle.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        return selection?.toString() ?? "";
+      });
+      expect(selected).toBe("the same words");
+      await editor.dispatchEvent("mouseup");
+      await page.getByTestId("editor-selection-comment").click();
+      const draftCard = page.getByTestId("comment-gutter-draft").first();
+      await draftCard.waitFor({ timeout: 15_000 });
+      await page.keyboard.type("Second copy", { delay: 10 });
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(2500);
+
+      const comments = await issueComments();
+      const threadId = comments[0]?.thread_id;
+      expect(threadId).toBeTruthy();
+
+      const readIssue = async (): Promise<string> => {
+        const res = await fetch(issueApi, {
+          headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf },
+        });
+        return ((await res.json()) as { description_html: string }).description_html;
+      };
+      const saved = await readIssue();
+      // Exactly one mark for this thread, and it is on the SECOND phrase (the one selected).
+      expect(saved.split(`data-comment-thread-id="${threadId}"`).length - 1).toBe(1);
+      // The marked phrase is the one right before ", last" (the second copy), not the first.
+      const markedContext = saved.match(
+        new RegExp(`<mark[^>]*data-comment-thread-id="${threadId}"[^>]*>([^<]*)</mark>([^<]*)`)
+      );
+      expect(markedContext?.[1]).toBe("the same words");
+      expect(markedContext?.[2]?.startsWith(", last")).toBe(true);
+
+      // Reload: the mark is still there (one, on the second phrase).
+      await page.reload({ waitUntil: "domcontentloaded" });
+      const editor2 = page.locator(".ProseMirror").filter({ hasText: "first half, the same words" }).first();
+      await editor2.waitFor({ timeout: 60_000 });
+      await page.waitForTimeout(2500);
+      const marksOnReload = await editor2.evaluate(
+        (element, id) =>
+          Array.from(element.querySelectorAll(`[data-comment-thread-id="${id}"]`)).map((m) => m.textContent ?? ""),
+        threadId as string
+      );
+      expect(marksOnReload).toEqual(["the same words"]);
+      // After the reload-save cycle the stored HTML has still exactly one mark.
+      await page.waitForTimeout(1500);
+      const savedAgain = await readIssue();
+      expect(savedAgain.split(`data-comment-thread-id="${threadId}"`).length - 1).toBe(1);
+      await context.close();
+    } finally {
+      await fetch(issueApi, {
+        method: "DELETE",
+        headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf, Origin: WEB, Referer: `${WEB}/` },
+      }).catch(() => undefined);
+    }
+  });
+});
+
+// ===========================================================================
 // Item 5: the Copilot launcher clears the open comment panel's controls.
 // ===========================================================================
 test.describe("F1 item 5 — launcher clears the panel @1440", () => {

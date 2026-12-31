@@ -974,43 +974,66 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
           : { quoted_text: anchor.quoted_text ?? "", prefix: anchor.prefix ?? "", suffix: anchor.suffix ?? "" }),
       };
 
-      // Write the persisted mark/node at the draft's current range when we still
-      // hold it; the decoration is then superseded and can go.
+      // Write the persisted mark/node at the draft's CURRENT range: re-read the
+      // anchor after the await, because the user (or the other person) may have
+      // edited while the request was in flight. A draft the editor no longer
+      // resolves (its words were deleted, -1/-1) is not marked at all.
       let placed = false;
+      // Whether the comment is anchored to a live range at all: a draft whose
+      // words were deleted while the request was in flight (the anchor resolves
+      // to -1/-1) is NOT looked up by text — nothing is guessed for it.
+      let anchorStillLive = true;
       if (draftAnchor) {
-        placed =
-          draftAnchor.kind === "spot"
-            ? (getEditor()?.insertCommentSpotAtPosition?.(anchorThreadId, draftAnchor.from) ?? false)
-            : (getEditor()?.setCommentMarkOnRange?.(anchorThreadId, draftAnchor.from, draftAnchor.to) ?? false);
+        const current = getEditor()?.getDraftCommentAnchor?.(anchorThreadId) ?? null;
+        if (current && current.from >= 0 && (current.kind === "spot" || current.to > current.from)) {
+          placed =
+            current.kind === "spot"
+              ? (getEditor()?.insertCommentSpotAtPosition?.(anchorThreadId, current.from) ?? false)
+              : (getEditor()?.setCommentMarkOnRange?.(anchorThreadId, current.from, current.to) ?? false);
+        } else {
+          anchorStillLive = false;
+          setToast({
+            title: t("common.error.label"),
+            type: "warning",
+            message: t("issue.comments.thread.panel.orphaned"),
+          });
+        }
         getEditor()?.removeDraftComment?.(anchorThreadId);
       }
 
       if (kind === "issue") {
-        // A work item description is plain HTML: the mark endpoint also writes the
-        // wrapper into the stored body (this reports back whether the quote was
-        // found, and keeps the editor's copy and the stored one in step).
-        try {
-          const result = await issueCommentService.placeDescriptionCommentMarks(workspaceSlug, projectId, pageId, [
-            mark,
-          ]);
-          if (result?.unplaced?.includes(anchor.thread_id)) {
+        // A work item description is plain HTML and not collaborative: the mark
+        // already placed in the editor at the draft's mapped range (above) is the
+        // one to keep — the stored HTML gets it with the next body save. Asking
+        // the marks endpoint by quoted text as well would place a SECOND wrapper
+        // (on the first occurrence when the words repeat), which is the bug this
+        // avoids. Only when this client could not mark the range itself does the
+        // text lookup run, as a fallback.
+        if (!placed && anchorStillLive) {
+          try {
+            const result = await issueCommentService.placeDescriptionCommentMarks(workspaceSlug, projectId, pageId, [
+              mark,
+            ]);
+            if (result?.unplaced?.includes(anchor.thread_id)) {
+              setToast({
+                title: t("common.error.label"),
+                type: "warning",
+                message: t("issue.comments.thread.panel.orphaned"),
+              });
+            }
+          } catch {
             setToast({
               title: t("common.error.label"),
-              type: "warning",
-              message: t("issue.comments.thread.panel.orphaned"),
+              type: "error",
+              message: t("issue.comments.thread.resolve.error"),
             });
           }
-        } catch {
-          setToast({
-            title: t("common.error.label"),
-            type: "error",
-            message: t("issue.comments.thread.resolve.error"),
-          });
         }
-      } else if (!placed) {
+      } else if (!placed && anchorStillLive) {
         // No live range left to anchor (the quote was edited away, or a spot with
         // no live editor): fall back to the server's text placement, which reports
-        // unplaced rather than guessing.
+        // unplaced rather than guessing. (A draft whose words were deleted is
+        // not searched for at all — nothing is guessed for it.)
         const emit = getEditor()?.emitRealTimeUpdate as ((payload: string) => void) | undefined;
         const requested = requestPageCommentMark(emit, mark);
         if (!requested) {

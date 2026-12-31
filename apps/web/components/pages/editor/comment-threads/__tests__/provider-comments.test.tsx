@@ -97,6 +97,7 @@ vi.mock("../gutter-card", () => ({ PageCommentGutterCard: () => null }));
 vi.mock("swr", () => ({ mutate: vi.fn() }));
 
 import { requestPageCommentMark } from "@plane/editor";
+import { setToast } from "@plane/blocks/toast";
 import { PageCommentThreadsProvider, usePageCommentThreads } from "../provider";
 import type { TPageCommentThreadsContext } from "../provider";
 
@@ -151,7 +152,8 @@ describe("PageCommentThreadsProvider.submitComment", () => {
     (requestPageCommentMark as unknown as ReturnType<typeof vi.fn>).mockClear();
   });
 
-  it("sends a range anchor with quoted_text, prefix and suffix", async () => {
+  it("sends a range anchor with quoted_text, prefix and suffix and asks the server when no draft range is left", async () => {
+    editorState.emitRealTimeUpdate.mockClear();
     renderProvider();
     await act(async () => {
       await ctx.submitComment(
@@ -164,13 +166,15 @@ describe("PageCommentThreadsProvider.submitComment", () => {
       comment_html: "<p>hi</p>",
       anchors: [{ thread_id: "r1", kind: "range", quoted_text: "Friday", prefix: "a", suffix: "b" }],
     });
+    // No editor draft to anchor against: the server places the mark by the text.
     expect(requestPageCommentMark).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ thread_id: "r1", quoted_text: "Friday", prefix: "a", suffix: "b" })
     );
   });
 
-  it("sends a spot anchor with kind spot and prefix/suffix", async () => {
+  it("sends a spot anchor with kind spot and prefix/suffix and asks the server when no draft position is left", async () => {
+    editorState.emitRealTimeUpdate.mockClear();
     renderProvider();
     await act(async () => {
       await ctx.submitComment(
@@ -255,6 +259,83 @@ describe("PageCommentThreadsProvider.submitComment", () => {
       comment_html: "<p>hi</p>",
       anchors: [{ thread_id: "s1", kind: "spot", quoted_text: "", prefix: "before", suffix: "after" }],
     });
+  });
+
+  it("re-reads the draft's range after the create request: an edit during the request does not misplace the mark", async () => {
+    // Before the request the draft sits on 8..14. During the await an edit shifts it
+    // to 11..17 (the anchor is re-read when the response lands).
+    editorState.draftAnchor = {
+      threadId: "r1",
+      kind: "range",
+      from: 8,
+      to: 14,
+      quotedText: "Friday",
+      prefix: "x",
+      suffix: "y",
+    };
+    renderProvider();
+    storeState.createComment.mockImplementation(async () => {
+      editorState.draftAnchor = {
+        threadId: "r1",
+        kind: "range",
+        from: 11,
+        to: 17,
+        quotedText: "Friday",
+        prefix: "ins ",
+        suffix: "y",
+      };
+      return { id: "new", anchors: [] };
+    });
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "range", threadId: "r1", quotedText: "Friday", prefix: "x", suffix: "y" } }
+      );
+    });
+
+    // The mark is written at the range read AFTER the await, not the stale one.
+    expect(editorState.setCommentMarkOnRange).toHaveBeenCalledWith("r1", 11, 17);
+    expect(requestPageCommentMark).not.toHaveBeenCalled();
+  });
+
+  it("when the draft's words are gone at post time, the comment is kept and no mark is guessed", async () => {
+    editorState.draftAnchor = {
+      threadId: "r1",
+      kind: "range",
+      from: 8,
+      to: 14,
+      quotedText: "Friday",
+      prefix: "x",
+      suffix: "y",
+    };
+    (setToast as unknown as ReturnType<typeof vi.fn>).mockClear();
+    renderProvider();
+    storeState.createComment.mockImplementation(async () => {
+      // The words were deleted while the request was in flight (resolves to -1/-1).
+      editorState.draftAnchor = {
+        threadId: "r1",
+        kind: "range",
+        from: -1,
+        to: -1,
+        quotedText: "",
+        prefix: "",
+        suffix: "",
+      };
+      return { id: "new", anchors: [] };
+    });
+    await act(async () => {
+      await ctx.submitComment(
+        { comment_html: "<p>hi</p>" },
+        { target: { kind: "range", threadId: "r1", quotedText: "Friday", prefix: "x", suffix: "y" } }
+      );
+    });
+
+    // No mark placed at a guessed position, and no server text search either.
+    expect(editorState.setCommentMarkOnRange).not.toHaveBeenCalled();
+    expect(requestPageCommentMark).not.toHaveBeenCalled();
+    // The comment still went through, and the user is told the anchor is gone.
+    expect(storeState.createComment).toHaveBeenCalled();
+    expect(setToast).toHaveBeenCalledWith(expect.objectContaining({ type: "warning" }));
   });
 
   it("inserts a spot at the caret and opens a draft card in the margin", async () => {

@@ -114,7 +114,10 @@ export const CommentMark = Mark.create<CommentMarkOptions>({
   addProseMirrorPlugins() {
     // Local-only draft anchors (a quoted range or a caret spot) stay out of the
     // document — and therefore out of the Yjs shared state — until they are posted.
-    return [DraftCommentPlugin()];
+    // The editor instance lets the plugin anchor drafts as Yjs relative positions
+    // on a collaborative editor (y-tiptap's whole-document replace breaks a
+    // plain ProseMirror mapping).
+    return [DraftCommentPlugin(this.editor)];
   },
 
   addCommands() {
