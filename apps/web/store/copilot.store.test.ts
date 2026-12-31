@@ -499,6 +499,154 @@ describe("send while a chat switch is pending", () => {
     expect(store.isLoadingSession).toBe(false);
     expect(store.sessionId).toBe("s2");
   });
+
+  it("clears the loading flag when a load is superseded by a successful newChat", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const loadGate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession.mockReturnValue(loadGate as Promise<never>);
+    mocks.createCopilotSession.mockResolvedValue(sessionPayload({ session_id: "fresh", version: 0 }));
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    expect(store.isLoadingSession).toBe(true);
+    await store.newChat("ws");
+    // The new chat landed while the load is still pending: no skeleton.
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("fresh");
+
+    // The old load failing late changes nothing.
+    rejectLoad(new Error("nope"));
+    await loading;
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("fresh");
+  });
+
+  it("clears the loading flag when a load is superseded by a failing newChat", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const loadGate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession
+      .mockReturnValueOnce(loadGate as Promise<never>)
+      .mockResolvedValue(
+        sessionPayload({ session_id: "current", version: 1, messages: [{ role: "user", content: "the current chat" }] })
+      );
+    mocks.createCopilotSession.mockRejectedValue(new Error("nope"));
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    await store.newChat("ws");
+    await flush();
+    await flush();
+    // The failed new chat settled: the skeleton is gone, and the chat reloads
+    // so the panel is not left empty.
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("current");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["the current chat"]);
+    expect(mocks.getCopilotSession).toHaveBeenCalledTimes(2);
+    rejectLoad(new Error("nope"));
+    await loading;
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("current");
+  });
+
+  it("clears the loading flag when a load is superseded by a failing openSession", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const loadGate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession
+      .mockReturnValueOnce(loadGate as Promise<never>)
+      .mockResolvedValue(
+        sessionPayload({ session_id: "current", version: 1, messages: [{ role: "user", content: "the current chat" }] })
+      );
+    mocks.setCopilotSessionArchived.mockRejectedValue(new Error("nope"));
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    await store.openSession("ws", "s2");
+    await flush();
+    await flush();
+    expect(store.isLoadingSession).toBe(false);
+    // The superseded load's chat was discarded, so the current chat is loaded again.
+    expect(store.sessionId).toBe("current");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["the current chat"]);
+    expect(mocks.getCopilotSession).toHaveBeenCalledTimes(2);
+    rejectLoad(new Error("nope"));
+    await loading;
+    expect(store.isLoadingSession).toBe(false);
+    expect(store.sessionId).toBe("current");
+  });
+
+  it("loads the current chat when a failed openSession superseded the first load", async () => {
+    let rejectLoad!: (reason?: unknown) => void;
+    const loadGate = new Promise<void>((_resolve, reject) => {
+      rejectLoad = reject;
+    });
+    mocks.getCopilotSession.mockReturnValueOnce(loadGate as Promise<never>).mockResolvedValueOnce(
+      sessionPayload({
+        session_id: "current",
+        version: 1,
+        messages: [{ role: "user", content: "the current chat" }],
+      })
+    );
+    mocks.setCopilotSessionArchived.mockRejectedValue(new Error("nope"));
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    await store.openSession("ws", "s2");
+    rejectLoad(new Error("nope"));
+    await loading;
+    await flush();
+    await flush();
+
+    // The panel is not left empty: the workspace's current chat is there.
+    expect(store.sessionId).toBe("current");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["the current chat"]);
+    expect(store.isLoadingSession).toBe(false);
+  });
+
+  it("a stopped message from a superseded load never lands in the chat a newer switch opened", async () => {
+    let settleLoad!: (value: unknown) => void;
+    const loadGate = new Promise((resolve) => {
+      settleLoad = resolve;
+    });
+    mocks.getCopilotSession.mockReturnValue(loadGate as Promise<never>);
+    mocks.setCopilotSessionArchived.mockResolvedValue(
+      sessionPayload({
+        session_id: "s2",
+        version: 2,
+        messages: [{ role: "user", content: "old s2" }],
+      })
+    );
+    const store = new CopilotStore();
+
+    const loading = store.loadSession("ws");
+    const sent = store.send("ws", "for s1");
+    store.cancel();
+    await sent;
+
+    // A newer switch opens s2 while the old load is still pending.
+    await store.openSession("ws", "s2");
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+
+    // The old load lands afterwards: the stopped message must not be added to s2.
+    settleLoad(
+      sessionPayload({
+        session_id: "s1",
+        version: 1,
+        messages: [{ role: "user", content: "old s1" }],
+      })
+    );
+    await loading;
+    await flush();
+
+    expect(store.sessionId).toBe("s2");
+    expect(store.turns.map((turn) => turn.content)).toEqual(["old s2"]);
+  });
 });
 
 describe("stopping a turn", () => {

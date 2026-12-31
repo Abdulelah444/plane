@@ -1658,9 +1658,14 @@ export class CopilotStore implements ICopilotStore {
         if (outcome === "cancelled") {
           // The user's message stays in the chat; the assistant bubble is
           // marked stopped like a Stop mid-stream. Let the switch land so the
-          // older history is saved too, then put the stopped turn back.
+          // older history is saved too, then put the stopped turn back — but
+          // only if that switch is still the current one: a newer switch owns
+          // the chat now, and a stopped message for the old chat must not be
+          // added to the other chat, saved, or touch its busy state.
           const cancelledTurn = assistantTurn;
+          const switchToken = this.switchToken;
           void pendingSwitch.then(() => {
+            if (!this.isCurrentSwitch(switchToken)) return undefined;
             runInAction(() => {
               cancelledTurn.state = "stopped";
               cancelledTurn.stopped = true;
@@ -1668,6 +1673,7 @@ export class CopilotStore implements ICopilotStore {
               this.isStreaming = false;
             });
             this.persist(workspaceSlug);
+            return undefined;
           });
           return;
         }
@@ -2367,14 +2373,37 @@ export class CopilotStore implements ICopilotStore {
    */
   private runSessionSwitch = (task: (token: number) => Promise<void>): Promise<void> => {
     const token = ++this.switchToken;
-    const promise = task(token);
-    this.loadPromise = promise;
-    // Clear the reference once this particular switch settles, so a later send
-    // never awaits a switch that already finished (or was superseded).
-    void promise.finally(() => {
+    this.isLoadingSession = true;
+    // Wrap the task so the loading flag is cleared in the same settlement the
+    // caller awaits (a `.finally` on the side would run a microtask later).
+    const promise = task(token).finally(() => {
       if (this.loadPromise === promise) this.loadPromise = null;
+      // The newest switch owns the loading flag: whichever way it settled
+      // (success, failure, or an empty chat), the skeleton must never stay up.
+      // A superseded switch leaves the flag to the newer one.
+      if (this.isCurrentSwitch(token)) runInAction(() => (this.isLoadingSession = false));
     });
+    this.loadPromise = promise;
     return promise;
+  };
+
+  /**
+   * A switch (openSession/newChat) failed after it had superseded an in-flight
+   * load: that load's chat was thrown away and the panel is now empty with no
+   * session. Load the workspace's current chat again so it is not left blank.
+   * Only for the newest failed switch, and only once (a failed reload stays a
+   * failed reload, showing its error).
+   */
+  private reloadAfterFailedSwitch = (token: number, workspaceSlug: string) => {
+    if (!this.isCurrentSwitch(token)) return;
+    if (this.sessionId || this.turns.length > 0) return;
+    // Deferred a microtask: the failed switch's own settlement (clearing the
+    // loading flag) runs first, then this reload owns the flag.
+    void Promise.resolve().then(() => {
+      if (this.sessionId || this.turns.length > 0) return undefined;
+      void this.loadSession(workspaceSlug);
+      return undefined;
+    });
   };
 
   /** True when ``token`` is still the newest switch request. */
@@ -2386,7 +2415,6 @@ export class CopilotStore implements ICopilotStore {
   private performLoadSession = async (workspaceSlug: string, token: number) => {
     this.workspaceSlug = workspaceSlug;
     this.turns = [];
-    this.isLoadingSession = true;
     this.sessionLoadError = null;
     try {
       const session = await copilotService.getCopilotSession(workspaceSlug);
@@ -2408,9 +2436,6 @@ export class CopilotStore implements ICopilotStore {
         this.sessionLoadError = this.errorMessage(caught, "The copilot could not load this conversation.");
       });
     } finally {
-      // Only the newest switch owns the loading flag; a superseded load that
-      // settles late must not clear the newer one's "still loading" state.
-      if (this.isCurrentSwitch(token)) runInAction(() => (this.isLoadingSession = false));
       // A card that expired while the panel was closed flips the moment it is
       // loaded, so Approve/Reject are already disabled on first render.
       this.expireOverdueCards(workspaceSlug);
@@ -2501,6 +2526,9 @@ export class CopilotStore implements ICopilotStore {
           this.isStreaming = false;
           this.isApplyingDecision = false;
         });
+        // A load this newChat superseded had already cleared the panel: bring
+        // the workspace's current chat back instead of leaving it empty.
+        this.reloadAfterFailedSwitch(token, workspaceSlug);
       }
     });
   };
@@ -2603,14 +2631,14 @@ export class CopilotStore implements ICopilotStore {
           this.applySessionPayload(session);
           this.isStreaming = false;
           this.isApplyingDecision = false;
-          // The opened chat is on screen now: a superseded load's early return
-          // can never clear the flag, so it is cleared here.
-          this.isLoadingSession = false;
         });
         // The previous active chat just moved into history.
         await this.listHistory(workspaceSlug);
       } catch {
-        // A failed switch leaves the current chat untouched.
+        // A failed switch leaves the current chat untouched — unless a load it
+        // superseded had already cleared the panel, in which case the workspace's
+        // current chat is loaded again so the panel is not left empty.
+        this.reloadAfterFailedSwitch(token, workspaceSlug);
       }
     });
   };

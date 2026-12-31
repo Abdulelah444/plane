@@ -280,6 +280,38 @@ async function runStopDuringLoad(browser: Browser, viewport: { width: number; he
   expect(texts.filter((text) => text === sent)).toHaveLength(1);
 }
 
+/**
+ * New chat clicked while the session load is still pending: the skeleton must
+ * go away (the new chat replaces it) and a message can be sent straight away.
+ */
+async function runNewChatDuringLoad(browser: Browser, viewport: { width: number; height: number }): Promise<void> {
+  const stamp = Date.now();
+  const sent = `after new chat during load ${stamp}`;
+
+  const page = await newPageWithAuth(browser, viewport);
+  await openCopilot(page, { delayLoadMs: 3000 });
+  const input = composer(page);
+  await input.waitFor({ timeout: 20000 });
+
+  // Start a fresh chat while the load is still pending.
+  await newChatButton(page).click();
+  // The skeleton must go away once the new chat lands.
+  await expect(page.getByTestId("copilot-session-skeleton")).toHaveCount(0, { timeout: 15000 });
+  await expect(sendButton(page)).toBeVisible({ timeout: 15000 });
+
+  // A message can be sent right away and is saved in the fresh chat.
+  const savesBefore = await countSessionPuts(page);
+  await input.fill(sent);
+  await input.press("Enter");
+  await expect.poll(() => countSessionPuts(page), { timeout: 30000 }).toBeGreaterThan(savesBefore);
+  await expect(stopButton(page)).toHaveCount(0, { timeout: 60000 });
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.context().close();
+
+  const texts = await reloadAndRead(browser, viewport);
+  expect(texts.filter((text) => text === sent)).toHaveLength(1);
+}
+
 test.describe("send during a pending load @1440", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
@@ -301,6 +333,10 @@ test.describe("send during a pending load @1440", () => {
     browser,
   }) => {
     await runStopDuringLoad(browser, { width: 1440, height: 900 });
+  });
+
+  test("New chat clicked during a delayed load clears the skeleton and a message can be sent", async ({ browser }) => {
+    await runNewChatDuringLoad(browser, { width: 1440, height: 900 });
   });
 });
 
@@ -325,5 +361,9 @@ test.describe("send during a pending load @390", () => {
     browser,
   }) => {
     await runStopDuringLoad(browser, { width: 390, height: 844 });
+  });
+
+  test("New chat clicked during a delayed load clears the skeleton and a message can be sent", async ({ browser }) => {
+    await runNewChatDuringLoad(browser, { width: 390, height: 844 });
   });
 });
