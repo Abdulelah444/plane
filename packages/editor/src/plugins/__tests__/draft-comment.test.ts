@@ -26,12 +26,15 @@ const createEditor = (content = "<p>one two three</p>") => {
     content,
     extensions: [StarterKit, CommentMark, CommentSpot],
   });
+  // The DOM fragment must be attached to the document (decorations render there).
+  document.body.appendChild(editor.view.dom);
   return editor;
 };
 
 afterEach(() => {
   editor?.destroy();
   editor = undefined;
+  document.body.innerHTML = "";
 });
 
 describe("draft comment decorations", () => {
@@ -45,6 +48,7 @@ describe("draft comment decorations", () => {
     expect(instance.state.doc.firstChild?.textContent).toBe("one two three");
     expect(instance.state.doc.firstChild?.marks).toEqual([]);
     expect(getDraftCommentThreads(instance)).toEqual([{ threadId: "d1", kind: "range", from: 5, to: 8 }]);
+    // (A ProseMirror inline decoration draws as a span in the editor DOM, not a comment mark.)
     const decorated = instance.view.dom.querySelector(`.${DRAFT_COMMENT_CLASS}`);
     expect(decorated?.textContent).toBe("two");
 
