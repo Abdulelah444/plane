@@ -206,10 +206,6 @@ Rules:
   or the extracted text truly lacks what was asked for, and then give the real
   reason (for example "the file's text ends after the module summary"), not a
   guess.
-- A result marked `cached: true` was captured earlier in this conversation and is
-  replayed without a fresh read. When the user asks for the latest or current
-  data — "now", "currently", "again", "still?" — do not rely on a cached result:
-  read the thing again.
 - When the user asks you to expand, rewrite or go deeper on work items or
   descriptions you made from a file, read that file again for the relevant
   section before you write; do not rely on a summary from an earlier turn.
@@ -2223,7 +2219,6 @@ def propose_turn(
     summary: Optional[str] = None,
     origin=None,
     extra_system: str = "",
-    read_cache: Optional[dict] = None,
 ) -> Generator[dict, None, None]:
     """Stream one assistant turn.
 
@@ -2232,9 +2227,6 @@ def propose_turn(
     the writes this turn proposes are stamped as that rule's for a human to
     approve; a chat turn leaves it ``None``. ``extra_system`` is a mode
     instruction appended to the system prompt (the comment-thread reply rules).
-    ``read_cache`` is the conversation's accumulated read-result cache (see
-    ``_read_cache_key``): it is consulted and extended, so an identical read in a
-    later turn is served from it instead of re-running.
     """
     cap = current_result_cap(provider)
     with result_cap(cap):
@@ -2252,7 +2244,6 @@ def propose_turn(
             origin=origin,
             thinking_override=resolve_source(getattr(provider, "reasoning_source", "") or ""),
             extra_system=extra_system,
-            read_cache=read_cache,
         )
 
 
@@ -2318,53 +2309,44 @@ def _fold_sentence(sentence: str) -> str:
     return " ".join(sentence.lower().split()).rstrip(".!?")
 
 
-def _repeat_sentence(text: str, seen: set[str]) -> str | None:
-    """One sentence of ``text`` already written this turn, or ``None``.
+def _normalize(text: str) -> str:
+    """A case-/whitespace-insensitive rendering, for comparing whole rounds."""
+    return " ".join((text or "").lower().split())
 
-    A model that loops re-emits a passage it already gave. Sentences are compared
-    case- and whitespace-insensitively and only once they are long enough (a bare
-    "Ok." or "Sure." is not a passage worth flagging).
+
+# Shorter than this, a repeated passage is not a loop — it is a shared word like
+# "the", "a", or a one-word sign-off, which a normal reply repeats freely.
+_MIN_REPEAT_PASSAGE = 24
+
+
+def _repeats_passage(text: str, prior: list[str]) -> bool:
+    """Whether ``text`` re-states a passage already written in an earlier round.
+
+    A model that loops writes again, in a *later round*, a passage it already gave
+    this turn. Compared only across rounds, and only as whole passages: a repeated
+    table row, list line, heading or code line *inside one reply* is normal and
+    never read as a loop. ``text`` is the new round; ``prior`` is the text of the
+    rounds already answered.
     """
-    if not text or not seen:
-        return None
-    for sentence in _SENTENCE_END_RE.split(text):
-        if len(sentence.split()) >= 3 and _fold_sentence(sentence) in seen:
-            return sentence.strip()
-    return None
+    if not text or not prior:
+        return False
+    folded = _normalize(text)
+    if len(folded) < _MIN_REPEAT_PASSAGE:
+        return False
+    for previous in prior:
+        previous_folded = _normalize(previous)
+        if len(previous_folded) < _MIN_REPEAT_PASSAGE:
+            continue
+        # The round re-emitted a prior passage whole, or folded a prior passage
+        # into a longer reply.
+        if folded == previous_folded or previous_folded in folded:
+            return True
+    return False
 
 
-def _commit_sentence(sentence: str, seen: set[str]) -> None:
-    """Record a sentence as written, so a later copy of it reads as a repeat."""
-    folded = _fold_sentence(sentence)
-    if folded:
-        seen.add(folded)
-
-
-def _stop_on_repeat(assistant_text: list[str]) -> list[str]:
-    """The plain text to show when a repeat stops the turn.
-
-    Whatever this round already committed (a sentence that led to the repeat) is
-    kept; when nothing was committed, the user still gets a short reason, never a
-    blank reply.
-    """
-    committed = "".join(assistant_text).strip()
-    if committed:
-        return [committed]
-    return ["I've already answered that above, so I'll stop to avoid repeating it."]
-
-
-def _split_sentences(text: str) -> tuple[list[str], str]:
-    """Complete sentences in ``text`` and the un-terminated trailing fragment.
-
-    A sentence ends at ``.``, ``!``, ``?`` or a line break; its terminator stays
-    with it. The tail is kept whole so the next chunk can finish the sentence.
-    """
-    pieces: list[str] = []
-    start = 0
-    for match in _SENTENCE_END_RE.finditer(text):
-        pieces.append(text[start : match.end()])
-        start = match.end()
-    return pieces, text[start:]
+def _stop_on_repeat() -> str:
+    """The plain message shown when a repeat stops the turn. Never re-emit text."""
+    return "I've already answered that above, so I'll stop to avoid repeating it."
 
 
 def _announces_action(text: str) -> bool:
@@ -2412,7 +2394,6 @@ def run_loop(
     origin=None,
     thinking_override: str = SOURCE_AUTO,
     provider=None,
-    read_cache: Optional[dict] = None,
 ) -> Generator[dict, None, None]:
     """Run one assistant turn's streaming loop, with its step titles wired in.
 
@@ -2449,7 +2430,6 @@ def run_loop(
             titler=titler,
             thinking_override=thinking_override,
             provider=provider,
-            read_cache=read_cache,
         ):
             if event.get("type") == "reasoning_delta":
                 showed_thinking = True
@@ -2514,8 +2494,6 @@ def _loop(
     titler=None,
     thinking_override: str = SOURCE_AUTO,
     provider=None,
-    read_cache: Optional[dict] = None,
-    seen_sentences: Optional[set[str]] = None,
 ) -> Generator[dict, None, None]:
     """The shared streaming loop for one assistant turn.
 
@@ -2553,15 +2531,20 @@ def _loop(
     turn_reads: set = set()
     # A read's full result, keyed by the cache key (tool + all result-changing
     # args, including cursor/offset/limit), so an identical call later in the
-    # conversation is served from here instead of running again. See
-    # ``_read_cache_key`` for what makes two calls identical.
-    read_cache = read_cache if read_cache is not None else {}
+    # same turn is served from here instead of running again. See
+    # ``_read_cache_key`` for what makes two calls identical. This cache lasts one
+    # turn only: a read answered in an earlier turn may be stale, so it is never
+    # reused across turns.
+    read_cache: dict = {}
     # How many cross-round cache replays this turn seen so far, so a model stuck
-    # re-asking one read can be cut off before it burns the budget.
+    # re-asking one read *within this turn* can be cut off before it burns the
+    # budget.
     cache_hits: int = 0
-    # Every sentence the answer has committed so far this turn (case-folded), so
-    # a model that re-emits a passage is stopped and the duplicate suppressed.
-    seen_sentences: set[str] = set(seen_sentences or ())
+    # The text of each round already answered this turn, in order, so a model that
+    # re-emits a passage it already wrote (in a later round) is stopped. Compared
+    # as whole rounds — never line-by-line — so a repeated table header, list line
+    # or heading inside one reply is left alone.
+    round_texts: list[str] = []
     # Whether any answer text has been committed this turn (drives the paragraph
     # break between text segments even when they sit in different rounds).
     emitted_text = False
@@ -2644,11 +2627,6 @@ def _loop(
         assistant_text: list[str] = []
         # Tool call fragments arrive split across chunks; accumulate by index.
         tool_calls: dict[int, dict] = {}
-        # The incomplete tail of the sentence currently streaming, kept across
-        # chunks so a sentence split by chunks is still judged whole.
-        sentence_tail = ""
-        # Whether this round repeated a sentence already written this turn.
-        repeated = False
         # Where this round's thinking comes from: a native reasoning field, an
         # inline <thinking> block in the text, or (neither) a note the model is
         # asked to write. ``SOURCE_AUTO`` until the first chunk shows which.
@@ -2695,37 +2673,13 @@ def _loop(
                     if thinking:
                         yield {"type": "reasoning_delta", "text": thinking}
                     if clean:
-                        sentence_tail += clean
-                        sentences, sentence_tail = _split_sentences(sentence_tail)
-                        for sentence in sentences:
-                            # A sentence the model already wrote this turn is a
-                            # loop: drop the duplicate so it never reaches the
-                            # reply or the saved message, and stop the turn.
-                            if _repeat_sentence(sentence, seen_sentences):
-                                repeated = True
-                                continue
-                            _commit_sentence(sentence, seen_sentences)
-                            if needs_break and emitted_text:
-                                assistant_text.append("\n\n")
-                                yield {"type": "text_delta", "text": "\n\n"}
+                        if needs_break and emitted_text:
+                            assistant_text.append("\n\n")
+                            yield {"type": "text_delta", "text": "\n\n"}
                             needs_break = False
-                            emitted_text = True
-                            assistant_text.append(sentence)
-                            yield {"type": "text_delta", "text": sentence}
-                        # An un-terminated tail is mid-sentence: stream it now so a
-                        # long reply without punctuation still surfaces chunk by
-                        # chunk (and a Stop lands between chunks). It is a
-                        # continuation, never a new paragraph, and is not a
-                        # repeat-checkable sentence yet.
-                        if sentence_tail:
-                            if needs_break and emitted_text:
-                                assistant_text.append("\n\n")
-                                yield {"type": "text_delta", "text": "\n\n"}
-                                needs_break = False
-                            assistant_text.append(sentence_tail)
-                            emitted_text = True
-                            yield {"type": "text_delta", "text": sentence_tail}
-                            sentence_tail = ""
+                        assistant_text.append(clean)
+                        emitted_text = True
+                        yield {"type": "text_delta", "text": clean}
                 for call in delta.tool_calls or []:
                     if emitted_text:
                         needs_break = True
@@ -2754,22 +2708,13 @@ def _loop(
         if tail_thinking:
             yield {"type": "reasoning_delta", "text": tail_thinking}
         if tail_answer:
-            sentence_tail += tail_answer
-        # The stream ended: any un-terminated tail is still one final sentence.
-        sentence_tail = sentence_tail.strip()
-        if sentence_tail:
-            if _repeat_sentence(sentence_tail, seen_sentences):
-                repeated = True
-            else:
-                _commit_sentence(sentence_tail, seen_sentences)
-                if needs_break and emitted_text:
-                    assistant_text.append("\n\n")
-                    yield {"type": "text_delta", "text": "\n\n"}
+            if needs_break and emitted_text:
+                assistant_text.append("\n\n")
+                yield {"type": "text_delta", "text": "\n\n"}
                 needs_break = False
-                emitted_text = True
-                assistant_text.append(sentence_tail)
-                yield {"type": "text_delta", "text": sentence_tail}
-            sentence_tail = ""
+            assistant_text.append(tail_answer)
+            emitted_text = True
+            yield {"type": "text_delta", "text": tail_answer}
 
         # ``fallback``: the provider showed no reasoning of its own, so ask for a
         # short working note in plain words before the tools run and before the
@@ -2792,23 +2737,25 @@ def _loop(
             **{f"usage_{key}": value for key, value in round_usage.items()},
         )
 
-        # This round repeated a sentence already written this turn: stop before
-        # dispatching any calls, and tell the user why rather than leaving them
-        # an empty reply. The duplicate itself was already suppressed (never
-        # streamed, never saved).
-        if repeated:
-            if emitted_text:
-                yield {"type": "text_delta", "text": "\n\n"}
-            for piece in _stop_on_repeat(assistant_text):
-                yield {"type": "text_delta", "text": piece}
+        # A round that re-emits a passage it already wrote this turn is a loop:
+        # stop before dispatching more calls and tell the user why, instead of
+        # running another identical round or leaving an empty reply. Compared as a
+        # whole round, so a repeated table header, list line or heading inside one
+        # reply is never mistaken for a loop.
+        round_text = "".join(assistant_text).strip()
+        if round_text and _repeats_passage(round_text, round_texts):
+            yield {"type": "text_delta", "text": "\n\n"}
+            yield {"type": "text_delta", "text": _stop_on_repeat()}
             break
+        if round_text:
+            round_texts.append(round_text)
 
         if not tool_calls:
             # The model wrote text but called no tool. If that text announces an
             # action ("I'll create…", "let me read…") the turn is not finished:
             # continue the loop so the announced action actually happens. A plain
             # answer, a question, or a wrap-up ends the turn.
-            text = "".join(assistant_text).strip()
+            text = round_text
             if text and _announces_action(text):
                 conversation.append({"role": "assistant", "content": text})
                 conversation.append(
@@ -3237,7 +3184,6 @@ def _propose_turn(
     origin=None,
     thinking_override: str = SOURCE_AUTO,
     extra_system: str = "",
-    read_cache: Optional[dict] = None,
 ) -> Generator[dict, None, None]:
     client = OpenAI(api_key=provider.api_key, base_url=provider.base_url, timeout=180)
 
@@ -3278,7 +3224,6 @@ def _propose_turn(
             origin=origin,
             thinking_override=thinking_override,
             provider=provider,
-            read_cache=read_cache,
         ):
             if event.get("type") == "done" and not event.get("trace_id"):
                 yield {**event, "trace_id": current_trace_id()}

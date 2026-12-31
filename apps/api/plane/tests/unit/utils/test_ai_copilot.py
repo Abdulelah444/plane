@@ -216,13 +216,16 @@ class TestAgentLoop:
         assert ai_copilot._has_final_content("Nothing to create yet.")
         assert not ai_copilot._has_final_content("I'll create the template now.")
 
-    def test_a_repeat_sentence_ignores_spacing_case_and_punctuation(self):
-        seen = {"nothing to create yet"}
-        assert ai_copilot._repeat_sentence("Nothing to create yet.", seen) is not None
-        assert ai_copilot._repeat_sentence("  Nothing  to create yet. ", seen) is not None
-        assert ai_copilot._repeat_sentence("Nothing to create yet.", set()) is None
-        assert ai_copilot._repeat_sentence("", seen) is None
-        assert ai_copilot._repeat_sentence("Different.", seen) is None
+    def test_a_repeated_passage_is_caught_across_rounds_not_within_a_reply(self):
+        prior = ["Nothing to create yet because the document stops early."]
+        assert ai_copilot._repeats_passage("Nothing to create yet because the document stops early.", prior)
+        assert not ai_copilot._repeats_passage("Nothing to create yet because the document stops early.", [])
+        # A longer reply that folds in the prior passage is still a repeat.
+        assert ai_copilot._repeats_passage(
+            "The template has ten sections. Nothing to create yet because the document stops early.", prior
+        )
+        # A reply that merely repeats a short line inside itself is NOT a repeat.
+        assert not ai_copilot._repeats_passage("| Name | State |\n| --- | --- |\n| Name | State |", prior)
 
     def test_activity_lines_are_specific(self):
         line = ai_copilot._activity_line("read_work_item", {"identifier": "OWNIT-4"}, 2, 5)

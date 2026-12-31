@@ -336,10 +336,6 @@ class CopilotSession(BaseModel):
     # ``messages[:summary_message_count]`` into ``summary``; turns after that
     # index are kept verbatim. Monotonic: a summary is only ever extended.
     summary_message_count = models.PositiveIntegerField(default=0)
-    # The read-result cache, keyed by tool + arguments (see ``_read_cache_key``).
-    # A read already answered in this conversation is replayed from here instead
-    # of re-running, until a change to the data clears it.
-    read_cache = models.JSONField(default=dict, blank=True)
 
     class Meta:
         verbose_name = "Copilot Session"
