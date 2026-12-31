@@ -111,4 +111,12 @@ describe("mergeGeneratedSections", () => {
     expect(merged).toContain("<p></p>");
     expect(merged).not.toContain("boom");
   });
+
+  it("takes the generated draft for an empty section the user did not type in", () => {
+    const current =
+      '<section data-template-section="true" data-template-id="t" data-section-id="what" data-status="empty">' +
+      '<h2 class="editor-heading-block" data-id="x">What &amp; Why</h2><p class="editor-paragraph-block" data-id="y"></p></section>';
+    const merged = mergeGeneratedSections(current, run([section({})]), "t", {}, {});
+    expect(merged).toContain("generated body");
+  });
 });

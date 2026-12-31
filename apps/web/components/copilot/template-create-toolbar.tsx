@@ -33,6 +33,8 @@ type Props = {
   kind: TProjectTemplateKind;
   /** The current description HTML, to decide replace vs append. */
   currentHtml: string | undefined;
+  /** The live editor HTML at Accept time (the user may have typed since mount). */
+  getCurrentHtml: () => string;
   /** Auto-select and apply the default template when a new item opens. */
   autoApply?: boolean;
   /** Called with the final HTML to write into the description. */
@@ -40,7 +42,7 @@ type Props = {
 };
 
 export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(props: Props) {
-  const { workspaceSlug, projectId, kind, currentHtml, autoApply = false, onApply } = props;
+  const { workspaceSlug, projectId, kind, currentHtml, getCurrentHtml, autoApply = false, onApply } = props;
   const key = projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null;
   const { data } = useSWR(key, () =>
     projectId ? templateService.list(workspaceSlug, projectId, kind) : Promise.resolve([] as TProjectTemplate[])
@@ -122,11 +124,11 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
           templateId={selectedId}
           onClose={() => setIsFilling(false)}
           onAccept={({ run, useGenerated, discarded }) => {
-            // Merge into the current description in one write: free text stays on
+            // Merge into the live description in one write: free text stays on
             // top, typed sections keep their text unless replaced, discarded and
             // failed sections stay as empty sections. Never replaces the document.
             const template = templates.find((candidate) => candidate.id === selectedId);
-            const html = mergeGeneratedSections(currentHtml ?? "", run, template?.id ?? "", useGenerated, discarded);
+            const html = mergeGeneratedSections(getCurrentHtml(), run, template?.id ?? "", useGenerated, discarded);
             if (html) onApply(html);
           }}
         />

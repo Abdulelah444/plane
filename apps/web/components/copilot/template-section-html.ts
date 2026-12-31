@@ -31,10 +31,11 @@ export function templateSectionsToHtml(template: TProjectTemplate): string {
     .join("");
 }
 
-/** A section's body: everything after its leading ``<h2>`` heading. */
+/** A section's body: everything after its leading ``<h2>`` heading, without the closing tag. */
 const sectionBody = (html: string): string => {
   const match = /<h2[^>]*>[\s\S]*?<\/h2>([\s\S]*)$/i.exec(html);
-  return match ? match[1] : html;
+  const body = match ? match[1] : html;
+  return body.replace(/<\/section>\s*$/i, "");
 };
 
 /**
@@ -82,9 +83,12 @@ export function mergeGeneratedSections(
     if (useGenerated[section.key]) {
       return `${open} data-status="filled"><h2>${heading}</h2>${section.html || "<p></p>"}</section>`;
     }
-    // Keep the user's typed body: the section stays as it was, only re-marked.
+    // Keep the user's typed body when there is one; an empty section takes its
+    // generated draft (the default "Keep mine" only guards text the user wrote).
     const existing = existingByKey.get(section.key);
-    const body = existing ? sectionBody(existing) : section.html || "<p></p>";
+    const typed = existing ? sectionBody(existing) : "";
+    const hasText = typed.replace(/<[^>]*>/g, "").trim() !== "";
+    const body = hasText ? typed : section.html || "<p></p>";
     return `${open} data-status="filled"><h2>${heading}</h2>${body}</section>`;
   };
 
