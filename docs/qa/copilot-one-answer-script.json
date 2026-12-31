@@ -126,5 +126,91 @@
         }
       }
     ]
+  },
+  "intent-question": {
+    "match": "intent and a question",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I'll create the page. What name?"
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I'll create the page. What name?"
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I'll create the page. What name?"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "same-answer-three-times": {
+    "match": "same answer three times",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Nothing to create yet because the document stops early.",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_a1",
+                  "name": "list_templates",
+                  "arguments": "{}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Nothing to create yet because the document stops early.",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_a2",
+                  "name": "list_templates",
+                  "arguments": "{}"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "Nothing to create yet because the document stops early."
+            }
+          }
+        ]
+      }
+    ]
   }
 }

@@ -129,39 +129,65 @@ test.describe("copilot one answer per turn", () => {
     }
   });
 
-  test("two identical get_template calls run the read once (second from cache)", async ({ browser }) => {
+  test("intent followed by a question, and the same answer three times, at 1440 and 390", async ({ browser }) => {
     const session = await signIn();
-    const chat = await openFreshChat(browser, 1440, session, "Please read the template twice.");
-    await sendAndSettle(chat.page);
-    const panel = chat.page.getByTestId("copilot-panel");
-    await expect(panel).toContainText("I read the template.", { timeout: 30000 });
-    // The second of the two identical calls is marked `cached: true` on the
-    // saved assistant message (the first ran, the second was replayed).
-    const res = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/ai/copilot/session/`, {
-      headers: { Cookie: session.cookie },
-    });
-    const body = (await res.json()) as {
-      messages?: { role?: string; tool_results?: { tool?: string; result?: { cached?: boolean } }[] }[];
-    };
-    const lastAssistant = [...(body.messages ?? [])].toReversed().find((m) => m.role === "assistant");
-    const reads = (lastAssistant?.tool_results ?? []).filter((r) => r.tool === "get_template");
-    expect(reads.length).toBe(2);
-    expect(reads[0].result?.cached ?? false).toBe(false);
-    expect(reads[1].result?.cached).toBe(true);
-    await chat.context.close();
+    for (const width of [1440, 390]) {
+      // An intent that closes on a question must NOT be nudged: one reply only.
+      let chat = await openFreshChat(browser, width, session, "Please give an intent and a question.");
+      await sendAndSettle(chat.page);
+      let text = await answer(chat.page).innerText();
+      expect(text.match(/What name\?/g)?.length ?? 0).toBe(1);
+      expect(text.match(/I'll create the page\./g)?.length ?? 0).toBe(1);
+      await chat.context.close();
+
+      // The same answer offered three times (with tool calls between): shown once.
+      chat = await openFreshChat(browser, width, session, "Please give the same answer three times.");
+      await sendAndSettle(chat.page);
+      text = await answer(chat.page).innerText();
+      expect(text.match(/Nothing to create yet because the document stops early\./g)?.length ?? 0).toBe(1);
+      await chat.context.close();
+    }
   });
 
-  test("the saved message keeps the answer after a reload", async ({ browser }) => {
+  test("two identical get_template calls run the read once (second from cache), at 1440 and 390", async ({
+    browser,
+  }) => {
     const session = await signIn();
-    const chat = await openFreshChat(browser, 1440, session, "Please show me two tables.");
-    await sendAndSettle(chat.page);
-    await chat.page.reload({ waitUntil: "domcontentloaded" });
-    await chat.page.getByTestId("copilot-launcher").click();
-    const panel = chat.page.getByTestId("copilot-panel");
-    await panel.waitFor({ timeout: 20000 });
-    const text = await panel.locator(".prose-sm").last().innerText();
-    expect(text).toContain("Here are the modules.");
-    expect(text.match(/Here are the modules/g)?.length ?? 0).toBe(1);
-    await chat.context.close();
+    for (const width of [1440, 390]) {
+      const chat = await openFreshChat(browser, width, session, "Please read the template twice.");
+      await sendAndSettle(chat.page);
+      const panel = chat.page.getByTestId("copilot-panel");
+      await expect(panel).toContainText("I read the template.", { timeout: 30000 });
+      // The second of the two identical calls is marked `cached: true` on the
+      // saved assistant message (the first ran, the second was replayed).
+      const res = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/ai/copilot/session/`, {
+        headers: { Cookie: session.cookie },
+      });
+      const body = (await res.json()) as {
+        messages?: { role?: string; tool_results?: { tool?: string; result?: { cached?: boolean } }[] }[];
+      };
+      const lastAssistant = [...(body.messages ?? [])].toReversed().find((m) => m.role === "assistant");
+      const reads = (lastAssistant?.tool_results ?? []).filter((r) => r.tool === "get_template");
+      expect(reads.length).toBe(2);
+      expect(reads[0].result?.cached ?? false).toBe(false);
+      expect(reads[1].result?.cached).toBe(true);
+      await chat.context.close();
+    }
+  });
+
+  test("the saved message keeps the answer after a reload, at 1440 and 390", async ({ browser }) => {
+    const session = await signIn();
+    for (const width of [1440, 390]) {
+      const chat = await openFreshChat(browser, width, session, "Please show me two tables.");
+      await sendAndSettle(chat.page);
+      await chat.page.reload({ waitUntil: "domcontentloaded" });
+      await chat.page.getByTestId("copilot-launcher").click();
+      const panel = chat.page.getByTestId("copilot-panel");
+      await panel.waitFor({ timeout: 20000 });
+      const text = await panel.locator(".prose-sm").last().innerText();
+      expect(text).toContain("Here are the modules.");
+      expect(text.match(/Here are the modules/g)?.length ?? 0).toBe(1);
+      await chat.context.close();
+    }
   });
 });
