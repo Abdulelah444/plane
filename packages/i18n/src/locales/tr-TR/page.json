@@ -150,18 +150,23 @@
       "show_more": "{count} daha göster",
       "show_less": "Daha az göster",
       "resolved_by": "{name} tarafından çözüldü",
-      "unread": "Okunmamış"
+      "unread": "Okunmamış",
+      "last_from": "{name} tarafından son"
     },
     "at_spot": "Yer: {text}",
     "sort": {
       "position": "Belge sırası",
-      "newest": "En yeni etkinlik"
+      "newest": "En yeni etkinlik",
+      "label": "Sırala"
     },
     "filters": {
       "mentions": "Benden bahsediyor"
     },
     "panel": {
-      "search": "Yorumlarda ara"
+      "search": "Yorumlarda ara",
+      "name": "Yorumlar",
+      "empty": "Henüz yorum yok. Metin seçin ve Comment'a basın.",
+      "resize": "Yorum panelini yeniden boyutlandır"
     }
   },
   "page_display_error": {

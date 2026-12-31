@@ -150,18 +150,23 @@
       "show_more": "Hiển thị thêm {count}",
       "show_less": "Hiển thị ít hơn",
       "resolved_by": "Đã giải quyết bởi {name}",
-      "unread": "Chưa đọc"
+      "unread": "Chưa đọc",
+      "last_from": "mới nhất từ {name}"
     },
     "at_spot": "Tại: {text}",
     "sort": {
       "position": "Thứ tự tài liệu",
-      "newest": "Hoạt động mới nhất"
+      "newest": "Hoạt động mới nhất",
+      "label": "Sắp xếp"
     },
     "filters": {
       "mentions": "Nhắc đến tôi"
     },
     "panel": {
-      "search": "Tìm bình luận"
+      "search": "Tìm bình luận",
+      "name": "Bình luận",
+      "empty": "Chưa có bình luận. Chọn văn bản và nhấn Comment.",
+      "resize": "Thay đổi kích thước bảng bình luận"
     }
   },
   "page_display_error": {

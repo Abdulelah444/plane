@@ -150,18 +150,23 @@
       "show_more": "再顯示 {count} 則",
       "show_less": "收合",
       "resolved_by": "由 {name} 解決",
-      "unread": "未讀"
+      "unread": "未讀",
+      "last_from": "最後來自 {name}"
     },
     "at_spot": "位置：{text}",
     "sort": {
       "position": "文件順序",
-      "newest": "最新活動"
+      "newest": "最新活動",
+      "label": "排序"
     },
     "filters": {
       "mentions": "提及我"
     },
     "panel": {
-      "search": "搜尋評論"
+      "search": "搜尋評論",
+      "name": "留言",
+      "empty": "尚無留言。選取文字並按下 Comment。",
+      "resize": "調整留言面板大小"
     }
   },
   "page_display_error": {

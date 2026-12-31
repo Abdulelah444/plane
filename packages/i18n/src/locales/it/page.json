@@ -150,18 +150,23 @@
       "show_more": "Mostra altri {count}",
       "show_less": "Mostra meno",
       "resolved_by": "Risolto da {name}",
-      "unread": "Non letto"
+      "unread": "Non letto",
+      "last_from": "ultimo da {name}"
     },
     "at_spot": "A: {text}",
     "sort": {
       "position": "Ordine del documento",
-      "newest": "Attività più recente"
+      "newest": "Attività più recente",
+      "label": "Ordina"
     },
     "filters": {
       "mentions": "Mi menziona"
     },
     "panel": {
-      "search": "Cerca commenti"
+      "search": "Cerca commenti",
+      "name": "Commenti",
+      "empty": "Ancora nessun commento. Seleziona il testo e premi Comment.",
+      "resize": "Ridimensiona il pannello commenti"
     }
   },
   "page_display_error": {

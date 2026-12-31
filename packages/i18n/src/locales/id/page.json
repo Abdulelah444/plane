@@ -150,18 +150,23 @@
       "show_more": "Tampilkan {count} lainnya",
       "show_less": "Tampilkan lebih sedikit",
       "resolved_by": "Diselesaikan oleh {name}",
-      "unread": "Belum dibaca"
+      "unread": "Belum dibaca",
+      "last_from": "terakhir dari {name}"
     },
     "at_spot": "Di: {text}",
     "sort": {
       "position": "Urutan dokumen",
-      "newest": "Aktivitas terbaru"
+      "newest": "Aktivitas terbaru",
+      "label": "Urutkan"
     },
     "filters": {
       "mentions": "Menyebut saya"
     },
     "panel": {
-      "search": "Cari komentar"
+      "search": "Cari komentar",
+      "name": "Komentar",
+      "empty": "Belum ada komentar. Pilih teks dan tekan Comment.",
+      "resize": "Ubah ukuran panel komentar"
     }
   },
   "page_display_error": {

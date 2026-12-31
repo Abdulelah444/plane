@@ -150,18 +150,23 @@
       "show_more": "Zobrazit další {count}",
       "show_less": "Zobrazit méně",
       "resolved_by": "Vyřešil {name}",
-      "unread": "Nepřečtené"
+      "unread": "Nepřečtené",
+      "last_from": "poslední od {name}"
     },
     "at_spot": "Na: {text}",
     "sort": {
       "position": "Pořadí v dokumentu",
-      "newest": "Nejnovější aktivita"
+      "newest": "Nejnovější aktivita",
+      "label": "Řadit"
     },
     "filters": {
       "mentions": "Zmiňuje mě"
     },
     "panel": {
-      "search": "Hledat komentáře"
+      "search": "Hledat komentáře",
+      "name": "Komentáře",
+      "empty": "Zatím žádné komentáře. Vyberte text a stiskněte Comment.",
+      "resize": "Změnit velikost panelu komentářů"
     }
   },
   "page_display_error": {

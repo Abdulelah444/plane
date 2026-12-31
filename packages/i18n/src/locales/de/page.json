@@ -150,18 +150,23 @@
       "show_more": "{count} weitere anzeigen",
       "show_less": "Weniger anzeigen",
       "resolved_by": "Aufgelöst von {name}",
-      "unread": "Ungelesen"
+      "unread": "Ungelesen",
+      "last_from": "zuletzt von {name}"
     },
     "at_spot": "Bei: {text}",
     "sort": {
       "position": "Dokumentreihenfolge",
-      "newest": "Neueste Aktivität"
+      "newest": "Neueste Aktivität",
+      "label": "Sortieren"
     },
     "filters": {
       "mentions": "Erwähnt mich"
     },
     "panel": {
-      "search": "Kommentare durchsuchen"
+      "search": "Kommentare durchsuchen",
+      "name": "Kommentare",
+      "empty": "Noch keine Kommentare. Text auswählen und Comment drücken.",
+      "resize": "Kommentarbereich in der Größe ändern"
     }
   },
   "page_display_error": {

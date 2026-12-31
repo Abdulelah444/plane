@@ -150,18 +150,23 @@
       "show_more": "Show {count} more",
       "show_less": "Show less",
       "resolved_by": "Resolved by {name}",
-      "unread": "Unread"
+      "unread": "Unread",
+      "last_from": "last from {name}"
     },
     "at_spot": "At: {text}",
     "sort": {
       "position": "Document order",
-      "newest": "Newest activity"
+      "newest": "Newest activity",
+      "label": "Sort"
     },
     "filters": {
       "mentions": "Mentions me"
     },
     "panel": {
-      "search": "Search comments"
+      "search": "Search comments",
+      "name": "Comments",
+      "empty": "No comments yet. Select text and press Comment.",
+      "resize": "Resize comments panel"
     }
   },
   "page_display_error": {

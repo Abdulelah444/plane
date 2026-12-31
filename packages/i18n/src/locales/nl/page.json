@@ -150,18 +150,23 @@
       "show_more": "Nog {count} meer weergeven",
       "show_less": "Minder weergeven",
       "resolved_by": "Opgelost door {name}",
-      "unread": "Ongelezen"
+      "unread": "Ongelezen",
+      "last_from": "laatst van {name}"
     },
     "at_spot": "Bij: {text}",
     "sort": {
       "position": "Documentvolgorde",
-      "newest": "Nieuwste activiteit"
+      "newest": "Nieuwste activiteit",
+      "label": "Sorteren"
     },
     "filters": {
       "mentions": "Vermeldt mij"
     },
     "panel": {
-      "search": "Opmerkingen zoeken"
+      "search": "Opmerkingen zoeken",
+      "name": "Reacties",
+      "empty": "Nog geen reacties. Selecteer tekst en druk op Comment.",
+      "resize": "Formaat van reactiepaneel wijzigen"
     }
   },
   "page_display_error": {

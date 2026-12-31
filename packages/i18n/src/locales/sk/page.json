@@ -150,18 +150,23 @@
       "show_more": "Zobraziť ďalšie {count}",
       "show_less": "Zobraziť menej",
       "resolved_by": "Vyriešil {name}",
-      "unread": "Neprečítané"
+      "unread": "Neprečítané",
+      "last_from": "posledný od {name}"
     },
     "at_spot": "Na: {text}",
     "sort": {
       "position": "Poradie v dokumente",
-      "newest": "Najnovšia aktivita"
+      "newest": "Najnovšia aktivita",
+      "label": "Zoradiť"
     },
     "filters": {
       "mentions": "Spomína ma"
     },
     "panel": {
-      "search": "Hľadať komentáre"
+      "search": "Hľadať komentáre",
+      "name": "Komentáre",
+      "empty": "Zatiaľ žiadne komentáre. Vyberte text a stlačte Comment.",
+      "resize": "Zmeniť veľkosť panela komentárov"
     }
   },
   "page_display_error": {

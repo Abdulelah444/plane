@@ -150,18 +150,23 @@
       "show_more": "再显示 {count} 条",
       "show_less": "收起",
       "resolved_by": "由 {name} 解决",
-      "unread": "未读"
+      "unread": "未读",
+      "last_from": "最后来自 {name}"
     },
     "at_spot": "位置：{text}",
     "sort": {
       "position": "文档顺序",
-      "newest": "最新活动"
+      "newest": "最新活动",
+      "label": "排序"
     },
     "filters": {
       "mentions": "提及我"
     },
     "panel": {
-      "search": "搜索评论"
+      "search": "搜索评论",
+      "name": "评论",
+      "empty": "暂无评论。选择文本并按下 Comment。",
+      "resize": "调整评论面板大小"
     }
   },
   "page_display_error": {

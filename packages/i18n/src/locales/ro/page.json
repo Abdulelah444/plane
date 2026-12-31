@@ -150,18 +150,23 @@
       "show_more": "Afișează încă {count}",
       "show_less": "Afișează mai puțin",
       "resolved_by": "Rezolvat de {name}",
-      "unread": "Necitit"
+      "unread": "Necitit",
+      "last_from": "ultimul de la {name}"
     },
     "at_spot": "La: {text}",
     "sort": {
       "position": "Ordinea din document",
-      "newest": "Activitatea cea mai recentă"
+      "newest": "Activitatea cea mai recentă",
+      "label": "Sortare"
     },
     "filters": {
       "mentions": "Mă menționează"
     },
     "panel": {
-      "search": "Caută comentarii"
+      "search": "Caută comentarii",
+      "name": "Comentarii",
+      "empty": "Niciun comentariu încă. Selectați text și apăsați Comment.",
+      "resize": "Redimensionați panoul de comentarii"
     }
   },
   "page_display_error": {

@@ -150,18 +150,23 @@
       "show_more": "残り {count} 件を表示",
       "show_less": "折りたたむ",
       "resolved_by": "{name} が解決しました",
-      "unread": "未読"
+      "unread": "未読",
+      "last_from": "{name} からの最終返信"
     },
     "at_spot": "位置: {text}",
     "sort": {
       "position": "ドキュメント順",
-      "newest": "最新の活動"
+      "newest": "最新の活動",
+      "label": "並べ替え"
     },
     "filters": {
       "mentions": "自分へのメンション"
     },
     "panel": {
-      "search": "コメントを検索"
+      "search": "コメントを検索",
+      "name": "コメント",
+      "empty": "まだコメントがありません。テキストを選択して Comment を押してください。",
+      "resize": "コメントパネルのサイズを変更"
     }
   },
   "page_display_error": {

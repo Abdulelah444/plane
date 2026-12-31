@@ -150,18 +150,23 @@
       "show_more": "{count}개 더 보기",
       "show_less": "접기",
       "resolved_by": "{name}님이 해결했습니다",
-      "unread": "읽지 않음"
+      "unread": "읽지 않음",
+      "last_from": "{name}님의 마지막 답글"
     },
     "at_spot": "위치: {text}",
     "sort": {
       "position": "문서 순서",
-      "newest": "최근 활동"
+      "newest": "최근 활동",
+      "label": "정렬"
     },
     "filters": {
       "mentions": "나를 언급"
     },
     "panel": {
-      "search": "댓글 검색"
+      "search": "댓글 검색",
+      "name": "댓글",
+      "empty": "아직 댓글이 없습니다. 텍스트를 선택하고 Comment를 누르세요.",
+      "resize": "댓글 패널 크기 조정"
     }
   },
   "page_display_error": {
