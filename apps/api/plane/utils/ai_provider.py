@@ -183,6 +183,11 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
     if provider is None:
         return None
 
+    return _provider_from_row(provider)
+
+
+def _provider_from_row(provider) -> Optional[ResolvedAIProvider]:
+    """Build a ``ResolvedAIProvider`` from a ``UserAIProvider`` row."""
     api_key = decrypt_data(provider.api_key_encrypted) if provider.api_key_encrypted else ""
     if not api_key:
         # A provider without a usable key cannot serve requests; fall through to
@@ -200,6 +205,24 @@ def _user_provider(user, task: str) -> Optional[ResolvedAIProvider]:
         max_tokens=getattr(provider, "max_tokens", None),
         context_window=getattr(provider, "context_window", None),
     )
+
+
+def resolve_provider_by_id(user, provider_id: str) -> Optional[ResolvedAIProvider]:
+    """Resolve one of the user's own providers by id, ignoring task/default.
+
+    The chat's model picker chooses a specific provider for a conversation; this
+    resolves exactly that row (never the default or the instance key) so a turn
+    runs on the model the user picked. Returns ``None`` when the id is not one of
+    the user's providers or the row has no usable key.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    from plane.db.models.ai import UserAIProvider
+
+    provider = UserAIProvider.objects.filter(user=user, pk=provider_id).first()
+    if provider is None:
+        return None
+    return _provider_from_row(provider)
 
 
 def resolve_provider(user, task: str = "chat") -> ResolvedAIProvider:
@@ -252,3 +275,32 @@ def has_any_provider(user) -> bool:
         return resolve_provider(user).is_configured()
     except AIProviderError:
         return False
+
+
+# Model-name fragments that mark a model as *not* supporting a capability. The
+# copilot always uses tools, so a model without function calling is a real
+# limitation the picker warns about; images and reasoning are optional. Kept as
+# substring matches (like the context-window table) so a provider that did not
+# configure anything still gets a sane answer from its model name.
+_NO_TOOL_MODELS = ("o1-preview", "o1-mini", "gpt-3.5-turbo-instruct", "text-", "embedding", "whisper", "tts-")
+_VISION_MODELS = ("gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-4-vision", "claude", "gemini", "llava", "qwen-vl", "pixtral")
+_REASONING_MODELS = ("o1", "o3", "o4", "claude", "gemini", "deepseek-r1", "deepseek-reasoner", "qwq", "kimi-k2")
+
+
+def model_capabilities(model: str) -> dict:
+    """What a model supports, derived from its name.
+
+    Returns ``{supports_tools, supports_images, supports_reasoning}``. The three
+    booleans are best-effort name matches: a model the table does not know
+    defaults to tools-on, images-off, reasoning-off, which is the safe reading
+    for an OpenAI-compatible endpoint.
+    """
+    name = (model or "").lower()
+    supports_tools = not any(fragment in name for fragment in _NO_TOOL_MODELS)
+    supports_images = any(fragment in name for fragment in _VISION_MODELS)
+    supports_reasoning = any(fragment in name for fragment in _REASONING_MODELS)
+    return {
+        "supports_tools": supports_tools,
+        "supports_images": supports_images,
+        "supports_reasoning": supports_reasoning,
+    }

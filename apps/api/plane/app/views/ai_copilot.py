@@ -31,7 +31,7 @@ from plane.utils.ai_copilot import (
     resume_turn,
     session_attachments,
 )
-from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider
+from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider, resolve_provider_by_id
 from plane.utils.ai_sections import SectionGenerationError, generate_sections, markdown_to_html, regenerate_section_body
 from plane.utils.copilot_usage import CopilotBudgetError, check_token_budget, record_copilot_usage
 from plane.utils.exception_logger import log_exception
@@ -447,8 +447,19 @@ class CopilotStreamEndpoint(BaseAPIView):
         # The copilot runs only on the user's own provider; it never falls back
         # to the instance key. A user without a personal provider gets a distinct
         # code the panel turns into a setup prompt instead of an error mid-chat.
+        # A ``provider_id`` chosen in the chat's model picker overrides the
+        # default for this conversation; it must be one of the user's own rows.
+        provider_id = request.data.get("provider_id")
         try:
-            provider = require_personal_provider(request.user, task="chat")
+            if provider_id:
+                provider = resolve_provider_by_id(request.user, str(provider_id))
+                if provider is None:
+                    return Response(
+                        {"error": "Provider not found", "code": "provider_not_found"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            else:
+                provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -489,6 +500,9 @@ class CopilotStreamEndpoint(BaseAPIView):
                 "context": context,
                 "read_memory": memory,
                 "session_attachments": attachments,
+                # The provider the user picked in the chat's model picker, so the
+                # worker runs this turn on that model (not the default).
+                "provider_id": str(provider.provider_id) if provider.provider_id else None,
                 # The visuals the assistant already showed in the conversation,
                 # carried back so its message can render them (and offer Place).
                 "imported_visuals": _sanitize_imported_visuals(request.data.get("imported_visuals")),
@@ -953,9 +967,19 @@ class CopilotResumeEndpoint(BaseAPIView):
             return Response({"error": "decision.outcomes must be a list"}, status=status.HTTP_400_BAD_REQUEST)
 
         # Same personal-provider rule as the stream endpoint: the resume runs the
-        # model continuation, so it also refuses the instance fallback.
+        # model continuation, so it also refuses the instance fallback. A
+        # ``provider_id`` picked in the chat's model picker overrides the default.
+        provider_id = request.data.get("provider_id")
         try:
-            provider = require_personal_provider(request.user, task="chat")
+            if provider_id:
+                provider = resolve_provider_by_id(request.user, str(provider_id))
+                if provider is None:
+                    return Response(
+                        {"error": "Provider not found", "code": "provider_not_found"},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            else:
+                provider = require_personal_provider(request.user, task="chat")
         except AIProviderError as e:
             return Response({"error": str(e), "code": e.code}, status=status.HTTP_400_BAD_REQUEST)
 

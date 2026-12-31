@@ -22,7 +22,7 @@ from django.utils import timezone
 
 from plane.db.models import CopilotMessage, CopilotTurn
 from plane.utils import ai_copilot
-from plane.utils.ai_provider import AIProviderError, require_personal_provider
+from plane.utils.ai_provider import AIProviderError, require_personal_provider, resolve_provider_by_id
 from plane.utils.copilot_turn_stream import (
     append_event,
     is_cancelled,
@@ -90,7 +90,11 @@ def _run_turn_inner(turn_id, *, redis, provider, cancel_check):
 
     if provider is None:
         try:
-            provider = require_personal_provider(user, task="chat")
+            provider_id = payload.get("provider_id")
+            if provider_id:
+                provider = resolve_provider_by_id(user, str(provider_id))
+            if provider is None:
+                provider = require_personal_provider(user, task="chat")
         except AIProviderError as exc:
             _fail(turn, redis, f"The copilot could not run: {exc}")
             return

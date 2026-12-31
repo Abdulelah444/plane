@@ -53,6 +53,11 @@ class UserAIProviderSerializer(BaseSerializer):
     endpoint_reachable = serializers.SerializerMethodField()
     # Alias kept for clients that call the paging limit a "result cap".
     result_cap = serializers.SerializerMethodField()
+    # The effective context window in tokens (configured, or auto-detected from
+    # the model name, or the default), so the chat's model picker can show it.
+    context_size = serializers.SerializerMethodField()
+    # What the model supports (tools / images / reasoning), derived from its name.
+    capabilities = serializers.SerializerMethodField()
 
     class Meta:
         model = UserAIProvider
@@ -66,6 +71,8 @@ class UserAIProviderSerializer(BaseSerializer):
             "result_cap",
             "max_tokens",
             "context_window",
+            "context_size",
+            "capabilities",
             # Where this provider's thinking comes from; blank/``auto`` detects.
             "reasoning_source",
             "task_overrides",
@@ -80,6 +87,27 @@ class UserAIProviderSerializer(BaseSerializer):
 
     def get_has_key(self, obj: UserAIProvider) -> bool:
         return bool(obj.api_key_encrypted)
+
+    def get_context_size(self, obj: UserAIProvider) -> int:
+        from plane.utils.copilot_context import context_window_for
+        from plane.utils.ai_provider import ResolvedAIProvider
+
+        # ``context_window_for`` reads ``context_window`` then the model name, so
+        # a lightweight stand-in provider is enough to reuse the same detection.
+        provider = ResolvedAIProvider(
+            base_url=obj.base_url or "",
+            model=obj.model,
+            api_key="",
+            label=obj.label,
+            source="user",
+            context_window=obj.context_window,
+        )
+        return context_window_for(provider)
+
+    def get_capabilities(self, obj: UserAIProvider) -> dict:
+        from plane.utils.ai_provider import model_capabilities
+
+        return model_capabilities(obj.model)
 
     def get_endpoint_reachable(self, obj: UserAIProvider) -> bool | None:
         # Only computed on the detail endpoint, where an explicit health check
