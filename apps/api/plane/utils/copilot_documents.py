@@ -340,11 +340,13 @@ def _decode_cursor(cursor: str) -> Optional[dict]:
 # ---------------------------------------------------------------------------
 
 
-def session_for(user, slug: str):
+def session_for(user, slug: str, *, create: bool = True):
     """The user's live copilot session in ``slug``, created if it does not exist.
 
-    Mirrors the attachment store: at most one active session per workspace, and
-    nothing is created when the workspace is missing (a unit stub, a bad slug).
+    Mirrors the attachment store: at most one active session per workspace.
+    ``create=False`` only reads — a *list* of documents must never create a
+    session as a side effect — and returns ``None`` when there is none (or when
+    the workspace is missing, a unit stub, a bad slug).
     """
     from plane.db.models import CopilotSession, Workspace
 
@@ -354,7 +356,7 @@ def session_for(user, slug: str):
     session = CopilotSession.objects.filter(
         user=user, workspace=workspace, is_archived=False, deleted_at__isnull=True
     ).first()
-    if session is None:
+    if session is None and create:
         session = CopilotSession.objects.create(workspace=workspace, user=user)
     return session
 
@@ -395,10 +397,14 @@ def register_text(user, slug: str, name: str, text: str) -> Optional[dict]:
 
 
 def session_documents(user, slug: str) -> list[dict]:
-    """The live session's documents, oldest first, as compact entries."""
+    """The live session's documents, oldest first, as compact entries.
+
+    Read-only: a list never creates a session. Returns ``[]`` when there is no
+    live session yet.
+    """
     from plane.db.models import CopilotDocument
 
-    session = session_for(user, slug)
+    session = session_for(user, slug, create=False)
     if session is None:
         return []
     return [document_entry(doc) for doc in CopilotDocument.objects.filter(session=session).order_by("created_at", "id")]

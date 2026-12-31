@@ -98,6 +98,7 @@ class TestCopilotResumeEndpoint:
             turn=None,
             decision=None,
             session_attachments=None,
+            session_documents=None,
             summary=None,
             imported_visuals=None,
         ):
@@ -408,6 +409,7 @@ class TestCopilotResumeEndpoint:
             turn=None,
             decision=None,
             session_attachments=None,
+            session_documents=None,
             summary=None,
         ):
             yield {"type": "text_delta", "text": "Done."}
