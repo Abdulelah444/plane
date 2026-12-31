@@ -95,8 +95,6 @@ export type TPageCommentThreadsContext = {
    * mounts (after a dedup "Comment" opened an existing thread). Cleared on use.
    */
   focusReplyThreadId: string | null;
-  /** Clear the reply-focus request once the composer has taken focus. */
-  clearReplyFocus: () => void;
   /** Collapse the expanded card without closing the thread. */
   collapseThreadCard: () => void;
   /** Whether the margin gutter (cards or markers) is shown; highlights stay when hidden. */
@@ -202,7 +200,6 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
   const [focusReplyThreadId, setFocusReplyThreadId] = useState<string | null>(null);
-  const clearReplyFocus = useCallback(() => setFocusReplyThreadId(null), []);
   const collapseThreadCard = useCallback(() => setExpandedThreadId(null), []);
   const [isGutterVisible, setGutterVisible] = useState(true);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
@@ -383,6 +380,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       setExpandedThreadId(threadId);
       setIsPanelOpen(true);
       markThreadRead(threadId);
+      // Keep a pending reply-focus only for the thread it targets.
+      setFocusReplyThreadId((current) => (current === threadId ? current : null));
     },
     [markThreadRead]
   );
@@ -427,12 +426,14 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
 
   const openThreads = useCallback(() => {
     setActiveThreadId(null);
+    setFocusReplyThreadId(null);
     setIsPanelOpen(true);
   }, []);
 
   const closeThread = useCallback(() => {
     setActiveThreadId(null);
     setExpandedThreadId(null);
+    setFocusReplyThreadId(null);
     setPendingSpot((current) => {
       if (current && current.kind === "spot") getEditor()?.removeCommentThread?.(current.threadId);
       return null;
@@ -1120,7 +1121,6 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       activeThreadId,
       expandedThreadId,
       focusReplyThreadId,
-      clearReplyFocus,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
@@ -1172,7 +1172,6 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       activeThreadId,
       expandedThreadId,
       focusReplyThreadId,
-      clearReplyFocus,
       collapseThreadCard,
       isGutterVisible,
       setGutterVisible,
