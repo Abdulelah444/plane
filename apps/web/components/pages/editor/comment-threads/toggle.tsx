@@ -21,7 +21,7 @@ export const PageCommentsToggle = observer(function PageCommentsToggle() {
   if (!threads) return null;
   const openCount = threads.getOpenThreadCount();
   const unreadCount = threads.unreadThreadIds.length;
-  const label = t("issue.comments.thread.panel.list_title");
+  const label = t("page_comments.panel.name");
   return (
     <>
       <button
@@ -29,7 +29,10 @@ export const PageCommentsToggle = observer(function PageCommentsToggle() {
         onClick={() => (threads.isPanelOpen ? threads.closeThread() : threads.openThreads())}
         aria-label={openCount > 0 ? `${label} (${openCount})` : label}
         aria-expanded={threads.isPanelOpen}
-        className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+        aria-pressed={threads.isPanelOpen}
+        className={`inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium hover:bg-surface-2 ${
+          threads.isPanelOpen ? "bg-surface-2 text-primary" : "text-tertiary hover:text-primary"
+        }`}
         data-testid="page-comments-toggle"
       >
         <span>{label}</span>

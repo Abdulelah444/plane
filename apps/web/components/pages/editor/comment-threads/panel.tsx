@@ -4,16 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react";
 // plane imports
 import {
-  ArrowLeftOutline,
   CheckDoneOutline,
   CloseOutline,
   DeleteOutline,
   DotOutline,
+  EditOutline,
   LinkOutline,
   MoreHorizontalOutline,
   RefreshOutline,
@@ -34,8 +34,6 @@ import { calculateTimeAgo, getFileURL, renderFormattedDate, renderFormattedTime 
 // components
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { CommentCreate } from "@/components/comments/comment-create";
-import type { TCommentQuote } from "@/components/comments/comment-create";
-import { QuoteChip } from "@/components/comments/quote-chip";
 import { LiteTextEditor } from "@/components/editor/lite-text";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
@@ -43,6 +41,7 @@ import { useUser } from "@/hooks/store/user";
 import { useUserPermissions } from "@/hooks/store/user";
 import { useWorkspace } from "@/hooks/store/use-workspace";
 import useSize from "@/hooks/use-window-size";
+import useLocalStorage from "@/hooks/use-local-storage";
 // local imports
 import { PageCommentReactions } from "./comment-reactions";
 import { useOptionalPageCommentThreads, usePageCommentThreads } from "./provider";
@@ -149,6 +148,65 @@ function ThreadMenu(props: { threadId: string; canDelete: boolean }) {
   );
 }
 
+/** The "..." menu on one comment: edit, delete, copy link and mark unread. */
+function CommentMenu(props: {
+  threadId: string;
+  canEdit: boolean;
+  canDelete: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const { threadId, canEdit, canDelete, onEdit, onDelete } = props;
+  const { t } = useTranslation();
+  const { copyThreadLink, markThreadUnread } = usePageCommentThreads();
+  if (!canEdit && !canDelete) return null;
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <span className="opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100">
+            <IconButton
+              icon={<Icon icon={MoreHorizontalOutline} />}
+              aria-label={t("common.options")}
+              variant="ghost"
+              size="xs"
+              data-testid="page-thread-comment-menu"
+            />
+          </span>
+        }
+      />
+      <MenuContent
+        side="bottom"
+        align="end"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        {canEdit && <MenuItem label={t("common.actions.edit")} icon={<Icon icon={EditOutline} />} onClick={onEdit} />}
+        {canDelete && (
+          <MenuItem
+            variant="danger"
+            label={t("common.remove")}
+            icon={<Icon icon={DeleteOutline} />}
+            onClick={onDelete}
+          />
+        )}
+        <MenuItem
+          label={t("issue.comments.thread.actions.copy_link")}
+          icon={<Icon icon={LinkOutline} />}
+          onClick={() => copyThreadLink(threadId)}
+        />
+        <MenuItem
+          label={t("issue.comments.thread.actions.mark_unread")}
+          icon={<Icon icon={DotOutline} />}
+          onClick={() => markThreadUnread(threadId)}
+        />
+      </MenuContent>
+    </Menu>
+  );
+}
+
 /** Whether the current user may delete a thread (its starter, or a project admin). */
 function useCanDeleteThread(threadId: string, workspaceSlug: string, projectId: string): boolean {
   const { allowPermissions } = useUserPermissions();
@@ -183,15 +241,12 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     hoverThread,
     closeThread,
     openThread,
-    openThreads,
     pendingQuotes,
     pendingSpot,
     removePendingQuote,
     getCommentsForThread,
     getThreads,
     getAnchorPositions,
-    isThreadResolved,
-    isThreadOrphaned,
     isThreadUnread,
     resolveThread,
     reopenThread,
@@ -235,6 +290,33 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     // Re-read when the document changes the list's threads can change with.
   }, [isPanelOpen, card, activeThreadId, getAnchorPositions]);
   const panelRef = useRef<HTMLElement | null>(null);
+
+  // The docked pane's width, persisted across sessions, resizable by dragging
+  // its left edge. A value clamped on render so a hand-edited value can't
+  // overflow a narrow window.
+  const { storedValue: storedPanelWidth, setValue: setPanelWidth } = useLocalStorage(
+    "plane.page-comments-panel-width",
+    380
+  );
+  const panelWidth = Math.min(Math.max(Number(storedPanelWidth) || 380, 300), 640);
+  const onResizeStart = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = panelWidth;
+      const onMove = (moveEvent: MouseEvent) => {
+        const next = Math.min(Math.max(startWidth + (startX - moveEvent.clientX), 300), 640);
+        setPanelWidth(next);
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    },
+    [panelWidth, setPanelWidth]
+  );
 
   // Focus the pane when it opens or the active thread changes, without
   // touching the document selection: Escape (below) closes the pane and
@@ -329,24 +411,25 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     hoverThread?.(threadId);
   };
 
+  // Counts for the filter tabs, over every thread regardless of the current
+  // filter or search. Computed from the raw summaries.
+  const filterCounts = useMemo(() => {
+    const all = getThreads();
+    return {
+      open: all.filter((thread) => !thread.resolved).length,
+      resolved: all.filter((thread) => thread.resolved).length,
+      mine: all.filter((thread) => thread.participantIds?.includes(currentUser?.id ?? "") ?? false).length,
+      mentions: all.filter((thread) =>
+        getCommentsForThread(thread.threadId).some((comment) =>
+          commentMentions(comment, currentUser?.id, currentUser?.display_name ?? "")
+        )
+      ).length,
+    };
+  }, [getThreads, getCommentsForThread, currentUser]);
+
   const title = (
     <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-3">
-      <div className="flex items-center gap-2 text-body-sm-medium text-primary">
-        {activeThreadId && (
-          <button
-            type="button"
-            aria-label={t("issue.comments.thread.panel.back")}
-            className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
-            onClick={() => openThreads()}
-            data-testid="page-thread-panel-back"
-          >
-            <ArrowLeftOutline className="size-4" />
-          </button>
-        )}
-        <span>
-          {activeThreadId ? t("issue.comments.thread.panel.title") : t("issue.comments.thread.panel.list_title")}
-        </span>
-      </div>
+      <span className="text-body-sm-medium text-primary">{t("page_comments.panel.name")}</span>
       <button
         type="button"
         aria-label={t("issue.comments.thread.panel.close")}
@@ -359,41 +442,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     </div>
   );
 
-  const threadId = activeThreadId ?? "";
-  const resolved = threadId ? isThreadResolved(threadId) : false;
-  const orphaned = threadId ? (isThreadOrphaned?.(threadId) ?? false) : false;
-
-  const body = threadId ? (
-    <PageThreadDetail
-      currentUserId={currentUser?.id}
-      workspaceId={workspaceId}
-      onRemove={(commentId) => {
-        if (destroyComment) void destroyComment(commentId);
-      }}
-      onUpdate={async (commentId, commentHtml) => {
-        if (updateComment) await updateComment(commentId, commentHtml);
-      }}
-      workspaceSlug={workspaceSlug}
-      projectId={projectId}
-      pageId={pageId}
-      disabled={disabled}
-      threadId={threadId}
-      comments={getCommentsForThread(threadId)}
-      resolved={resolved}
-      orphaned={orphaned}
-      onResolve={() => resolveThread(threadId)}
-      onReopen={() => reopenThread(threadId)}
-      onReveal={() => revealThread(threadId)}
-      selectionActions={composerSelectionActions}
-      autoFocusReply={focusReplyThreadId === threadId}
-      onSubmitComment={async (data) => {
-        // One reply path: the thread id is reused for every kind of thread
-        // (range or spot).
-        const comment = await submitComment(data, { threadId });
-        return comment?.id;
-      }}
-    />
-  ) : (
+  const body = (
     <div className="flex min-h-0 flex-1 flex-col">
       {!disabled && pendingQuotes.length > 0 && (
         <div className="border-b border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
@@ -455,22 +504,33 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               data-testid="page-thread-search"
             />
           </label>
-          <button
-            type="button"
-            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
-            onClick={() => setSort(sort === "position" ? "newest" : "position")}
-            aria-pressed={sort === "newest"}
-            title={t(`page_comments.sort.${sort}`)}
-            data-testid="page-thread-sort"
-            data-sort={sort}
-          >
-            {sort === "newest" ? (
-              <SortDescendingOutline className="size-3.5" aria-hidden />
-            ) : (
-              <SortAscendingOutline className="size-3.5" aria-hidden />
-            )}
-            <span className="hidden sm:inline">{t(`page_comments.sort.${sort}`)}</span>
-          </button>
+          <Menu>
+            <MenuTrigger
+              render={
+                <IconButton
+                  variant="ghost"
+                  size="xs"
+                  icon={<Icon icon={sort === "newest" ? SortDescendingOutline : SortAscendingOutline} />}
+                  aria-label={t("page_comments.sort.label")}
+                  data-testid="page-thread-sort"
+                  data-sort={sort}
+                />
+              }
+            />
+            <MenuContent side="bottom" align="end">
+              <MenuItem
+                label={t("page_comments.sort.position")}
+                icon={<Icon icon={SortAscendingOutline} />}
+                selected={sort === "position"}
+                onClick={() => setSort("position")}
+              />
+              <MenuItem
+                label={t("page_comments.sort.newest")}
+                icon={<Icon icon={SortDescendingOutline} />}
+                onClick={() => setSort("newest")}
+              />
+            </MenuContent>
+          </Menu>
         </div>
         <div className="flex gap-1 overflow-x-auto" role="tablist">
           {FILTERS.map((key) => (
@@ -479,13 +539,16 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
               type="button"
               role="tab"
               aria-selected={filter === key}
-              className={`rounded-sm px-2.5 py-1 text-body-xs-medium whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 rounded-sm px-2.5 py-1 text-body-xs-medium whitespace-nowrap ${
                 filter === key ? "bg-surface-2 text-primary" : "text-tertiary hover:text-primary"
               }`}
               onClick={() => setFilter(key)}
               data-testid={`page-thread-filter-${key}`}
             >
               {key === "mentions" ? t("page_comments.filters.mentions") : t(`issue.comments.thread.filters.${key}`)}
+              <span className="text-tertiary" data-testid={`page-thread-filter-${key}-count`}>
+                {filterCounts[key]}
+              </span>
             </button>
           ))}
         </div>
@@ -493,79 +556,44 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       <div className="flex-1 overflow-y-auto px-2 py-2" data-testid="page-thread-list">
         {threads.length === 0 ? (
           <p className="px-2 py-4 text-body-sm-regular text-tertiary" data-testid="page-thread-list-empty">
-            {t("issue.comments.thread.panel.list_empty")}
+            {query ? t("issue.comments.thread.panel.list_empty") : t("page_comments.panel.empty")}
           </p>
         ) : (
-          threads.map((thread) => (
-            <button
-              key={thread.threadId}
-              type="button"
-              className={`w-full rounded-md border p-2 text-left hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 ${
-                thread.threadId === activeThreadId ? "border-strong bg-surface-2" : "border-transparent"
-              } ${thread.orphaned ? "opacity-60" : ""}`}
-              aria-current={thread.threadId === activeThreadId ? "true" : undefined}
-              onClick={() => openThreadAndReveal(thread.threadId)}
-              onMouseEnter={() => onHoverThread?.(thread.threadId)}
-              onMouseLeave={() => onHoverThread?.(null)}
-              data-testid="page-thread-list-item"
-              data-thread-id={thread.threadId}
-              data-kind={thread.kind}
-              data-resolved={thread.resolved ? "true" : undefined}
-              data-orphaned={thread.orphaned ? "true" : undefined}
-            >
-              <span className="flex items-start gap-1.5">
-                {isThreadUnread(thread.threadId) && (
-                  <span
-                    className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent-primary"
-                    data-testid="page-thread-unread-dot"
-                    aria-label={t("page_comments.thread.unread")}
-                  />
-                )}
-                <span
-                  className="block min-w-0 flex-1 truncate text-body-sm-regular text-secondary"
-                  data-testid="page-thread-list-item-header"
-                >
-                  {threadLabel(thread, t)}
-                </span>
-                {thread.resolved && (
-                  <span
-                    className="inline-flex shrink-0 items-center gap-0.5 text-body-xs-medium text-tertiary"
-                    data-testid="page-thread-list-item-resolved"
-                  >
-                    <CheckDoneOutline className="size-3" aria-hidden />
-                    {t("issue.comments.thread.status.resolved")}
-                  </span>
-                )}
-              </span>
-              <span className="mt-1 flex items-center gap-1.5 text-body-xs-regular text-tertiary">
-                <span className="truncate text-primary" data-testid="page-thread-list-item-author">
-                  {thread.authorName}
-                </span>
-                {thread.createdAt && <CommentTime iso={thread.createdAt} testId="page-thread-list-item-time" />}
-                {thread.replyCount > 0 && (
-                  <span className="shrink-0" data-testid="page-thread-list-item-count">
-                    {thread.replyCount === 1
-                      ? t("page_comments.gutter.reply_one")
-                      : t("page_comments.gutter.reply_other", { count: thread.replyCount })}
-                  </span>
-                )}
-              </span>
-              <span
-                className={`mt-1 block truncate text-body-xs-regular text-tertiary ${thread.orphaned ? "opacity-60" : ""}`}
-                data-testid="page-thread-list-item-opening"
-              >
-                {thread.openingLine}
-              </span>
-              {thread.orphaned && (
-                <span
-                  className="mt-1 block truncate text-body-xs-regular text-tertiary"
-                  data-testid="page-thread-list-item-orphaned-note"
-                >
-                  {t("issue.comments.thread.panel.orphaned")}
-                </span>
-              )}
-            </button>
-          ))
+          <div className="flex flex-col gap-2">
+            {threads.map((thread) => (
+              <PageThreadListCard
+                key={thread.threadId}
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                pageId={pageId}
+                disabled={disabled}
+                row={thread}
+                isUnread={isThreadUnread(thread.threadId)}
+                expanded={thread.threadId === activeThreadId}
+                comments={getCommentsForThread(thread.threadId)}
+                selectionActions={composerSelectionActions}
+                currentUserId={currentUser?.id}
+                workspaceId={workspaceId}
+                autoFocusReply={focusReplyThreadId === thread.threadId}
+                onOpen={() => openThreadAndReveal(thread.threadId)}
+                onHover={() => onHoverThread?.(thread.threadId)}
+                onUnhover={() => onHoverThread?.(null)}
+                onResolve={() => resolveThread(thread.threadId)}
+                onReopen={() => reopenThread(thread.threadId)}
+                onReveal={() => revealThread(thread.threadId)}
+                onRemove={(commentId) => {
+                  if (destroyComment) void destroyComment(commentId);
+                }}
+                onUpdate={async (commentId, commentHtml) => {
+                  if (updateComment) await updateComment(commentId, commentHtml);
+                }}
+                onSubmitReply={async (data) => {
+                  const comment = await submitComment(data, { threadId: thread.threadId });
+                  return comment?.id;
+                }}
+              />
+            ))}
+          </div>
         )}
       </div>
     </div>
@@ -601,11 +629,20 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       ref={panelRef}
       role="complementary"
       tabIndex={-1}
-      className="shadow-lg relative z-20 flex h-full w-[380px] shrink-0 flex-col border-l border-subtle bg-surface-1 outline-none"
-      aria-label={t("issue.comments.thread.panel.list_title")}
+      className="shadow-lg relative z-20 flex h-full shrink-0 flex-col border-l border-subtle bg-surface-1 outline-none"
+      style={{ width: panelWidth }}
+      aria-label={t("page_comments.panel.name")}
       data-testid="page-thread-panel"
       data-variant="docked"
     >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t("page_comments.panel.resize")}
+        className="absolute top-0 left-0 -ml-px h-full w-1 cursor-ew-resize touch-none select-none"
+        onMouseDown={onResizeStart}
+        data-testid="page-thread-panel-resize"
+      />
       {title}
       {body}
     </aside>
@@ -697,7 +734,7 @@ function PageThreadComments(props: {
       );
     }
     return (
-      <div key={comment.id} className={rowClassName} data-testid="page-thread-comment">
+      <div key={comment.id} className={`${rowClassName} group/comment`} data-testid="page-thread-comment">
         <Avatar
           alt={commentName}
           fallback={commentName?.[0]?.toUpperCase()}
@@ -708,6 +745,17 @@ function PageThreadComments(props: {
           <span className="flex items-baseline gap-2">
             <span className="text-body-xs-medium text-primary">{commentName}</span>
             <CommentTime iso={comment.created_at} edited={Boolean(comment.edited_at)} />
+            {!disabled && (
+              <span className="ml-auto shrink-0">
+                <CommentMenu
+                  threadId={threadId}
+                  canEdit={comment.actor === currentUserId}
+                  canDelete={comment.actor === currentUserId}
+                  onEdit={() => setEditingCommentId(comment.id)}
+                  onDelete={() => onRemove(comment.id)}
+                />
+              </span>
+            )}
           </span>
           {editingCommentId === comment.id ? (
             <div className="pt-1" data-testid="page-thread-comment-edit">
@@ -757,32 +805,6 @@ function PageThreadComments(props: {
                   disabled={disabled}
                   onReact={(commentId, reaction) => threads.reactToComment(commentId, reaction, currentUserId ?? "")}
                 />
-              )}
-              {comment.actor === currentUserId && !disabled && (
-                <span className="mt-1 flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="text-body-xs-regular text-tertiary hover:text-primary"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setEditingCommentId(comment.id);
-                    }}
-                    data-testid="page-thread-comment-edit-button"
-                  >
-                    {t("common.actions.edit")}
-                  </button>
-                  <button
-                    type="button"
-                    className="text-body-xs-regular text-tertiary hover:text-primary"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onRemove(comment.id);
-                    }}
-                    data-testid="page-thread-comment-remove"
-                  >
-                    {t("common.remove")}
-                  </button>
-                </span>
               )}
             </>
           )}
@@ -981,10 +1003,6 @@ function PageCommentCard(props: {
     comments.some((comment) =>
       Boolean(comment.resolved_at ?? comment.anchors?.find((a) => a.thread_id === threadId)?.resolved_at)
     );
-  const anchor: TPageCommentAnchor | undefined = comments
-    .flatMap((comment) => comment.anchors ?? [])
-    .find((entry) => entry.thread_id === threadId);
-  const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
 
   const header = (
     <span className="flex items-center gap-2" data-testid="comment-card-header">
@@ -1110,10 +1128,8 @@ function PageCommentCard(props: {
               workspaceSlug={workspaceSlug}
               entityId={pageId}
               projectId={projectId}
-              quotes={quotes.length > 0 ? quotes : undefined}
               selectionActions={selectionActions}
-              onSubmitQuote={quotes.length > 0 ? async (data) => onSubmitComment(data) : undefined}
-              onSubmit={quotes.length > 0 ? undefined : onSubmitComment}
+              onSubmit={async (data) => onSubmitComment(data)}
             />
           </div>
         </div>
@@ -1136,6 +1152,10 @@ type TThreadRow = TPageThreadSummary & {
   spotContext: string;
   /** Index in the caller's list, the fallback order for threads with no position yet. */
   order: number;
+  /** The name of the latest reply's author (empty when there are no replies). */
+  lastReplyName: string;
+  /** Server timestamp of the latest reply (same as `lastActivityAt`). */
+  lastReplyAt: string;
 };
 
 const htmlToPlainText = (html: string): string =>
@@ -1230,6 +1250,7 @@ function buildThreadRows(args: {
     const anchor = comments
       .flatMap((comment) => comment.anchors ?? [])
       .find((entry) => entry.thread_id === thread.threadId);
+    const lastReply = comments.length > 1 ? comments[comments.length - 1] : undefined;
     rows.push({
       ...thread,
       authorName: getAuthorName(thread.authorId) || root?.actor_detail?.display_name || "",
@@ -1238,6 +1259,8 @@ function buildThreadRows(args: {
       openingLine: openingLineOf(root, deletedLabel),
       spotContext: spotContextOf(anchor),
       order,
+      lastReplyName: lastReply ? getAuthorName(lastReply.actor) || lastReply.actor_detail?.display_name || "" : "",
+      lastReplyAt: lastReply?.created_at ?? thread.lastActivityAt ?? "",
     });
   });
   rows.sort((a, b) => {
@@ -1256,173 +1279,267 @@ function buildThreadRows(args: {
   return rows;
 }
 
-/** The one list label: quoted text for a range, "At: <words around the spot>" for a spot. */
-function threadLabel(
-  thread: TThreadRow | TPageThreadSummary,
-  t: (key: string, params?: Record<string, unknown>) => string
-): string {
-  if (thread.kind === "spot") {
-    const context = "spotContext" in thread ? thread.spotContext : "";
-    return context ? t("page_comments.at_spot", { text: context }) : t("page_comments.labels.comment");
-  }
-  return thread.quotedText || t("page_comments.labels.comment");
-}
-
-function PageThreadDetail(props: {
-  currentUserId: string | undefined;
-  workspaceId: string;
-  onRemove: (commentId: string) => void;
-  onUpdate: (commentId: string, commentHtml: string) => Promise<void>;
+function PageThreadListCard(props: {
   workspaceSlug: string;
   projectId: string;
   pageId: string;
   disabled: boolean;
-  threadId: string;
+  row: TThreadRow;
+  isUnread: boolean;
+  expanded: boolean;
   comments: TPageComment[];
-  resolved: boolean;
-  orphaned: boolean;
+  selectionActions?: TEditorSelectionActions;
+  currentUserId: string | undefined;
+  workspaceId: string;
+  /** Whether the reply composer must take focus on mount (a dedup "Comment" opened this thread). */
+  autoFocusReply: boolean;
+  onOpen: () => void;
+  onHover: () => void;
+  onUnhover: () => void;
   onResolve: () => void;
   onReopen: () => void;
   onReveal: () => void;
-  /** The one reply path: the provider anchors it on this thread (range or spot). */
-  onSubmitComment: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
-  /** What the reply composer's selection bar offers besides "Ask copilot". */
-  selectionActions?: TEditorSelectionActions;
-  /** Whether the reply composer must take focus on mount (a dedup "Comment" opened this thread). */
-  autoFocusReply?: boolean;
+  onRemove: (commentId: string) => void;
+  onUpdate: (commentId: string, commentHtml: string) => Promise<void>;
+  onSubmitReply: (data: Partial<Omit<TIssueComment, "anchors">>) => Promise<string | undefined>;
 }) {
   const {
-    currentUserId,
-    workspaceId,
-    onRemove,
-    onUpdate,
     workspaceSlug,
     projectId,
     pageId,
     disabled,
-    threadId,
+    row,
+    isUnread,
+    expanded,
     comments,
-    resolved,
-    orphaned,
+    selectionActions,
+    currentUserId,
+    workspaceId,
+    autoFocusReply,
+    onOpen,
+    onHover,
+    onUnhover,
     onResolve,
     onReopen,
     onReveal,
-    onSubmitComment,
-    selectionActions,
-    autoFocusReply = false,
+    onRemove,
+    onUpdate,
+    onSubmitReply,
   } = props;
   const { t } = useTranslation();
   const { getUserDetails } = useMember();
-  const canDeleteThread = useCanDeleteThread(threadId, workspaceSlug, projectId);
-  const anchor: TPageCommentAnchor | undefined = comments
-    .flatMap((comment) => comment.anchors ?? [])
-    .find((entry) => entry.thread_id === threadId);
-  const quotes: TCommentQuote[] = anchor?.quoted_text ? [{ threadId, text: anchor.quoted_text }] : [];
+  const canDeleteThread = useCanDeleteThread(row.threadId, workspaceSlug, projectId);
+
   // Who and when resolved the thread (recorded on the anchor / comment).
-  const resolvedAt = anchor?.resolved_at ?? comments.find((comment) => comment.resolved_at)?.resolved_at ?? null;
-  const resolvedById = anchor?.resolved_by ?? comments.find((comment) => comment.resolved_by)?.resolved_by ?? null;
+  const resolvedAt =
+    comments.find((comment) => comment.resolved_at)?.resolved_at ??
+    comments.flatMap((comment) => comment.anchors ?? []).find((anchor) => anchor.resolved_at)?.resolved_at ??
+    null;
+  const resolvedById =
+    comments.find((comment) => comment.resolved_by)?.resolved_by ??
+    comments.flatMap((comment) => comment.anchors ?? []).find((anchor) => anchor.resolved_by)?.resolved_by ??
+    null;
   const resolver = resolvedById ? getUserDetails(resolvedById) : undefined;
   const resolverName = resolver?.display_name ?? "";
-  // Replies after the first comment, shown consistently as "N replies".
-  const replyCount = Math.max(0, comments.length - 1);
 
-  // The reply composer takes focus on mount when a dedup "Comment" opened this
-  // thread (passed as `autoFocus` to CommentCreate below). The request is
-  // cleared by the provider when the panel closes or another thread opens, so
-  // a later re-render cannot yank focus back into the composer.
+  const quotedText = row.kind === "range" ? row.quotedText : "";
+
+  const header = (
+    <span className="flex min-w-0 items-center gap-2" data-testid="page-thread-list-item-header">
+      {isUnread && (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-accent-primary"
+          data-testid="page-thread-unread-dot"
+          aria-label={t("page_comments.thread.unread")}
+        />
+      )}
+      <Avatar
+        alt={row.authorName}
+        fallback={row.authorName?.[0]?.toUpperCase()}
+        size="2xs"
+        src={(() => {
+          const member = getUserDetails(row.authorId);
+          return member?.avatar_url ? getFileURL(member.avatar_url) : undefined;
+        })()}
+      />
+      <span
+        className="min-w-0 flex-1 truncate text-body-xs-medium text-primary"
+        data-testid="page-thread-list-item-author"
+      >
+        {row.authorName}
+      </span>
+      <span className="shrink-0 text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-time">
+        <CommentTime iso={row.createdAt} testId="page-thread-list-item-time-value" />
+      </span>
+      {!expanded && (
+        <button
+          type="button"
+          className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1.5 py-0.5 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (row.resolved) onReopen();
+            else onResolve();
+          }}
+          data-testid="page-thread-list-item-resolve"
+        >
+          {row.resolved ? (
+            <>
+              <RefreshOutline className="size-3.5" />
+              {t("issue.comments.thread.actions.reopen")}
+            </>
+          ) : (
+            <>
+              <CheckDoneOutline className="size-3.5" />
+              {t("issue.comments.thread.actions.resolve")}
+            </>
+          )}
+        </button>
+      )}
+      <ThreadMenu threadId={row.threadId} canDelete={canDeleteThread} />
+    </span>
+  );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {anchor?.quoted_text ? (
-        <div className="px-4 pt-3" data-testid="page-thread-panel-quote">
-          <QuoteChip text={anchor.quoted_text} onClick={onReveal} />
-        </div>
-      ) : (
-        <div className="px-4 pt-3 text-body-xs-medium text-tertiary" data-testid="page-thread-panel-kind">
-          {t("page_comments.labels.comment")}
-        </div>
-      )}
-      {orphaned && (
-        <div
-          className="mx-4 mt-3 rounded-sm border border-subtle bg-surface-2 px-3 py-2 text-body-xs-regular text-tertiary"
-          data-testid="page-thread-orphaned"
-        >
-          {t("issue.comments.thread.panel.orphaned")}
-        </div>
-      )}
-      <div className="flex items-center justify-between gap-2 px-4 pt-3">
-        {resolved ? (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a card that opens on click; role/tabIndex/keydown are set below
+    <div
+      className={`rounded-md border text-left ${
+        row.resolved ? "border-subtle bg-surface-2/50" : "border-strong bg-surface-1"
+      } ${expanded ? "shadow-sm" : "cursor-pointer hover:border-strong hover:bg-surface-2"} ${
+        row.orphaned ? "opacity-60" : ""
+      }`}
+      role={expanded ? "group" : "button"}
+      aria-expanded={expanded ? undefined : false}
+      tabIndex={expanded ? undefined : 0}
+      onClick={expanded ? undefined : onOpen}
+      onKeyDown={
+        expanded
+          ? undefined
+          : (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onOpen();
+              }
+            }
+      }
+      onMouseEnter={onHover}
+      onMouseLeave={onUnhover}
+      data-testid="page-thread-list-item"
+      data-thread-id={row.threadId}
+      data-kind={row.kind}
+      data-resolved={row.resolved ? "true" : undefined}
+      data-orphaned={row.orphaned ? "true" : undefined}
+      data-expanded={expanded ? "true" : undefined}
+    >
+      <div className="flex flex-col gap-1 px-2.5 py-2">
+        {quotedText && (
           <button
             type="button"
-            onClick={onReopen}
-            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
-            data-testid="page-thread-reopen"
+            className="line-clamp-2 border-l-2 border-strong pl-2 text-left text-body-xs-regular text-secondary hover:text-primary"
+            onClick={(event) => {
+              event.stopPropagation();
+              onReveal();
+            }}
+            data-testid="page-thread-list-item-quote"
           >
-            <RefreshOutline className="size-3.5" />
-            {t("issue.comments.thread.actions.reopen")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={onResolve}
-            className="inline-flex items-center gap-1 rounded-sm px-2 py-1 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
-            data-testid="page-thread-resolve"
-          >
-            <CheckDoneOutline className="size-3.5" />
-            {t("issue.comments.thread.actions.resolve")}
+            {quotedText}
           </button>
         )}
-        <div className="flex items-center gap-2">
-          {replyCount > 0 && (
-            <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-reply-count">
-              {replyCount === 1
-                ? t("page_comments.gutter.reply_one")
-                : t("page_comments.gutter.reply_other", { count: replyCount })}
-            </span>
-          )}
-          <ThreadMenu threadId={threadId} canDelete={canDeleteThread} />
-        </div>
-      </div>
-      {resolved && (
-        <div
-          className="flex items-baseline gap-1 px-4 text-body-xs-regular text-tertiary"
-          data-testid="page-thread-resolved-info"
+        {!quotedText && row.kind === "spot" && row.spotContext && (
+          <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-spot">
+            {t("page_comments.at_spot", { text: row.spotContext })}
+          </span>
+        )}
+        <span className="flex items-center gap-2">{header}</span>
+        <span
+          className={`block text-body-xs-regular text-secondary ${expanded ? "" : "line-clamp-1"}`}
+          data-testid="page-thread-list-item-opening"
         >
-          <span>{t("page_comments.thread.resolved_by", { name: resolverName || t("notification.unknown_user") })}</span>
-          {resolvedAt && <CommentTime iso={resolvedAt} testId="page-thread-resolved-time" />}
+          {row.openingLine}
+        </span>
+        {row.replyCount > 0 && !expanded && (
+          <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-count">
+            {row.replyCount === 1
+              ? t("page_comments.gutter.reply_one")
+              : t("page_comments.gutter.reply_other", { count: row.replyCount })}
+            {row.lastReplyName && (
+              <>
+                {" · "}
+                <span data-testid="page-thread-list-item-last-from">
+                  {t("page_comments.thread.last_from", { name: row.lastReplyName })}
+                </span>
+                {row.lastReplyAt && <CommentTime iso={row.lastReplyAt} testId="page-thread-list-item-last-time" />}
+              </>
+            )}
+          </span>
+        )}
+        {resolvedAt && row.resolved && (
+          <span className="text-body-xs-regular text-tertiary" data-testid="page-thread-resolved-info">
+            {t("page_comments.thread.resolved_by", { name: resolverName || t("notification.unknown_user") })}
+            <CommentTime iso={resolvedAt} testId="page-thread-resolved-time" />
+          </span>
+        )}
+        {row.orphaned && (
+          <span className="block text-body-xs-regular text-tertiary" data-testid="page-thread-list-item-orphaned-note">
+            {t("issue.comments.thread.panel.orphaned")}
+          </span>
+        )}
+      </div>
+      {expanded && (
+        <div
+          className="flex flex-col gap-1 border-t border-subtle px-2.5 py-2"
+          data-testid="page-thread-list-item-expanded"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-body-xs-medium text-tertiary hover:bg-surface-2 hover:text-primary"
+              onClick={row.resolved ? onReopen : onResolve}
+              data-testid="page-thread-resolve"
+            >
+              {row.resolved ? (
+                <>
+                  <RefreshOutline className="size-3.5" />
+                  {t("issue.comments.thread.actions.reopen")}
+                </>
+              ) : (
+                <>
+                  <CheckDoneOutline className="size-3.5" />
+                  {t("issue.comments.thread.actions.resolve")}
+                </>
+              )}
+            </button>
+          </div>
+          <PageThreadComments
+            threadId={row.threadId}
+            comments={comments}
+            currentUserId={currentUserId}
+            workspaceId={workspaceId}
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            pageId={pageId}
+            disabled={disabled}
+            variant="pane"
+            onUpdate={onUpdate}
+            onRemove={onRemove}
+          />
         </div>
       )}
-      <div className={`flex-1 overflow-y-auto px-3 py-2 ${orphaned ? "opacity-60" : ""}`}>
-        {comments.length === 0 ? (
-          <p className="px-2 py-4 text-body-sm-regular text-tertiary">{t("issue.comments.thread.panel.empty")}</p>
-        ) : null}
-        <PageThreadComments
-          key={threadId}
-          threadId={threadId}
-          comments={comments}
-          currentUserId={currentUserId}
-          workspaceId={workspaceId}
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          pageId={pageId}
-          disabled={disabled}
-          variant="pane"
-          onUpdate={onUpdate}
-          onRemove={onRemove}
-        />
-      </div>
-      {!disabled && (
-        <div className="border-t border-subtle px-2 py-2" data-testid="page-thread-panel-composer">
+      {expanded && !disabled && (
+        // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- stopPropagation wrapper
+        <div
+          className="border-t border-subtle px-2 py-2"
+          data-testid="page-thread-panel-composer"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
           <CommentCreate
             workspaceSlug={workspaceSlug}
-            entityId={props.pageId}
+            entityId={pageId}
             projectId={projectId}
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- a dedup "Comment" opens this thread ready to reply
             autoFocus={autoFocusReply}
-            quotes={quotes.length > 0 ? quotes : undefined}
             selectionActions={selectionActions}
-            onSubmitQuote={quotes.length > 0 ? async (data) => onSubmitComment(data) : undefined}
-            onSubmit={quotes.length > 0 ? undefined : onSubmitComment}
+            onSubmit={async (data) => onSubmitReply(data)}
           />
         </div>
       )}
