@@ -263,6 +263,9 @@ export type TCopilotTurnPart = {
   callId?: string;
   /** The tool that ran: set so the panel can hide an internal one. */
   tool?: string;
+  /** A stored document this step read, and the section it highlighted. */
+  documentId?: string;
+  section?: string;
   /** What that call was asked to do, and what it returned — shown on click. */
   arguments?: Record<string, unknown>;
   result?: Record<string, unknown>;
@@ -1372,6 +1375,8 @@ export class CopilotStore implements ICopilotStore {
       const line = upgraded ? this.stepForCall(turn, e.call_id) : this.lastStep(turn);
       if (line && e.call_id) line.callId = e.call_id;
       if (line && e.tool) line.tool = e.tool;
+      if (line && e.document_id) line.documentId = e.document_id;
+      if (line && e.section) line.section = e.section;
     } else if (e.type === "tool_call_proposed" && e.action) {
       turn.actions.push({
         ...e.action,

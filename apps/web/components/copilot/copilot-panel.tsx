@@ -544,6 +544,21 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     () => sessionDocuments.find((doc) => doc.id === openDocumentId) ?? null,
     [sessionDocuments, openDocumentId]
   );
+  // The outline section the turn is reading right now, derived from the latest
+  // document-read step, so the View pane highlights the part being read.
+  const activeDocumentSection = useMemo(() => {
+    if (!openDocument) return null;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const parts = turns[i].parts ?? [];
+      for (let j = parts.length - 1; j >= 0; j -= 1) {
+        const part = parts[j];
+        if (part.kind === "step" && part.documentId === openDocument.id && part.section) {
+          return part.section;
+        }
+      }
+    }
+    return null;
+  }, [openDocument, turns]);
   // Entities the user @-mentioned in this message; sent as context layers.
   const [mentions, setMentions] = useState<TCopilotMention[]>([]);
   // The temporary composer feature flag (default ON) until the unified settings model lands.
@@ -1445,20 +1460,30 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                 <p className="text-caption-sm-regular text-tertiary">{t("copilot.panel.no_document_sections")}</p>
               ) : (
                 <ol className="flex flex-col gap-0.5 overflow-y-auto">
-                  {openDocument.outline.map((section) => (
-                    <li
-                      key={section.id}
-                      className="flex items-baseline justify-between gap-2 text-caption-sm-regular text-secondary"
-                    >
-                      <span className="min-w-0 truncate">
-                        <span className="font-mono mr-1.5 text-tertiary">{section.id}</span>
-                        {section.name}
-                      </span>
-                      <span className="shrink-0 text-tertiary">
-                        {t("copilot.panel.char_count", { count: section.size.toLocaleString() })}
-                      </span>
-                    </li>
-                  ))}
+                  {openDocument.outline.map((section) => {
+                    const isActive =
+                      activeDocumentSection !== null &&
+                      (section.id === activeDocumentSection || section.name === activeDocumentSection);
+                    return (
+                      <li
+                        key={section.id}
+                        data-testid="copilot-document-section"
+                        data-active={isActive || undefined}
+                        className={cn(
+                          "flex items-baseline justify-between gap-2 rounded-sm px-1 text-caption-sm-regular text-secondary",
+                          isActive && "bg-accent-subtle text-primary"
+                        )}
+                      >
+                        <span className="min-w-0 truncate">
+                          <span className="font-mono mr-1.5 text-tertiary">{section.id}</span>
+                          {section.name}
+                        </span>
+                        <span className="shrink-0 text-tertiary">
+                          {t("copilot.panel.char_count", { count: section.size.toLocaleString() })}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </div>
