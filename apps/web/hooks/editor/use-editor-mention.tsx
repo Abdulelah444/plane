@@ -56,6 +56,8 @@ export const useEditorMention = (args: TArgs) => {
               entity_identifier: user.member__id,
               entity_name: "user_mention",
               title: user.member__display_name,
+              // Email tells two people with the same display name apart.
+              subTitle: user.member__email,
             }));
             suggestionSections.push({
               key: "users",

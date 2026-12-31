@@ -379,6 +379,42 @@ describe("PageCommentPanel", () => {
     ]);
   });
 
+  it("Mentions me matches a mention node by entity_identifier, not its transaction id", async () => {
+    // A mention is stored as `<mention-component id="<uuid>" entity_identifier="<user id>">`.
+    // The filter must match `entity_identifier` (the user id); `id` is a random
+    // transaction UUID and never equals the user id.
+    panel.threads = [
+      {
+        threadId: "m1",
+        kind: "range",
+        quotedText: "Mentioned",
+        authorId: "u2",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        participantIds: ["u2"],
+      },
+    ];
+    panel.comments = {
+      m1: [
+        makeComment("c1", "m1", "", {
+          actor: "u2",
+          comment_stripped: "",
+          comment_html:
+            '<p><mention-component id="9f3c1a2b-0000-4000-8000-000000000000" entity_identifier="u1" entity_name="user_mention"></mention-component> you there bruv?</p>',
+        }),
+      ],
+    };
+    const user = userEvent.setup();
+    renderPanel();
+
+    await user.click(screen.getByTestId("page-thread-filter-mentions"));
+
+    expect(screen.getAllByTestId("page-thread-list-item").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "m1",
+    ]);
+  });
+
   it("searches over comment text and quotes", async () => {
     panel.threads = [
       {
@@ -635,6 +671,16 @@ describe("PageCommentPanel", () => {
     expect(panel.hoverThread).toHaveBeenCalledWith("s1");
     await user.unhover(screen.getByTestId("page-thread-list-item"));
     expect(panel.hoverThread).toHaveBeenCalledWith(null);
+  });
+
+  it("shows the reply count in the thread detail", () => {
+    panel.activeThreadId = "r1";
+    panel.comments = {
+      r1: [makeComment("c1", "r1", "First"), makeComment("c2", "r1", "Reply", { actor: "u2" })],
+    };
+    renderPanel();
+
+    expect(screen.getByTestId("page-thread-reply-count").textContent).toBe("1 reply");
   });
 
   it("shows the quote chip for a range thread detail", () => {
