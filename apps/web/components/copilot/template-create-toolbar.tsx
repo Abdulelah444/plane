@@ -17,13 +17,15 @@ import {
   DialogMain,
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
-import { TemplateService } from "@plane/services";
+import { TemplateGenerationService, TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
 import { TemplateGenerationPanel } from "./template-generation-panel";
 import { mergeGeneratedSections, templateSectionsToHtml } from "./template-section-html";
+import { generationTracker } from "@/store/generation-tracker.store";
 
 const templateService = new TemplateService();
+const generationService = new TemplateGenerationService();
 
 const isUntouched = (html: string | undefined): boolean => !html || html === "" || html === "<p></p>";
 
@@ -31,10 +33,14 @@ type Props = {
   workspaceSlug: string;
   projectId: string | null;
   kind: TProjectTemplateKind;
+  /** The work item id, empty for a new, unsaved item. */
+  targetId?: string;
   /** The current description HTML, to decide replace vs append. */
   currentHtml: string | undefined;
   /** The live editor HTML at Accept time (the user may have typed since mount). */
   getCurrentHtml: () => string;
+  /** The live title, kept as a draft for a run on a new, unsaved item. */
+  getCurrentTitle?: () => string;
   /** Auto-select and apply the default template when a new item opens. */
   autoApply?: boolean;
   /** Called with the final HTML to write into the description. */
@@ -42,7 +48,17 @@ type Props = {
 };
 
 export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(props: Props) {
-  const { workspaceSlug, projectId, kind, currentHtml, getCurrentHtml, autoApply = false, onApply } = props;
+  const {
+    workspaceSlug,
+    projectId,
+    kind,
+    targetId,
+    currentHtml,
+    getCurrentHtml,
+    getCurrentTitle,
+    autoApply = false,
+    onApply,
+  } = props;
   const key = projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null;
   const { data } = useSWR(key, () =>
     projectId ? templateService.list(workspaceSlug, projectId, kind) : Promise.resolve([] as TProjectTemplate[])
@@ -53,8 +69,13 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
   // A suggestion waiting for Accept / Discard (fill-from-document result).
   // HTML waiting for Replace / Append / Cancel.
   const [pendingHtml, setPendingHtml] = useState<string | null>(null);
+  // The run to reopen when "Fill from document" is pressed (an unfinished or
+  // unaccepted run for this target), instead of a blank form.
+  const [reopenRunId, setReopenRunId] = useState<string | null>(null);
 
   const templates = data ?? [];
+
+  const targetKind = targetId ? "issue" : "new_issue";
 
   // Auto-select and apply the default template once, when the item is new and
   // the description is still untouched.
@@ -68,6 +89,21 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     onApply(templateSectionsToHtml(defaultTemplate));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoApply, templates, selectedId, currentHtml, onApply]);
+
+  // A click on the indicator asks this host to reopen a run: if the run belongs
+  // to this target, open the panel on it (and clear the request).
+  useEffect(() => {
+    const runId = generationTracker.reopenRunId;
+    if (!runId || !projectId) return;
+    const tracked = generationTracker.find(runId);
+    if (!tracked) return;
+    // Only this target's runs: a page run is reopened by the page host.
+    if (tracked.origin === "page") return;
+    generationTracker.clearReopen();
+    setSelectedId(tracked.templateId);
+    setReopenRunId(runId);
+    setIsFilling(true);
+  }, [projectId]);
 
   const apply = (html: string) => {
     if (isUntouched(currentHtml)) {
@@ -112,7 +148,30 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
             size="md"
             stretch="auto"
             label={isFilling ? "Close" : "Fill from document"}
-            onClick={() => setIsFilling((value) => !value)}
+            onClick={() => {
+              if (isFilling) {
+                setIsFilling(false);
+                setReopenRunId(null);
+                return;
+              }
+              // Opening "Fill from document" on something with an unfinished or
+              // unaccepted run shows that run, not a blank form.
+              if (projectId) {
+                void generationService
+                  .list(workspaceSlug, projectId, selectedId, targetKind, targetId ?? "")
+                  .then((runs) => {
+                    setReopenRunId(runs[0]?.id ?? null);
+                    setIsFilling(true);
+                    return runs;
+                  })
+                  .catch(() => {
+                    setReopenRunId(null);
+                    setIsFilling(true);
+                  });
+              } else {
+                setIsFilling(true);
+              }
+            }}
           />
         )}
       </div>
@@ -123,7 +182,18 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
           projectId={projectId ?? ""}
           templateId={selectedId}
           templateName={templates.find((candidate) => candidate.id === selectedId)?.name}
-          onClose={() => setIsFilling(false)}
+          targetKind={targetKind}
+          targetId={targetId}
+          initialRunId={reopenRunId ?? undefined}
+          getDraft={
+            targetKind === "new_issue"
+              ? () => ({ title: getCurrentTitle?.() ?? "", html: getCurrentHtml() })
+              : undefined
+          }
+          onClose={() => {
+            setIsFilling(false);
+            setReopenRunId(null);
+          }}
           onAccept={({ run, useGenerated, discarded }) => {
             // Merge into the live description in one write: free text stays on
             // top, typed sections keep their text unless replaced, discarded and

@@ -15,6 +15,8 @@ const service = vi.hoisted(() => ({
   stop: vi.fn(),
   regenerateSection: vi.fn(),
   regenerateDependants: vi.fn(),
+  list: vi.fn(),
+  resolve: vi.fn(),
 }));
 
 vi.mock("@plane/services", async (importOriginal) => {
@@ -27,12 +29,16 @@ vi.mock("@plane/services", async (importOriginal) => {
       stop = service.stop;
       regenerateSection = service.regenerateSection;
       regenerateDependants = service.regenerateDependants;
+      list = service.list;
+      resolve = service.resolve;
     },
   };
 });
 
 // The panel follows its run outside itself; the tracker talks to the service too.
-vi.mock("@/store/generation-tracker.store", () => ({ generationTracker: { start: vi.fn(), update: vi.fn() } }));
+vi.mock("@/store/generation-tracker.store", () => ({
+  generationTracker: { start: vi.fn(), update: vi.fn(), stop: vi.fn() },
+}));
 
 // The window reads the workspace id for the read-only editor; without a workspace
 // the draft is not rendered, which is what these tests exercise.
@@ -117,6 +123,8 @@ const openFinishedRun = async () => {
 describe("template generation window outcomes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    service.list.mockResolvedValue([]);
+    service.resolve.mockResolvedValue(RUN);
   });
 
   it("lists every section with its status word", async () => {

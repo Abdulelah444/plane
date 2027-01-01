@@ -30,6 +30,14 @@ export type TGenerationRun = {
   source_chars: number;
   source_truncated: boolean;
   source_limit: number;
+  /** The pasted/uploaded source, kept with the run and shown again on return. */
+  source_text: string;
+  target_kind: "issue" | "page" | "new_issue";
+  target_id: string;
+  draft_html: string;
+  draft_title: string;
+  /** "" while waiting, "accepted" or "dismissed" once the person settled it. */
+  resolution: "" | "accepted" | "dismissed";
   error: string;
   sections: TGenerationSection[];
   checks?: { section?: string; message: string }[];
@@ -56,8 +64,10 @@ export class TemplateGenerationService extends APIService {
     data: {
       source?: string;
       file?: File;
-      target_kind?: "issue" | "page";
+      target_kind?: "issue" | "page" | "new_issue";
       target_id?: string;
+      draft_html?: string;
+      draft_title?: string;
     }
   ): Promise<TGenerationRun> {
     const form = new FormData();
@@ -65,6 +75,8 @@ export class TemplateGenerationService extends APIService {
     else if (data.source) form.append("source", data.source);
     if (data.target_kind) form.append("target_kind", data.target_kind);
     if (data.target_id) form.append("target_id", data.target_id);
+    if (data.draft_html) form.append("draft_html", data.draft_html);
+    if (data.draft_title) form.append("draft_title", data.draft_title);
 
     return this.post(this.base(workspaceSlug, projectId, templateId) + "/", form, {
       headers: { "Content-Type": "multipart/form-data" },
@@ -72,6 +84,40 @@ export class TemplateGenerationService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data ?? { error: "The generation could not start." };
+      });
+  }
+
+  /**
+   * List a target's unfinished or unaccepted runs, newest first. This is how the
+   * UI finds a run to reopen after a close, minimise, reload or navigation.
+   */
+  async list(
+    workspaceSlug: string,
+    projectId: string,
+    templateId: string,
+    targetKind: "issue" | "page" | "new_issue",
+    targetId: string
+  ): Promise<TGenerationRun[]> {
+    const query = new URLSearchParams({ target_kind: targetKind, target_id: targetId });
+    return this.get(`${this.base(workspaceSlug, projectId, templateId)}/list/?${query}`)
+      .then((response) => response?.data?.runs ?? [])
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The runs could not be read." };
+      });
+  }
+
+  /** Accept or dismiss a finished run, so it stops waiting for the person. */
+  async resolve(
+    workspaceSlug: string,
+    projectId: string,
+    templateId: string,
+    generationId: string,
+    action: "accepted" | "dismissed"
+  ): Promise<TGenerationRun> {
+    return this.post(`${this.base(workspaceSlug, projectId, templateId)}/${generationId}/resolve/`, { action })
+      .then((response) => response?.data)
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The run could not be settled." };
       });
   }
 

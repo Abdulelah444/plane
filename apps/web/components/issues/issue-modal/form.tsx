@@ -396,8 +396,10 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
               workspaceSlug={workspaceSlug?.toString() ?? ""}
               projectId={projectId ?? null}
               kind="task"
+              targetId={data?.id}
               currentHtml={data?.description_html}
               getCurrentHtml={() => editorRef.current?.getDocument().html ?? ""}
+              getCurrentTitle={() => watch("name") ?? ""}
               autoApply={!data?.id}
               onApply={(html) => {
                 editorRef.current?.setEditorValue(html);

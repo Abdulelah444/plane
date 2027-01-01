@@ -33,6 +33,9 @@ export type TTrackedRun = {
  */
 const STALE_AFTER_MS = 3 * 60 * 1000;
 
+/** The localStorage key that keeps a run's identity across a full reload. */
+const STORAGE_KEY = "plane.template-generation.runs";
+
 /**
  * Generation runs that outlive their panel.
  *
@@ -48,6 +51,7 @@ export class GenerationTrackerStore {
     makeObservable(this, {
       tracked: observable,
       staleNotice: observable,
+      reopenRunId: observable,
       dismissNotice: action,
       // These must be computed: an observer re-renders on a dependency change,
       // and a plain getter that builds a fresh object every call does not tell
@@ -58,6 +62,9 @@ export class GenerationTrackerStore {
       start: action,
       update: action,
       stop: action,
+      restore: action,
+      requestReopen: action,
+      clearReopen: action,
     });
   }
 
@@ -66,6 +73,10 @@ export class GenerationTrackerStore {
   private lastChange = new Map<string, number>();
   /** Set when a run was dropped as stale, so the UI can say why. */
   staleNotice: string | null = null;
+
+  /** A run the user asked to reopen (a click on the indicator). The host that
+   * owns that run reads this and opens its panel on it, then clears it. */
+  reopenRunId: string | null = null;
 
   get isGenerating(): boolean {
     return this.tracked.some((item) => item.run?.status === "running" || item.run?.status === "pending");
@@ -98,6 +109,7 @@ export class GenerationTrackerStore {
     this.lastChange.set(run.runId, Date.now());
     const timer = setInterval(() => void this.poll(run), 1500);
     this.timers.set(run.runId, timer);
+    this.persist();
   };
 
   update = (runId: string, next: TGenerationRun) => {
@@ -113,6 +125,7 @@ export class GenerationTrackerStore {
       const last = this.lastChange.get(runId) ?? Date.now();
       if (Date.now() - last > STALE_AFTER_MS) this.dropStale(runId);
     }
+    this.persist();
   };
 
   /** Stop following a run that has stopped making progress. */
@@ -121,6 +134,7 @@ export class GenerationTrackerStore {
     this.lastChange.delete(runId);
     this.staleNotice = "That generation stopped responding and is no longer being followed.";
     this.tracked = this.tracked.filter((item) => item.runId !== runId);
+    this.persist();
   }
 
   /** Stop following a run and forget it. */
@@ -128,10 +142,68 @@ export class GenerationTrackerStore {
     this.clearTimer(runId);
     this.lastChange.delete(runId);
     this.tracked = this.tracked.filter((item) => item.runId !== runId);
+    this.persist();
   };
 
   dismissNotice = () => {
     this.staleNotice = null;
+  };
+
+  /** Ask the host that owns a run to reopen its panel on it. */
+  requestReopen = (runId: string) => {
+    this.reopenRunId = runId;
+  };
+
+  clearReopen = () => {
+    this.reopenRunId = null;
+  };
+
+  /**
+   * Restore runs from a previous page load and re-fetch them from the server.
+   *
+   * A full reload empties memory, but the run lives on the server. The stored
+   * identities are re-read here and each run re-fetched, so the indicator comes
+   * back and a click reopens the same run. Runs that no longer exist (accepted,
+   * dismissed, or cleaned up) are dropped.
+   */
+  restore = () => {
+    const stored = this.readStored();
+    for (const item of stored) {
+      if (this.tracked.some((existing) => existing.runId === item.runId)) continue;
+      this.tracked = [...this.tracked, { ...item, run: null }];
+      this.lastChange.set(item.runId, Date.now());
+      const timer = setInterval(() => void this.poll({ ...item, run: null }), 1500);
+      this.timers.set(item.runId, timer);
+      void this.poll({ ...item, run: null });
+    }
+  };
+
+  private persist = () => {
+    if (typeof window === "undefined") return;
+    try {
+      const stored = this.tracked.map(({ workspaceSlug, projectId, templateId, runId, origin }) => ({
+        workspaceSlug,
+        projectId,
+        templateId,
+        runId,
+        origin,
+      }));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+    } catch {
+      // localStorage can be unavailable (private mode); the run still lives on the server.
+    }
+  };
+
+  private readStored = (): TTrackedRun[] => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as TTrackedRun[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
   };
 
   private clearTimer(runId: string) {

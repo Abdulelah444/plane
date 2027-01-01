@@ -112,8 +112,19 @@ type Props = {
   templateId: string;
   /** The template's name, for the window header. */
   templateName?: string;
-  targetKind?: "issue" | "page";
+  targetKind?: "issue" | "page" | "new_issue";
   targetId?: string;
+  /**
+   * Reopen an existing run instead of showing a blank form. When set, the panel
+   * fetches this run on mount, shows its source again and follows it — so a
+   * close, minimise, reload or navigation never loses the run.
+   */
+  initialRunId?: string;
+  /**
+   * The typed create-dialog draft (title and description) to keep with a run for
+   * a new, unsaved work item, so Accept has somewhere to land. Read at start time.
+   */
+  getDraft?: () => { title: string; html: string };
   /**
    * Called once per run, with the whole run and the user's per-section decisions.
    * The host merges the result into the editor in a single write.
@@ -141,7 +152,18 @@ type Props = {
  * in a single write.
  */
 export const TemplateGenerationPanel = observer(function TemplateGenerationPanel(props: Props) {
-  const { workspaceSlug, projectId, templateId, templateName, targetKind, targetId, onAccept, onClose } = props;
+  const {
+    workspaceSlug,
+    projectId,
+    templateId,
+    templateName,
+    targetKind,
+    targetId,
+    initialRunId,
+    getDraft,
+    onAccept,
+    onClose,
+  } = props;
   const { t } = useTranslation();
   const { getWorkspaceBySlug } = useWorkspace();
   const workspaceId = getWorkspaceBySlug(workspaceSlug)?.id;
@@ -265,19 +287,69 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     [closeStream, projectId, startPolling, templateId, workspaceSlug]
   );
 
+  // Reopen an existing run: fetch it, show its source again, and follow it. This
+  // is how a close, minimise, reload or navigation returns to the same run.
+  useEffect(() => {
+    if (!initialRunId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const existing = await generationService.fetchRun(workspaceSlug, projectId, templateId, initialRunId);
+        if (cancelled) return;
+        setRun(existing);
+        setSource(existing.source_text || "");
+        generationTracker.start({
+          workspaceSlug,
+          projectId,
+          templateId,
+          runId: existing.id,
+          run: existing,
+          origin: targetKind === "page" ? "page" : "create-modal",
+        });
+        if (existing.status === "running" || existing.status === "pending") {
+          listen(existing.id);
+        }
+      } catch {
+        if (!cancelled) setError("That generation could not be reopened.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRunId]);
+
   const start = async () => {
     if (!file && !source.trim()) {
       setError("Paste a source document or choose a file first.");
       return;
     }
+    // Starting a second run on the same thing asks first: an unfinished or
+    // unaccepted run already exists for this target, and a new run would orphan it.
+    if (targetKind && targetKind !== "page") {
+      try {
+        const existing = await generationService.list(workspaceSlug, projectId, templateId, targetKind, targetId ?? "");
+        if (
+          existing.length > 0 &&
+          !window.confirm("A generation for this is already waiting. Start another one anyway?")
+        ) {
+          return;
+        }
+      } catch {
+        // A list that cannot be read must not block starting.
+      }
+    }
     setError(null);
     setIsStarting(true);
     try {
+      const draft = getDraft?.();
       const started = await generationService.start(workspaceSlug, projectId, templateId, {
         source: file ? undefined : source,
         file: file ?? undefined,
         target_kind: targetKind,
         target_id: targetId,
+        draft_html: draft?.html,
+        draft_title: draft?.title,
       });
       setRun(started);
       // Follow it outside this panel too: closing or minimising the modal must
@@ -380,7 +452,19 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     if (!run || acceptedRef.current) return;
     // Accept runs once per run: a second click must not insert sections twice.
     acceptedRef.current = true;
+    // Record the decision on the server so the run stops waiting ("Ready to
+    // review") and the 14-day cleanup keeps it.
+    void generationService.resolve(workspaceSlug, projectId, templateId, run.id, "accepted").catch(() => undefined);
+    generationTracker.stop(run.id);
     onAccept({ run, useGenerated, discarded });
+    onClose();
+  };
+
+  const dismiss = () => {
+    if (!run) return;
+    // Dismissing is a person's judgement: the run stops waiting and is kept.
+    void generationService.resolve(workspaceSlug, projectId, templateId, run.id, "dismissed").catch(() => undefined);
+    generationTracker.stop(run.id);
     onClose();
   };
 
@@ -892,6 +976,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   onClick={accept}
                 />
               )}
+              {!isRunning && <Button variant="secondary" size="md" stretch="auto" label="Dismiss" onClick={dismiss} />}
               <Button variant="secondary" size="md" stretch="auto" label="Close without accepting" onClick={onClose} />
             </DialogActions>
           </>
