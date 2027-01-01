@@ -14,6 +14,10 @@ export type TGenerationSection = {
   heading: string;
   order: number;
   status: TGenerationSectionStatus;
+  /** "generated" (the model wrote it) or "collected" (code built it from the others). */
+  source: "generated" | "collected";
+  /** For a collected section: which collector built it ("checks" or "open_items"). */
+  collector: string;
   html: string;
   markdown: string;
   error: string;

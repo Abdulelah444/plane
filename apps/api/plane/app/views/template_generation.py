@@ -68,12 +68,17 @@ def _reap_if_stale(generation: TemplateGeneration) -> TemplateGeneration:
     return generation
 
 
-def _section_payload(row: TemplateGenerationSection) -> dict:
+def _section_payload(row: TemplateGenerationSection, source: str = "generated", collector: str = "") -> dict:
+    # A "collected" section is built by code from the other sections (open items,
+    # checks), not by the model. The UI shows it as "Built from the other
+    # sections" rather than "Done" with nothing to show.
     return {
         "key": row.key,
         "heading": row.heading,
         "order": row.order,
         "status": row.status,
+        "source": source,
+        "collector": collector,
         "html": row.html,
         "markdown": row.markdown,
         "error": row.error,
@@ -84,6 +89,9 @@ def _section_payload(row: TemplateGenerationSection) -> dict:
 
 def _run_payload(generation: TemplateGeneration, include_results: bool = True) -> dict:
     rows = list(generation.section_runs.order_by("order"))
+    # One lookup for every section's source and collector, so a "collected"
+    # section is marked without a query per row.
+    template_sections = {section.key: section for section in generation.template.sections.all()}
     payload = {
         "id": str(generation.id),
         "status": generation.status,
@@ -102,7 +110,14 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
         "draft_title": generation.draft_title,
         "resolution": generation.resolution,
         "error": generation.error,
-        "sections": [_section_payload(row) for row in rows],
+        "sections": [
+            _section_payload(
+                row,
+                template_sections.get(row.key).source if template_sections.get(row.key) else "generated",
+                template_sections.get(row.key).collector if template_sections.get(row.key) else "",
+            )
+            for row in rows
+        ],
     }
     if include_results:
         # Named for people: flags, dismissals, and the rules that could not be run.

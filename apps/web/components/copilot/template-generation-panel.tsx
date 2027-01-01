@@ -102,6 +102,9 @@ const statusWord = (
 ): string => {
   if (discarded) return "Discarded";
   if (useGen) return "Kept mine";
+  // A code-built section (open items, checks) is never "Done" with nothing to
+  // show: it is "Built from the other sections".
+  if (section.source === "collected" && section.status === "done") return "Built from the other sections";
   if (section.status === "partial") return t("copilot.template_generation.status_partial");
   return STATUS_LABEL[section.status] ?? section.status;
 };
@@ -936,6 +939,17 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                               workspaceId={workspaceId}
                               workspaceSlug={workspaceSlug}
                             />
+                          )}
+
+                        {/* A code-built section with nothing to show says so, never
+                            "Done" with an empty pane. */}
+                        {hasDraft(selectedSection) &&
+                          !discarded[selectedSection.key] &&
+                          !selectedSection.html &&
+                          selectedSection.source === "collected" && (
+                            <p className="text-body-sm-regular text-tertiary">
+                              {selectedSection.collector === "checks" ? "No flags" : "Nothing to show"}
+                            </p>
                           )}
                       </div>
                     )}

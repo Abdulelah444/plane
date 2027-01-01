@@ -518,6 +518,22 @@ def _render_open_items(rows) -> str:
     return "<ul>" + "".join(items) + "</ul>"
 
 
+def _render_checks(problems) -> str:
+    """The Checks strip's plain form: one line per problem, or "No flags."."""
+    if not isinstance(problems, list) or not problems:
+        return "<p>No flags.</p>"
+    items = []
+    for problem in problems:
+        if isinstance(problem, dict):
+            section = problem.get("section") or ""
+            message = problem.get("message") or ""
+        else:
+            section, message = "", str(problem)
+        prefix = f"{_html.escape(str(section))}: " if section else ""
+        items.append(f"<li>{prefix}{_html.escape(str(message))}</li>")
+    return "<ul>" + "".join(items) + "</ul>"
+
+
 def _task_item(text: str) -> str:
     return (
         '<li data-type="taskItem" data-checked="false">'
@@ -634,6 +650,9 @@ def render_blocks(
 
             items = payload.get("rows") if isinstance(payload, dict) else []
             out.append(_render_open_items(items))
+        elif btype == "checks":
+            problems = payload.get("problems") if isinstance(payload, dict) else []
+            out.append(_render_checks(problems))
         else:
             continue
 
