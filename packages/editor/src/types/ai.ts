@@ -46,6 +46,12 @@ export type TAIHandler = {
    */
   onPickTemplate?: () => Promise<string | null>;
   /**
+   * The ``/fill`` slash command ("Fill from document"). The host app opens the
+   * generation window (template picker + run); the editor only deletes the
+   * query. The host merges the accepted sections into the document itself.
+   */
+  onFillFromDocument?: () => void;
+  /**
    * The ``/ai`` slash command, the selection bubble menu and the "AI edit" row
    * of the right-click menu. The host app owns the streaming request and the one
    * review dialog every writing surface shares; the editor hands it the task,

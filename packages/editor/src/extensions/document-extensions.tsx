@@ -32,6 +32,7 @@ const extensionRegistry: TDocumentEditorAdditionalExtensionsRegistry[] = [
         disabledExtensions,
         flaggedExtensions,
         onPickTemplate: aiHandler?.onPickTemplate,
+        onFillFromDocument: aiHandler?.onFillFromDocument,
         onInlineEdit: aiHandler?.onInlineEdit,
       }),
   },

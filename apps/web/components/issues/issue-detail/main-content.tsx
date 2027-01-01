@@ -53,6 +53,7 @@ import { IssueParentDetail } from "./parent";
 import { IssueReaction } from "./reactions";
 import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
 import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
+import { FillFromDocument } from "@/components/copilot/fill-from-document";
 import type { TIssueOperations } from "./root";
 
 type Props = {
@@ -269,6 +270,26 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
             }
           }}
         />
+
+        {/* The work item page's "Fill from document" entry: a template picker
+            plus the generation window, merged into the description on Accept. */}
+        {isEditable && !isArchived && issue.project_id && (
+          <div className="flex items-center gap-2">
+            <FillFromDocument
+              workspaceSlug={workspaceSlug}
+              projectId={issue.project_id}
+              kind="task"
+              targetKind="issue"
+              targetId={issue.id}
+              getCurrentHtml={() => issue.description_html ?? ""}
+              onApply={(html) => {
+                if (issue.project_id) {
+                  void issueOperations.update(workspaceSlug, issue.project_id, issue.id, { description_html: html });
+                }
+              }}
+            />
+          </div>
+        )}
 
         {isDescriptionHistoryOpen ? (
           <IssueDescriptionVersionHistoryPane

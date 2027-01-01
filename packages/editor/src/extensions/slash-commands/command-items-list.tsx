@@ -65,6 +65,7 @@ export const getSlashCommandFilteredSections =
       disabledExtensions,
       flaggedExtensions,
       onPickTemplate,
+      onFillFromDocument,
       onInlineEdit,
     } = args;
     // Data blocks are insertable by hand, not only through a template.
@@ -144,6 +145,22 @@ export const getSlashCommandFilteredSections =
                     if (html && range) {
                       editor.chain().focus().deleteRange(range).insertContentAt(range.from, html).run();
                     }
+                  },
+                },
+              ] as ISlashCommandItem[])
+            : []),
+          ...(onFillFromDocument
+            ? ([
+                {
+                  commandKey: "fill-from-document" as const,
+                  key: "fill-from-document",
+                  title: "Fill from document",
+                  description: "Generate the template's sections from a source document.",
+                  searchTerms: ["fill", "generate", "document", "source", "sections"],
+                  icon: <DocumentationOutline className="size-3.5" />,
+                  command: ({ editor, range }: CommandProps) => {
+                    editor.chain().focus().deleteRange(range).run();
+                    onFillFromDocument();
                   },
                 },
               ] as ISlashCommandItem[])

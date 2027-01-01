@@ -19,6 +19,7 @@ import type {
   TServerHandler,
 } from "@plane/editor";
 import { useTranslation } from "@plane/i18n";
+import { Button } from "@makeplane/propel/components/button";
 import type { TSearchEntityRequestPayload, TSearchResponse, TWebhookConnectionQueryParams } from "@plane/types";
 import { ERowVariant, Row } from "@plane/blocks/layout";
 import { cn, generateRandomColor, hslToHex } from "@plane/utils";
@@ -53,6 +54,7 @@ import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
 import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
+import { FillFromDocument } from "@/components/copilot/fill-from-document";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorErrorBoundary } from "./page-editor-error-boundary";
 
@@ -140,6 +142,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
   // states — sections dialog
   const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [fillFromDocumentOpen, setFillFromDocumentOpen] = useState(false);
   const templatePickerResolver = useRef<((html: string | null) => void) | null>(null);
   // store hooks
   const { data: currentUser } = useUser();
@@ -392,6 +395,31 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
               />
             </div>
           )}
+
+          {/* The page's "Fill from document" entry: a template picker plus the
+              generation window, merged into the page on Accept. */}
+          {projectId && isContentEditable && (
+            <div className={cn(blockWidthClassName, "flex items-center gap-2")}>
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label="Fill from document"
+                onClick={() => setFillFromDocumentOpen(true)}
+              />
+              <FillFromDocument
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                kind="page"
+                targetKind="page"
+                targetId={pageId}
+                getCurrentHtml={() => editorRef?.getDocument().html ?? ""}
+                onApply={(html) => editorRef?.setEditorValue(html)}
+                open={fillFromDocumentOpen}
+                onOpenChange={setFillFromDocumentOpen}
+              />
+            </div>
+          )}
           {/* A stored body that is not a document at all is reported in place of the editor:
               drawing its source text as a document would save it back over the page. */}
           {!isRenderablePageHtml(page.description_html) ? (
@@ -430,6 +458,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
                   currentSectionVersion,
                   onRefreshSection: handleRefreshSection,
                   onPickTemplate: handlePickTemplate,
+                  onFillFromDocument: () => setFillFromDocumentOpen(true),
                   // The page body names itself, so the review dialog says where an
                   // accepted draft lands and can hand a long ask to the Copilot.
                   onInlineEdit: (params) =>
