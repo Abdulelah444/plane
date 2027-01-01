@@ -1,0 +1,45 @@
+{
+  "create the design document": {
+    "match": "Create a design document from this source",
+    "rounds": [
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "index": 0,
+                  "id": "call_create_document",
+                  "name": "create_document_from_template",
+                  "arguments": "{\"project_id\": \"\", \"template_id\": \"Module design document\", \"target_kind\": \"issue\", \"target_id\": \"\", \"text\": \"Tenancy owns billing.\", \"name\": \"Tenancy design\"}",
+                  "merge_env": { "project_id": "PLAPP_PROJECT_ID", "target_id": "PLAPP_TARGET_ID" }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "choices": [
+          {
+            "message": {
+              "role": "assistant",
+              "content": "I started a generation run. Open review to see the sections and accept them."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "default": {
+    "choices": [
+      {
+        "message": {
+          "role": "assistant",
+          "content": "ok"
+        }
+      }
+    ]
+  }
+}

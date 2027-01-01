@@ -18,6 +18,8 @@
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
+/* oxlint-disable no-await-in-loop -- one viewport at a time */
+
 const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3018";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT = process.env.PLAPP_PROJECT_ID ?? "";
@@ -248,15 +250,16 @@ test.describe("template generation leave and return", () => {
     const session = await signIn();
     const { context, page } = await openCreateModal(browser, session);
     try {
-      const panel = await startRun(page);
+      await startRun(page);
 
       // Restart the API process mid-run. The run is a Celery task, so it keeps
       // going in the worker and completes even though the API was down.
       const { spawn } = await import("node:child_process");
       const restart = spawn("bash", ["-c", "docs/qa/restart-api.sh"], {
-        cwd: "/opt/openchamber/oc-data/opencode/worktree/2ec189d1f480b2267c433f91305e4d3329ca205d/tg3-leave-and-return",
+        cwd: process.cwd(),
         detached: true,
         stdio: "ignore",
+        env: { ...process.env, PLAPP_API_PORT: process.env.PLAPP_API_PORT ?? "8012" },
       });
       restart.unref();
       await page.waitForTimeout(8000);

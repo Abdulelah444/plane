@@ -8,7 +8,13 @@
  * navigates to the target document. Against the REAL app and a scripted stub
  * provider whose Copilot turn runs the fill tool.
  *
- *   PLAPP_WEB_URL=http://localhost:3016 PLAPP_STUB_URL=http://127.0.0.1:9096 \
+ * Prereqs: web, API, live, a Celery worker on the copilot queue, and the stub
+ * provider serving the script below:
+ *
+ *   python3 docs/qa/stub_provider.py --port 9093 \
+ *     --script docs/qa/copilot-template-review-script.json --delay 1.5
+ *
+ *   PLAPP_WEB_URL=http://localhost:3020 PLAPP_STUB_URL=http://127.0.0.1:9093 \
  *   PLAPP_PROJECT_ID=<id> npx playwright test docs/qa/template-generation-copilot-review.spec.ts
  */
 
@@ -16,7 +22,7 @@ import { expect, test, type Browser } from "@playwright/test";
 
 /* oxlint-disable no-await-in-loop -- one viewport at a time */
 
-const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3016";
+const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3020";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT = process.env.PLAPP_PROJECT_ID ?? "";
 const EMAIL = process.env.PLAPP_EMAIL ?? "qa@example.com";
@@ -81,15 +87,21 @@ test("a Copilot-started run shows an Open review link", async ({ browser }) => {
     await box.fill("Create a design document from this source:\nTenancy owns billing.");
     await panel.getByRole("button", { name: /^send$/i }).click();
 
-    // The tool result shows an "Open review" link, by mouse and keyboard.
+    // The write is proposed on an approval card: approve it to run the tool.
+    const approve = panel.getByRole("button", { name: /approve/i }).first();
+    await expect(approve).toBeVisible({ timeout: 90000 });
+    await approve.click();
+
+    // The settled card shows an "Open review" link for the started run, by mouse
+    // and keyboard.
     const link = panel.getByTestId("copilot-generation-review-link");
     await expect(link.first()).toBeVisible({ timeout: 90000 });
 
     // Keyboard: the link is reachable and follows on Enter.
     await link.first().focus();
     await page.keyboard.press("Enter");
-    // Navigating to the target work item/page shows its document surface.
-    await expect(page).toHaveURL(/\/issues\/|\/pages\//, { timeout: 30000 });
+    // Navigating to the target work item shows its document surface.
+    await expect(page).toHaveURL(/\/(issues|browse)\//, { timeout: 30000 });
 
     await context.close();
   }

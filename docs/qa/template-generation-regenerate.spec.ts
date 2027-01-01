@@ -7,15 +7,27 @@
  * focused on that section, and Accept replaces only that section. Against the
  * REAL app (web + API + live + DB) and the stub provider.
  *
- *   PLAPP_WEB_URL=http://localhost:3015 PLAPP_PASSWORD=… \
- *   PLAPP_PROJECT_ID=<id> npx playwright test docs/qa/template-generation-regenerate.spec.ts
+ * The flow runs on the work item detail page (the item-1 "Fill from document"
+ * entry), where the template-section Regenerate handler is wired: create a work
+ * item, fill from a document, Accept it, reload (the editor shows the accepted
+ * sections), Regenerate one section ("Requests"), Accept, and confirm the other
+ * sections are still there and the regenerated section keeps its heading.
+ *
+ * Prereqs: web, API, live, a Celery worker on the template_generation queue, and
+ * the stub provider:
+ *
+ *   python3 docs/qa/stub_provider.py --port 9093 \
+ *     --script /tmp/opencode/tg1-stub-script.json --delay 1.5
+ *
+ *   PLAPP_WEB_URL=http://localhost:3020 PLAPP_PROJECT_ID=<id> \
+ *   PLAPP_PASSWORD=… npx playwright test docs/qa/template-generation-regenerate.spec.ts
  */
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 /* oxlint-disable no-await-in-loop -- one viewport at a time */
 
-const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3015";
+const WEB = process.env.PLAPP_WEB_URL ?? "http://localhost:3020";
 const WORKSPACE = process.env.PLAPP_WORKSPACE ?? "qa-workspace";
 const PROJECT = process.env.PLAPP_PROJECT_ID ?? "";
 const EMAIL = process.env.PLAPP_EMAIL ?? "qa@example.com";
@@ -44,83 +56,100 @@ async function signIn(): Promise<Session> {
   return { cookie: `${session}; ${csrf}`, csrf: csrf.slice("csrftoken=".length) };
 }
 
-async function openCreateModal(browser: Browser, width: number, height: number, session: Session) {
-  const context = await browser.newContext({ viewport: { width, height } });
+/** Create a work item through the API and return its id. */
+async function createIssue(session: Session): Promise<string> {
+  const res = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/issues/`, {
+    method: "POST",
+    headers: { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "TG4 regenerate item" }),
+  });
+  const issue = (await res.json()) as { id: string };
+  return issue.id;
+}
+
+async function openDetailPage(browser: Browser, session: Session, issueId: string) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addCookies([
     { name: "session-id", value: session.cookie.split(";")[0].split("=")[1], domain: new URL(WEB).hostname, path: "/" },
   ]);
   const page = await context.newPage();
-  await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT}/issues/`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT}/issues/${issueId}`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1500);
   const tour = page.getByRole("button", { name: /No thanks, I will explore it myself/ });
   if (await tour.count()) {
     await tour.first().click();
     await page.waitForTimeout(800);
   }
-  await page
-    .getByRole("button", { name: /^New work item$/ })
-    .first()
-    .click();
-  await page.waitForSelector('[role="dialog"]');
-  await page.waitForTimeout(800);
   return { context, page };
 }
 
-function descriptionEditor(page: Page) {
-  return page.locator('[role="dialog"] .ProseMirror').first();
+function generationPanel(page: Page) {
+  return page.locator('[role="dialog"]').filter({ hasText: "Generate from a document" }).last();
 }
 
 test.describe("in-document Regenerate replaces one section only", () => {
   test("after Accept, Regenerate on one section reopens the run focused on it and Accept replaces only it", async ({
     browser,
   }) => {
+    test.setTimeout(300000);
     expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
     const session = await signIn();
+    const issueId = await createIssue(session);
 
-    const { context, page } = await openCreateModal(browser, 1440, 900, session);
+    const { context, page } = await openDetailPage(browser, session, issueId);
     try {
-      const dialog = page.locator('[role="dialog"]').first();
-
-      // Choose the template and generate from a document.
-      await dialog.locator("select").first().selectOption({ label: "Module design document" });
+      // Fill from document on the detail page: pick the template, generate, Accept.
+      await page.getByRole("button", { name: "Fill from document" }).first().click();
       await page.waitForTimeout(800);
-      await dialog.getByRole("button", { name: "Fill from document" }).click();
-      await page.waitForTimeout(500);
-      const panel = page
-        .locator('[role="dialog"]')
-        .filter({ hasText: /Generate|Queued|Writing|Done/ })
-        .last();
+      const picker = page.locator('[role="dialog"]').filter({ hasText: "Module design document" }).first();
+      await picker.locator("button").filter({ hasText: "Module design document" }).first().click();
+      await page.waitForTimeout(1000);
+      const panel = generationPanel(page);
       await panel.locator("textarea").fill("A short source document about tenancy.");
       await panel.getByRole("button", { name: "Generate" }).click();
       await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
       await panel.getByRole("button", { name: /^Accept \d+ sections?/ }).click();
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(800);
 
-      // The document now holds the accepted sections. Hover a section to reveal
-      // its Regenerate control, then click it.
-      const section = descriptionEditor(page).locator(".node-templateSection").filter({ hasText: "Needs" }).first();
-      await section.hover();
+      // Reload so the editor shows the accepted sections (the detail editor reads
+      // its initial value once).
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(3000);
+      const section = page.locator(".node-templateSection").filter({ hasText: "Requests" }).first();
+      await section.waitFor({ timeout: 20000 });
+      // A heading of another section, to show it survives the single-section Accept.
+      await expect(page.locator(".node-templateSection").filter({ hasText: "Records" }).first()).toBeVisible();
+
+      // Hover the section header to reveal its Regenerate control, then click it.
+      const header = section.locator(".template-section > div").first();
+      await header.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await header.hover();
       const regenerate = section.getByRole("button", { name: "Regenerate" });
       await expect(regenerate).toBeVisible();
       await regenerate.click();
-      await page.waitForTimeout(500);
 
       // The generation window reopens on the stored run, focused on that section.
-      const reopened = page
-        .locator('[role="dialog"]')
-        .filter({ hasText: /Generate|Queued|Writing|Done/ })
-        .last();
+      const reopened = generationPanel(page);
       await expect(reopened).toBeVisible({ timeout: 15000 });
+      await expect(reopened.getByRole("heading", { name: "Requests", level: 2 })).toBeVisible({ timeout: 15000 });
 
       // Accept replaces only that section: the window closes and the document
       // still holds the other sections.
       await expect(reopened.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
       await reopened.getByRole("button", { name: /^Accept \d+ sections?/ }).click();
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(800);
+      await expect(reopened).toHaveCount(0);
 
-      const text = await descriptionEditor(page).evaluate((el) => el.textContent || "");
-      // The other sections are still present (only one section was replaced).
-      expect(text).toContain("Requests");
-      expect(text).toContain("Notes");
+      // Reload to read the saved document: another section is still present and
+      // the regenerated section keeps its heading and its new content.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(3000);
+      const sections = page.locator(".node-templateSection");
+      await expect(sections.filter({ hasText: "Records" }).first()).toBeVisible({ timeout: 20000 });
+      const requests = sections.filter({ hasText: "Requests" }).first();
+      await expect(requests).toBeVisible();
+      await expect(requests).toContainText("Create an invitation");
     } finally {
       await context.close();
     }
