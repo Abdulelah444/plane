@@ -210,7 +210,8 @@ class TestStaleRunReaper:
         reaped = _reap_if_stale(generation)
 
         assert reaped.status == "failed"
-        assert "abandoned" in reaped.error
+        assert "stopped" in reaped.error
+        assert "worker" in reaped.error
         # Nothing is left looking like it is still queued.
         statuses = set(reaped.section_runs.values_list("status", flat=True))
         assert "queued" not in statuses
