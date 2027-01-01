@@ -37,7 +37,7 @@ from plane.utils.source_extraction import (
     extract_text,
 )
 from plane.utils.template_generation import MAX_SOURCE_CHARS
-from plane.utils.template_generation_job import prepare_sections, request_stop
+from plane.utils.template_generation_job import prepare_sections, request_stop, start_generation
 
 from .base import BaseAPIView
 
@@ -241,42 +241,24 @@ class TemplateGenerationEndpoint(BaseAPIView):
         except AIProviderError as exc:
             return Response({"error": str(exc), "code": getattr(exc, "code", None)}, status=status.HTTP_400_BAD_REQUEST)
 
-        generation = TemplateGeneration.objects.create(
-            project=project,
-            workspace=project.workspace,
-            template=template,
-            source_text=text,
-            source_name=source_name,
-            source_chars=len(text),
-            source_truncated=truncated,
-            target_kind=target_kind,
-            target_issue=target_issue,
-            target_page=target_page,
-            # A run for a new, unsaved work item keeps the typed draft so Accept
-            # has somewhere to land when the dialog is reopened.
-            draft_html=request.data.get("draft_html") or "",
-            draft_title=request.data.get("draft_title") or "",
-            provider_label=getattr(provider, "label", "") or provider.model,
-            model_name=provider.model,
-            created_by=request.user,
-            updated_by=request.user,
-        )
-        prepare_sections(generation)
         try:
-            # The job runs in the app's background worker, not a daemon thread,
-            # so a run survives an API restart.
-            from plane.bgtasks.template_generation_task import run_template_generation
-
-            run_template_generation.delay(str(generation.pk))
-        except Exception as exc:  # a worker that cannot be enqueued is reported, not silent
-            log_exception(exc)
-            TemplateGeneration.objects.filter(pk=generation.pk).update(status=JOB_FAILED, error=str(exc)[:300])
-            return Response(
-                {"error": "The generation job could not start."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            generation = start_generation(
+                project=project,
+                template=template,
+                source_text=text,
+                source_name=source_name,
+                source_truncated=truncated,
+                target_kind=target_kind,
+                target_issue=target_issue,
+                target_page=target_page,
+                draft_html=request.data.get("draft_html") or "",
+                draft_title=request.data.get("draft_title") or "",
+                provider=provider,
+                user=request.user,
             )
+        except RuntimeError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-        generation.refresh_from_db()
         return Response(_run_payload(generation), status=status.HTTP_201_CREATED)
 
     @allow_permission([ROLE.ADMIN, ROLE.MEMBER])

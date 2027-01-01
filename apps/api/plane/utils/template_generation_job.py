@@ -72,6 +72,62 @@ def request_stop(generation: TemplateGeneration) -> None:
     TemplateGeneration.objects.filter(pk=generation.pk, status=JOB_RUNNING).update(status=JOB_STOPPED)
 
 
+def start_generation(
+    *,
+    project,
+    template,
+    source_text: str,
+    source_name: str,
+    source_truncated: bool,
+    target_kind: str,
+    target_issue=None,
+    target_page=None,
+    draft_html: str = "",
+    draft_title: str = "",
+    provider=None,
+    user=None,
+) -> TemplateGeneration:
+    """Create a run, prepare its sections and enqueue the background job.
+
+    The one way a generation starts, shared by the window's endpoint and the
+    Copilot's template tools, so there is exactly one code path for generation.
+    Returns the run (status ``pending``) once the worker is enqueued; raises
+    ``RuntimeError`` when the worker cannot be enqueued, after marking the run
+    failed so it never looks "still running".
+    """
+    from plane.db.models import TemplateGeneration as TG
+
+    generation = TG.objects.create(
+        project=project,
+        workspace=project.workspace,
+        template=template,
+        source_text=source_text,
+        source_name=source_name,
+        source_chars=len(source_text),
+        source_truncated=source_truncated,
+        target_kind=target_kind,
+        target_issue=target_issue,
+        target_page=target_page,
+        draft_html=draft_html,
+        draft_title=draft_title,
+        provider_label=getattr(provider, "label", "") or getattr(provider, "model", "") if provider else "",
+        model_name=getattr(provider, "model", "") if provider else "",
+        created_by=user,
+        updated_by=user,
+    )
+    prepare_sections(generation)
+    try:
+        from plane.bgtasks.template_generation_task import run_template_generation
+
+        run_template_generation.delay(str(generation.pk))
+    except Exception as exc:  # a worker that cannot be enqueued is reported, not silent
+        log_exception(exc)
+        TG.objects.filter(pk=generation.pk).update(status=JOB_FAILED, error=str(exc)[:300])
+        raise RuntimeError("The generation job could not start.") from exc
+    generation.refresh_from_db()
+    return generation
+
+
 def _stopped(generation_id: str) -> bool:
     """A stop request flips the run's status; the worker checks between sections."""
     current = TemplateGeneration.objects.filter(pk=generation_id).values_list("status", flat=True).first()
