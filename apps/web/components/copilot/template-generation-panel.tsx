@@ -396,6 +396,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
   const stop = async () => {
     if (!run) return;
+    // Stop is disabled for the first second after a run starts (a double click on
+    // Generate lands where Stop appears on a phone). Guard here too, not only on
+    // the button, so no code path can stop a run in its first second.
+    if (stopDisabled) return;
     // Keep following the run: closing the stream or polling here would freeze the
     // panel on the in-flight section. The server reports "stopped" and the stream
     // or poll then shows the section's real final state.
