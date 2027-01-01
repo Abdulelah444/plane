@@ -110,7 +110,7 @@ def start_generation(
         target_page=target_page,
         draft_html=draft_html,
         draft_title=draft_title,
-        provider_label=getattr(provider, "label", "") or getattr(provider, "model", "") if provider else "",
+        provider_label=(getattr(provider, "label", "") or getattr(provider, "model", "")) if provider else "",
         model_name=getattr(provider, "model", "") if provider else "",
         created_by=user,
         updated_by=user,
