@@ -37,7 +37,7 @@ from plane.utils.source_extraction import (
     extract_text,
 )
 from plane.utils.template_generation import MAX_SOURCE_CHARS
-from plane.utils.template_generation_job import prepare_sections, request_stop, start_generation
+from plane.utils.template_generation_job import prepare_sections, request_stop
 
 from .base import BaseAPIView
 
@@ -57,7 +57,11 @@ def _reap_if_stale(generation: TemplateGeneration) -> TemplateGeneration:
 
     TemplateGeneration.objects.filter(pk=generation.pk).update(
         status=JOB_FAILED,
-        error=f"This generation stopped responding after {int(age_minutes)} minutes and was abandoned.",
+        error=(
+            f"This generation stopped after {int(age_minutes)} minutes without progress. "
+            "The background worker that was running it is no longer available (for example, "
+            "the server restarted). Start a new generation to try again."
+        ),
     )
     generation.section_runs.filter(status__in=(STATUS_QUEUED, STATUS_GENERATING)).update(status=STATUS_FAILED)
     generation.refresh_from_db()
@@ -89,6 +93,13 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
         "source_chars": generation.source_chars,
         "source_truncated": generation.source_truncated,
         "source_limit": MAX_SOURCE_CHARS,
+        # The pasted/uploaded source is kept with the run and shown again on return.
+        "source_text": generation.source_text,
+        "target_kind": generation.target_kind,
+        "target_id": str(generation.target_issue_id or generation.target_page_id or ""),
+        "draft_html": generation.draft_html,
+        "draft_title": generation.draft_title,
+        "resolution": generation.resolution,
         "error": generation.error,
         "sections": [_section_payload(row) for row in rows],
     }
@@ -225,6 +236,10 @@ class TemplateGenerationEndpoint(BaseAPIView):
             target_kind=target_kind,
             target_issue=target_issue,
             target_page=target_page,
+            # A run for a new, unsaved work item keeps the typed draft so Accept
+            # has somewhere to land when the dialog is reopened.
+            draft_html=request.data.get("draft_html") or "",
+            draft_title=request.data.get("draft_title") or "",
             provider_label=getattr(provider, "label", "") or provider.model,
             model_name=provider.model,
             created_by=request.user,
@@ -232,8 +247,12 @@ class TemplateGenerationEndpoint(BaseAPIView):
         )
         prepare_sections(generation)
         try:
-            start_generation(generation, provider)
-        except Exception as exc:  # a worker that cannot start is reported, not silent
+            # The job runs in the app's background worker, not a daemon thread,
+            # so a run survives an API restart.
+            from plane.bgtasks.template_generation_task import run_template_generation
+
+            run_template_generation.delay(str(generation.pk))
+        except Exception as exc:  # a worker that cannot be enqueued is reported, not silent
             log_exception(exc)
             TemplateGeneration.objects.filter(pk=generation.pk).update(status=JOB_FAILED, error=str(exc)[:300])
             return Response(
@@ -255,6 +274,61 @@ class TemplateGenerationEndpoint(BaseAPIView):
         if generation is None:
             return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
         generation = _reap_if_stale(generation)
+        return Response(_run_payload(generation), status=status.HTTP_200_OK)
+
+
+class TemplateGenerationListEndpoint(BaseAPIView):
+    """List a target's unfinished or unaccepted runs, newest first.
+
+    This is how the UI finds a run to reopen after a close, minimise, reload or
+    in-app navigation: the run is a server row, and this endpoint returns the
+    ones that still matter (running, or finished but not yet accepted/dismissed).
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def get(self, request, slug, project_id, template_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        target_kind = request.query_params.get("target_kind") or TemplateGeneration.TARGET_ISSUE
+        target_id = request.query_params.get("target_id") or ""
+
+        runs = TemplateGeneration.objects.filter(project=project, template_id=template_id)
+        if target_kind == TemplateGeneration.TARGET_ISSUE:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_ISSUE, target_issue_id=target_id)
+        elif target_kind == TemplateGeneration.TARGET_PAGE:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_PAGE, target_page_id=target_id)
+        else:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_NEW_ISSUE)
+
+        # Only runs that still matter: running/pending, or finished but waiting
+        # for the person to accept or dismiss.
+        runs = runs.filter(resolution="").order_by("-created_at")
+        return Response({"runs": [_run_payload(run) for run in runs]}, status=status.HTTP_200_OK)
+
+
+class TemplateGenerationResolveEndpoint(BaseAPIView):
+    """Accept or dismiss a finished run, so it stops waiting for the person.
+
+    Accepting/dismissing is a person's judgement recorded on the run; it never
+    changes the document (the host writes the document on Accept). A resolved
+    run is no longer offered by the list endpoint and is kept by the cleanup.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def post(self, request, slug, project_id, template_id, generation_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        generation = TemplateGeneration.objects.filter(pk=generation_id, project=project).first() if project else None
+        if generation is None:
+            return Response({"error": "Generation not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        action = str(request.data.get("action") or "")
+        if action not in (TemplateGeneration.RESOLUTION_ACCEPTED, TemplateGeneration.RESOLUTION_DISMISSED):
+            return Response({"error": "action must be accepted or dismissed"}, status=status.HTTP_400_BAD_REQUEST)
+
+        TemplateGeneration.objects.filter(pk=generation.pk).update(resolution=action)
+        generation.refresh_from_db()
         return Response(_run_payload(generation), status=status.HTTP_200_OK)
 
 

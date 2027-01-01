@@ -45,7 +45,14 @@ class TemplateGeneration(ProjectBaseModel):
 
     TARGET_ISSUE = "issue"
     TARGET_PAGE = "page"
-    TARGET_CHOICES = ((TARGET_ISSUE, "Work item"), (TARGET_PAGE, "Page"))
+    # A run for a work item that has not been saved yet: the create dialog was
+    # closed mid-run, so the run keeps the typed draft and Accept lands there.
+    TARGET_NEW_ISSUE = "new_issue"
+    TARGET_CHOICES = (
+        (TARGET_ISSUE, "Work item"),
+        (TARGET_PAGE, "Page"),
+        (TARGET_NEW_ISSUE, "New work item"),
+    )
 
     template = models.ForeignKey(
         "db.ProjectTemplate",
@@ -106,6 +113,24 @@ class TemplateGeneration(ProjectBaseModel):
     # The description when this run first took the document over, so a skeleton
     # run can be undone by putting it back.
     base_html = models.TextField(blank=True, default="")
+
+    # A run for a new, unsaved work item keeps what the person had typed in the
+    # create dialog (title and description) so reopening the run can reopen the
+    # dialog with it, and Accept has somewhere to land.
+    draft_html = models.TextField(blank=True, default="")
+    draft_title = models.CharField(max_length=255, blank=True, default="")
+
+    # How a finished run was settled. Blank means it is still waiting for the
+    # person (shown as "Ready to review"); accepted/dismissed runs are done and
+    # are the only ones the 14-day cleanup leaves alone.
+    RESOLUTION_ACCEPTED = "accepted"
+    RESOLUTION_DISMISSED = "dismissed"
+    RESOLUTION_CHOICES = (
+        ("", "Waiting"),
+        (RESOLUTION_ACCEPTED, "Accepted"),
+        (RESOLUTION_DISMISSED, "Dismissed"),
+    )
+    resolution = models.CharField(max_length=16, choices=RESOLUTION_CHOICES, blank=True, default="")
 
     class Meta:
         verbose_name = "Template Generation"

@@ -69,7 +69,7 @@ def _run(monkeypatch, tpl, document: str, author):
     # The run happens in the background while the request that started it is still
     # the acting user; that is the person a generated document is stored as.
     with acting_as(author):
-        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+        job.run_generation(str(generation.pk), PROVIDER, manage_connections=False)
     generation.refresh_from_db()
     return generation.section_runs.get(key="flow")
 

@@ -430,6 +430,9 @@ CELERY_IMPORTS = (
     "plane.bgtasks.copilot_turn_task",
     # copilot: a thread reply makes a model call too, on the same queue.
     "plane.bgtasks.copilot_thread_task",
+    # template generation: a long model call per section, on its own queue so a
+    # run survives an API restart and never stalls other background work.
+    "plane.bgtasks.template_generation_task",
     # embedding model download/remove (search by meaning).
     "plane.bgtasks.embedding_model_task",
     # background tasks
@@ -445,6 +448,9 @@ CELERY_TASK_ROUTES = {
     # Model downloads are long and CPU/IO heavy; keep them off the default queue
     # so they cannot stall email, webhooks or exports.
     "plane.embedding.download": {"queue": "copilot"},
+    # Template generation is a long model call per section; its own queue keeps
+    # it off the default queue and lets a deployment run a dedicated worker.
+    "plane.template_generation.run": {"queue": "template_generation"},
 }
 
 FILE_SIZE_LIMIT = int(os.environ.get("FILE_SIZE_LIMIT", 5242880))

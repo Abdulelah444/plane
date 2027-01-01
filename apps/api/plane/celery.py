@@ -102,6 +102,10 @@ app.conf.beat_schedule = {
         "task": "plane.bgtasks.cleanup_task.delete_copilot_read_audit_logs",
         "schedule": crontab(hour=3, minute=35),  # UTC 03:35
     },
+    "check-every-day-to-delete-unaccepted-generations": {
+        "task": "plane.bgtasks.cleanup_task.delete_unaccepted_generations",
+        "schedule": crontab(hour=3, minute=40),  # UTC 03:40
+    },
     "check-every-day-to-delete-exporter-history": {
         "task": "plane.bgtasks.exporter_expired_task.delete_old_s3_link",
         "schedule": crontab(hour=3, minute=45),  # UTC 03:45

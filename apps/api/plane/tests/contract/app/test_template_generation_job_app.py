@@ -65,7 +65,7 @@ def _run(monkeypatch, template, replies):
         status="running",
     )
     rows = job.prepare_sections(generation)
-    job._run(str(generation.pk), PROVIDER, manage_connections=False)
+    job.run_generation(str(generation.pk), PROVIDER, manage_connections=False)
     generation.refresh_from_db()
     return generation, rows, calls
 
@@ -97,7 +97,7 @@ class TestGenerationJobPartial:
             project=project, workspace=tpl.workspace, template=tpl, source_text="src", status="running"
         )
         job.prepare_sections(generation)
-        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+        job.run_generation(str(generation.pk), PROVIDER, manage_connections=False)
 
         what = generation.section_runs.get(key="what")
         assert what.status == STATUS_PARTIAL
@@ -173,7 +173,7 @@ class TestGenerationJob:
         )
         monkeypatch.setattr(job, "generate_section", stop_after_first)
         job.prepare_sections(generation)
-        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+        job.run_generation(str(generation.pk), PROVIDER, manage_connections=False)
 
         generation.refresh_from_db()
         statuses = {row.key: row.status for row in generation.section_runs.all()}

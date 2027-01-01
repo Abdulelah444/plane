@@ -23,6 +23,7 @@ from plane.db.models import (
     PageVersion,
     APIActivityLog,
     IssueDescriptionVersion,
+    TemplateGeneration,
     WebhookLog,
     Workspace,
 )
@@ -288,4 +289,30 @@ def delete_copilot_read_audit_logs():
         queryset_func=get_copilot_read_audit_queryset,
         model=CopilotAuditLog,
         task_name="Copilot Read Audit Log",
+    )
+
+
+# An unaccepted generation run is removed after this many days, with its source.
+# A run the person accepted or dismissed is kept (it is the record of a decision).
+TEMPLATE_GENERATION_RETENTION_DAYS = 14
+
+
+def get_unaccepted_generation_queryset():
+    """Unaccepted generation runs older than the retention window."""
+    cutoff_time = timezone.now() - timedelta(days=TEMPLATE_GENERATION_RETENTION_DAYS)
+    return (
+        TemplateGeneration.all_objects.filter(resolution="", created_at__lte=cutoff_time)
+        .order_by("created_at")
+        .values_list("id", flat=True)
+        .iterator(chunk_size=BATCH_SIZE)
+    )
+
+
+@shared_task
+def delete_unaccepted_generations():
+    """Delete generation runs nobody accepted or dismissed within the window."""
+    process_cleanup_task(
+        queryset_func=get_unaccepted_generation_queryset,
+        model=TemplateGeneration,
+        task_name="Unaccepted Template Generation",
     )

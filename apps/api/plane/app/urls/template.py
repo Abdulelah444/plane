@@ -7,8 +7,10 @@ from django.urls import path
 from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
 from plane.app.views.template_generation import (
     TemplateGenerationDependantsRegenerateEndpoint,
-    TemplateGenerationFlagDismissEndpoint,
     TemplateGenerationEndpoint,
+    TemplateGenerationFlagDismissEndpoint,
+    TemplateGenerationListEndpoint,
+    TemplateGenerationResolveEndpoint,
     TemplateGenerationSectionRegenerateEndpoint,
     TemplateGenerationStopEndpoint,
     TemplateGenerationStreamEndpoint,
@@ -45,9 +47,19 @@ urlpatterns = [
         name="template-generations",
     ),
     path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/list/",
+        TemplateGenerationListEndpoint.as_view(),
+        name="template-generation-list",
+    ),
+    path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/",
         TemplateGenerationEndpoint.as_view(),
         name="template-generation",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/resolve/",
+        TemplateGenerationResolveEndpoint.as_view(),
+        name="template-generation-resolve",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/stream/",

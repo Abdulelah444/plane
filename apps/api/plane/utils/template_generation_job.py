@@ -10,6 +10,10 @@ that. No HTTP request ever waits on the whole document, a slow local model canno
 trip a proxy timeout, and "Stop" only has to set a flag the worker checks between
 sections.
 
+The job runs in the app's Celery worker (``plane.template_generation.run``), not
+a daemon thread, so a run survives an API restart. ``run_generation`` is the
+shared entry point the task calls.
+
 Sections run in template order. Each one receives the template rules, its prompt,
 its block schema, the source, and the *structured data* of the sections already
 done, so later sections agree with earlier ones. ``collected`` sections run last,
@@ -18,7 +22,6 @@ by code.
 
 from __future__ import annotations
 
-import threading
 import time
 
 from django.db import close_old_connections
@@ -69,18 +72,6 @@ def request_stop(generation: TemplateGeneration) -> None:
     TemplateGeneration.objects.filter(pk=generation.pk, status=JOB_RUNNING).update(status=JOB_STOPPED)
 
 
-def start_generation(generation: TemplateGeneration, provider: ResolvedAIProvider) -> threading.Thread:
-    """Start the worker for a prepared run and return its thread."""
-    thread = threading.Thread(
-        target=_run,
-        args=(str(generation.pk), provider),
-        name=f"template-generation-{generation.pk}",
-        daemon=True,
-    )
-    thread.start()
-    return thread
-
-
 def _stopped(generation_id: str) -> bool:
     """A stop request flips the run's status; the worker checks between sections."""
     current = TemplateGeneration.objects.filter(pk=generation_id).values_list("status", flat=True).first()
@@ -107,9 +98,14 @@ def prepare_sections(generation: TemplateGeneration) -> list[TemplateGenerationS
     return rows
 
 
-def _run(generation_id: str, provider: ResolvedAIProvider, manage_connections: bool = True) -> None:
-    # A worker thread must not inherit a stale connection. A caller that owns the
-    # connection (tests, a shared transaction) passes manage_connections=False.
+def run_generation(generation_id: str, provider: ResolvedAIProvider, manage_connections: bool = True) -> None:
+    """Run a prepared generation to completion, one section at a time.
+
+    Called by the Celery task (``plane.template_generation.run``), which
+    re-resolves the provider from the run's author. A worker process must not
+    inherit a stale connection; a caller that owns the connection (tests, a
+    shared transaction) passes ``manage_connections=False``.
+    """
     if manage_connections:
         close_old_connections()
     try:

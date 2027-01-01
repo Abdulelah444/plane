@@ -145,7 +145,7 @@ def _job_run(monkeypatch, tpl, document, user, generate=None):
     )
     job.prepare_sections(generation)
     with acting_as(user):
-        job._run(str(generation.pk), PROVIDER, manage_connections=False)
+        job.run_generation(str(generation.pk), PROVIDER, manage_connections=False)
     generation.refresh_from_db()
     return generation
 
