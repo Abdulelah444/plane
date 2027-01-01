@@ -4,7 +4,7 @@
 
 from django.urls import path
 
-from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
+from plane.app.views import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint
 from plane.app.views.template_generation import (
     TemplateGenerationDependantsRegenerateEndpoint,
     TemplateGenerationEndpoint,
@@ -27,14 +27,6 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/",
         ProjectTemplateEndpoint.as_view(),
         name="project-template",
-    ),
-    # The old blocking generate path. It now runs the same typed pipeline in one
-    # request, kept only so an older client keeps working; the create modal and
-    # the work item page use the job endpoints below.
-    path(
-        "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generate/",
-        ProjectTemplateGenerateEndpoint.as_view(),
-        name="project-template-generate",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/duplicate/",

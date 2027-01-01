@@ -197,7 +197,6 @@ class TestTemplateRoutesFollowTheTools:
                 "delete_template",
             },
             "project-template-duplicate": {"duplicate_template"},
-            "project-template-generate": {"create_document_from_template", "fill_empty_sections"},
             "template-generation": {"fill_empty_sections", "create_document_from_template"},
             "template-generations": {"fill_empty_sections", "create_document_from_template"},
             "template-generation-section-regenerate": {"regenerate_template_section"},

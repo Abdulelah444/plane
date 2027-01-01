@@ -37,8 +37,6 @@ from plane.app.views import (
     CopilotUserMemoryEndpoint,
     CopilotWorkItemSuggestionsEndpoint,
     ProjectAISettingsEndpoint,
-    ProjectSectionGenerateEndpoint,
-    ProjectSectionRegenerateEndpoint,
     UserAIProviderEndpoint,
     UserAIProviderModelsEndpoint,
     UserAIProviderTestEndpoint,
@@ -123,18 +121,6 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/ai/settings/",
         ProjectAISettingsEndpoint.as_view(),
         name="project-ai-settings",
-    ),
-    # Section generation from a source document
-    path(
-        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/sections/generate/",
-        ProjectSectionGenerateEndpoint.as_view(),
-        name="project-ai-sections-generate",
-    ),
-    # Per-section regenerate (polish a section's current body from its prompt)
-    path(
-        "workspaces/<str:slug>/projects/<uuid:project_id>/ai/sections/regenerate/",
-        ProjectSectionRegenerateEndpoint.as_view(),
-        name="project-ai-sections-regenerate",
     ),
     # Copilot conversation persistence
     path(

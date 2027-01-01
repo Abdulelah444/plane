@@ -306,8 +306,6 @@ from .ai_copilot import (
     CopilotStreamEndpoint,
     CopilotTurnCancelEndpoint,
     CopilotTurnEventsEndpoint,
-    ProjectSectionGenerateEndpoint,
-    ProjectSectionRegenerateEndpoint,
 )
 
 from .ai_agents import (
@@ -344,5 +342,5 @@ from .vault import (
     ProjectVaultUploadEndpoint,
 )
 
-from .template import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint, ProjectTemplateGenerateEndpoint
+from .template import ProjectTemplateDuplicateEndpoint, ProjectTemplateEndpoint
 
