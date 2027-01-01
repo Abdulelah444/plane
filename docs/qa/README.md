@@ -482,6 +482,49 @@ injects `__BUILD_COMMIT__`; `APP_COMMIT_SHA`/`GIT_COMMIT` override git). It is
 shown in **Settings > About** (`/settings/about`) and in the help-menu version
 footer, so "is the fix live?" is answered by the running app.
 
+## Template generation (fill a document from a source)
+
+Generation is a background job shown in a dedicated two-pane window, not a block
+squeezed into the create dialog. The section list is on the left (top on a
+phone), the selected section's draft on the right at document width, with a
+pinned header (template · source · model · progress) and a pinned footer
+(Stop / Accept). Starting returns at once and progress streams in over SSE, so a
+slow model never holds a request open. Accept is one action for the whole run:
+it merges the accepted sections into the document in a single write, never
+replacing free text or a section the user typed in.
+
+Entry points:
+
+- **Create / edit work item** — the template toolbar's **Fill from document**.
+- **Work item detail page** and **Page** — the **Fill from document** button.
+- **Page editor** — the `ai-section` refresh icon → **Sections** → "or generate
+  from a document".
+- **Copilot** — the `create_document_from_template` / `fill_empty_sections` /
+  `regenerate_template_section` tools start the same run and show an
+  **Open review** link.
+
+A run survives closing, minimising, reloading and navigation: the floating
+indicator (bottom-left) keeps counting, and a tap reopens the same run. A
+finished, unaccepted run shows **Ready to review** on the indicator and a
+**Review / Dismiss** banner on the work item or Page.
+
+The six Playwright specs that must keep passing (18 tests):
+
+```bash
+PLAPP_WEB_URL=http://localhost:3021 PLAPP_PROJECT_ID=<id> PLAPP_PAGE_ID=<id> \
+PLAPP_API_PORT=8014 npx playwright test \
+  docs/qa/page-open-lock.spec.ts \
+  docs/qa/template-generation-accept.spec.ts \
+  docs/qa/template-generation-window.spec.ts \
+  docs/qa/template-generation-leave-return.spec.ts \
+  docs/qa/template-generation-regenerate.spec.ts \
+  docs/qa/template-generation-copilot-review.spec.ts
+```
+
+The manual, click-by-click test script for a phone (no terminal, no SQL) is
+`docs/qa/template-generation-phone-test.md`. The original investigation report
+(which ranked 17 problems) is `docs/qa/template-generation-investigation-REPORT.md`.
+
 ## AI actions on selected text (suggestions from the selection and its document)
 
 Selecting text in a work item description, a page or a comment now offers one **AI**
