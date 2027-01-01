@@ -6,6 +6,7 @@
 
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 // plane imports
 import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
@@ -15,10 +16,13 @@ import type { TAICopilotCardStatus, TCopilotDiffField, TCopilotPreviewDiff } fro
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useMember } from "@/hooks/store/use-member";
 import { useModule } from "@/hooks/store/use-module";
+import { useProject } from "@/hooks/store/use-project";
 import { useProjectState } from "@/hooks/store/use-project-state";
+import { useRouterParams } from "@/hooks/store/use-router-params";
 import type { TCopilotTurn } from "@/store/copilot.store";
 import { CARD_EXPIRY_MS } from "@/store/copilot.store";
 import { CopilotActionResultView } from "./copilot-result";
+import { resolveProjectId } from "./copilot-result-utils";
 
 type Action = TCopilotTurn["actions"][number];
 
@@ -265,6 +269,50 @@ export const CopilotActions = observer(function CopilotActions(props: { workspac
   );
 });
 
+/** The template tools whose result carries a generation run to review. */
+const GENERATION_TOOLS = new Set([
+  "create_document_from_template",
+  "fill_empty_sections",
+  "regenerate_template_section",
+]);
+
+/**
+ * The "Open review" link for a Copilot-started generation run: the tool result
+ * carries the run id and a review target (the work item or page), and the link
+ * navigates there so its banner opens the generation window on that run.
+ */
+function CopilotGenerationReviewLink(props: {
+  workspaceSlug: string;
+  tool: string;
+  result: Record<string, unknown>;
+  arguments?: Record<string, unknown>;
+}) {
+  const { workspaceSlug, tool, result, arguments: args } = props;
+  const projectStore = useProject();
+  const { projectId: routeProjectId } = useRouterParams();
+  const projectRef = typeof args?.project_id === "string" ? args.project_id : undefined;
+  const projectId = resolveProjectId(
+    projectRef,
+    routeProjectId,
+    projectStore.getProjectById,
+    projectStore.getProjectByIdentifier
+  );
+  const generationId = typeof result.generation_id === "string" ? result.generation_id : "";
+  const targetId = typeof result.id === "string" ? result.id : "";
+  const kind = typeof result.kind === "string" ? result.kind : "";
+  if (!generationId || !GENERATION_TOOLS.has(tool) || !targetId || !projectId) return null;
+  const entity = kind === "page" ? "pages" : "issues";
+  return (
+    <Link
+      to={`/${workspaceSlug}/projects/${projectId}/${entity}/${targetId}`}
+      className="w-fit text-caption-sm-medium text-accent-primary hover:underline"
+      data-testid="copilot-generation-review-link"
+    >
+      Open review
+    </Link>
+  );
+}
+
 function SettledActionCard(props: {
   workspaceSlug: string;
   action: Action;
@@ -354,6 +402,16 @@ function SettledActionCard(props: {
           {action.undone && (
             <span className="text-caption-sm-regular text-tertiary">{t("copilot.actions.undone")}</span>
           )}
+        </div>
+      )}
+      {action.status === "approved" && action.result && (
+        <div className="mt-2 flex items-center gap-2">
+          <CopilotGenerationReviewLink
+            workspaceSlug={workspaceSlug}
+            tool={action.tool}
+            result={action.result}
+            arguments={action.arguments}
+          />
         </div>
       )}
     </div>
@@ -736,6 +794,31 @@ function PreviewDiff(props: { diff: TCopilotPreviewDiff }) {
             </li>
           ))}
         </ul>
+      </div>
+    );
+  }
+
+  // A template write's preview (create_document_from_template, fill_empty_sections,
+  // apply_template, regenerate_template_section, edit_template_*) carries its
+  // sections and a plain before/after, not per-item rows. Show those, never
+  // crash on a missing ``items``.
+  if (!Array.isArray(diff.items)) {
+    if (!diff.sections && diff.before === undefined && diff.after === undefined) return null;
+    return (
+      <div className="mt-1 rounded-sm bg-layer-2 px-2 py-1">
+        {diff.template && (
+          <p className="text-caption-sm-regular text-tertiary">
+            {t("copilot.actions.conversion_template", { template: diff.template })}
+          </p>
+        )}
+        {diff.sections && diff.sections.length > 0 && (
+          <p className="text-caption-sm-regular text-secondary">{diff.sections.join(" · ")}</p>
+        )}
+        {diff.after !== undefined && (
+          <DiffRow
+            field={{ field: "description", before: diff.before ?? "", after: diff.after ?? "", is_text: true }}
+          />
+        )}
       </div>
     );
   }

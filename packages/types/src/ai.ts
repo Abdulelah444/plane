@@ -367,6 +367,9 @@ export type TCopilotPreviewDiff = {
   /** Present on a bulk template proposal: the template and the sections it writes. */
   template?: string;
   sections?: string[];
+  /** Present on a single-document template write: the plain-text description now and after. */
+  before?: string;
+  after?: string;
   /** Present on a bulk template proposal with ``fill``: where the sections come from. */
   filled_from?: string;
   /** Present on a conversion (``convert_to_template``): the three outcomes. */
