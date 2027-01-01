@@ -60,6 +60,32 @@ export function ResizableSidebar({
   const initialMouseXRef = useRef<number>(0);
   // hooks
   const { isMobile } = usePlatformOS();
+  // A narrow viewport (e.g. a 390px phone-width window or a device whose UA
+  // is not a phone) must overlay the sidebar like a phone does, or it eats
+  // the width and crushes the page content into a sliver.
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsNarrowViewport(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const isOverlay = isMobile || isNarrowViewport;
+  // Collapse the sidebar once it overlays the page (narrow viewport or phone).
+  // A phone keeps its drawer shut by default; an expanded overlay would cover
+  // the page header/Lock and make the content unscrollable at the top.
+  const hasCollapsedForOverlayRef = useRef(false);
+  useEffect(() => {
+    if (isOverlay) {
+      if (!isCollapsed && !hasCollapsedForOverlayRef.current) {
+        toggleCollapsedProp(true);
+        hasCollapsedForOverlayRef.current = true;
+      }
+    } else {
+      hasCollapsedForOverlayRef.current = false;
+    }
+  }, [isOverlay, isCollapsed, toggleCollapsedProp]);
   // handlers
   const setShowPeek = useCallback(
     (value: boolean) => {
@@ -211,7 +237,7 @@ export function ResizableSidebar({
           "z-20 h-full border-r border-subtle bg-surface-1",
           !isResizing && "transition-all duration-300 ease-in-out",
           isCollapsed ? "w-0 translate-x-[-100%] opacity-0" : "translate-x-0 opacity-100",
-          isMobile && "absolute z-30",
+          isOverlay && "absolute z-30",
           className
         )}
         style={{
@@ -223,7 +249,7 @@ export function ResizableSidebar({
         aria-label={t("aria_labels.projects_sidebar.main_sidebar")}
         inert={isCollapsed}
         aria-hidden={isCollapsed}
-        data-prevent-outside-click={isMobile}
+        data-prevent-outside-click={isOverlay}
       >
         <aside
           className={cn(
