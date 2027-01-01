@@ -93,8 +93,6 @@ type TTranslator = (key: string, params?: Record<string, unknown>) => string;
 function ThinkingLine(props: { startedAt: number }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
-  const mascotConfig = useMascotConfig();
-  const [mascotSettingsOpen, setMascotSettingsOpen] = useState(false);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
@@ -450,6 +448,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
   const { workspaceSlug } = props;
   const { t } = useTranslation();
   const copilot = useCopilot();
+  const mascotConfig = useMascotConfig();
+  const [mascotSettingsOpen, setMascotSettingsOpen] = useState(false);
   const {
     isOpen,
     setIssueStore,

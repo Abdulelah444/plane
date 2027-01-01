@@ -244,7 +244,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       onPointerCancel={() => (dragState.current = null)}
       onClick={handleClick}
       className={cn(
-        "copilot-launcher relative shadow-lg fixed z-40 grid place-items-center rounded-full border border-subtle bg-layer-1 transition-opacity duration-200 hover:bg-layer-2",
+        "copilot-launcher relative fixed z-40 grid place-items-center rounded-full transition-opacity duration-200",
         // Faded out while the panel is open, never unmounted: the panel shows
         // in-flight turns in the DOM and a hidden launcher must not leave a
         // stray focus target behind.
