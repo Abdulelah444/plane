@@ -8,14 +8,17 @@
  * navigates to the target document. Against the REAL app and a scripted stub
  * provider whose Copilot turn runs the fill tool.
  *
- * Prereqs: web, API, live, a Celery worker on the copilot queue, and the stub
- * provider serving the script below:
+ * Prereqs: web, API, live, a Celery worker on the copilot queue and one on the
+ * template_generation queue, and the stub provider serving the script below
+ * (PLAPP_PROJECT_ID and PLAPP_TARGET_ID are merged into the scripted tool call —
+ * TARGET_ID is an existing work item in that project):
  *
- *   python3 docs/qa/stub_provider.py --port 9093 \
+ *   PLAPP_PROJECT_ID=<id> PLAPP_TARGET_ID=<issue id> \
+ *     python3 docs/qa/stub_provider.py --port 9093 \
  *     --script docs/qa/copilot-template-review-script.json --delay 1.5
  *
- *   PLAPP_WEB_URL=http://localhost:3020 PLAPP_STUB_URL=http://127.0.0.1:9093 \
- *   PLAPP_PROJECT_ID=<id> npx playwright test docs/qa/template-generation-copilot-review.spec.ts
+ *   PLAPP_WEB_URL=http://localhost:3020 PLAPP_PROJECT_ID=<id> \
+ *   PLAPP_PASSWORD=… npx playwright test docs/qa/template-generation-copilot-review.spec.ts
  */
 
 import { expect, test, type Browser } from "@playwright/test";
