@@ -195,7 +195,8 @@
       "insert_section_template": "Wstaw szablon sekcji",
       "insert_section_template_body": "Dodaje każdą sekcję jako nazwany, wypełnialny blok — strukturę tego dokumentu — abyś mógł napisać każdą część samodzielnie.",
       "insert_template": "Wstaw szablon",
-      "or_generate_from_document": "lub wygeneruj z dokumentu"
+      "or_generate_from_document": "lub wygeneruj z dokumentu",
+      "open_review": "Otwórz przegląd"
     },
     "answer": {
       "sources": "Źródła",

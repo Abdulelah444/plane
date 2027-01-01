@@ -412,6 +412,7 @@ function GenerationReviewLink(props: {
   result: Record<string, unknown>;
 }) {
   const { workspaceSlug, projectId, tool, result } = props;
+  const { t } = useTranslation();
   const generationId = typeof result.generation_id === "string" ? result.generation_id : "";
   const targetId = typeof result.id === "string" ? result.id : "";
   const kind = typeof result.kind === "string" ? result.kind : "";
@@ -424,7 +425,7 @@ function GenerationReviewLink(props: {
       className="w-fit text-caption-xs-regular text-accent-primary hover:underline"
       data-testid="copilot-generation-review-link"
     >
-      Open review
+      {t("copilot.template_generation.open_review")}
     </Link>
   );
 }

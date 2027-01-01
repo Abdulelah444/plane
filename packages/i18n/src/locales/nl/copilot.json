@@ -195,7 +195,8 @@
       "insert_section_template": "Sectiesjabloon invoegen",
       "insert_section_template_body": "Voegt elke sectie toe als een benoemd, invulbaar blok — de structuur van dit document — zodat u elk deel zelf kunt schrijven.",
       "insert_template": "Sjabloon invoegen",
-      "or_generate_from_document": "of genereren vanuit een document"
+      "or_generate_from_document": "of genereren vanuit een document",
+      "open_review": "Beoordeling openen"
     },
     "answer": {
       "sources": "Bronnen",

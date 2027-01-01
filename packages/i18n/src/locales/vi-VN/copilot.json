@@ -195,7 +195,8 @@
       "insert_section_template": "Chèn mẫu phần",
       "insert_section_template_body": "Thêm mỗi phần dưới dạng một khối có tên và có thể điền — cấu trúc của tài liệu này — để bạn có thể tự viết từng phần.",
       "insert_template": "Chèn mẫu",
-      "or_generate_from_document": "hoặc tạo từ một tài liệu"
+      "or_generate_from_document": "hoặc tạo từ một tài liệu",
+      "open_review": "Mở xem lại"
     },
     "answer": {
       "sources": "Nguồn",

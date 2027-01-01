@@ -195,7 +195,8 @@
       "insert_section_template": "Вмъкни шаблона за раздели",
       "insert_section_template_body": "Добавя всеки раздел като именуван, попълваем блок — структурата на този документ — за да можете да напишете всяка част сами.",
       "insert_template": "Вмъкни шаблон",
-      "or_generate_from_document": "или генерирай от документ"
+      "or_generate_from_document": "или генерирай от документ",
+      "open_review": "Отвори прегледа"
     },
     "answer": {
       "sources": "Източници",

@@ -195,7 +195,8 @@
       "insert_section_template": "插入部分模板",
       "insert_section_template_body": "将每个部分添加为命名且可填写的块——即此文档的结构——以便您自行编写每个部分。",
       "insert_template": "插入模板",
-      "or_generate_from_document": "或从文档生成"
+      "or_generate_from_document": "或从文档生成",
+      "open_review": "打开审阅"
     },
     "answer": {
       "sources": "来源",

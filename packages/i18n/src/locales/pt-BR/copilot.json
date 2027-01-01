@@ -195,7 +195,8 @@
       "insert_section_template": "Inserir o modelo de seções",
       "insert_section_template_body": "Adiciona cada seção como um bloco nomeado e preenchível — a estrutura deste documento — para você escrever cada parte.",
       "insert_template": "Inserir modelo",
-      "or_generate_from_document": "ou gerar a partir de um documento"
+      "or_generate_from_document": "ou gerar a partir de um documento",
+      "open_review": "Abrir revisão"
     },
     "answer": {
       "sources": "Fontes",

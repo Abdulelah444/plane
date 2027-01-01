@@ -195,7 +195,8 @@
       "insert_section_template": "Vložit šablonu sekcí",
       "insert_section_template_body": "Přidá každou sekci jako pojmenovaný, vyplnitelný blok — strukturu tohoto dokumentu — abyste mohli každou část napsat sami.",
       "insert_template": "Vložit šablonu",
-      "or_generate_from_document": "nebo generovat z dokumentu"
+      "or_generate_from_document": "nebo generovat z dokumentu",
+      "open_review": "Otevřít kontrolu"
     },
     "answer": {
       "sources": "Zdroje",

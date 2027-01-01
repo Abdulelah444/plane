@@ -195,7 +195,8 @@
       "insert_section_template": "Abschnittsvorlage einfügen",
       "insert_section_template_body": "Fügt jeden Abschnitt als benannten, ausfüllbaren Block hinzu — die Struktur dieses Dokuments —, damit Sie jeden Teil selbst schreiben können.",
       "insert_template": "Vorlage einfügen",
-      "or_generate_from_document": "oder aus einem Dokument generieren"
+      "or_generate_from_document": "oder aus einem Dokument generieren",
+      "open_review": "Prüfung öffnen"
     },
     "answer": {
       "sources": "Quellen",

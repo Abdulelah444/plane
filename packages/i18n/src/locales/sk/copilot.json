@@ -195,7 +195,8 @@
       "insert_section_template": "Vložiť šablónu sekcií",
       "insert_section_template_body": "Pridá každú sekciu ako pomenovaný, vyplniteľný blok — štruktúru tohto dokumentu — aby ste mohli každú časť napísať sami.",
       "insert_template": "Vložiť šablónu",
-      "or_generate_from_document": "alebo generovať z dokumentu"
+      "or_generate_from_document": "alebo generovať z dokumentu",
+      "open_review": "Otvoriť kontrolu"
     },
     "answer": {
       "sources": "Zdroje",

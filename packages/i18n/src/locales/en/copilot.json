@@ -179,6 +179,7 @@
       "generating_title": "A document is being generated",
       "ready_to_review_banner": "A generated document is ready to review.",
       "review": "Review",
+      "open_review": "Open review",
       "fill_from_document": "Fill from document",
       "no_templates": "No templates yet. Create one in Project settings → Templates.",
       "no_sections": "No sections",

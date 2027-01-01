@@ -195,7 +195,8 @@
       "insert_section_template": "Bölüm şablonunu ekle",
       "insert_section_template_body": "Her bölümü adlandırılmış, doldurulabilir bir blok olarak ekler — bu belgenin yapısı — böylece her parçayı kendiniz yazabilirsiniz.",
       "insert_template": "Şablonu ekle",
-      "or_generate_from_document": "veya bir belgeden oluştur"
+      "or_generate_from_document": "veya bir belgeden oluştur",
+      "open_review": "İncelemeyi aç"
     },
     "answer": {
       "sources": "Kaynaklar",

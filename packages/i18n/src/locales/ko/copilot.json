@@ -195,7 +195,8 @@
       "insert_section_template": "섹션 템플릿 삽입",
       "insert_section_template_body": "각 섹션을 이름이 지정된 채울 수 있는 블록으로 추가합니다. 이 문서의 구조를 나타내며 각 부분을 직접 작성할 수 있습니다.",
       "insert_template": "템플릿 삽입",
-      "or_generate_from_document": "또는 문서에서 생성"
+      "or_generate_from_document": "또는 문서에서 생성",
+      "open_review": "검토 열기"
     },
     "answer": {
       "sources": "출처",

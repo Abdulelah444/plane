@@ -195,7 +195,8 @@
       "insert_section_template": "Insertar la plantilla de secciones",
       "insert_section_template_body": "Añade cada sección como un bloque con nombre y rellenable — la estructura de este documento — para que puedas escribir cada parte tú mismo.",
       "insert_template": "Insertar plantilla",
-      "or_generate_from_document": "o generar desde un documento"
+      "or_generate_from_document": "o generar desde un documento",
+      "open_review": "Abrir revisión"
     },
     "answer": {
       "sources": "Fuentes",

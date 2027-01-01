@@ -195,7 +195,8 @@
       "insert_section_template": "セクションテンプレートを挿入",
       "insert_section_template_body": "各セクションを名前付きの入力可能なブロックとして追加します。このドキュメントの構造を表し、各部分を自分で書けます。",
       "insert_template": "テンプレートを挿入",
-      "or_generate_from_document": "またはドキュメントから生成"
+      "or_generate_from_document": "またはドキュメントから生成",
+      "open_review": "レビューを開く"
     },
     "answer": {
       "sources": "参照元",

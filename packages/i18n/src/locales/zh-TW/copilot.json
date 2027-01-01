@@ -195,7 +195,8 @@
       "insert_section_template": "插入部分範本",
       "insert_section_template_body": "將每個部分新增為命名且可填寫的區塊——即此文件的結構——以便您自行撰寫每個部分。",
       "insert_template": "插入範本",
-      "or_generate_from_document": "或從文件產生"
+      "or_generate_from_document": "或從文件產生",
+      "open_review": "開啟審閱"
     },
     "answer": {
       "sources": "來源",

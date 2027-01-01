@@ -195,7 +195,8 @@
       "insert_section_template": "Inserează șablonul de secțiuni",
       "insert_section_template_body": "Adaugă fiecare secțiune ca un bloc denumit și completabil — structura acestui document — ca să poți scrie fiecare parte singur.",
       "insert_template": "Inserează șablonul",
-      "or_generate_from_document": "sau generează dintr-un document"
+      "or_generate_from_document": "sau generează dintr-un document",
+      "open_review": "Deschide revizuirea"
     },
     "answer": {
       "sources": "Surse",

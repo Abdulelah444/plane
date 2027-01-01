@@ -195,7 +195,8 @@
       "insert_section_template": "Sisipkan template bagian",
       "insert_section_template_body": "Menambahkan setiap bagian sebagai blok bernama yang dapat diisi — struktur dokumen ini — agar Anda dapat menulis setiap bagian sendiri.",
       "insert_template": "Sisipkan template",
-      "or_generate_from_document": "atau buat dari dokumen"
+      "or_generate_from_document": "atau buat dari dokumen",
+      "open_review": "Buka tinjauan"
     },
     "answer": {
       "sources": "Sumber",

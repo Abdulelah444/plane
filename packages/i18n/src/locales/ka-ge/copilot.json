@@ -195,7 +195,8 @@
       "insert_section_template": "სექციების შაბლონის ჩასმა",
       "insert_section_template_body": "ამატებს თითოეულ სექციას როგორც დასახელებულ, შესავსებ ბლოკს — ამ დოკუმენტის სტრუქტურას — რათა თითოეული ნაწილი თავად დაწეროთ.",
       "insert_template": "შაბლონის ჩასმა",
-      "or_generate_from_document": "ან გენერირება დოკუმენტიდან"
+      "or_generate_from_document": "ან გენერირება დოკუმენტიდან",
+      "open_review": "განხილვის გახსნა"
     },
     "answer": {
       "sources": "წყაროები",
