@@ -92,6 +92,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   // states
   const [isSubmitting, setIsSubmitting] = useState<TNameDescriptionLoader>("saved");
   const [descriptionRetryState, setDescriptionRetryState] = useState<"idle" | "retrying" | "retried">("idle");
+  const [fillFromDocumentOpen, setFillFromDocumentOpen] = useState(false);
   // hooks
   const { t } = useTranslation();
   const windowSize = useSize();
@@ -179,6 +180,8 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
     ...descriptionInlineAiHandler,
     selectionAI: descriptionSelectionAI,
     templateSectionHandlers,
+    // The ai-section block's Refresh opens the same Fill-from-document window.
+    onRefreshSection: () => setFillFromDocumentOpen(true),
   };
   const descriptionSelectionActions = {
     ...selectionActions,
@@ -294,6 +297,13 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
             plus the generation window, merged into the description on Accept. */}
         {isEditable && !isArchived && issue.project_id && (
           <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              stretch="auto"
+              label="Fill from document"
+              onClick={() => setFillFromDocumentOpen(true)}
+            />
             <FillFromDocument
               workspaceSlug={workspaceSlug}
               projectId={issue.project_id}
@@ -306,6 +316,8 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
                   void issueOperations.update(workspaceSlug, issue.project_id, issue.id, { description_html: html });
                 }
               }}
+              open={fillFromDocumentOpen}
+              onOpenChange={setFillFromDocumentOpen}
             />
           </div>
         )}

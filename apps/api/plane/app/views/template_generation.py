@@ -291,6 +291,10 @@ class TemplateGenerationListEndpoint(BaseAPIView):
 
         target_kind = request.query_params.get("target_kind") or TemplateGeneration.TARGET_ISSUE
         target_id = request.query_params.get("target_id") or ""
+        # ``include_resolved`` returns accepted/dismissed runs too, so the
+        # in-document Regenerate can reopen the latest run for a target even after
+        # it was accepted (an accepted run keeps its stored source).
+        include_resolved = request.query_params.get("include_resolved") == "true"
 
         runs = TemplateGeneration.objects.filter(project=project, template_id=template_id)
         if target_kind == TemplateGeneration.TARGET_ISSUE:
@@ -301,9 +305,11 @@ class TemplateGenerationListEndpoint(BaseAPIView):
             runs = runs.filter(target_kind=TemplateGeneration.TARGET_NEW_ISSUE)
 
         # Only runs that still matter: running/pending, or finished but waiting
-        # for the person to accept or dismiss.
-        runs = runs.filter(resolution="").order_by("-created_at")
-        return Response({"runs": [_run_payload(run) for run in runs]}, status=status.HTTP_200_OK)
+        # for the person to accept or dismiss — unless the caller asked for every
+        # run (a regenerate after Accept).
+        if not include_resolved:
+            runs = runs.filter(resolution="")
+        return Response({"runs": [_run_payload(run) for run in runs.order_by("-created_at")]}, status=status.HTTP_200_OK)
 
 
 class TemplateGenerationTargetListEndpoint(BaseAPIView):
@@ -322,8 +328,11 @@ class TemplateGenerationTargetListEndpoint(BaseAPIView):
 
         target_kind = request.query_params.get("target_kind") or TemplateGeneration.TARGET_ISSUE
         target_id = request.query_params.get("target_id") or ""
+        include_resolved = request.query_params.get("include_resolved") == "true"
 
-        runs = TemplateGeneration.objects.filter(project=project, resolution="")
+        runs = TemplateGeneration.objects.filter(project=project)
+        if not include_resolved:
+            runs = runs.filter(resolution="")
         if target_kind == TemplateGeneration.TARGET_ISSUE:
             runs = runs.filter(target_kind=TemplateGeneration.TARGET_ISSUE)
             if target_id:

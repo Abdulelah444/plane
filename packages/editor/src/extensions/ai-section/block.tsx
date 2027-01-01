@@ -40,6 +40,9 @@ export function AISectionBlock(props: TAISectionBlockProps) {
   const currentVersion = storage?.currentSectionVersion?.(sectionKey);
   const isStale = Boolean(currentVersion && storedVersion && currentVersion !== storedVersion);
   const isFailed = status === ESectionStatus.FAILED;
+  // The Refresh control is only meaningful when the host supplies a handler;
+  // without one it is a dead control, so it is hidden.
+  const canRefresh = Boolean(storage?.onRefreshSection);
 
   return (
     <NodeViewWrapper
@@ -70,7 +73,7 @@ export function AISectionBlock(props: TAISectionBlockProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/section:opacity-100 focus-within:opacity-100">
-          {isStale && (
+          {canRefresh && isStale && (
             <button
               type="button"
               className="rounded-sm px-2 py-0.5 text-caption-sm-regular text-warning-primary hover:bg-layer-2"
@@ -80,15 +83,17 @@ export function AISectionBlock(props: TAISectionBlockProps) {
               Refresh
             </button>
           )}
-          <button
-            type="button"
-            className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-2"
-            onClick={() => storage?.onRefreshSection?.(sectionKey)}
-            title="Regenerate this section"
-            aria-label={`Regenerate ${name || sectionKey}`}
-          >
-            <RefreshOutline className="size-3.5" />
-          </button>
+          {canRefresh && (
+            <button
+              type="button"
+              className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-2"
+              onClick={() => storage?.onRefreshSection?.(sectionKey)}
+              title="Regenerate this section"
+              aria-label={`Regenerate ${name || sectionKey}`}
+            >
+              <RefreshOutline className="size-3.5" />
+            </button>
+          )}
           {editor.isEditable && (
             <button
               type="button"

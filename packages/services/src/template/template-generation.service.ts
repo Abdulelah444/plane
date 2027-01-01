@@ -101,9 +101,11 @@ export class TemplateGenerationService extends APIService {
     projectId: string,
     templateId: string,
     targetKind: "issue" | "page" | "new_issue",
-    targetId: string
+    targetId: string,
+    includeResolved = false
   ): Promise<TGenerationRun[]> {
     const query = new URLSearchParams({ target_kind: targetKind, target_id: targetId });
+    if (includeResolved) query.set("include_resolved", "true");
     return this.get(`${this.base(workspaceSlug, projectId, templateId)}/list/?${query}`)
       .then((response) => response?.data?.runs ?? [])
       .catch((error) => {

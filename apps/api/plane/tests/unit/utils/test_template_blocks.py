@@ -134,6 +134,24 @@ class TestRenderBlocks:
         assert "<code>code</code>" in html
         assert '<a href="https://e.com">x</a>' in html
 
+    def test_checks_block_renders_no_flags_when_empty(self):
+        # A code-built Checks section with no problems must never render empty:
+        # it says "No flags." so the document never shows an empty section.
+        html = render_blocks([{"type": "checks", "title": "Checks"}], {"0": {"problems": []}})
+        assert "No flags." in html
+
+    def test_checks_block_renders_each_problem(self):
+        html = render_blocks(
+            [{"type": "checks", "title": "Checks"}],
+            {"0": {"problems": [{"section": "Tests", "message": "a ref is missing"}]}},
+        )
+        assert "Tests" in html
+        assert "a ref is missing" in html
+
+    def test_open_items_block_renders_none_when_empty(self):
+        html = render_blocks([{"type": "open_items"}], {"0": {"rows": []}})
+        assert "None." in html
+
 
 @pytest.mark.unit
 class TestValidateBlocks:

@@ -41,7 +41,7 @@ export function useTemplateSectionHandlers(props: Props) {
       // Find the stored run for this document + template, then reopen it focused
       // on the section. A run that no longer exists simply does nothing.
       void generationService
-        .list(workspaceSlug, projectId, context.templateId, targetKind, targetId)
+        .list(workspaceSlug, projectId, context.templateId, targetKind, targetId, true)
         .then((runs) => {
           const run = runs[0];
           if (run) setReopen({ templateId: context.templateId, runId: run.id, sectionKey: context.sectionId });
