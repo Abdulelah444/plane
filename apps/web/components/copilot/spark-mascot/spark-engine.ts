@@ -1,0 +1,310 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ *
+ * Spark — a procedural particle mascot engine.
+ *
+ * One persistent particle field; every visual parameter (color, radius,
+ * swirl, energy, pulse, emission, rise, jitter) is interpolated each frame,
+ * so states morph into each other instead of cutting. Work intensity
+ * scales the pulse, so heavy work pulses harder while it runs.
+ */
+
+import type { MascotConfig } from "./mascot.config";
+import { DEFAULT_MASCOT_CONFIG } from "./mascot.config";
+
+export type MascotState = "idle" | "thinking" | "typing" | "success" | "error";
+
+type RGB = [number, number, number];
+
+interface Params {
+  c: RGB;
+  radius: number;
+  swirl: number;
+  energy: number;
+  amp: number;
+  freq: number;
+  core: number;
+  emit: number;
+  rise: number;
+  jitter: number;
+  ring: number;
+}
+
+interface Particle {
+  /** base radius 0..1 */
+  r: number;
+  /** base angle */
+  ang: number;
+  /** angular speed (inner particles rotate faster) */
+  spd: number;
+  /** phase offset */
+  ph: number;
+  /** base size */
+  sz: number;
+  /** color/brightness variance */
+  cc: number;
+}
+
+const BASE: Record<MascotState, Omit<Params, "c">> = {
+  idle: { radius: 1.0, swirl: 1.0, energy: 0.55, amp: 0.06, freq: 0.5, core: 0.85, emit: 0, rise: 0, jitter: 0, ring: 0 },
+  thinking: { radius: 0.66, swirl: 2.1, energy: 0.75, amp: 0.1, freq: 1.3, core: 1.25, emit: 0, rise: 0, jitter: 0, ring: 1 },
+  typing: { radius: 0.9, swirl: 1.5, energy: 0.65, amp: 0.09, freq: 0.9, core: 0.95, emit: 0.25, rise: 0, jitter: 0, ring: 0 },
+  success: { radius: 1.12, swirl: 1.2, energy: 1.25, amp: 0.3, freq: 1.6, core: 1.3, emit: 0.3, rise: 1, jitter: 0, ring: 0 },
+  error: { radius: 0.92, swirl: 0.8, energy: 1.15, amp: 0.34, freq: 5, core: 0.75, emit: 0.2, rise: 0, jitter: 1, ring: 0 },
+};
+
+const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+function hexToRgb(hex: string): RGB {
+  const h = hex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function makeSprite(size: number): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  if (!ctx) return c;
+  const half = size / 2;
+  const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.35, "rgba(255,255,255,0.55)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return c;
+}
+
+export class SparkEngine {
+  private config: MascotConfig;
+  private particles: Particle[] = [];
+  private cur: Params;
+  private time = 0;
+
+  private spriteWhite: HTMLCanvasElement;
+  private spriteTinted: HTMLCanvasElement;
+  private tintCtx: CanvasRenderingContext2D | null = null;
+  private tintKey = "";
+
+  constructor(config: MascotConfig = DEFAULT_MASCOT_CONFIG) {
+    this.config = config;
+    this.cur = this.paramsFor("idle", 0);
+    this.initParticles();
+    this.spriteWhite = makeSprite(64);
+    this.spriteTinted = document.createElement("canvas");
+    this.spriteTinted.width = 64;
+    this.spriteTinted.height = 64;
+    this.tintCtx = this.spriteTinted.getContext("2d");
+  }
+
+  private initParticles(): void {
+    const n = clamp(Math.round(this.config.particleCount), 200, 1200);
+    const rnd = seededRandom(42);
+    this.particles = [];
+    for (let i = 0; i < n; i += 1) {
+      const base = rnd();
+      this.particles.push({
+        r: Math.pow(rnd(), 0.58),
+        ang: rnd() * Math.PI * 2,
+        spd: 0.45 / (0.22 + base),
+        ph: rnd() * Math.PI * 2,
+        sz: 1.5 + rnd() * 1.5,
+        cc: rnd(),
+      });
+    }
+  }
+
+  setConfig(config: MascotConfig): void {
+    const countChanged = Math.round(config.particleCount) !== Math.round(this.config.particleCount);
+    this.config = config;
+    if (countChanged) this.initParticles();
+  }
+
+  private colorFor(state: MascotState): RGB {
+    const { colors, colorShiftStrength } = this.config;
+    const idle = hexToRgb(colors.idle);
+    const target = hexToRgb(colors[state] ?? colors.idle);
+    const t = clamp(colorShiftStrength, 0, 1);
+    return [lerp(idle[0], target[0], t), lerp(idle[1], target[1], t), lerp(idle[2], target[2], t)];
+  }
+
+  /** Compute the target parameters for a state + intensity. */
+  private paramsFor(state: MascotState, intensity: number): Params {
+    const cfg = this.config;
+    const base = BASE[state];
+    const i = clamp(intensity * clamp(cfg.sensitivity, 0, 2), 0, 1);
+
+    const p: Params = {
+      c: this.colorFor(state),
+      radius: base.radius,
+      swirl: base.swirl * cfg.swirlSpeed,
+      energy: base.energy,
+      amp: base.amp,
+      freq: base.freq,
+      core: base.core,
+      emit: base.emit,
+      rise: base.rise * cfg.reactionStrength,
+      jitter: base.jitter * (state === "error" ? cfg.scatterAmount : 1) * cfg.reactionStrength,
+      ring: base.ring,
+    };
+
+    if (state === "typing") {
+      // work intensity scales the pulse — heavier work pulses faster/stronger
+      p.energy = lerp(0.65, 1.5, i);
+      p.amp = lerp(0.09, 0.24, i);
+      p.freq = lerp(0.9, 3.8, i);
+      p.core = lerp(0.95, 1.35, i);
+      p.emit = lerp(0.25, 0.7, i);
+      p.radius = lerp(0.9, 1.08, i);
+    } else if (state === "idle") {
+      p.energy = base.energy * (0.4 + 0.6 * clamp(cfg.liveliness, 0, 2) / 1);
+    }
+
+    if (cfg.reducedMotion) {
+      p.swirl *= 0.3;
+      p.energy *= 0.6;
+      p.amp *= 0.4;
+      p.jitter = 0;
+    }
+
+    return p;
+  }
+
+  /** Advance the simulation and ease the current params toward the target. */
+  update(dt: number, state: MascotState, intensity: number): void {
+    this.time += Math.min(dt, 0.05);
+    const target = this.paramsFor(state, intensity);
+    const isReaction = state === "success" || state === "error";
+    // reactions settle over decayTime; ordinary morphs over transitionSpeed
+    const rateHz = isReaction
+      ? 3 / clamp(this.config.decayTime, 0.5, 3)
+      : 3 * clamp(this.config.transitionSpeed, 0.3, 3);
+    const k = 1 - Math.exp(-dt * rateHz);
+    const c = this.cur;
+    c.c = [lerp(c.c[0], target.c[0], k), lerp(c.c[1], target.c[1], k), lerp(c.c[2], target.c[2], k)];
+    c.radius = lerp(c.radius, target.radius, k);
+    c.swirl = lerp(c.swirl, target.swirl, k);
+    c.energy = lerp(c.energy, target.energy, k);
+    c.amp = lerp(c.amp, target.amp, k);
+    c.freq = lerp(c.freq, target.freq, k);
+    c.core = lerp(c.core, target.core, k);
+    c.emit = lerp(c.emit, target.emit, k);
+    c.rise = lerp(c.rise, target.rise, k);
+    c.jitter = lerp(c.jitter, target.jitter, k);
+    c.ring = lerp(c.ring, target.ring, k);
+  }
+
+  private ensureTinted(c: RGB): void {
+    const key = `${(c[0] * 255) | 0},${(c[1] * 255) | 0},${(c[2] * 255) | 0}`;
+    if (key === this.tintKey) return;
+    this.tintKey = key;
+    const ctx = this.tintCtx;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.drawImage(this.spriteWhite, 0, 0);
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillStyle = `rgb(${(c[0] * 255) | 0},${(c[1] * 255) | 0},${(c[2] * 255) | 0})`;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  /** Draw one frame. Call with CSS-pixel dimensions (context already DPR-scaled). */
+  draw(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    if (w <= 0 || h <= 0) return;
+    const cfg = this.config;
+    const P = this.cur;
+    const cx = w / 2;
+    const cy = h / 2;
+    const maxR = Math.min(w, h) * 0.37;
+    const t = this.time;
+    const pulse = 1 + P.amp * Math.sin(2 * Math.PI * P.freq * t);
+    const glow = clamp(cfg.glow, 0.3, 2);
+    const sizeScale = clamp(cfg.particleSize, 0.5, 3);
+    const trailN = Math.max(1, Math.round(clamp(cfg.trailLength, 0, 2) * 2));
+
+    ctx.clearRect(0, 0, w, h);
+    this.ensureTinted(P.c);
+
+    ctx.globalCompositeOperation = "lighter";
+    for (const p of this.particles) {
+      const ang = p.ang + t * p.spd * P.swirl * (0.5 + P.energy);
+      const rad = p.r * P.radius * maxR * (1 + P.amp * 0.7 * Math.sin(2 * Math.PI * P.freq * t + p.ph));
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      let x = cx + ca * rad;
+      let y = cy + sa * rad * 0.92;
+      // emission drift (typing energy)
+      const ed = P.emit * 26 * (0.5 + 0.5 * Math.sin(t * 2.5 + p.ph));
+      x += ca * ed;
+      y += sa * ed * 0.92;
+      // rise (success bloom)
+      y -= P.rise * 30 * (0.5 + 0.5 * Math.sin(t * 1.3 + p.ph));
+      // jitter (error)
+      x += Math.sin(t * 15 + p.ph) * P.jitter * 5;
+      y += Math.cos(t * 13 + p.ph) * P.jitter * 5;
+
+      const inten = (0.12 + 0.3 * p.cc) * (1 - 0.55 * p.r) * P.energy * pulse * glow;
+      // trail along the tangential motion direction
+      const tx = -sa;
+      const ty = ca * 0.92;
+      for (let k = 0; k < trailN; k += 1) {
+        const f = 1 - k * 0.26;
+        const s = p.sz * f * sizeScale * 6;
+        ctx.globalAlpha = clamp(inten * f, 0, 1);
+        ctx.drawImage(this.spriteTinted, x - tx * k * 1.5 - s / 2, y - ty * k * 1.5 - s / 2, s, s);
+      }
+      if (p.cc > 0.96) {
+        const s = 3.4 * sizeScale;
+        ctx.globalAlpha = clamp(0.9 * glow, 0, 1);
+        ctx.drawImage(this.spriteWhite, x - s / 2, y - s / 2, s, s);
+      }
+    }
+
+    // thinking ring
+    if (P.ring > 0.05) {
+      const rr = maxR * P.radius * 0.8;
+      const s = 2.6 * sizeScale;
+      ctx.globalAlpha = clamp(0.3 * P.ring * glow, 0, 1);
+      for (let k = 0; k < 80; k += 1) {
+        const a = (2 * Math.PI * k) / 80 + t * 0.35;
+        ctx.drawImage(this.spriteTinted, cx + Math.cos(a) * rr - s / 2, cy + Math.sin(a) * rr * 0.92 - s / 2, s, s);
+      }
+    }
+
+    // core — brightness pulses with intensity
+    const cs = clamp(P.core * (1 + P.amp * Math.sin(2 * Math.PI * P.freq * t)) * glow, 0, 2);
+    ctx.globalAlpha = 1;
+    const rgb = `${(P.c[0] * 255) | 0},${(P.c[1] * 255) | 0},${(P.c[2] * 255) | 0}`;
+    drawGlow(ctx, cx, cy, Math.min(w, h) * 0.05, `rgba(255,255,255,${clamp(0.9 * cs, 0, 1)})`);
+    drawGlow(ctx, cx, cy, Math.min(w, h) * 0.14, `rgba(${rgb},${clamp(0.32 * cs, 0, 1)})`);
+    drawGlow(ctx, cx, cy, Math.min(w, h) * 0.4, `rgba(${rgb},${clamp(0.09 * cs, 0, 1)})`);
+
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawGlow(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string): void {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, r));
+  g.addColorStop(0, color);
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, Math.max(1, r), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Deterministic PRNG so the field is stable across frames. */
+function seededRandom(seed: number): () => number {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
