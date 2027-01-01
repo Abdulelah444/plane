@@ -6,6 +6,7 @@
 
 import { observer } from "mobx-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 // plane imports
 import { useTranslation } from "@plane/i18n";
 import { cn } from "@plane/utils";
@@ -76,6 +77,11 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // The nudged position, recomputed from `base` whenever a side panel opens,
   // closes or resizes — never on ordinary DOM changes (keystrokes etc.).
   const [drawn, setDrawn] = useState<TCopilotLauncherPoint | null>(null);
+  // Portalling to <body> frees the fixed launcher from any transformed or
+  // shortened layout ancestor, but a portal only exists on the client — render
+  // inline until mounted so hydration still matches the server.
+  const [isMounted, setIsMounted] = useState(false);
+  useEffect(() => setIsMounted(true), []);
 
   const applyNudge = useCallback(() => {
     setDrawn((previous) => {
@@ -243,7 +249,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         ? t("copilot.launcher.suggestions_waiting", { count: pendingSuggestionCount })
         : t("copilot.launcher.one_approval_waiting");
 
-  return (
+  const launcher = (
     <button
       ref={launcherRef}
       type="button"
@@ -295,4 +301,5 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       )}
     </button>
   );
+  return isMounted && typeof document !== "undefined" ? createPortal(launcher, document.body) : launcher;
 });
