@@ -221,6 +221,9 @@ export class SparkEngine {
     const cx = w / 2;
     const cy = h / 2;
     const maxR = Math.min(w, h) * 0.37;
+    // Authored against a 320px reference canvas and scaled to the actual size,
+    // so the mascot reads the same at any size (launcher icon → panel hero).
+    const scale = Math.min(w, h) / 320;
     const t = this.time;
     const pulse = 1 + P.amp * Math.sin(2 * Math.PI * P.freq * t);
     const glow = clamp(cfg.glow, 0.3, 2);
@@ -239,27 +242,28 @@ export class SparkEngine {
       let x = cx + ca * rad;
       let y = cy + sa * rad * 0.92;
       // emission drift (typing energy)
-      const ed = P.emit * 26 * (0.5 + 0.5 * Math.sin(t * 2.5 + p.ph));
+      const ed = P.emit * 26 * scale * (0.5 + 0.5 * Math.sin(t * 2.5 + p.ph));
       x += ca * ed;
       y += sa * ed * 0.92;
       // rise (success bloom)
-      y -= P.rise * 30 * (0.5 + 0.5 * Math.sin(t * 1.3 + p.ph));
+      y -= P.rise * 30 * scale * (0.5 + 0.5 * Math.sin(t * 1.3 + p.ph));
       // jitter (error)
-      x += Math.sin(t * 15 + p.ph) * P.jitter * 5;
-      y += Math.cos(t * 13 + p.ph) * P.jitter * 5;
+      x += Math.sin(t * 15 + p.ph) * P.jitter * 5 * scale;
+      y += Math.cos(t * 13 + p.ph) * P.jitter * 5 * scale;
 
       const inten = (0.12 + 0.3 * p.cc) * (1 - 0.55 * p.r) * P.energy * pulse * glow;
       // trail along the tangential motion direction
       const tx = -sa;
       const ty = ca * 0.92;
+      const step = 1.5 * scale;
       for (let k = 0; k < trailN; k += 1) {
         const f = 1 - k * 0.26;
-        const s = p.sz * f * sizeScale * 6;
+        const s = p.sz * f * sizeScale * 6 * scale;
         ctx.globalAlpha = clamp(inten * f, 0, 1);
-        ctx.drawImage(this.spriteTinted, x - tx * k * 1.5 - s / 2, y - ty * k * 1.5 - s / 2, s, s);
+        ctx.drawImage(this.spriteTinted, x - tx * k * step - s / 2, y - ty * k * step - s / 2, s, s);
       }
       if (p.cc > 0.96) {
-        const s = 3.4 * sizeScale;
+        const s = 3.4 * sizeScale * scale;
         ctx.globalAlpha = clamp(0.9 * glow, 0, 1);
         ctx.drawImage(this.spriteWhite, x - s / 2, y - s / 2, s, s);
       }
@@ -268,7 +272,7 @@ export class SparkEngine {
     // thinking ring
     if (P.ring > 0.05) {
       const rr = maxR * P.radius * 0.8;
-      const s = 2.6 * sizeScale;
+      const s = 2.6 * sizeScale * scale;
       ctx.globalAlpha = clamp(0.3 * P.ring * glow, 0, 1);
       for (let k = 0; k < 80; k += 1) {
         const a = (2 * Math.PI * k) / 80 + t * 0.35;

@@ -84,12 +84,12 @@ export function SparkMascot(props: SparkMascotProps) {
     };
     raf = requestAnimationFrame(loop);
 
-    const ro = new ResizeObserver(resize);
-    ro.observe(canvas);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    ro?.observe(canvas);
 
     return () => {
       cancelAnimationFrame(raf);
-      ro.disconnect();
+      ro?.disconnect();
     };
   }, []);
 

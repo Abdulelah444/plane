@@ -8,7 +8,6 @@ import { observer } from "mobx-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 // plane imports
 import { useTranslation } from "@plane/i18n";
-import { AiStar1Outline } from "@makeplane/propel/icons";
 import { cn } from "@plane/utils";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
@@ -20,6 +19,7 @@ import {
   useLauncherGeometry,
   type TCopilotLauncherPoint,
 } from "./window-geometry";
+import { SparkMascot } from "./spark-mascot/spark-mascot";
 
 type Props = {
   /** Opens the panel; called only on a click (never after a drag). */
@@ -252,7 +252,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       style={drawn ? { transform: `translate(-50%, -50%)`, left: drawn.x, top: drawn.y } : { right: 24, bottom: 24 }}
     >
       <span className="relative">
-        <AiStar1Outline className="size-4" />
+        <SparkMascot className="size-5" />
         {working && (
           <span
             aria-hidden
