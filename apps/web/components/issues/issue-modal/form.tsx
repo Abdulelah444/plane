@@ -406,6 +406,14 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
                 setValue<"description_html">("description_html", html);
                 handleFormChange();
               }}
+              onRestoreDraft={({ title, html }) => {
+                if (title) setValue<"name">("name", title);
+                if (html) {
+                  editorRef.current?.setEditorValue(html);
+                  setValue<"description_html">("description_html", html);
+                }
+                handleFormChange();
+              }}
             />
             {/* `-mr-1.5` lets the body reach the title's end edge: the scrollport's x-clip otherwise leaves it a few px short. */}
             <DialogBody tabIndex={0} render={<div className="vertical-scrollbar -mr-1.5 scrollbar-sm" />}>

@@ -4,7 +4,9 @@
 # restart (the generation runs in the Celery worker, not the API process).
 set -euo pipefail
 
-cd "$(dirname "$0")/../apps/api"
+# The repo root: this script lives in docs/qa/, so two levels up.
+cd "$(dirname "$0")/../.."
+cd apps/api
 
 # Kill whatever is listening on :8012 (the API), not by a command-line pattern
 # that would also match the test's own process.

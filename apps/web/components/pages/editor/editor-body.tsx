@@ -51,6 +51,8 @@ import { useInlineEdit } from "@/hooks/use-inline-edit";
 import { isRenderablePageHtml } from "@/hooks/use-page-fallback";
 import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai";
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
+import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
+import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
 import { AIService } from "@/services/ai.service";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorErrorBoundary } from "./page-editor-error-boundary";
@@ -400,6 +402,23 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
               <PageEditorHeaderRoot page={page} projectId={projectId} />
             </div>
           </div>
+          {/* A finished, unaccepted generation run waits here: Review opens the
+              window, Dismiss resolves it. */}
+          {projectId && (
+            <div className={blockWidthClassName}>
+              <GenerationRunBanner
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                targetKind="page"
+                targetId={pageId}
+                onAccept={({ run, useGenerated, discarded }) => {
+                  const current = editorRef?.getDocument().html ?? "";
+                  const html = mergeGeneratedSections(current, run, run.template_id, useGenerated, discarded);
+                  if (html) editorRef?.setEditorValue(html);
+                }}
+              />
+            </div>
+          )}
           {/* A stored body that is not a document at all is reported in place of the editor:
               drawing its source text as a document would save it back over the page. */}
           {!isRenderablePageHtml(page.description_html) ? (

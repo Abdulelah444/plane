@@ -87,6 +87,7 @@ def _run_payload(generation: TemplateGeneration, include_results: bool = True) -
     payload = {
         "id": str(generation.id),
         "status": generation.status,
+        "template_id": str(generation.template_id),
         "provider": generation.provider_label,
         "model": generation.model_name,
         "source_name": generation.source_name,
@@ -306,6 +307,38 @@ class TemplateGenerationListEndpoint(BaseAPIView):
         # for the person to accept or dismiss.
         runs = runs.filter(resolution="").order_by("-created_at")
         return Response({"runs": [_run_payload(run) for run in runs]}, status=status.HTTP_200_OK)
+
+
+class TemplateGenerationTargetListEndpoint(BaseAPIView):
+    """List a target's unfinished or unaccepted runs across every template.
+
+    The banner on a work item or Page uses this: it does not know which template
+    a run used, only the target. Returns the runs that still matter (running, or
+    finished but not yet accepted/dismissed), newest first.
+    """
+
+    @allow_permission([ROLE.ADMIN, ROLE.MEMBER])
+    def get(self, request, slug, project_id):
+        project = Project.objects.filter(pk=project_id, workspace__slug=slug).first()
+        if project is None:
+            return Response({"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        target_kind = request.query_params.get("target_kind") or TemplateGeneration.TARGET_ISSUE
+        target_id = request.query_params.get("target_id") or ""
+
+        runs = TemplateGeneration.objects.filter(project=project, resolution="")
+        if target_kind == TemplateGeneration.TARGET_ISSUE:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_ISSUE)
+            if target_id:
+                runs = runs.filter(target_issue_id=target_id)
+        elif target_kind == TemplateGeneration.TARGET_PAGE:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_PAGE)
+            if target_id:
+                runs = runs.filter(target_page_id=target_id)
+        else:
+            runs = runs.filter(target_kind=TemplateGeneration.TARGET_NEW_ISSUE)
+
+        return Response({"runs": [_run_payload(run) for run in runs.order_by("-created_at")]}, status=status.HTTP_200_OK)
 
 
 class TemplateGenerationResolveEndpoint(BaseAPIView):

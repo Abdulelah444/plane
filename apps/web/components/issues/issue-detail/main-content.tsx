@@ -51,6 +51,8 @@ import { IssueDetailMetaRow } from "./detail-meta-row";
 import { IssueActivity } from "./issue-activity";
 import { IssueParentDetail } from "./parent";
 import { IssueReaction } from "./reactions";
+import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
+import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
 import type { TIssueOperations } from "./root";
 
 type Props = {
@@ -245,6 +247,27 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
           issueId={issueId}
           issueOperations={issueOperations}
           disabled={isArchived || !isEditable}
+        />
+
+        {/* A finished, unaccepted generation run waits here: Review opens the
+            window, Dismiss resolves it. */}
+        <GenerationRunBanner
+          workspaceSlug={workspaceSlug}
+          projectId={issue.project_id ?? ""}
+          targetKind="issue"
+          targetId={issue.id}
+          onAccept={({ run, useGenerated, discarded }) => {
+            const html = mergeGeneratedSections(
+              issue.description_html ?? "",
+              run,
+              run.template_id,
+              useGenerated,
+              discarded
+            );
+            if (html && issue.project_id) {
+              void issueOperations.update(workspaceSlug, issue.project_id, issue.id, { description_html: html });
+            }
+          }}
         />
 
         {isDescriptionHistoryOpen ? (

@@ -45,6 +45,11 @@ type Props = {
   autoApply?: boolean;
   /** Called with the final HTML to write into the description. */
   onApply: (html: string) => void;
+  /**
+   * Restore the typed draft (title and description) of a reopened run for a new,
+   * unsaved item, so Accept has somewhere to land.
+   */
+  onRestoreDraft?: (draft: { title: string; html: string }) => void;
 };
 
 export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(props: Props) {
@@ -58,6 +63,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     getCurrentTitle,
     autoApply = false,
     onApply,
+    onRestoreDraft,
   } = props;
   const key = projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null;
   const { data } = useSWR(key, () =>
@@ -107,7 +113,20 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     setSelectedId(tracked.templateId);
     setReopenRunId(runId);
     setIsFilling(true);
-  }, [reopenRequest, projectId]);
+    // A run for a new, unsaved item keeps the typed draft: put it back into the
+    // create dialog (title and editor) so Accept lands in what the person typed.
+    if (targetKind === "new_issue" && onRestoreDraft) {
+      void generationService
+        .fetchRun(workspaceSlug, projectId, tracked.templateId, runId)
+        .then((run) => {
+          if (run.draft_title || run.draft_html) {
+            onRestoreDraft({ title: run.draft_title, html: run.draft_html });
+          }
+          return run;
+        })
+        .catch(() => undefined);
+    }
+  }, [reopenRequest, projectId, targetKind, workspaceSlug, onRestoreDraft]);
 
   const apply = (html: string) => {
     if (isUntouched(currentHtml)) {

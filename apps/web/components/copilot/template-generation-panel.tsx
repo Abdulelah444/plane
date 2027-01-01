@@ -181,6 +181,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const [staleFrom, setStaleFrom] = useState<string | null>(null);
   const [cascading, setCascading] = useState(false);
   const [streamDegraded, setStreamDegraded] = useState(false);
+  // Stop is disabled for the first second after a run starts: on a phone the Stop
+  // button renders where Generate was, so a double click on Generate would
+  // otherwise stop the run at once.
+  const [stopDisabled, setStopDisabled] = useState(false);
   // The section whose draft is shown in the right pane. The section being written
   // is auto-selected unless the user picked another.
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -354,6 +358,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         draft_title: draft?.title,
       });
       setRun(started);
+      // Stop is disabled for the first second so a double click on Generate (which
+      // on a phone lands where Stop appears) cannot stop the run at once.
+      setStopDisabled(true);
+      window.setTimeout(() => setStopDisabled(false), 1000);
       // Follow it outside this panel too: closing or minimising the modal must
       // not lose the run, and the indicator needs to keep counting.
       generationTracker.start({
@@ -570,7 +578,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         }
       } else if (event.key === "s" || event.key === "S") {
         event.preventDefault();
-        if (isRunning) void stop();
+        if (isRunning && !stopDisabled) void stop();
       } else if (event.key === "a" || event.key === "A") {
         event.preventDefault();
         if (!isRunning && acceptCount > 0) accept();
@@ -967,7 +975,14 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                 )}
               </DialogInfo>
               {isRunning && (
-                <Button variant="secondary" size="md" stretch="auto" label="Stop (Alt+S)" onClick={() => void stop()} />
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label="Stop (Alt+S)"
+                  disabled={stopDisabled}
+                  onClick={() => void stop()}
+                />
               )}
               {!isRunning && acceptCount > 0 && (
                 <Button

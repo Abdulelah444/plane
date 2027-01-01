@@ -95,6 +95,69 @@ async function startRun(page: Page) {
   return panel;
 }
 
+/** Create a work item and a finished, unaccepted run on it, through the API. */
+async function createIssueWithFinishedRun(session: Session): Promise<string> {
+  const headers = { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf };
+  // Create the work item.
+  const issueRes = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/issues/`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Banner test item" }),
+  });
+  const issue = (await issueRes.json()) as { id: string };
+  // Find the default template.
+  const tplRes = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/`, { headers });
+  const tplData = (await tplRes.json()) as { id: string }[];
+  const templateId = tplData[0]?.id ?? "";
+  // Start a run on the issue.
+  const form = new FormData();
+  form.append("source", "A short source document about tenancy.");
+  form.append("target_kind", "issue");
+  form.append("target_id", issue.id);
+  const startRes = await fetch(
+    `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/${templateId}/generations/`,
+    { method: "POST", headers, body: form }
+  );
+  const run = (await startRes.json()) as { id: string };
+  // Wait for it to finish.
+  for (let i = 0; i < 60; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const r = await fetch(
+      `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/${templateId}/generations/${run.id}/`,
+      { headers }
+    );
+    const d = (await r.json()) as { status: string };
+    if (d.status === "done" || d.status === "failed" || d.status === "stopped") break;
+  }
+  return issue.id;
+}
+
+/** Create a finished, unaccepted run on a page, through the API. */
+async function createPageWithFinishedRun(session: Session, pageId: string): Promise<void> {
+  const headers = { Cookie: session.cookie, "X-CSRFTOKEN": session.csrf };
+  const tplRes = await fetch(`${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/`, { headers });
+  const tplData = (await tplRes.json()) as { id: string }[];
+  const templateId = tplData[0]?.id ?? "";
+  const form = new FormData();
+  form.append("source", "A short source document about tenancy.");
+  form.append("target_kind", "page");
+  form.append("target_id", pageId);
+  const startRes = await fetch(
+    `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/${templateId}/generations/`,
+    { method: "POST", headers, body: form }
+  );
+  const run = (await startRes.json()) as { id: string };
+  for (let i = 0; i < 60; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const r = await fetch(
+      `${WEB}/api/workspaces/${WORKSPACE}/projects/${PROJECT}/templates/${templateId}/generations/${run.id}/`,
+      { headers }
+    );
+    const d = (await r.json()) as { status: string };
+    if (d.status === "done" || d.status === "failed" || d.status === "stopped") break;
+  }
+}
+
 test.describe("template generation leave and return", () => {
   test("close mid-run, reopen from the indicator", async ({ browser }) => {
     test.setTimeout(180000);
@@ -235,6 +298,143 @@ test.describe("template generation leave and return", () => {
       await expect(reopened.getByRole("list", { name: "Sections" })).toBeVisible({ timeout: 10000 });
       // The source is shown again (the run's stored source name and size).
       await expect(reopened.getByText(/Pasted source · \d+ chars/)).toBeVisible({ timeout: 5000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a new item's typed draft is restored when the run is reopened", async ({ browser }) => {
+    test.setTimeout(240000);
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const session = await signIn();
+    const { context, page } = await openCreateModal(browser, session);
+    try {
+      const dialog = page.locator('[role="dialog"]').first();
+
+      // The default template is auto-applied; type a title and a sentence in the
+      // description before generating.
+      await dialog.locator("#name").fill("My draft title");
+      const editor = dialog.locator(".ProseMirror").first();
+      await editor.click();
+      await page.keyboard.type("A sentence I typed by hand.");
+      await page.waitForTimeout(300);
+
+      // Start a run (the template is already selected).
+      await dialog.getByRole("button", { name: "Fill from document" }).click();
+      await page.waitForTimeout(500);
+      const panel = windowDialog(page);
+      await panel.locator("textarea").fill("A short source document about tenancy.");
+      await panel.getByRole("button", { name: "Generate" }).click();
+      await expect(panel.getByText("Writing").first()).toBeVisible({ timeout: 30000 });
+
+      // Close the create dialog (Esc closes the whole modal; the run keeps going).
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(1000);
+
+      // The indicator shows the run; clicking it reopens the dialog with the draft.
+      await expect(indicator(page)).toBeVisible({ timeout: 10000 });
+      await indicator(page).click();
+      await page.waitForTimeout(2000);
+
+      // The title and the typed sentence are back.
+      const reopenedDialog = page.locator('[role="dialog"]').first();
+      await expect(reopenedDialog.locator("#name")).toHaveValue("My draft title", { timeout: 10000 });
+      await expect(reopenedDialog.locator(".ProseMirror").first()).toContainText("A sentence I typed by hand.");
+
+      // Accept: the title and the sentence survive above the accepted sections.
+      const reopened = windowDialog(page);
+      await expect(reopened.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
+      await reopened.getByRole("button", { name: /^Accept \d+ sections?/ }).click();
+      await page.waitForTimeout(500);
+      await expect(reopenedDialog.locator("#name")).toHaveValue("My draft title");
+      await expect(reopenedDialog.locator(".ProseMirror").first()).toContainText("A sentence I typed by hand.");
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a finished run shows a Review/Dismiss banner on the work item", async ({ browser }) => {
+    test.setTimeout(240000);
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const session = await signIn();
+
+    // Create a work item and a finished run on it, through the API.
+    const issueId = await createIssueWithFinishedRun(session);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([
+      {
+        name: "session-id",
+        value: session.cookie.split(";")[0].split("=")[1],
+        domain: new URL(WEB).hostname,
+        path: "/",
+      },
+    ]);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT}/issues/${issueId}`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(2000);
+
+      // The banner appears with Review and Dismiss.
+      const banner = page.getByText("A generated document is ready to review.");
+      await expect(banner).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("button", { name: "Review" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Dismiss" })).toBeVisible();
+
+      // Review opens the generation window on that run.
+      await page.getByRole("button", { name: "Review" }).click();
+      await page.waitForTimeout(1000);
+      const panel = windowDialog(page);
+      await expect(panel.getByRole("list", { name: "Sections" })).toBeVisible({ timeout: 10000 });
+
+      // Close the window; the banner is still there (the run is still waiting).
+      await panel.getByRole("button", { name: "Close without accepting" }).click();
+      await page.waitForTimeout(1000);
+      await expect(banner).toBeVisible({ timeout: 10000 });
+
+      // Dismiss resolves the run and removes the banner.
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.waitForTimeout(1000);
+      await expect(banner).toHaveCount(0, { timeout: 10000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a finished run shows a Review/Dismiss banner on the Page", async ({ browser }) => {
+    test.setTimeout(240000);
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const PAGE_ID = process.env.PLAPP_PAGE_ID ?? "";
+    expect(PAGE_ID, "set PLAPP_PAGE_ID to the seeded QA page").toBeTruthy();
+    const session = await signIn();
+
+    // Create a finished, unaccepted run on the page, through the API.
+    await createPageWithFinishedRun(session, PAGE_ID);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.addCookies([
+      {
+        name: "session-id",
+        value: session.cookie.split(";")[0].split("=")[1],
+        domain: new URL(WEB).hostname,
+        path: "/",
+      },
+    ]);
+    const page = await context.newPage();
+    try {
+      await page.goto(`${WEB}/${WORKSPACE}/projects/${PROJECT}/pages/${PAGE_ID}`, { waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(3000);
+
+      // The banner appears with Review and Dismiss.
+      const banner = page.getByText("A generated document is ready to review.");
+      await expect(banner).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("button", { name: "Review" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Dismiss" })).toBeVisible();
+
+      // Dismiss resolves the run and removes the banner.
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.waitForTimeout(1000);
+      await expect(banner).toHaveCount(0, { timeout: 10000 });
     } finally {
       await context.close();
     }

@@ -14,6 +14,7 @@ from plane.app.views.template_generation import (
     TemplateGenerationSectionRegenerateEndpoint,
     TemplateGenerationStopEndpoint,
     TemplateGenerationStreamEndpoint,
+    TemplateGenerationTargetListEndpoint,
 )
 
 urlpatterns = [
@@ -50,6 +51,11 @@ urlpatterns = [
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/list/",
         TemplateGenerationListEndpoint.as_view(),
         name="template-generation-list",
+    ),
+    path(
+        "workspaces/<str:slug>/projects/<uuid:project_id>/generations/",
+        TemplateGenerationTargetListEndpoint.as_view(),
+        name="template-generation-target-list",
     ),
     path(
         "workspaces/<str:slug>/projects/<uuid:project_id>/templates/<uuid:template_id>/generations/<uuid:generation_id>/",

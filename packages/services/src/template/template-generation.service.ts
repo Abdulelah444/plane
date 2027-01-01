@@ -24,6 +24,7 @@ export type TGenerationSection = {
 export type TGenerationRun = {
   id: string;
   status: "pending" | "running" | "done" | "failed" | "stopped";
+  template_id: string;
   provider: string;
   model: string;
   source_name: string;
@@ -118,6 +119,25 @@ export class TemplateGenerationService extends APIService {
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data ?? { error: "The run could not be settled." };
+      });
+  }
+
+  /**
+   * List a target's unfinished or unaccepted runs across every template. The
+   * banner on a work item or Page uses this: it knows the target, not the
+   * template a run used.
+   */
+  async listForTarget(
+    workspaceSlug: string,
+    projectId: string,
+    targetKind: "issue" | "page",
+    targetId: string
+  ): Promise<TGenerationRun[]> {
+    const query = new URLSearchParams({ target_kind: targetKind, target_id: targetId });
+    return this.get(`/api/workspaces/${workspaceSlug}/projects/${projectId}/generations/?${query}`)
+      .then((response) => response?.data?.runs ?? [])
+      .catch((error) => {
+        throw error?.response?.data ?? { error: "The runs could not be read." };
       });
   }
 

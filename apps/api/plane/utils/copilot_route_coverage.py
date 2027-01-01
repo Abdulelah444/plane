@@ -229,6 +229,7 @@ REGISTERED_ROUTES: dict[str, str] = {
     "template-generations": "entity:template",
     "template-generation": "entity:template",
     "template-generation-list": "entity:template",
+    "template-generation-target-list": "entity:template",
     "template-generation-resolve": "entity:template",
     "template-generation-flags": "entity:template",
     "template-generation-section-regenerate": "entity:template",
