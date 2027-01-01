@@ -791,12 +791,15 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         if (anchor.thread_id) known.add(anchor.thread_id);
       }
     }
+    let stripped = false;
     for (const threadId of Object.keys(editor.getCommentThreadPositions() ?? {})) {
       if (!known.has(threadId) && !orphanStripAttemptedRef.current.has(threadId)) {
         orphanStripAttemptedRef.current.add(threadId);
         editor.removeCommentThread(threadId);
+        stripped = true;
       }
     }
+    return stripped;
   }, [commentStore]);
 
   // Subscribe to document changes once the editor is mounted, and run the
@@ -815,16 +818,26 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     let unsubscribe: (() => void) | undefined;
     let cancelled = false;
     let started = false;
+    let settledAt = 0;
     const timer = window.setInterval(() => {
       const editor = getEditor();
       if (!editor?.hasCommentThread) return;
-      window.clearInterval(timer);
       if (cancelled) return;
       if (!started) {
         started = true;
+        settledAt = Date.now();
         refreshPresentThreads();
         void tryReplaceAnchors();
-        stripOrphanMarks();
+      }
+      // Strip stale marks every tick for a settling window. On the first tick
+      // the live doc may not have registered the orphan marks as comment
+      // threads yet (positions come up empty), so a one-shot pass would miss
+      // them; re-stripping through the window lets a late-registering mark get
+      // caught. `orphanStripAttemptedRef` stops an id being stripped more than
+      // once, so repeats are safe.
+      stripOrphanMarks();
+      if (Date.now() - settledAt > 3500) {
+        window.clearInterval(timer);
       }
       unsubscribe = editor.onStateChange?.(() => refreshPresentThreads());
     }, 250);

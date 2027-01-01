@@ -181,7 +181,7 @@ for (const viewport of [
       try {
         threadId = await seedThread(session, own.id, own.path);
 
-        const { context, body } = await openOwnPage(browser, session, own.path, viewport);
+        const { context, page, body } = await openOwnPage(browser, session, own.path, viewport);
         const mark = body.locator(`mark[data-comment-thread-id="${threadId}"]`);
         await expect(mark).toBeVisible({ timeout: 20_000 });
 
