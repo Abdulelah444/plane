@@ -149,6 +149,13 @@ def _issue(project, name="Existing", description_html="<p>Written already.</p>",
     )
 
 
+def _run_job(generation_id):
+    """Run a started generation to completion, as the background worker would."""
+    from plane.utils import template_generation_job as job
+
+    job.run_generation(str(generation_id), FAKE_PROVIDER, manage_connections=False)
+
+
 # ---------------------------------------------------------------------------
 # The skeleton: the exact shape the web app writes
 # ---------------------------------------------------------------------------
@@ -507,19 +514,21 @@ class TestFillInPlace:
             {"project_id": str(project.id), "generation_id": created["generation_id"], "text": "Tenancy source."},
         )
         assert "error" not in filled, filled
-        assert sorted(filled["filled"]) == ["Needs", "Notes"]
+        assert filled["generation_id"]
 
+        # The tool never writes the document: the skeleton stays empty until the
+        # person accepts in the window.
         issue.refresh_from_db()
-        html = issue.description_html
-        assert html.startswith("<p>Intro from the reviewer.</p>")
-        assert html.count("data-template-section") == 2
-        assert 'data-status="filled"' in html
-        assert "Billing" in html
-        assert "These are notes." in html
-        # The run now holds the content, so regenerate/edit can act on it.
+        assert issue.description_html.startswith("<p>Intro from the reviewer.</p>")
+        assert 'data-status="empty"' in issue.description_html
+
+        # The run is the job's state: run it and the sections are generated.
+        _run_job(filled["generation_id"])
         generation = TemplateGeneration.objects.get(pk=filled["generation_id"])
         assert generation.source_text == "Tenancy source."
         assert set(generation.section_runs.values_list("key", flat=True)) == {"needs", "notes"}
+        assert "Billing" in generation.section_runs.get(key="needs").html
+        assert "These are notes." in generation.section_runs.get(key="notes").html
 
     def test_a_wrapped_answer_saves_its_values_not_blank_cards(self, project, create_user, task_template, monkeypatch):
         """OWNIT-132 through the real path: ask for cards, answer in another layout.
@@ -578,18 +587,16 @@ class TestFillInPlace:
             {"project_id": str(project.id), "generation_id": created["generation_id"], "text": "Provisioning source."},
         )
         assert "error" not in filled, filled
-        assert filled["filled"] == ["Requests"]
+        assert filled["generation_id"]
 
-        issue = Issue.issue_objects.get(pk=created["id"])
-        html = issue.description_html
-        assert "Signal a create" in html
-        assert "<td>Provisioning</td>" in html
-        assert "OPEN" in html
-        assert "what does a worker say back?" in html
-        # The stored run is in our layout, so edit/regenerate can act on it.
+        # The run is the job's state: run it and the wrapped answer is stored in
+        # our layout, so edit/regenerate can act on it.
+        _run_job(filled["generation_id"])
         generation = TemplateGeneration.objects.get(pk=filled["generation_id"])
         run = generation.section_runs.get(key="requests")
         assert run.data["0"]["cards"][0]["who"] == "Provisioning"
+        assert "Signal a create" in run.html
+        assert "<td>Provisioning</td>" in run.html
 
     def test_a_second_fill_leaves_filled_sections_alone(self, project, create_user, task_template, monkeypatch):
         _stub_model(monkeypatch, {"Needs": '{"0": {"rows": [{"from": "Billing"}]}}', "Notes": "First notes."})
@@ -603,19 +610,19 @@ class TestFillInPlace:
             {"project_id": str(project.id), "generation_id": created["generation_id"], "text": "src one"},
         )
         assert "error" not in first, first
+        assert first["generation_id"]
 
+        # The document is unchanged until Accept, so a second fill starts another
+        # run rather than refusing: the person still has not accepted anything.
         _stub_model(monkeypatch, {"Needs": '{"0": {"rows": [{"from": "Other"}]}}', "Notes": "Second notes."})
-        # A fill supersedes the run it builds on, so the live run is the one it returned.
         second = execute_action(
             create_user,
             project.workspace.slug,
             "fill_empty_sections",
             {"project_id": str(project.id), "generation_id": first["generation_id"], "text": "src two"},
         )
-        assert "error" in second
-        # It says the document is complete now, and names what can still be done.
-        assert "complete" in second["error"] and "nothing left to fill" in second["error"]
-        assert "regenerate_template_section" in second["error"]
+        assert "error" not in second, second
+        assert second["generation_id"]
 
     def test_create_document_on_an_existing_skeleton_fills_in_place(
         self, project, create_user, task_template, monkeypatch
@@ -637,9 +644,12 @@ class TestFillInPlace:
             },
         )
         assert "error" not in result, result
-        assert sorted(result["replaced_in_place"]) == ["Needs", "Notes"]
+        assert result["generation_id"]
+        # The run targets the existing skeleton; the document is unchanged until
+        # the person accepts in the window.
         issue = Issue.issue_objects.get(pk=created["id"])
         assert issue.description_html.count("data-template-section") == 2
+        assert 'data-status="empty"' in issue.description_html
 
     def test_fill_by_target_id_uses_the_applied_run(self, project, create_user, task_template, monkeypatch):
         _stub_model(monkeypatch, {"Needs": '{"0": {"rows": []}}', "Notes": "n"})
@@ -653,6 +663,9 @@ class TestFillInPlace:
             {"project_id": str(project.id), "target_kind": "issue", "target_id": created["id"], "text": "src"},
         )
         assert "error" not in result, result
+        assert result["generation_id"]
+        # The run targets the applied skeleton; the document is unchanged until
+        # the person accepts in the window.
         assert Issue.issue_objects.get(pk=created["id"]).description_html.count("<h2>") == 2
 
     def test_edit_a_card_then_the_section_is_spliced_back(self, project, create_user, monkeypatch):
@@ -689,6 +702,8 @@ class TestFillInPlace:
         )
         assert "error" not in filled, filled
 
+        # The run must finish before a card has data to edit.
+        _run_job(filled["generation_id"])
         edited = execute_action(
             create_user,
             project.workspace.slug,
@@ -703,11 +718,8 @@ class TestFillInPlace:
             },
         )
         assert "error" not in edited, edited
-        issue = Issue.issue_objects.get(pk=created["id"])
-        assert "Manager" in issue.description_html
-        assert "Admin" not in issue.description_html
-        # The edit kept the section node, so it is still a template section.
-        assert "data-template-section" in issue.description_html
+        assert "Manager" in edited["html"]
+        assert "Admin" not in edited["html"]
 
     def test_an_edited_card_keeps_the_rest_of_the_description(self, project, create_user, task_template, monkeypatch):
         _stub_model(monkeypatch, {"Needs": '{"0": {"rows": []}}', "Notes": "Notes."})
@@ -731,6 +743,9 @@ class TestFillInPlace:
             {"project_id": str(project.id), "generation_id": filled["generation_id"], "section_key": "notes"},
         )
         assert "error" not in regenerated, regenerated
+        assert regenerated["generation_id"]
+        # The regenerate is a background job; the document is unchanged until the
+        # person accepts in the window.
         issue.refresh_from_db()
         assert issue.description_html.startswith("<p>Keep me</p>")
 
@@ -746,9 +761,12 @@ class TestKeptSectionsAreNotRefilled:
             {"project_id": str(project.id), "template_id": str(task_template.id), "text": "src", "name": "Fresh"},
         )
         assert "error" not in result, result
-        assert result["document"] == "Fresh"
+        assert result["generation_id"]
         generation = TemplateGeneration.objects.get(pk=result["generation_id"])
-        assert generation.write_mode == TemplateGeneration.WRITE_DOCUMENT
+        assert generation.template_id == task_template.id
+        assert generation.source_text == "src"
+        # The tool never writes the document: no issue is created until Accept.
+        assert not Issue.issue_objects.filter(name="Fresh").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -911,15 +929,17 @@ class TestEdgeCases:
             {"project_id": str(project.id), "generation_id": created["generation_id"], "text": "src"},
         )
         assert "error" not in filled, filled
-        # The fill superseded the skeleton run: the live run is the one it returned.
+        assert filled["generation_id"]
+        # The document is unchanged until Accept, so a second fill starts another
+        # run rather than refusing: nothing has been accepted yet.
         again = execute_action(
             create_user,
             project.workspace.slug,
             "fill_empty_sections",
             {"project_id": str(project.id), "generation_id": filled["generation_id"], "text": "src2"},
         )
-        assert "error" in again
-        assert "complete" in again["error"] and "nothing left to fill" in again["error"]
+        assert "error" not in again, again
+        assert again["generation_id"]
 
 
 # ---------------------------------------------------------------------------
