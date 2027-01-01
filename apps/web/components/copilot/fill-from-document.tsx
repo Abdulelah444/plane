@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@makeplane/propel/components/dialog";
 import { DocumentationOutline } from "@makeplane/propel/icons";
+import { useTranslation } from "@plane/i18n";
 import { TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
 // local imports
@@ -64,6 +65,7 @@ export const FillFromDocument = observer(function FillFromDocument(props: Props)
     open: controlledOpen,
     onOpenChange,
   } = props;
+  const { t } = useTranslation();
   const [internalOpen, setInternalOpen] = useState(false);
   const [templateId, setTemplateId] = useState<string | null>(null);
 
@@ -85,7 +87,7 @@ export const FillFromDocument = observer(function FillFromDocument(props: Props)
           variant="secondary"
           size="sm"
           stretch="auto"
-          label={label ?? "Fill from document"}
+          label={label ?? t("copilot.template_generation.fill_from_document")}
           onClick={() => setOpen(true)}
         />
       )}
@@ -103,7 +105,7 @@ export const FillFromDocument = observer(function FillFromDocument(props: Props)
           <DialogMain>
             <DialogHeader>
               <DialogHeading>
-                <DialogTitle>Fill from document</DialogTitle>
+                <DialogTitle>{t("copilot.template_generation.fill_from_document")}</DialogTitle>
               </DialogHeading>
             </DialogHeader>
 
@@ -111,7 +113,7 @@ export const FillFromDocument = observer(function FillFromDocument(props: Props)
               <div className="flex max-h-80 flex-col gap-1 overflow-y-auto px-4 pb-4">
                 {templates.length === 0 ? (
                   <p className="py-6 text-center text-body-sm-regular text-tertiary">
-                    No templates yet. Create one in Project settings → Templates.
+                    {t("copilot.template_generation.no_templates")}
                   </p>
                 ) : (
                   templates.map((candidate: TProjectTemplate) => (
@@ -126,11 +128,14 @@ export const FillFromDocument = observer(function FillFromDocument(props: Props)
                         <span className="truncate text-body-sm-medium text-primary">
                           {candidate.name}
                           {candidate.is_default && (
-                            <span className="ml-2 text-caption-sm-regular text-tertiary">Default</span>
+                            <span className="ml-2 text-caption-sm-regular text-tertiary">
+                              {t("copilot.template_generation.default")}
+                            </span>
                           )}
                         </span>
                         <span className="truncate text-caption-sm-regular text-tertiary">
-                          {candidate.sections.map((section) => section.heading).join(" · ") || "No sections"}
+                          {candidate.sections.map((section) => section.heading).join(" · ") ||
+                            t("copilot.template_generation.no_sections")}
                         </span>
                       </span>
                     </button>

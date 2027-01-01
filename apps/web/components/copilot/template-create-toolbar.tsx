@@ -19,6 +19,7 @@ import {
 } from "@makeplane/propel/components/dialog";
 import { TemplateGenerationService, TemplateService } from "@plane/services";
 import type { TProjectTemplate, TProjectTemplateKind } from "@plane/types";
+import { useTranslation } from "@plane/i18n";
 // local imports
 import { TemplateGenerationPanel } from "./template-generation-panel";
 import { mergeGeneratedSections, templateSectionsToHtml } from "./template-section-html";
@@ -65,6 +66,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     onApply,
     onRestoreDraft,
   } = props;
+  const { t } = useTranslation();
   const key = projectId ? `PROJECT_TEMPLATES_${workspaceSlug}_${projectId}_${kind}` : null;
   const { data } = useSWR(key, () =>
     projectId ? templateService.list(workspaceSlug, projectId, kind) : Promise.resolve([] as TProjectTemplate[])
@@ -152,13 +154,13 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
   return (
     <div className="flex flex-col gap-2 rounded-md border border-subtle bg-layer-1/40 p-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-caption-sm-regular text-tertiary">Template</span>
+        <span className="text-caption-sm-regular text-tertiary">{t("copilot.template_generation.template")}</span>
         <select
           className="h-8 min-w-40 rounded-sm border border-subtle bg-layer-2 px-2 text-body-sm-regular text-primary outline-none"
           value={selectedId}
           onChange={(e) => handleSelect(e.target.value)}
         >
-          <option value="">Blank</option>
+          <option value="">{t("copilot.template_generation.blank")}</option>
           {templates.map((template) => (
             <option key={template.id} value={template.id}>
               {template.name}
@@ -170,7 +172,9 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
             variant="secondary"
             size="md"
             stretch="auto"
-            label={isFilling ? "Close" : "Fill from document"}
+            label={
+              isFilling ? t("copilot.template_generation.close") : t("copilot.template_generation.fill_from_document")
+            }
             onClick={() => {
               if (isFilling) {
                 setIsFilling(false);
@@ -241,21 +245,33 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
           <DialogMain>
             <DialogHeader>
               <DialogHeading>
-                <DialogTitle>Apply template</DialogTitle>
+                <DialogTitle>{t("copilot.template_generation.apply_template")}</DialogTitle>
               </DialogHeading>
             </DialogHeader>
             <div className="flex flex-col gap-3 px-4 pb-4">
               <p className="text-body-sm-regular text-tertiary">
-                The description already has content. How should the template sections be added?
+                {t("copilot.template_generation.apply_template_body")}
               </p>
               <div className="flex items-center gap-2">
-                <Button variant="primary" size="md" stretch="auto" label="Replace" onClick={() => commit("replace")} />
-                <Button variant="secondary" size="md" stretch="auto" label="Append" onClick={() => commit("append")} />
+                <Button
+                  variant="primary"
+                  size="md"
+                  stretch="auto"
+                  label={t("copilot.template_generation.replace")}
+                  onClick={() => commit("replace")}
+                />
                 <Button
                   variant="secondary"
                   size="md"
                   stretch="auto"
-                  label="Cancel"
+                  label={t("copilot.template_generation.append")}
+                  onClick={() => commit("append")}
+                />
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label={t("copilot.template_generation.cancel")}
                   onClick={() => setPendingHtml(null)}
                 />
               </div>

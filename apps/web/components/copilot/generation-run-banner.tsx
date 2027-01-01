@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
+import { useTranslation } from "@plane/i18n";
 import { TemplateGenerationService } from "@plane/services";
 import type { TGenerationRun } from "@plane/services";
 // local imports
@@ -40,6 +41,7 @@ type Props = {
  */
 export const GenerationRunBanner = observer(function GenerationRunBanner(props: Props) {
   const { workspaceSlug, projectId, targetKind, targetId, onAccept } = props;
+  const { t } = useTranslation();
   const [run, setRun] = useState<TGenerationRun | null>(null);
   const [reviewing, setReviewing] = useState(false);
 
@@ -51,6 +53,7 @@ export const GenerationRunBanner = observer(function GenerationRunBanner(props: 
       .then((runs) => {
         const finished = runs.find((candidate) => candidate.status !== "running" && candidate.status !== "pending");
         setRun(finished ?? null);
+        return runs;
       })
       .catch(() => setRun(null));
   }, [workspaceSlug, projectId, targetKind, targetId]);
@@ -70,10 +73,24 @@ export const GenerationRunBanner = observer(function GenerationRunBanner(props: 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 rounded-sm border border-accent-subtle bg-accent-subtle/30 px-3 py-2">
-        <span className="text-body-sm-medium text-accent-primary">A generated document is ready to review.</span>
+        <span className="text-body-sm-medium text-accent-primary">
+          {t("copilot.template_generation.ready_to_review_banner")}
+        </span>
         <div className="ml-auto flex items-center gap-1.5">
-          <Button variant="primary" size="sm" stretch="auto" label="Review" onClick={() => setReviewing(true)} />
-          <Button variant="secondary" size="sm" stretch="auto" label="Dismiss" onClick={dismiss} />
+          <Button
+            variant="primary"
+            size="sm"
+            stretch="auto"
+            label={t("copilot.template_generation.review")}
+            onClick={() => setReviewing(true)}
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            stretch="auto"
+            label={t("copilot.template_generation.dismiss")}
+            onClick={dismiss}
+          />
         </div>
       </div>
 

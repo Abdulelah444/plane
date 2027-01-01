@@ -17,6 +17,7 @@ import {
 } from "@makeplane/propel/components/dialog";
 import { ESectionLayout } from "@plane/editor";
 import type { EditorRefApi } from "@plane/editor";
+import { useTranslation } from "@plane/i18n";
 // components
 import { useSectionGeneration } from "@/hooks/use-section-generation";
 import { TemplateGenerationPanel } from "@/components/copilot/template-generation-panel";
@@ -46,6 +47,7 @@ type Props = {
  */
 export const GenerateSectionsModal = observer(function GenerateSectionsModal(props: Props) {
   const { isOpen, onClose, workspaceSlug, projectId, layout, getEditorRef } = props;
+  const { t } = useTranslation();
   const { hasTemplate, template, insertEmptySections } = useSectionGeneration({
     workspaceSlug,
     projectId,
@@ -68,35 +70,38 @@ export const GenerateSectionsModal = observer(function GenerateSectionsModal(pro
         <DialogMain>
           <DialogHeader>
             <DialogHeading>
-              <DialogTitle>Sections</DialogTitle>
+              <DialogTitle>{t("copilot.template_generation.sections_title")}</DialogTitle>
             </DialogHeading>
           </DialogHeader>
 
           <div className="flex flex-col gap-3 px-4 pb-4">
             {!hasTemplate ? (
               <p className="rounded-sm bg-warning-subtle px-3 py-2 text-body-sm-regular text-warning-primary">
-                This project has no section template yet. Add one in Project settings → AI.
+                {t("copilot.template_generation.no_section_template")}
               </p>
             ) : (
               <>
                 <div className="flex flex-col gap-2 rounded-md border border-subtle p-3">
-                  <span className="text-body-sm-medium text-primary">Insert the section template</span>
+                  <span className="text-body-sm-medium text-primary">
+                    {t("copilot.template_generation.insert_section_template")}
+                  </span>
                   <span className="text-body-sm-regular text-tertiary">
-                    Adds each section as a named, fillable block — the structure of this document — so you can write
-                    each part yourself.
+                    {t("copilot.template_generation.insert_section_template_body")}
                   </span>
                   <Button
                     variant="primary"
                     size="md"
                     stretch="auto"
-                    label="Insert template"
+                    label={t("copilot.template_generation.insert_template")}
                     onClick={handleInsertTemplate}
                   />
                 </div>
 
                 <div className="flex items-center gap-3 py-1">
                   <div className="bg-subtle h-px grow" />
-                  <span className="text-caption-sm-regular text-tertiary">or generate from a document</span>
+                  <span className="text-caption-sm-regular text-tertiary">
+                    {t("copilot.template_generation.or_generate_from_document")}
+                  </span>
                   <div className="bg-subtle h-px grow" />
                 </div>
 

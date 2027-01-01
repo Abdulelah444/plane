@@ -52,14 +52,6 @@ import { useWorkspace } from "@/hooks/store/use-workspace";
 
 const generationService = new TemplateGenerationService();
 
-const STATUS_LABEL: Record<string, string> = {
-  queued: "Queued",
-  generating: "Writing",
-  done: "Done",
-  failed: "Failed",
-  stopped: "Stopped",
-};
-
 /** A section with usable content of its own, even when something is still missing. */
 const hasDraft = (section: TGenerationSection) => section.status === "done" || section.status === "partial";
 
@@ -100,13 +92,20 @@ const statusWord = (
   useGen: boolean,
   t: (k: string) => string
 ): string => {
-  if (discarded) return "Discarded";
-  if (useGen) return "Kept mine";
+  if (discarded) return t("copilot.template_generation.status_discarded");
+  if (useGen) return t("copilot.template_generation.status_kept_mine");
   // A code-built section (open items, checks) is never "Done" with nothing to
   // show: it is "Built from the other sections".
-  if (section.source === "collected" && section.status === "done") return "Built from the other sections";
+  if (section.source === "collected" && section.status === "done") return t("copilot.template_generation.status_built");
   if (section.status === "partial") return t("copilot.template_generation.status_partial");
-  return STATUS_LABEL[section.status] ?? section.status;
+  const key = {
+    queued: "status_queued",
+    generating: "status_writing",
+    done: "status_done",
+    failed: "status_failed",
+    stopped: "status_stopped",
+  }[section.status];
+  return key ? t(`copilot.template_generation.${key}`) : section.status;
 };
 
 type Props = {
@@ -328,7 +327,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
           listen(existing.id);
         }
       } catch {
-        if (!cancelled) setError("That generation could not be reopened.");
+        if (!cancelled) setError(t("copilot.template_generation.error_reopen"));
       }
     })();
     return () => {
@@ -339,7 +338,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
   const start = async () => {
     if (!file && !source.trim()) {
-      setError("Paste a source document or choose a file first.");
+      setError(t("copilot.template_generation.error_paste_source"));
       return;
     }
     // Starting a second run on the same saved work item or page asks first: an
@@ -349,10 +348,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     if (targetKind === "issue" || targetKind === "page") {
       try {
         const existing = await generationService.list(workspaceSlug, projectId, templateId, targetKind, targetId ?? "");
-        if (
-          existing.length > 0 &&
-          !window.confirm("A generation for this is already waiting. Start another one anyway?")
-        ) {
+        if (existing.length > 0 && !window.confirm(t("copilot.template_generation.confirm_second_run"))) {
           return;
         }
       } catch {
@@ -391,7 +387,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       setError(
         typeof caught === "object" && caught && "error" in caught
           ? String((caught as { error: unknown }).error)
-          : "The generation could not start."
+          : t("copilot.template_generation.error_start")
       );
     } finally {
       setIsStarting(false);
@@ -409,7 +405,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       setError(
         typeof caught === "object" && caught && "error" in caught
           ? String((caught as { error: unknown }).error)
-          : "Could not stop."
+          : t("copilot.template_generation.error_stop")
       );
     }
   };
@@ -437,7 +433,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       setError(
         typeof caught === "object" && caught && "error" in caught
           ? String((caught as { error: unknown }).error)
-          : "That section could not be regenerated."
+          : t("copilot.template_generation.error_regenerate")
       );
     } finally {
       setRegenerating(null);
@@ -464,7 +460,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       setError(
         typeof caught === "object" && caught && "error" in caught
           ? String((caught as { error: unknown }).error)
-          : "The dependants could not be regenerated."
+          : t("copilot.template_generation.error_regenerate_dependants")
       );
     } finally {
       setCascading(false);
@@ -547,11 +543,18 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       const justFinished = run.sections.find((section) => section.status === "done" || section.status === "partial");
       setAnnouncement(
         justFinished
-          ? `${justFinished.heading} finished. ${finished} of ${run.sections.length} sections.`
-          : `${finished} of ${run.sections.length} sections.`
+          ? t("copilot.template_generation.announce_finished", {
+              heading: justFinished.heading,
+              done: finished,
+              total: run.sections.length,
+            })
+          : t("copilot.template_generation.announce_count", {
+              done: finished,
+              total: run.sections.length,
+            })
       );
     }
-  }, [run]);
+  }, [run, t]);
 
   const selectSection = (key: string) => {
     setSelectedKey(key);
@@ -643,7 +646,12 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
               <span className="truncate text-primary">{templateName ?? t("copilot.template_generation.title")}</span>
               {run && (
                 <span className="truncate text-tertiary">
-                  {run.source_name ? `${run.source_name} · ${run.source_chars.toLocaleString()} chars` : ""}
+                  {run.source_name
+                    ? t("copilot.template_generation.source_chars", {
+                        name: run.source_name,
+                        chars: run.source_chars.toLocaleString(),
+                      })
+                    : ""}
                   {run.provider || run.model ? ` · ${run.provider || run.model}` : ""}
                 </span>
               )}
@@ -651,14 +659,14 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
             {run && (
               <div className="flex items-center gap-2">
                 <span className="shrink-0 text-caption-sm-regular text-tertiary">
-                  {finishedCount} of {total} sections
+                  {t("copilot.template_generation.sections_progress", { done: finishedCount, total })}
                 </span>
                 <LinearProgress
                   value={total ? (finishedCount / total) * 100 : 0}
                   size="sm"
                   variant="brand"
                   showValue={false}
-                  aria-label="Generation progress"
+                  aria-label={t("copilot.template_generation.progress_label")}
                 />
                 {isRunning && runningSection && (
                   <span className="shrink-0 text-caption-sm-regular text-accent-primary">
@@ -667,7 +675,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                 )}
                 {streamDegraded && isRunning && (
                   <span className="shrink-0 text-caption-sm-regular text-tertiary">
-                    · live updates unavailable, checking…
+                    {t("copilot.template_generation.live_updates_unavailable")}
                   </span>
                 )}
               </div>
@@ -678,7 +686,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
               variant="ghost"
               size="xs"
               icon={<Icon icon={MinimizeOutline} />}
-              aria-label="Minimise"
+              aria-label={t("copilot.template_generation.minimise")}
               onClick={() => {
                 closeStream();
                 stopPolling();
@@ -690,7 +698,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                 variant="ghost"
                 size="xs"
                 icon={<Icon icon={CloseOutline} />}
-                aria-label="Close"
+                aria-label={t("copilot.template_generation.close")}
                 render={<DialogClose />}
               />
             </DialogCloseGroup>
@@ -717,17 +725,17 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   variant="secondary"
                   size="sm"
                   stretch="auto"
-                  label="Choose file"
+                  label={t("copilot.template_generation.choose_file")}
                   onClick={() => fileInput.current?.click()}
                 />
                 {file && <span className="truncate text-caption-sm-regular text-tertiary">{file.name}</span>}
                 <span className="text-caption-sm-regular text-tertiary">
-                  md, txt, html, pdf, docx, csv, json · up to 10 MB
+                  {t("copilot.template_generation.file_hint")}
                 </span>
               </div>
               <textarea
                 className="min-h-24 w-full rounded-sm border border-subtle bg-layer-2 p-2 text-body-sm-regular text-primary outline-none focus:border-accent-strong"
-                placeholder="Paste the source document, or choose a file above…"
+                placeholder={t("copilot.template_generation.source_placeholder")}
                 value={source}
                 onChange={(e) => {
                   setSource(e.target.value);
@@ -740,7 +748,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   variant="primary"
                   size="sm"
                   stretch="auto"
-                  label="Generate"
+                  label={t("copilot.template_generation.generate")}
                   loading={isStarting}
                   onClick={() => void start()}
                 />
@@ -757,7 +765,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   <ol
                     ref={listRef}
                     role="list"
-                    aria-label="Sections"
+                    aria-label={t("copilot.template_generation.sections")}
                     className="m-0 flex list-none flex-col gap-1 p-0"
                     onKeyDown={onListKeyDown}
                   >
@@ -841,7 +849,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                               variant="ghost"
                               size="xs"
                               icon={<Icon icon={ArrowNarrowLeftOutline} />}
-                              aria-label="Back to sections"
+                              aria-label={t("copilot.template_generation.back_to_sections")}
                               onClick={() => setMobileView("list")}
                             />
                           )}
@@ -853,7 +861,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                                   variant="secondary"
                                   size="sm"
                                   stretch="auto"
-                                  label="Discard (Alt+D)"
+                                  label={t("copilot.template_generation.discard_alt_d")}
                                   onClick={() => setDiscarded((prev) => ({ ...prev, [selectedSection.key]: true }))}
                                 />
                                 <Button
@@ -879,7 +887,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                                 variant="secondary"
                                 size="sm"
                                 stretch="auto"
-                                label="Restore"
+                                label={t("copilot.template_generation.restore")}
                                 onClick={() => setDiscarded((prev) => ({ ...prev, [selectedSection.key]: false }))}
                               />
                             )}
@@ -888,7 +896,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                                 variant="secondary"
                                 size="sm"
                                 stretch="auto"
-                                label="Regenerate (Alt+R)"
+                                label={t("copilot.template_generation.regenerate_alt_r")}
                                 loading={regenerating === selectedSection.key}
                                 onClick={() => void regenerate(selectedSection)}
                               />
@@ -948,7 +956,9 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                           !selectedSection.html &&
                           selectedSection.source === "collected" && (
                             <p className="text-body-sm-regular text-tertiary">
-                              {selectedSection.collector === "checks" ? "No flags" : "Nothing to show"}
+                              {selectedSection.collector === "checks"
+                                ? t("copilot.template_generation.no_flags")
+                                : t("copilot.template_generation.nothing_to_show")}
                             </p>
                           )}
                       </div>
@@ -961,14 +971,20 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
             {stale.length > 0 && (
               <div className="flex flex-col gap-1 border-t border-warning-subtle bg-warning-subtle/30 px-4 py-2">
                 <span className="text-caption-sm-regular text-warning-primary">
-                  Regenerating “{staleFrom}” may have left {stale.map((item) => item.heading).join(", ")} out of date.
+                  {t("copilot.template_generation.regenerating_left_out_of_date", {
+                    heading: staleFrom,
+                    sections: stale.map((item) => item.heading).join(", "),
+                  })}
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="secondary"
                     size="sm"
                     stretch="auto"
-                    label={`Regenerate ${stale.length} dependant${stale.length === 1 ? "" : "s"}`}
+                    label={t("copilot.template_generation.regenerate_dependants", {
+                      count: stale.length,
+                      s: stale.length === 1 ? "" : "s",
+                    })}
                     loading={cascading}
                     onClick={() => void regenerateDependants()}
                   />
@@ -976,7 +992,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                     variant="secondary"
                     size="sm"
                     stretch="auto"
-                    label="Keep as they are"
+                    label={t("copilot.template_generation.keep_as_they_are")}
                     onClick={() => setStale([])}
                   />
                 </div>
@@ -989,13 +1005,19 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                 {openItems.length > 0 && (
                   <span className="flex items-center gap-1 text-caption-sm-regular text-tertiary">
                     <InfoOutline className="size-4" />
-                    {openItems.length} open question{openItems.length === 1 ? "" : "s"}
+                    {t("copilot.template_generation.open_questions", {
+                      count: openItems.length,
+                      s: openItems.length === 1 ? "" : "s",
+                    })}
                   </span>
                 )}
                 {flags.length > 0 && (
                   <span className="flex items-center gap-1 text-caption-sm-regular text-warning-primary">
                     <FlagOutline className="size-4" />
-                    {flags.length} flag{flags.length === 1 ? "" : "s"}
+                    {t("copilot.template_generation.flags", {
+                      count: flags.length,
+                      s: flags.length === 1 ? "" : "s",
+                    })}
                   </span>
                 )}
               </DialogInfo>
@@ -1004,7 +1026,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   variant="secondary"
                   size="md"
                   stretch="auto"
-                  label="Stop (Alt+S)"
+                  label={t("copilot.template_generation.stop_alt_s")}
                   disabled={stopDisabled}
                   onClick={() => void stop()}
                 />
@@ -1014,12 +1036,29 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                   variant="primary"
                   size="md"
                   stretch="auto"
-                  label={`Accept ${acceptCount} section${acceptCount === 1 ? "" : "s"} (Alt+A)`}
+                  label={t("copilot.template_generation.accept_sections_alt_a", {
+                    count: acceptCount,
+                    s: acceptCount === 1 ? "" : "s",
+                  })}
                   onClick={accept}
                 />
               )}
-              {!isRunning && <Button variant="secondary" size="md" stretch="auto" label="Dismiss" onClick={dismiss} />}
-              <Button variant="secondary" size="md" stretch="auto" label="Close without accepting" onClick={onClose} />
+              {!isRunning && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label={t("copilot.template_generation.dismiss")}
+                  onClick={dismiss}
+                />
+              )}
+              <Button
+                variant="secondary"
+                size="md"
+                stretch="auto"
+                label={t("copilot.template_generation.close_without_accepting")}
+                onClick={onClose}
+              />
             </DialogActions>
           </>
         )}
@@ -1034,26 +1073,26 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
           <DialogMain>
             <DialogHeader>
               <DialogHeading>
-                <DialogTitle>Close without accepting?</DialogTitle>
+                <DialogTitle>{t("copilot.template_generation.close_without_accepting_title")}</DialogTitle>
               </DialogHeading>
             </DialogHeader>
             <div className="flex flex-col gap-3 px-4 pb-4">
               <p className="text-body-sm-regular text-tertiary">
-                The generated sections have not been accepted. Closing discards them.
+                {t("copilot.template_generation.close_without_accepting_body")}
               </p>
               <div className="flex items-center gap-2">
                 <Button
                   variant="secondary"
                   size="md"
                   stretch="auto"
-                  label="Keep the window open"
+                  label={t("copilot.template_generation.keep_window_open")}
                   onClick={() => setConfirmClose(false)}
                 />
                 <Button
                   variant="danger"
                   size="md"
                   stretch="auto"
-                  label="Close without accepting"
+                  label={t("copilot.template_generation.close_without_accepting")}
                   onClick={() => {
                     setConfirmClose(false);
                     onClose();
