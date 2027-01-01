@@ -92,7 +92,7 @@ async function runToFinish(page: Page) {
   const panel = windowDialog(page);
   await panel.locator("textarea").fill("A short source document about tenancy.");
   await panel.getByRole("button", { name: "Generate" }).click();
-  await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 120000 });
+  await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
   return panel;
 }
 
@@ -152,8 +152,15 @@ test.describe("template generation window", () => {
           expect(border).not.toBe("0px");
         }
 
+        // Text rendering with a done section's draft selected (its content in the
+        // right pane), the report the card asks for.
+        // eslint-disable-next-line no-console
+        console.log(
+          `\n===== window draft selected @${width}x${height} =====\n${await panel.innerText()}\n===== end =====`
+        );
+
         // The footer offers Accept with a count and Close without accepting.
-        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible();
+        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible();
         await expect(panel.getByRole("button", { name: "Close without accepting" })).toBeVisible();
 
         // Keyboard: arrows move the list, Enter opens a section.
@@ -190,13 +197,41 @@ test.describe("template generation window", () => {
       // The section view shows the heading and a back arrow.
       await expect(panel.getByRole("button", { name: "Back to sections" })).toBeVisible();
 
+      // Text rendering with a done section's draft selected on the phone.
+      // eslint-disable-next-line no-console
+      console.log(`\n===== window draft selected @390x844 =====\n${await panel.innerText()}\n===== end =====`);
+
       // The footer stays pinned.
-      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible();
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible();
       await expect(panel.getByRole("button", { name: "Close without accepting" })).toBeVisible();
 
       // Text rendering of the phone window.
       // eslint-disable-next-line no-console
       console.log(`\n===== window finished @390x844 =====\n${await panel.innerText()}\n===== end =====`);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("Esc on a finished run asks Close without accepting before closing", async ({ browser }) => {
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const session = await signIn();
+    const { context, page } = await openCreateModal(browser, 1440, 900, session);
+    try {
+      const panel = await runToFinish(page);
+
+      // Esc must not close silently: it asks "Close without accepting?".
+      await page.keyboard.press("Escape");
+      await expect(page.getByText("Close without accepting?")).toBeVisible({ timeout: 5000 });
+
+      // "Keep the window open" returns to the window without closing.
+      await page.getByRole("button", { name: "Keep the window open" }).click();
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible();
+
+      // Esc again, then confirm: the window closes.
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Close without accepting" }).click();
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toHaveCount(0, { timeout: 5000 });
     } finally {
       await context.close();
     }
@@ -218,15 +253,15 @@ test.describe("template generation window", () => {
 
       // While running, the footer shows Stop and the header shows the current section.
       await expect(panel.getByText("Writing").first()).toBeVisible({ timeout: 30000 });
-      await expect(panel.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+      await expect(panel.getByRole("button", { name: /^Stop/ })).toBeVisible();
 
       // Text rendering of the running window.
       // eslint-disable-next-line no-console
       console.log(`\n===== window running @1440x900 =====\n${await panel.innerText()}\n===== end =====`);
 
-      await panel.getByRole("button", { name: "Stop", exact: true }).click();
-      await expect(panel.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0, { timeout: 5000 });
-      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 5000 });
+      await panel.getByRole("button", { name: /^Stop/ }).click();
+      await expect(panel.getByRole("button", { name: /^Stop/ })).toHaveCount(0, { timeout: 5000 });
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 5000 });
     } finally {
       await context.close();
     }

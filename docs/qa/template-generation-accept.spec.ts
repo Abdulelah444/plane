@@ -121,15 +121,15 @@ test.describe("template generation Accept merges", () => {
         await panel.getByRole("button", { name: "Generate" }).click();
 
         // Wait for the run to finish: the Accept button appears only when not running.
-        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 120000 });
+        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
 
         // Discard one section ("Requests"): select it, then Discard in the detail pane.
         await panel.locator("li").filter({ hasText: "Requests" }).first().click();
-        await panel.getByRole("button", { name: "Discard" }).click();
+        await panel.getByRole("button", { name: /^Discard/ }).click();
         await page.waitForTimeout(200);
 
         // Accept is clickable with the mouse (it is in the pinned footer).
-        const accept = panel.getByRole("button", { name: /^Accept \d+ sections?$/ });
+        const accept = panel.getByRole("button", { name: /^Accept \d+ sections?/ });
         await expect(accept).toBeVisible({ timeout: 15000 });
 
         // Clear page-load noise so the flushSync check below sees only Accept.
@@ -138,7 +138,7 @@ test.describe("template generation Accept merges", () => {
         await page.waitForTimeout(500);
 
         // A second Accept does nothing: the window is closed, so no Accept button.
-        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toHaveCount(0);
+        await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toHaveCount(0);
 
         // The description now holds the merged document.
         const text = await descriptionEditor(page).evaluate((el) => el.textContent || "");
@@ -202,13 +202,13 @@ test.describe("template generation Accept merges", () => {
       // Let the first section finish so the run has something to accept, then
       // Stop while a later section is still in flight.
       await expect(panel.getByText("Done", { exact: true }).first()).toBeVisible({ timeout: 30000 });
-      const stop = panel.getByRole("button", { name: "Stop", exact: true });
+      const stop = panel.getByRole("button", { name: /^Stop/ });
       await expect(stop).toBeVisible({ timeout: 15000 });
       await stop.click();
 
       // Within 5 seconds the panel settles: Stop is gone and Accept is available.
-      await expect(panel.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0, { timeout: 5000 });
-      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?$/ })).toBeVisible({ timeout: 5000 });
+      await expect(panel.getByRole("button", { name: /^Stop/ })).toHaveCount(0, { timeout: 5000 });
+      await expect(panel.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 5000 });
 
       // The in-flight section is not stuck on "Writing": it shows a settled
       // state (Done / Stopped / Failed), never the pulsing skeleton.

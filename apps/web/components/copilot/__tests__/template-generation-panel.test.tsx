@@ -143,14 +143,25 @@ describe("template generation window outcomes", () => {
     const { default: userEvent } = await import("@testing-library/user-event");
     // The first section ("Needs") is auto-selected; it has content.
     await userEvent.click(screen.getAllByText("Needs")[0]);
-    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Discard/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Keep mine" })).toBeTruthy();
   });
 
   it("labels Accept with the count of sections that will be written", async () => {
     await openFinishedRun();
     // Two sections have content (Needs done, Requests partial); the failed one does not.
-    expect(screen.getByRole("button", { name: "Accept 2 sections" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Accept 2 sections/ })).toBeTruthy();
+  });
+
+  it("discards the selected section with Alt+D", async () => {
+    await openFinishedRun();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    await userEvent.click(screen.getAllByText("Needs")[0]);
+    const list = screen.getByRole("list", { name: "Sections" });
+    await userEvent.keyboard("{Alt>}d{/Alt}");
+    // The selected section is now discarded: its row shows "Discarded".
+    expect(screen.getByText("Discarded")).toBeTruthy();
+    void list;
   });
 
   it("accepts once and passes the whole run with per-section decisions", async () => {
@@ -172,8 +183,8 @@ describe("template generation window outcomes", () => {
     await userEvent.type(screen.getByPlaceholderText(/paste the source/i), "A source document.");
     await userEvent.click(screen.getByRole("button", { name: "Generate" }));
     await screen.findByText("Requests");
-    await userEvent.click(screen.getByRole("button", { name: "Accept 2 sections" }));
-    await userEvent.click(screen.getByRole("button", { name: "Accept 2 sections" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Accept 2 sections/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Accept 2 sections/ }));
     expect(onAccept).toHaveBeenCalledTimes(1);
     const result = onAccept.mock.calls[0][0];
     expect(result.run).toBe(RUN);

@@ -18,6 +18,8 @@ import {
   DialogClose,
   DialogCloseGroup,
   DialogContent,
+  DialogHeader,
+  DialogHeading,
   DialogInfo,
   DialogMain,
   DialogPanes,
@@ -391,6 +393,18 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
   const openItems = run?.open_items ?? [];
   const flags = run?.checks ?? [];
 
+  // Esc and the header close never discard silently: once the run is finished
+  // they ask "Close without accepting?" before closing. While it runs, closing
+  // stays a minimise (TG3 makes it a real minimise).
+  const [confirmClose, setConfirmClose] = useState(false);
+  const requestClose = useCallback(() => {
+    if (run && !isRunning) {
+      setConfirmClose(true);
+    } else {
+      onClose();
+    }
+  }, [run, isRunning, onClose]);
+
   // The section shown in the right pane: the user's pick, else the one being written.
   const selectedSection = useMemo(() => {
     if (!run) return null;
@@ -456,8 +470,44 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     } else if (event.key === "Enter") {
       event.preventDefault();
       if (selectedSection) openSection(selectedSection.key);
+    } else if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      // Shortcuts for the selected section's actions and the run's footer.
+      if (event.key === "d" || event.key === "D") {
+        event.preventDefault();
+        if (selectedSection && hasDraft(selectedSection) && !discarded[selectedSection.key]) {
+          setDiscarded((prev) => ({ ...prev, [selectedSection.key]: true }));
+        }
+      } else if (event.key === "r" || event.key === "R") {
+        event.preventDefault();
+        if (selectedSection && (hasDraft(selectedSection) || selectedSection.status === "failed")) {
+          void regenerate(selectedSection);
+        }
+      } else if (event.key === "s" || event.key === "S") {
+        event.preventDefault();
+        if (isRunning) void stop();
+      } else if (event.key === "a" || event.key === "A") {
+        event.preventDefault();
+        if (!isRunning && acceptCount > 0) accept();
+      }
     }
   };
+
+  // Esc must not discard silently: Base UI's nested-dialog Esc routing can close
+  // the outer create modal first, so intercept Esc at the document level while
+  // this window is open and ask "Close without accepting?" when finished.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Only the topmost dialog (this window) should answer Esc; the confirm
+      // dialog, when open, is above it and handles its own Esc.
+      if (confirmClose) return;
+      event.preventDefault();
+      event.stopPropagation();
+      requestClose();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmClose, requestClose]);
 
   const acceptCount = run?.sections.filter((section) => hasDraft(section) && !discarded[section.key]).length ?? 0;
 
@@ -465,7 +515,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open) requestClose();
       }}
       disablePointerDismissal
     >
@@ -695,7 +745,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                                   variant="secondary"
                                   size="sm"
                                   stretch="auto"
-                                  label="Discard"
+                                  label="Discard (Alt+D)"
                                   onClick={() => setDiscarded((prev) => ({ ...prev, [selectedSection.key]: true }))}
                                 />
                                 <Button
@@ -730,7 +780,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                                 variant="secondary"
                                 size="sm"
                                 stretch="auto"
-                                label="Regenerate"
+                                label="Regenerate (Alt+R)"
                                 loading={regenerating === selectedSection.key}
                                 onClick={() => void regenerate(selectedSection)}
                               />
@@ -831,14 +881,14 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
                 )}
               </DialogInfo>
               {isRunning && (
-                <Button variant="secondary" size="md" stretch="auto" label="Stop" onClick={() => void stop()} />
+                <Button variant="secondary" size="md" stretch="auto" label="Stop (Alt+S)" onClick={() => void stop()} />
               )}
               {!isRunning && acceptCount > 0 && (
                 <Button
                   variant="primary"
                   size="md"
                   stretch="auto"
-                  label={`Accept ${acceptCount} section${acceptCount === 1 ? "" : "s"}`}
+                  label={`Accept ${acceptCount} section${acceptCount === 1 ? "" : "s"} (Alt+A)`}
                   onClick={accept}
                 />
               )}
@@ -849,6 +899,44 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
 
         {error && run && <p className="px-4 py-2 text-caption-sm-regular text-danger-primary">{error}</p>}
       </DialogContent>
+
+      {/* "Close without accepting?" — shown when a finished run is dismissed by
+          Esc or the header close, so nothing is discarded silently. */}
+      <Dialog open={confirmClose} onOpenChange={(open) => setConfirmClose(open)}>
+        <DialogContent size="sm">
+          <DialogMain>
+            <DialogHeader>
+              <DialogHeading>
+                <DialogTitle>Close without accepting?</DialogTitle>
+              </DialogHeading>
+            </DialogHeader>
+            <div className="flex flex-col gap-3 px-4 pb-4">
+              <p className="text-body-sm-regular text-tertiary">
+                The generated sections have not been accepted. Closing discards them.
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="md"
+                  stretch="auto"
+                  label="Keep the window open"
+                  onClick={() => setConfirmClose(false)}
+                />
+                <Button
+                  variant="danger"
+                  size="md"
+                  stretch="auto"
+                  label="Close without accepting"
+                  onClick={() => {
+                    setConfirmClose(false);
+                    onClose();
+                  }}
+                />
+              </div>
+            </div>
+          </DialogMain>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 });
