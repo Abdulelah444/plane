@@ -48,8 +48,8 @@ interface Particle {
 
 const BASE: Record<MascotState, Omit<Params, "c">> = {
   idle: { radius: 1.0, swirl: 1.0, energy: 0.55, amp: 0.06, freq: 0.5, core: 0.85, emit: 0, rise: 0, jitter: 0, ring: 0 },
-  thinking: { radius: 0.66, swirl: 2.1, energy: 0.75, amp: 0.1, freq: 1.3, core: 1.25, emit: 0, rise: 0, jitter: 0, ring: 1 },
-  typing: { radius: 0.9, swirl: 1.5, energy: 0.65, amp: 0.09, freq: 0.9, core: 0.95, emit: 0.25, rise: 0, jitter: 0, ring: 0 },
+  thinking: { radius: 0.62, swirl: 2.6, energy: 0.85, amp: 0.12, freq: 1.5, core: 1.35, emit: 0, rise: 0, jitter: 0, ring: 1 },
+  typing: { radius: 0.95, swirl: 0.15, energy: 1.0, amp: 0.3, freq: 2.2, core: 1.1, emit: 0.6, rise: 0, jitter: 0, ring: 0 },
   success: { radius: 1.12, swirl: 1.2, energy: 1.25, amp: 0.3, freq: 1.6, core: 1.3, emit: 0.3, rise: 1, jitter: 0, ring: 0 },
   error: { radius: 0.92, swirl: 0.8, energy: 1.15, amp: 0.34, freq: 5, core: 0.75, emit: 0.2, rise: 0, jitter: 1, ring: 0 },
 };
@@ -153,13 +153,14 @@ export class SparkEngine {
     };
 
     if (state === "typing") {
-      // work intensity scales the pulse — heavier work pulses faster/stronger
-      p.energy = lerp(0.65, 1.5, i);
-      p.amp = lerp(0.09, 0.24, i);
-      p.freq = lerp(0.9, 3.8, i);
-      p.core = lerp(0.95, 1.35, i);
-      p.emit = lerp(0.25, 0.7, i);
-      p.radius = lerp(0.9, 1.08, i);
+      // writing does NOT spin — it pumps: a strong breathing pulse plus an
+      // outward emission, so it reads differently from thinking's spin
+      p.energy = lerp(1.0, 1.7, i);
+      p.amp = lerp(0.3, 0.55, i);
+      p.freq = lerp(2.0, 4.5, i);
+      p.core = lerp(1.1, 1.4, i);
+      p.emit = lerp(0.5, 0.95, i);
+      p.radius = lerp(0.95, 1.05, i);
     } else if (state === "idle") {
       p.energy = base.energy * (0.4 + 0.6 * clamp(cfg.liveliness, 0, 2) / 1);
     }

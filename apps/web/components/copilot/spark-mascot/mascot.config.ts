@@ -69,10 +69,10 @@ export interface MascotConfig {
 export const PALETTES: Record<MascotPalette, MascotColors> = {
   "cyan-violet": {
     idle: "#22d3ee",
-    thinking: "#a78bfa",
-    typing: "#67e8f9",
+    thinking: "#8b5cf6",
+    typing: "#fbbf24",
     success: "#34d399",
-    error: "#f87171",
+    error: "#ef4444",
   },
   ember: {
     idle: "#fb923c",

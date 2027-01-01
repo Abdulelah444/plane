@@ -257,7 +257,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         width: mascotConfig.size,
         height: mascotConfig.size,
         ...(besidePanel
-          ? { right: dockedWidth + 24, top: "40%", transform: "translateY(-50%)" }
+          ? { right: dockedWidth + 24, bottom: 24 }
           : drawn
             ? { transform: "translate(-50%, -50%)", left: drawn.x, top: drawn.y }
             : { right: 24, bottom: 24 }),
