@@ -46,7 +46,7 @@ const copilotService = new AICopilotService();
 
 /** The docked panel's default and bounds (px). Persisted locally per device. */
 export const DOCKED_DEFAULT_WIDTH = 420;
-export const DOCKED_MIN_WIDTH = 280;
+export const DOCKED_MIN_WIDTH = 380;
 export const DOCKED_MAX_WIDTH = 720;
 const DOCKED_WIDTH_KEY = "plane:copilot:docked-width";
 /** Keeps timeline part ids unique when two land in the same millisecond. */

@@ -72,6 +72,8 @@ vi.mock("@/hooks/use-ai-status", () => ({
 }));
 vi.mock("@/hooks/store/user", () => ({
   useUserPermissions: () => ({ allowPermissions: () => true }),
+  // The launcher saves its spot per person; the signed-in user is whoever this says.
+  useUser: () => ({ data: { id: "u-1" } }),
 }));
 vi.mock("@/hooks/store/use-project", () => ({
   useProject: () => ({

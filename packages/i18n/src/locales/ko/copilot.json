@@ -17,6 +17,8 @@
       "dock_side_panel": "사이드 패널 도킹",
       "floating_window": "플로팅 창",
       "switch_dock_side": "도킹 위치 전환",
+      "more": "더 보기",
+      "mascot_settings": "마스코트 설정",
       "loading_past_chats": "이전 채팅을 불러오는 중…",
       "no_past_chats": "아직 이전 채팅이 없습니다. 새 채팅을 시작하면 이 채팅이 여기에 보관되며 언제든 다시 열 수 있습니다.",
       "search_chats": "채팅 검색",

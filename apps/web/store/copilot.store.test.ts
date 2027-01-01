@@ -1363,7 +1363,7 @@ describe("window mode", () => {
     store.setDockedWidth(1000);
     expect(store.dockedWidth).toBe(720);
     store.setDockedWidth(100);
-    expect(store.dockedWidth).toBe(280);
+    expect(store.dockedWidth).toBe(380);
   });
 });
 

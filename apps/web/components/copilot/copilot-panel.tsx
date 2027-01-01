@@ -10,6 +10,7 @@ import { Link } from "react-router";
 // plane imports
 import { useTranslation } from "@plane/i18n";
 import { Button } from "@makeplane/propel/components/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
 import {
   AiStar1Outline,
   AtOutline,
@@ -24,6 +25,7 @@ import {
   InboxOutline,
   LeftSidePaneOutline,
   MinusOutline,
+  MoreHorizontalOutline,
   PictureInPictureOutline,
   PinFilled,
   PinOutline,
@@ -75,6 +77,7 @@ import { CopilotAnswer, CopilotReadResultSummary } from "./copilot-answer-view";
 import { CopilotAnswerActions } from "./copilot-answer-actions";
 import { copilotSuggestions } from "./copilot-suggestions";
 import { useFloatingWindowGeometry } from "./window-geometry";
+import { useHeaderFold, type THeaderAction } from "./use-header-fold";
 import type { TCopilotContextChip } from "@/store/copilot-context.store";
 import { mergeScreenContext } from "@/store/copilot-context.store";
 import { documentSchemaStore } from "@/store/document-schema.store";
@@ -83,6 +86,17 @@ import { lookupLabel } from "@/store/copilot-tool-labels";
 type Props = {
   workspaceSlug: string;
 };
+
+/**
+ * Run a header action without also starting a floating-window drag: the header
+ * is the drag handle, so a click on one of its icons must stop there.
+ */
+function act(run: () => void) {
+  return (event: React.MouseEvent) => {
+    event.stopPropagation();
+    run();
+  };
+}
 
 /** Under this viewport width the Copilot opens full screen (not a window). */
 /** The translation function the copilot components pass around (from ``useTranslation``). */
@@ -1168,6 +1182,102 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
     await setDockSide(dockSide === "right" ? "left" : "right");
   };
 
+  // The header's icon actions, in fold order: when the panel is too narrow for all
+  // of them, the least-used ones fold into the "more" menu first. The window
+  // controls (dock, minimise, close) are not in this list: they never fold.
+  const headerActions: THeaderAction[] = [
+    ...(mode === "docked" && !isMobile
+      ? [
+          {
+            key: "dock-side",
+            label: t("copilot.panel.switch_dock_side"),
+            onClick: act(toggleDockSide),
+            icon:
+              dockSide === "right" ? (
+                <LeftSidePaneOutline className="size-4" />
+              ) : (
+                <RightSidePaneOutline className="size-4" />
+              ),
+            testId: "copilot-dock-side",
+          },
+        ]
+      : []),
+    ...(currentChatId
+      ? [
+          {
+            key: "copy-chat",
+            label:
+              exportedChat?.id === currentChatId
+                ? t(exportedChat.how === "copied" ? "copilot.panel.chat_copied" : "copilot.panel.chat_downloaded")
+                : t("copilot.panel.copy_chat"),
+            onClick: act(() => void copyChat(currentChatId)),
+            disabled: exportingChatId === currentChatId,
+            icon: <CopyOutline className="size-4" />,
+            testId: "copilot-copy-chat",
+          },
+        ]
+      : []),
+    {
+      key: "new-chat",
+      label: t("copilot.panel.new_chat"),
+      onClick: act(() => void handleNewChat()),
+      icon: <RefreshOutline className="size-4" />,
+    },
+    {
+      key: "mascot-settings",
+      label: t("copilot.panel.mascot_settings"),
+      onClick: act(() => setMascotSettingsOpen((open) => !open)),
+      active: mascotSettingsOpen,
+      icon: <SettingsOutline className="size-4" />,
+      testId: "copilot-mascot-settings-toggle",
+    },
+    {
+      key: "files",
+      label: t("copilot.panel.files_in_this_chat"),
+      onClick: act(() => setShowFiles((value) => !value)),
+      active: showFiles,
+      icon: <AttachOutline className="size-4" />,
+      badge:
+        sessionAttachments.length > 0 ? (
+          <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-accent-primary text-[8px] font-medium text-white">
+            {sessionAttachments.length}
+          </span>
+        ) : null,
+      testId: "copilot-files-toggle",
+    },
+    {
+      key: "history",
+      label: t("copilot.panel.chat_history"),
+      onClick: act(handleOpenHistory),
+      icon: <HistoryOutline className="size-4" />,
+    },
+    {
+      key: "suggestions",
+      label: t("copilot.panel.agent_suggestions"),
+      onClick: act(openSuggestions),
+      icon: <InboxOutline className="size-4" />,
+      badge:
+        pendingSuggestionCount > 0 ? (
+          <span
+            className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-danger-primary px-0.5 text-[8px] font-medium text-white"
+            data-testid="copilot-suggestions-badge"
+          >
+            {pendingSuggestionCount}
+          </span>
+        ) : null,
+      testId: "copilot-suggestions-toggle",
+    },
+  ];
+
+  // Which of the icon actions are folded into the "more" menu, decided by the
+  // header's real layout: the browser is asked, after every render and before
+  // paint, whether the row still overflows, and one more icon folds (or unfolds)
+  // until it fits. The model name shrinks first (it truncates with an ellipsis).
+  const foldedKeys = useHeaderFold(
+    headerRef,
+    headerActions.map((action) => action.key)
+  );
+
   // All hooks above must run unconditionally; the membership gate only decides
   // whether to render anything, never how many hooks run.
   if (!isCopilotMember) return null;
@@ -1296,8 +1406,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <AiStar1Outline className="size-4 text-accent-primary" />
-                  <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
+                  <AiStar1Outline className="size-4 shrink-0 text-accent-primary" />
+                  <span className="shrink-0 text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
                   <CopilotModelPicker
                     isStreaming={isStreaming}
                     onStop={cancel}
@@ -1305,156 +1415,82 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     attachedCharacters={attachments.reduce((sum, a) => sum + (a.characters ?? 0), 0)}
                   />
                 </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={openSuggestions}
-                    className="relative grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label={t("copilot.panel.agent_suggestions")}
-                    title={t("copilot.panel.agent_suggestions")}
-                    data-testid="copilot-suggestions-toggle"
-                  >
-                    <InboxOutline className="size-4" />
-                    {pendingSuggestionCount > 0 && (
-                      <span
-                        className="absolute -top-0.5 -right-0.5 grid min-w-3.5 place-items-center rounded-full bg-danger-primary px-0.5 text-[8px] font-medium text-white"
-                        data-testid="copilot-suggestions-badge"
+                <div className="flex shrink-0 items-center gap-1" data-testid="copilot-header-actions">
+                  {headerActions
+                    .filter((action) => !foldedKeys.includes(action.key))
+                    .map((action) => (
+                      <button
+                        key={action.key}
+                        type="button"
+                        onClick={action.onClick}
+                        disabled={action.disabled}
+                        className={cn(
+                          "relative grid size-6 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1 disabled:opacity-50",
+                          action.active && "bg-layer-1 text-primary"
+                        )}
+                        aria-label={action.label}
+                        title={action.label}
+                        data-testid={action.testId}
                       >
-                        {pendingSuggestionCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenHistory}
-                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label={t("copilot.panel.chat_history")}
-                    title={t("copilot.panel.chat_history")}
-                  >
-                    <HistoryOutline className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMascotSettingsOpen((open) => !open)}
-                    className={cn(
-                      "grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1",
-                      mascotSettingsOpen && "bg-layer-1 text-primary"
-                    )}
-                    aria-label="Mascot settings"
-                    title="Mascot settings"
-                    data-testid="copilot-mascot-settings-toggle"
-                  >
-                    <SettingsOutline className="size-4" />
-                  </button>
-                  {/* Copy the whole conversation as Markdown (falls back to a
-                      download when the clipboard is blocked). Hidden until the
-                      chat has been saved, since there is nothing to export before. */}
-                  {currentChatId && (
+                        {action.icon}
+                        {action.badge}
+                      </button>
+                    ))}
+                  {foldedKeys.length > 0 && (
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="grid size-6 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                            aria-label={t("copilot.panel.more")}
+                            title={t("copilot.panel.more")}
+                            data-testid="copilot-header-more"
+                          />
+                        }
+                      >
+                        <MoreHorizontalOutline className="size-4" />
+                      </MenuTrigger>
+                      <MenuContent>
+                        {headerActions
+                          .filter((action) => foldedKeys.includes(action.key))
+                          .map((action) => (
+                            <MenuItem
+                              key={action.key}
+                              label={action.label}
+                              disabled={action.disabled}
+                              onClick={action.onClick}
+                            />
+                          ))}
+                      </MenuContent>
+                    </Menu>
+                  )}
+                  {/* The window controls never fold: dock (not on a phone, where the
+                      Copilot is always full screen), minimise, close. */}
+                  {!isMobile && (
                     <button
                       type="button"
-                      onClick={() => void copyChat(currentChatId)}
-                      disabled={exportingChatId === currentChatId}
-                      className={cn(
-                        "grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1 disabled:opacity-50",
-                        exportedChat?.id === currentChatId && "text-accent-primary"
-                      )}
-                      // The label confirms the export in place (and is the
-                      // button's accessible name), then falls back to "Copy chat".
+                      onClick={() => void toggleMode()}
+                      className="grid size-6 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
                       aria-label={
-                        exportedChat?.id === currentChatId
-                          ? t(
-                              exportedChat.how === "copied"
-                                ? "copilot.panel.chat_copied"
-                                : "copilot.panel.chat_downloaded"
-                            )
-                          : t("copilot.panel.copy_chat")
+                        mode === "floating" ? t("copilot.panel.dock_the_copilot") : t("copilot.panel.float_the_copilot")
                       }
                       title={
-                        exportedChat?.id === currentChatId
-                          ? t(
-                              exportedChat.how === "copied"
-                                ? "copilot.panel.chat_copied"
-                                : "copilot.panel.chat_downloaded"
-                            )
-                          : t("copilot.panel.copy_chat")
+                        mode === "floating" ? t("copilot.panel.dock_side_panel") : t("copilot.panel.floating_window")
                       }
-                      data-testid="copilot-copy-chat"
+                      data-testid="copilot-mode-toggle"
                     >
-                      <CopyOutline className="size-4" />
+                      {mode === "floating" ? (
+                        <RightSidePaneOutline className="size-4" />
+                      ) : (
+                        <PictureInPictureOutline className="size-4" />
+                      )}
                     </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => setShowFiles((value) => !value)}
-                    className={cn(
-                      "relative grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1",
-                      showFiles && "bg-layer-1 text-primary"
-                    )}
-                    aria-label={t("copilot.panel.files_in_this_chat")}
-                    title={t("copilot.panel.files_in_this_chat")}
-                    data-testid="copilot-files-toggle"
-                  >
-                    <AttachOutline className="size-4" />
-                    {sessionAttachments.length > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-accent-primary text-[8px] font-medium text-white">
-                        {sessionAttachments.length}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleNewChat()}
-                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                    aria-label={t("copilot.panel.new_chat")}
-                    title={t("copilot.panel.new_chat")}
-                  >
-                    <RefreshOutline className="size-4" />
-                  </button>
-                  {/* Window mode toggle + dock side (hidden on a phone). */}
-                  {!isMobile && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void toggleMode()}
-                        className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                        aria-label={
-                          mode === "floating"
-                            ? t("copilot.panel.dock_the_copilot")
-                            : t("copilot.panel.float_the_copilot")
-                        }
-                        title={
-                          mode === "floating" ? t("copilot.panel.dock_side_panel") : t("copilot.panel.floating_window")
-                        }
-                        data-testid="copilot-mode-toggle"
-                      >
-                        {mode === "floating" ? (
-                          <RightSidePaneOutline className="size-4" />
-                        ) : (
-                          <PictureInPictureOutline className="size-4" />
-                        )}
-                      </button>
-                      {mode === "docked" && (
-                        <button
-                          type="button"
-                          onClick={() => void toggleDockSide()}
-                          className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
-                          aria-label={t("copilot.panel.switch_dock_side")}
-                          title={t("copilot.panel.switch_dock_side")}
-                          data-testid="copilot-dock-side"
-                        >
-                          {dockSide === "right" ? (
-                            <LeftSidePaneOutline className="size-4" />
-                          ) : (
-                            <RightSidePaneOutline className="size-4" />
-                          )}
-                        </button>
-                      )}
-                    </>
-                  )}
-                  <button
-                    type="button"
                     onClick={minimise}
-                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    className="grid size-6 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
                     aria-label={t("copilot.panel.minimize_copilot")}
                     title={t("copilot.panel.minimize")}
                   >
@@ -1463,7 +1499,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                   <button
                     type="button"
                     onClick={() => toggle(false)}
-                    className="grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
+                    className="grid size-6 shrink-0 place-items-center rounded-sm text-tertiary hover:bg-layer-1"
                     aria-label={t("copilot.panel.close_copilot")}
                     title={t("copilot.panel.close")}
                   >
@@ -2404,7 +2440,8 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         <AtOutline className="size-4" />
                       </button>
                     </div>
-                    <span className="grow text-caption-sm-regular text-tertiary">
+                    {/* Shrinks (with an ellipsis) before Send or the icons can be pushed out. */}
+                    <span className="min-w-0 grow truncate text-caption-sm-regular text-tertiary">
                       {isStreaming || isApplyingDecision
                         ? t("copilot.panel.working")
                         : t("copilot.panel.enter_to_send")}

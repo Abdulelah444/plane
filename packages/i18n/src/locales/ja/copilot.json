@@ -17,6 +17,8 @@
       "dock_side_panel": "サイドパネルをドッキング",
       "floating_window": "フローティングウィンドウ",
       "switch_dock_side": "ドッキング位置を切り替え",
+      "more": "その他",
+      "mascot_settings": "マスコットの設定",
       "loading_past_chats": "過去のチャットを読み込んでいます…",
       "no_past_chats": "まだ過去のチャットはありません。新しいチャットを開始すると、このチャットはここにアーカイブされ、いつでも再度開けます。",
       "search_chats": "チャットを検索",

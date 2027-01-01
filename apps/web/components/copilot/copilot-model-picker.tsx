@@ -244,10 +244,13 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
     </div>
   );
 
+  // `min-w-24` lets the model name be the first thing to shrink in a narrow
+  // header (it truncates with an ellipsis, down to a readable 96px) before any
+  // icon folds away; it never grows past 160px.
   const trigger = (
     <button
       type="button"
-      className="flex max-w-40 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
+      className="flex max-w-40 min-w-24 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
       aria-label={t("copilot.panel.change_model")}
       title={t("copilot.panel.change_model")}
       data-testid="copilot-model-picker"
@@ -262,7 +265,7 @@ export const CopilotModelPicker = observer(function CopilotModelPicker(props: {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="flex max-w-40 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
+          className="flex max-w-40 min-w-24 items-center gap-1 rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:bg-layer-1 hover:text-primary"
           aria-label={t("copilot.panel.change_model")}
           title={t("copilot.panel.change_model")}
           data-testid="copilot-model-picker"
