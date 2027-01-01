@@ -270,7 +270,7 @@ class TestRecoverBlankSections:
     def test_a_fill_recovers_the_saved_answer_and_saves_the_whole_document(
         self, project, create_user, task_template, monkeypatch
     ):
-        """The fill keeps the repaired section in the document it stores."""
+        """The fill starts a run; the document is unchanged until Accept."""
         _stub_model(monkeypatch)
         issue = _issue(project, create_user)
         saved = {**BLANK_ANSWER, "requests": GOOD["requests"]}
@@ -279,11 +279,11 @@ class TestRecoverBlankSections:
         filled = _fill(create_user, project, generation)
 
         assert "error" not in filled, filled
-        # The save kept the repaired section: the document in the database has
-        # no blank values left for it, whatever the model would have said.
-        assert "Requests" in filled["recovered_from_saved"]
+        assert filled["generation_id"]
+        # The tool never writes the document: the blank value stays until the
+        # person accepts in the window.
         stored = Issue.objects.get(pk=issue.id).description_html
-        assert "Requests" not in copilot_template.verified_sections(task_template, stored)["blank_values"]
+        assert "Requests" in copilot_template.verified_sections(task_template, stored)["blank_values"]
 
     @pytest.mark.django_db
     def test_a_fill_whose_only_work_is_a_blank_stored_answer_is_refused_with_the_count(

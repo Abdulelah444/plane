@@ -444,9 +444,11 @@ class TestCreateDocumentFromTemplateForModulePage:
         assert _proposal_problem(create_user, project.workspace.slug, "create_document_from_template", args) is None
         result = execute_action(create_user, project.workspace.slug, "create_document_from_template", args)
         assert "error" not in result, result
+        assert result["generation_id"]
+        # The tool never writes the document: no page is created or linked until
+        # the person accepts in the window.
         module.refresh_from_db()
-        assert str(module.page_id) == result["id"]
-        assert "Intro text." in Page.objects.get(pk=result["id"]).description_html
+        assert module.page_id is None
 
     def test_module_with_a_page_is_refused_without_target_id(self, project, create_user, module, page_template):
         existing = _page(project, create_user)
