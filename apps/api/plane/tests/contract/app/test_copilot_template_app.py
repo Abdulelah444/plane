@@ -99,6 +99,17 @@ def _stub_model(monkeypatch, replies):
     monkeypatch.setattr(tg, "_client", lambda provider: fake_client)
 
 
+def _run_job(generation_id):
+    """Run a started generation to completion, as the background worker would.
+
+    The Copilot tools enqueue the job; in a test there is no worker, so the job
+    is run synchronously here to observe the sections it writes.
+    """
+    from plane.utils import template_generation_job as job
+
+    job.run_generation(str(generation_id), FAKE_PROVIDER, manage_connections=False)
+
+
 @pytest.mark.unit
 class TestRegistry:
     def test_template_tools_are_registered(self):
@@ -376,17 +387,33 @@ class TestCreateDocument:
             },
         )
         assert "error" not in result, result
-        assert result["document"] == "Tenancy design"
-        assert [s["heading"] for s in result["sections"]] == ["Needs", "Notes"]
         assert result["generation_id"]
+        assert [s["heading"] for s in result["sections"]] == ["Needs", "Notes"]
 
+        # The run exists for the right template and source, and the document is
+        # unchanged until the person accepts in the window.
+        from plane.db.models import TemplateGeneration
+
+        generation = TemplateGeneration.objects.get(pk=result["generation_id"])
+        assert generation.template_id == template.id
+        assert generation.source_text == "Tenancy source."
+        assert generation.target_kind == TemplateGeneration.TARGET_ISSUE
+
+        # The tool never writes the document itself: no issue is created yet.
         from plane.db.models import Issue
 
-        issue = Issue.issue_objects.get(pk=result["id"])
-        assert "data-template-section" in issue.description_html
-        assert "<h2>Needs</h2>" in issue.description_html
-        assert "<table>" in issue.description_html
-        assert "<h2>Notes</h2>" in issue.description_html
+        assert not Issue.issue_objects.filter(project=project).exists()
+
+        # After the job runs to completion, the sections are generated.
+        _run_job(generation.id)
+        generation.refresh_from_db()
+        assert generation.status == "done"
+        assert {row.key: row.status for row in generation.section_runs.all()} == {
+            "needs": "done",
+            "notes": "done",
+        }
+        assert "<table>" in generation.section_runs.get(key="needs").html
+        assert "Just notes." in generation.section_runs.get(key="notes").html
 
     @pytest.mark.django_db
     def test_a_missing_template_is_not_found(self, project, create_user):
@@ -466,6 +493,8 @@ class TestRegenerateAndEditAndFlags:
             "create_document_from_template",
             {"project_id": str(project.id), "template_id": str(template.id), "text": "src"},
         )
+        # The run must finish before a card has data to edit.
+        _run_job(created["generation_id"])
         edited = execute_action(
             create_user,
             project.workspace.slug,

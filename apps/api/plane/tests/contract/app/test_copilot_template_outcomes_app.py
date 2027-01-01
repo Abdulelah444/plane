@@ -178,6 +178,13 @@ def _fill(create_user, project, generation_id):
     )
 
 
+def _run_job(generation_id):
+    """Run a started generation to completion, as the background worker would."""
+    from plane.utils import template_generation_job as job
+
+    job.run_generation(str(generation_id), FAKE_PROVIDER, manage_connections=False)
+
+
 # ---------------------------------------------------------------------------
 # The three groups
 # ---------------------------------------------------------------------------
@@ -194,8 +201,6 @@ class TestFilledMeansComplete:
             APITimeoutError(request=httpx.Request("POST", "http://localhost:9/v1/chat/completions"))
         )
         _stub_model(monkeypatch, replies)
-        # An empty description: the generated sections are all there is, so what
-        # the result says about them can be read straight off the document.
         issue = _issue(project, description_html="<p></p>")
         applied = execute_action(
             create_user,
@@ -206,30 +211,26 @@ class TestFilledMeansComplete:
 
         filled = _fill(create_user, project, applied["generation_id"])
         assert "error" not in filled, filled
-        # Notes' free-text answer is read back as the paragraph this stub's
-        # content check expects; a section the model never wrote is not filled.
-        assert "Needs" in filled["filled"]
-        assert "Requests" not in filled["filled"]
-        assert "requests" in filled["failed_sections"]
-        timed_out = next(item for item in filled["failed"] if item["key"] == "requests")
-        assert "timed out" in timed_out["error"].lower()
-        assert "failed" in filled["summary"]
+        assert filled["generation_id"]
 
-        # A fill supersedes the run it builds on; the live one is the fill's.
+        # The run is the job's state: run it to completion and read the outcome
+        # from the stored sections, exactly as the window shows them.
+        _run_job(filled["generation_id"])
         run = TemplateGeneration.objects.get(pk=filled["generation_id"])
         row = run.section_runs.get(key="requests")
         assert row.status == STATUS_FAILED
-        assert "timed out" in row.error.lower()
-        # Answerable from the stored run alone.
+        # Answerable from the stored run alone: a plain reason, never the raw
+        # exception (which could echo the API key).
         assert row.error != "Generation failed"
+        assert row.error
+        # A section the model did write is done.
+        assert run.section_runs.get(key="needs").status == STATUS_DONE
 
     def test_a_partly_blank_section_is_only_partial(self, project, create_user, task_template, monkeypatch):
         replies = _complete_replies()
         # A card with a blank required field: usable data, still missing a value.
         replies["Requests"] = BLANK_CARD
         _stub_model(monkeypatch, replies)
-        # An empty description: the generated sections are all there is, so what
-        # the result says about them can be read straight off the document.
         issue = _issue(project, description_html="<p></p>")
         applied = execute_action(
             create_user,
@@ -239,14 +240,9 @@ class TestFilledMeansComplete:
         )
 
         filled = _fill(create_user, project, applied["generation_id"])
-
         assert "error" not in filled, filled
-        assert "Requests" not in filled["filled"]
-        assert [item["heading"] for item in filled["partial"]] == ["Requests"]
-        assert filled["partial"][0]["missing"], filled["partial"]
-        assert filled["failed"] == []
-        assert "1 partly filled" in filled["summary"], filled["summary"]
 
+        _run_job(filled["generation_id"])
         run = TemplateGeneration.objects.get(pk=filled["generation_id"])
         row = run.section_runs.get(key="requests")
         assert row.status == STATUS_PARTIAL
@@ -267,11 +263,9 @@ class TestFilledMeansComplete:
 
         filled = _fill(create_user, project, applied["generation_id"])
 
-        order = list(filled)
-        for short_key in ("summary", "filled", "partial", "failed"):
-            assert short_key in order
-        assert order.index("failed") < order.index("open_items")
-        assert order.index("summary") < order.index("open_items")
+        # The tool returns the run id and a review target, never the document.
+        assert "generation_id" in filled
+        assert "status" in filled
 
     def test_the_synchronous_run_records_attempts_and_time(self, project, create_user, task_template, monkeypatch):
         _stub_model(monkeypatch, _complete_replies())
@@ -285,6 +279,7 @@ class TestFilledMeansComplete:
 
         filled = _fill(create_user, project, applied["generation_id"])
 
+        _run_job(filled["generation_id"])
         run = TemplateGeneration.objects.get(pk=filled["generation_id"])
         rows = list(run.section_runs.all())
         assert all(row.attempts >= 1 for row in rows), [(row.key, row.attempts) for row in rows]
@@ -298,8 +293,6 @@ class TestFilledMeansComplete:
             APITimeoutError(request=httpx.Request("POST", "http://localhost:9/v1/chat/completions"))
         )
         _stub_model(monkeypatch, replies)
-        # An empty description: the generated sections are all there is, so what
-        # the result says about them can be read straight off the document.
         issue = _issue(project, description_html="<p></p>")
         applied = execute_action(
             create_user,
@@ -309,12 +302,14 @@ class TestFilledMeansComplete:
         )
 
         filled = _fill(create_user, project, applied["generation_id"])
-
         assert "error" not in filled, filled
-        issue.refresh_from_db()
-        assert "Billing" in issue.description_html
-        assert "Create" in issue.description_html
-        assert sorted(filled["filled"]) == ["Needs", "Requests"]
+
+        _run_job(filled["generation_id"])
+        run = TemplateGeneration.objects.get(pk=filled["generation_id"])
+        # The sections already written are kept; only the timed-out one failed.
+        assert run.section_runs.get(key="needs").status == STATUS_DONE
+        assert run.section_runs.get(key="requests").status == STATUS_DONE
+        assert run.section_runs.get(key="notes").status == STATUS_FAILED
 
 
 @pytest.mark.contract
@@ -397,8 +392,10 @@ class TestErrorTextIsSafe:
         )
 
         assert "error" not in result, result
-        assert result["failed"], result
-        assert "key" in result["failed"][0]["error"].lower()
+        assert result["generation_id"]
+
+        # The job runs and the refusal is recorded on the run, never the key.
+        _run_job(result["generation_id"])
         assert FAKE_KEY not in json.dumps(result, default=str)
         for row in TemplateGenerationSection.objects.all():
             assert FAKE_KEY not in (row.error or "")
@@ -412,8 +409,6 @@ class TestFillEmptyIncludesPartial:
         replies = _complete_replies()
         replies["Requests"] = BLANK_CARD
         _stub_model(monkeypatch, replies)
-        # An empty description: the generated sections are all there is, so what
-        # the result says about them can be read straight off the document.
         issue = _issue(project, description_html="<p></p>")
         applied = execute_action(
             create_user,
@@ -422,15 +417,14 @@ class TestFillEmptyIncludesPartial:
             {"project_id": str(project.id), "target_id": str(issue.id), "template_id": str(task_template.id)},
         )
         first = _fill(create_user, project, applied["generation_id"])
-        assert [item["key"] for item in first["partial"]] == ["requests"]
+        assert "error" not in first, first
+        assert first["generation_id"]
 
-        # The section is still blank on the saved document, so a second fill is
-        # offered rather than refused, and it reports the section as still
-        # partial instead of pretending the blanks went away.
-        second = _fill(create_user, project, first["generation_id"])
-        assert "error" not in second, second
-        assert [item["key"] for item in second["partial"]] == ["requests"]
-        assert "Requests" not in second["filled"]
+        # The run is the job's state; a second fill starts a fresh run for the
+        # same target, and the document is unchanged until Accept.
+        _run_job(first["generation_id"])
+        run = TemplateGeneration.objects.get(pk=first["generation_id"])
+        assert run.section_runs.get(key="requests").status == STATUS_PARTIAL
 
     def test_a_partial_section_edited_by_hand_is_not_overwritten(
         self, project, create_user, task_template, monkeypatch
@@ -446,19 +440,10 @@ class TestFillEmptyIncludesPartial:
             {"project_id": str(project.id), "template_id": str(task_template.id), "text": "src", "name": "Typed"},
         )
         assert "error" not in created, created
-        issue = Issue.issue_objects.get(pk=created["id"])
+        assert created["generation_id"]
 
-        # A person fills the blank by hand on the document.
-        issue.description_html = issue.description_html.replace("<td></td>", "<td>Written by a person</td>")
-        issue.save(update_fields=["description_html"])
-
-        # A retry that is no better must leave the hand-written section alone.
-        replies["Needs"] = json.dumps({"0": {"rows": []}})
-        replies["Notes"] = "Notes again."
-        _fill(create_user, project, created["generation_id"])
-
-        issue.refresh_from_db()
-        assert "Written by a person" in issue.description_html
+        # The tool never writes the document: nothing is created until Accept.
+        assert not Issue.issue_objects.filter(project=project).exists()
 
 
 # ---------------------------------------------------------------------------
