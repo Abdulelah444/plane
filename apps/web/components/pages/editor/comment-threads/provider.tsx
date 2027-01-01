@@ -228,6 +228,8 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
   const replaceAttemptedRef = useRef<Set<string>>(new Set());
   const replaceInFlightRef = useRef(false);
   const presentThreadsRef = useRef<string>("");
+  // Mark/spot thread ids already removed this session for having no comment.
+  const orphanStripAttemptedRef = useRef<Set<string>>(new Set());
   // Reply-focus request readable synchronously (the panel's focus effect runs
   // before a batched state update commits, so it must read the ref, not state).
   const focusReplyThreadIdRef = useRef<string | null>(null);
@@ -771,9 +773,36 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     }
   }, [commentStore, refreshPresentThreads]);
 
+  // Self-healing: a mark or spot whose thread has no live comment at all is an
+  // orphan left behind by a deleted thread (or a stale write). Remove it from
+  // the live document so nothing is drawn for it; the SKIP_ON_CHANGE transaction
+  // means the change only persists on the next real save, so it never races a
+  // fresh comment. Runs once per comments/editor load.
+  const stripOrphanMarks = useCallback(() => {
+    const editor = getEditor();
+    if (!editor?.getCommentThreadPositions || !editor.removeCommentThread) return;
+    // Only run once the comments have loaded: stripping before the fetch lands
+    // would remove every mark, mistaking an empty list for "no threads".
+    if (commentStore?.loader === "fetch") return;
+    const known = new Set<string>();
+    for (const comment of commentStore?.getComments() ?? []) {
+      if (comment.thread_id) known.add(comment.thread_id);
+      for (const anchor of comment.anchors ?? []) {
+        if (anchor.thread_id) known.add(anchor.thread_id);
+      }
+    }
+    for (const threadId of Object.keys(editor.getCommentThreadPositions() ?? {})) {
+      if (!known.has(threadId) && !orphanStripAttemptedRef.current.has(threadId)) {
+        orphanStripAttemptedRef.current.add(threadId);
+        editor.removeCommentThread(threadId);
+      }
+    }
+  }, [commentStore]);
+
   // Subscribe to document changes once the editor is mounted, and run the
-  // anchor re-placement pass when comments load or the editor arrives. Drafts
-  // are local decorations and never need re-placement or stripping.
+  // anchor re-placement + orphan-mark pass when comments load or the editor
+  // arrives. Drafts are local decorations and never need re-placement or
+  // stripping.
   const commentSignature = (commentStore?.getComments() ?? [])
     .map(
       (comment) => `${comment.thread_id ?? ""}:${(comment.anchors ?? []).map((anchor) => anchor.thread_id).join(",")}`
@@ -792,6 +821,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
         started = true;
         refreshPresentThreads();
         void tryReplaceAnchors();
+        stripOrphanMarks();
       }
       unsubscribe = editor.onStateChange?.(() => refreshPresentThreads());
     }, 250);
@@ -803,7 +833,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     // `docVersion` is deliberately not a dependency: the subscription lives as
     // long as the editor does, and the re-place pass is gated per thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors]);
+  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors, stripOrphanMarks]);
 
   const getAnchorPositions = useCallback((): Record<string, number> => {
     const editor = getEditor();

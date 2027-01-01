@@ -16,6 +16,7 @@ import type { TPageComment } from "@plane/types";
 const { storeState, editorState } = vi.hoisted(() => {
   const state = {
     comments: [] as TPageComment[],
+    loader: undefined as "fetch" | "create" | "mutate" | undefined,
     fetchComments: vi.fn(async () => state.comments),
     clear: vi.fn(),
     getComments: () => state.comments,
@@ -30,6 +31,7 @@ const { storeState, editorState } = vi.hoisted(() => {
     getCommentThreadPositions: vi.fn(() =>
       Object.fromEntries(Array.from(editor.present).map((id, index) => [id, index]))
     ),
+    removeCommentThread: vi.fn((threadId: string) => editor.present.delete(threadId)),
     setResolvedCommentThreads: vi.fn(),
     setCommentThreadAriaLabels: vi.fn(),
     setActiveCommentThread: vi.fn(),
@@ -127,9 +129,11 @@ const spotThread = (threadId: string): TPageComment =>
 describe("PageCommentThreadsProvider orphans", () => {
   beforeEach(() => {
     storeState.comments = [];
+    storeState.loader = undefined;
     editorState.present = new Set<string>();
     editorState.hasCommentThread.mockClear();
     editorState.getCommentThreadPositions.mockClear();
+    editorState.removeCommentThread.mockClear();
     editorState.emitRealTimeUpdate.mockClear();
     (requestPageCommentMark as unknown as ReturnType<typeof vi.fn>).mockClear();
   });
@@ -185,5 +189,55 @@ describe("PageCommentThreadsProvider orphans", () => {
     expect(requestPageCommentMark).not.toHaveBeenCalled();
     expect(ctx.isThreadOrphaned("r-ok")).toBe(false);
     expect(ctx.getThreads().find((thread) => thread.threadId === "r-ok")?.orphaned).toBe(false);
+  });
+
+  it("self-heals: strips a mark whose thread has no live comment, once", async () => {
+    // An orphan mark left behind by a deleted thread — no comment anywhere.
+    storeState.comments = [rangeThread("r-live", "kept")];
+    editorState.present = new Set(["r-live", "r-deleted"]);
+    renderProvider();
+
+    await waitFor(() => {
+      expect(editorState.removeCommentThread).toHaveBeenCalledTimes(1);
+    });
+    expect(editorState.removeCommentThread).toHaveBeenCalledWith("r-deleted");
+    expect(editorState.present.has("r-live")).toBe(true);
+  });
+
+  it("self-heals: does not strip a mark for a live thread, even without its anchor", async () => {
+    // The thread has a comment (thread_id known) but no anchor — still live.
+    storeState.comments = [
+      {
+        id: "c-live",
+        page: "page-1",
+        actor: "u1",
+        comment_html: "<p>hi</p>",
+        comment_stripped: "hi",
+        thread_id: "r-known",
+        resolved_at: null,
+        resolved_by: null,
+        created_at: "2026-12-29T00:00:00Z",
+        updated_at: "2026-12-29T00:00:00Z",
+        anchors: [],
+      },
+    ] as unknown as TPageComment[];
+    editorState.present = new Set(["r-known"]);
+    renderProvider();
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(editorState.removeCommentThread).not.toHaveBeenCalled();
+    expect(editorState.present.has("r-known")).toBe(true);
+  });
+
+  it("self-heals: skips stripping while comments are still loading", async () => {
+    storeState.loader = "fetch";
+    editorState.present = new Set(["r-deleted"]);
+    renderProvider();
+
+    // Comments are still in flight: every mark looks orphaned, so do nothing
+    // until the fetch lands (a fresh comment would be stripped by mistake).
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(editorState.removeCommentThread).not.toHaveBeenCalled();
+    expect(editorState.present.has("r-deleted")).toBe(true);
   });
 });
