@@ -20,6 +20,7 @@ import {
   type TCopilotLauncherPoint,
 } from "./window-geometry";
 import { SparkMascot } from "./spark-mascot/spark-mascot";
+import { useMascotConfig } from "./spark-mascot/mascot-settings.store";
 
 type Props = {
   /** Opens the panel; called only on a click (never after a drag). */
@@ -46,6 +47,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const { isOpen, isStreaming, isApplyingDecision, needsAttention, pendingSuggestionCount, loadSuggestionCount } =
     useCopilot();
   const enabled = useCopilotInlineEnabled();
+  const mascotConfig = useMascotConfig();
   const { point, setPoint } = useLauncherGeometry();
 
   // Agent suggestions arrive while the panel is closed, so the badge asks the
@@ -242,26 +244,27 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       onPointerCancel={() => (dragState.current = null)}
       onClick={handleClick}
       className={cn(
-        "copilot-launcher shadow-lg fixed z-40 flex items-center gap-2 rounded-full border border-subtle bg-layer-1 px-4 py-2 text-body-sm-medium text-primary transition-opacity duration-200 hover:bg-layer-2",
+        "copilot-launcher relative shadow-lg fixed z-40 grid place-items-center rounded-full border border-subtle bg-layer-1 transition-opacity duration-200 hover:bg-layer-2",
         // Faded out while the panel is open, never unmounted: the panel shows
         // in-flight turns in the DOM and a hidden launcher must not leave a
         // stray focus target behind.
         isOpen ? "pointer-events-none opacity-0" : "opacity-100",
         "touch-none select-none"
       )}
-      style={drawn ? { transform: `translate(-50%, -50%)`, left: drawn.x, top: drawn.y } : { right: 24, bottom: 24 }}
+      style={{
+        width: mascotConfig.size,
+        height: mascotConfig.size,
+        ...(drawn ? { transform: "translate(-50%, -50%)", left: drawn.x, top: drawn.y } : { right: 24, bottom: 24 }),
+      }}
     >
-      <span className="relative">
-        <SparkMascot className="size-5" />
-        {working && (
-          <span
-            aria-hidden
-            data-testid="copilot-launcher-activity"
-            className="ring-layer-1 absolute -top-0.5 -right-0.5 size-2 animate-pulse rounded-full bg-accent-primary ring-2"
-          />
-        )}
-      </span>
-      {t("copilot.panel.label")}
+      <SparkMascot config={mascotConfig} className="size-full" />
+      {working && (
+        <span
+          aria-hidden
+          data-testid="copilot-launcher-activity"
+          className="ring-layer-1 absolute -top-0.5 -right-0.5 size-2 animate-pulse rounded-full bg-accent-primary ring-2"
+        />
+      )}
       {badgeCount > 0 && !working && (
         <span
           aria-hidden

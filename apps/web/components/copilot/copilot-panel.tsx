@@ -31,11 +31,16 @@ import {
   ReloadOutline,
   RightSidePaneOutline,
   SearchOutline,
+  SettingsOutline,
   ThumbsDownFilled,
   ThumbsDownOutline,
   ThumbsUpFilled,
   ThumbsUpOutline,
 } from "@makeplane/propel/icons";
+// spark
+import { SparkMascot } from "./spark-mascot/spark-mascot";
+import { MascotSettings } from "./spark-mascot/mascot-settings";
+import { resetMascotConfig, updateMascotConfig, useMascotConfig } from "./spark-mascot/mascot-settings.store";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { cn, renderFormattedDate } from "@plane/utils";
 import { AICopilotService } from "@plane/services";
@@ -88,6 +93,8 @@ type TTranslator = (key: string, params?: Record<string, unknown>) => string;
 function ThinkingLine(props: { startedAt: number }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(() => Date.now());
+  const mascotConfig = useMascotConfig();
+  const [mascotSettingsOpen, setMascotSettingsOpen] = useState(false);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
@@ -1244,7 +1251,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <AiStar1Outline className="size-4 text-accent-primary" />
+                  <SparkMascot config={mascotConfig} className="size-6" />
                   <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
                   <CopilotModelPicker
                     isStreaming={isStreaming}
@@ -1280,6 +1287,19 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     title={t("copilot.panel.chat_history")}
                   >
                     <HistoryOutline className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMascotSettingsOpen((open) => !open)}
+                    className={cn(
+                      "grid size-6 place-items-center rounded-sm text-tertiary hover:bg-layer-1",
+                      mascotSettingsOpen && "bg-layer-1 text-primary"
+                    )}
+                    aria-label="Mascot settings"
+                    title="Mascot settings"
+                    data-testid="copilot-mascot-settings-toggle"
+                  >
+                    <SettingsOutline className="size-4" />
                   </button>
                   {/* Copy the whole conversation as Markdown (falls back to a
                       download when the clipboard is blocked). Hidden until the
@@ -1408,6 +1428,9 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
               </>
             )}
           </header>
+          {mascotSettingsOpen && (
+            <MascotSettings config={mascotConfig} onChange={updateMascotConfig} onReset={resetMascotConfig} />
+          )}
 
           {showFiles && (
             <div className="shrink-0 border-b border-subtle px-4 py-2" data-testid="copilot-files-list">

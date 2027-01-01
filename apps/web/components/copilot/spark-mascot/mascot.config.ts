@@ -62,6 +62,8 @@ export interface MascotConfig {
   maxWorkThreshold: number;
   /** Respect prefers-reduced-motion: damps the swirl, keeps gentle fades. */
   reducedMotion: boolean;
+  /** 24 – 120 : launcher orb size in px. */
+  size: number;
 }
 
 export const PALETTES: Record<MascotPalette, MascotColors> = {
@@ -113,4 +115,5 @@ export const DEFAULT_MASCOT_CONFIG: MascotConfig = {
   intensityCurve: "linear",
   maxWorkThreshold: 40,
   reducedMotion: false,
+  size: 56,
 };
