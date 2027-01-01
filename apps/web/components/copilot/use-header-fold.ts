@@ -38,28 +38,32 @@ export function nextFoldCount(current: number, freeSpace: number, total: number)
 
 /**
  * The fold state for the Copilot header: the first `folded` of `keys` sit in the
- * "more" menu. The header is re-measured after every commit and whenever its own
- * box changes (the panel is resized, the mode switches and swaps icons), so the
- * row is never left overflowing between renders.
+ * "more" menu.
+ *
+ * The row is re-measured after every commit and whenever anything that can change
+ * its width happens: the header's or the panel's box changes (the person resizes
+ * the window or the panel) or a control is added, removed or re-labelled in the
+ * header (the chat's history loads and "Copy chat" appears, a badge count arrives).
+ * Each measurement moves the count by at most one icon, so the row settles
+ * instead of oscillating.
  */
 export function useHeaderFold(headerRef: RefObject<HTMLElement | null>, keys: string[]): string[] {
   const [folded, setFolded] = useState(0);
   useEffect(() => {
     const header = headerRef.current;
     if (!header) return;
-    const measure = () => {
-      const free = header.clientWidth - header.scrollWidth;
-      setFolded((current) => nextFoldCount(current, free, keys.length));
-    };
-    // After the commit (the DOM is final), and again on the next frame, once the
-    // browser has laid out anything swapped in by this render (icons, badges).
+    const frame = header.parentElement;
+    const measure = () =>
+      setFolded((current) => nextFoldCount(current, header.clientWidth - header.scrollWidth, keys.length));
     measure();
-    const frame = requestAnimationFrame(measure);
     const observer = new ResizeObserver(measure);
     observer.observe(header);
+    if (frame) observer.observe(frame);
+    const mutations = new MutationObserver(measure);
+    mutations.observe(header, { childList: true, subtree: true, characterData: true });
     return () => {
-      cancelAnimationFrame(frame);
       observer.disconnect();
+      mutations.disconnect();
     };
   });
   return keys.slice(0, folded);
