@@ -32,7 +32,12 @@ from plane.db.models import (
     ProjectMember,
 )
 from plane.utils.comment_mark_update import error_response_payload, resolve_mark_update
-from plane.utils.comment_marks import MarkTargetError, parse_mark_targets, stripped_text
+from plane.utils.comment_marks import (
+    MarkTargetError,
+    parse_mark_targets,
+    strip_comment_mark_for_thread,
+    stripped_text,
+)
 from plane.utils.host import base_host
 
 # Local imports
@@ -595,6 +600,16 @@ class _TargetCommentViewMixin:
                 ]
                 comment.extra_anchors = extras
                 comment.save(update_fields=["extra_anchors", "updated_at"])
+
+            # A deleted thread leaves no mark or spot in the stored body: unwrap
+            # its <mark> (keeping the quoted text) and drop its <comment-spot>.
+            # The live collaborative Yjs document converges to the same state
+            # when the client removes the local marker (see the frontend).
+            new_html = strip_comment_mark_for_thread(target.description_html, thread_id)
+            if new_html != (target.description_html or ""):
+                target.description_html = new_html
+                target.description_stripped = stripped_text(new_html) or None
+                target.save(update_fields=["description_html", "description_stripped", "updated_at"])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 

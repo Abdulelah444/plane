@@ -231,6 +231,22 @@ class TestPageCommentThreadDelete:
         assert deleted.status_code == status.HTTP_204_NO_CONTENT
         assert PageComment.objects.filter(page=page, thread_id=thread_id, deleted_at__isnull=True).count() == 0
 
+    def test_deleting_a_thread_removes_its_mark_from_the_stored_body(
+        self, workspace, project, page, create_user
+    ):
+        client = _client(create_user)
+        thread_id, _, _ = _thread_with_two(client, workspace, project, page)
+        # The anchor's mark was written into the stored body on create.
+        page.refresh_from_db()
+        assert f'data-comment-thread-id="{thread_id}"' in page.description_html
+
+        deleted = client.delete(thread_delete_url(workspace.slug, project.id, page.id, thread_id))
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT
+        page.refresh_from_db()
+        # The range mark is unwrapped but the quoted text stays; no spot remains.
+        assert f'data-comment-thread-id="{thread_id}"' not in page.description_html
+        assert "Friday at noon" in page.description_html
+
     def test_deleting_a_thread_that_is_an_extra_anchor_keeps_the_comment(self, workspace, project, page, create_user):
         client = _client(create_user)
         primary = str(uuid.uuid4())

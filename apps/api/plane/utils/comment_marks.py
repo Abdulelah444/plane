@@ -58,6 +58,27 @@ def strip_comment_marks(html: Optional[str]) -> str:
     return str(soup)
 
 
+def strip_comment_mark_for_thread(html: Optional[str], thread_id: str) -> str:
+    """Remove one thread's mark/spot wrapper while keeping its inner HTML untouched.
+
+    The deleted thread's range ``<mark>`` is unwrapped (its quoted text stays in
+    the body) and its zero-width ``<comment-spot>`` is dropped. Every other
+    thread's mark is left exactly as it is.
+    """
+    if not html or not thread_id or COMMENT_MARK_ATTRIBUTE not in html:
+        return html or ""
+
+    soup = BeautifulSoup(html, "html.parser")
+    changed = False
+    for mark in soup.find_all(COMMENT_MARK_TAG, attrs={COMMENT_MARK_ATTRIBUTE: thread_id}):
+        mark.unwrap()
+        changed = True
+    for spot in soup.find_all(COMMENT_SPOT_TAG, attrs={COMMENT_MARK_ATTRIBUTE: thread_id}):
+        spot.decompose()
+        changed = True
+    return str(soup) if changed else html
+
+
 def normalize_without_comment_marks(html: Optional[str]) -> str:
     """Parse HTML and return it without comment marks, normalized by the parser.
 
