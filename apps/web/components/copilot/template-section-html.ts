@@ -110,3 +110,46 @@ export function mergeGeneratedSections(
 
   return merged.join("");
 }
+
+/**
+ * Replace one section of a finished run in the editor's current HTML, leaving
+ * every other section and the free text untouched. Used by the in-document
+ * "Regenerate" button: Accept on a single-section reopen writes only that
+ * section back.
+ */
+export function mergeGeneratedSection(
+  currentHtml: string,
+  run: TGenerationRun,
+  templateId: string,
+  sectionKey: string,
+  useGenerated: Record<string, boolean>,
+  discarded: Record<string, boolean>
+): string {
+  const section = run.sections.find((candidate) => candidate.key === sectionKey);
+  if (!section) return currentHtml;
+
+  const heading = escapeHtml(section.heading);
+  const id = escapeAttr(section.key);
+  const open = `<section data-template-section="true" data-template-id="${escapeAttr(templateId)}" data-section-id="${id}"`;
+  let replacement: string;
+  if (discarded[section.key]) {
+    replacement = `${open} data-status="empty"><h2>${heading}</h2><p></p></section>`;
+  } else if (section.status === "failed") {
+    replacement = `${open} data-status="failed"><h2>${heading}</h2><p></p></section>`;
+  } else if (useGenerated[section.key]) {
+    replacement = `${open} data-status="filled"><h2>${heading}</h2>${section.html || "<p></p>"}</section>`;
+  } else {
+    replacement = `${open} data-status="filled"><h2>${heading}</h2>${section.html || "<p></p>"}</section>`;
+  }
+
+  // Replace only the matching section node; leave everything else as it is.
+  const sectionRe = new RegExp(
+    `<section\\b[^>]*data-template-section[^>]*data-section-id="${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>[\\s\\S]*?<\\/section>`,
+    "i"
+  );
+  if (!sectionRe.test(currentHtml)) {
+    // The section is not in the document yet (e.g. it was never applied): append it.
+    return `${currentHtml}${replacement}`;
+  }
+  return currentHtml.replace(sectionRe, replacement);
+}

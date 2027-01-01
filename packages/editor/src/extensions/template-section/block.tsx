@@ -110,7 +110,10 @@ export function TemplateSectionBlock(props: Props) {
           <button
             type="button"
             className="rounded-sm px-1.5 py-0.5 text-caption-sm-regular text-tertiary hover:text-primary"
-            onClick={clearBody}
+            onClick={() => {
+              // Clear is a person's judgement: confirm before emptying the body.
+              if (window.confirm("Clear this section's content?")) clearBody();
+            }}
             title="Clear section body"
           >
             Clear

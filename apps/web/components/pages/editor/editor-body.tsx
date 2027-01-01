@@ -55,6 +55,7 @@ import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialo
 import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
 import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
 import { FillFromDocument } from "@/components/copilot/fill-from-document";
+import { useTemplateSectionHandlers } from "@/hooks/use-template-section-handlers";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorErrorBoundary } from "./page-editor-error-boundary";
 
@@ -154,6 +155,16 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     editor: { editorRef, updateAssetsList },
     setSyncingStatus,
   } = page;
+  // The in-document "Regenerate" on a template section reopens the stored run
+  // focused on that section; Accept writes only that section back.
+  const { handlers: templateSectionHandlers, panel: sectionRegeneratePanel } = useTemplateSectionHandlers({
+    workspaceSlug,
+    projectId: projectId ?? "",
+    targetKind: "page",
+    targetId: pageId ?? "",
+    getCurrentHtml: () => editorRef?.getDocument().html ?? "",
+    onApply: (html) => editorRef?.setEditorValue(html),
+  });
   // use editor mention
   const { fetchMentions } = useEditorMention({
     enableAdvancedMentions: true,
@@ -459,6 +470,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
                   onRefreshSection: handleRefreshSection,
                   onPickTemplate: handlePickTemplate,
                   onFillFromDocument: () => setFillFromDocumentOpen(true),
+                  templateSectionHandlers,
                   // The page body names itself, so the review dialog says where an
                   // accepted draft lands and can hand a long ask to the Copilot.
                   onInlineEdit: (params) =>
@@ -492,6 +504,7 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
             getEditorRef={() => editorRef}
           />
           <InlineEditDialog {...dialogProps} />
+          {sectionRegeneratePanel}
           {projectId && (
             <TemplatePickerDialog
               isOpen={templatePickerOpen}

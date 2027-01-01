@@ -182,7 +182,10 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
         }
       : undefined;
     return {
-      templateSectionHandlers: commentThreads ? { getThreadCount, onOpenThreads } : undefined,
+      templateSectionHandlers: {
+        ...aiHandler?.templateSectionHandlers,
+        ...(commentThreads ? { getThreadCount, onOpenThreads } : {}),
+      },
       dataBlockCommentHandlers,
       // The host's own inline AI edits (the one review dialog) and its AI selection
       // dropdown ride along with the comment plumbing, so a description keeps its "Ask
@@ -190,7 +193,7 @@ export const DescriptionInput = observer(function DescriptionInput(props: Props)
       ...(aiHandler?.onInlineEdit ? { onInlineEdit: aiHandler.onInlineEdit } : {}),
       ...(aiHandler?.selectionAI ? { selectionAI: aiHandler.selectionAI } : {}),
     } satisfies Partial<TAIHandler>;
-  }, [commentThreads, aiHandler?.onInlineEdit, aiHandler?.selectionAI]);
+  }, [commentThreads, aiHandler?.onInlineEdit, aiHandler?.selectionAI, aiHandler?.templateSectionHandlers]);
   // translation
   const { t } = useTranslation();
   // form info

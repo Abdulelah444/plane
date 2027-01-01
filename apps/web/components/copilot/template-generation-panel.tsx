@@ -121,6 +121,12 @@ type Props = {
    */
   initialRunId?: string;
   /**
+   * The section to select (and show) when the panel opens on an existing run.
+   * Used by the in-document "Regenerate" button, which reopens the run focused
+   * on the one section it was asked to rewrite.
+   */
+  initialSectionKey?: string;
+  /**
    * The typed create-dialog draft (title and description) to keep with a run for
    * a new, unsaved work item, so Accept has somewhere to land. Read at start time.
    */
@@ -160,6 +166,7 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
     targetKind,
     targetId,
     initialRunId,
+    initialSectionKey,
     getDraft,
     onAccept,
     onClose,
@@ -302,6 +309,10 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
         if (cancelled) return;
         setRun(existing);
         setSource(existing.source_text || "");
+        if (initialSectionKey && existing.sections.some((section) => section.key === initialSectionKey)) {
+          setSelectedKey(initialSectionKey);
+          setUserPicked(true);
+        }
         generationTracker.start({
           workspaceSlug,
           projectId,

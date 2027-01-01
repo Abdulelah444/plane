@@ -54,6 +54,7 @@ import { IssueReaction } from "./reactions";
 import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
 import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
 import { FillFromDocument } from "@/components/copilot/fill-from-document";
+import { useTemplateSectionHandlers } from "@/hooks/use-template-section-handlers";
 import type { TIssueOperations } from "./root";
 
 type Props = {
@@ -128,6 +129,20 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { setShowAlert } = useReloadConfirmations(isSubmitting === "submitting");
   // derived values
   const issue = issueId ? getIssueById(issueId) : undefined;
+  // The in-document "Regenerate" on a template section reopens the stored run
+  // focused on that section; Accept writes only that section back.
+  const { handlers: templateSectionHandlers, panel: sectionRegeneratePanel } = useTemplateSectionHandlers({
+    workspaceSlug,
+    projectId,
+    targetKind: "issue",
+    targetId: issueId,
+    getCurrentHtml: () => issue?.description_html ?? "",
+    onApply: (html) => {
+      if (issue?.project_id) {
+        void issueOperations.update(workspaceSlug, issue.project_id, issue.id, { description_html: html });
+      }
+    },
+  });
   // The project's identifier and a state's name, for the prompt only: the work item
   // carries ids, and these are the words a person sees on screen.
   const identifier = issue
@@ -160,7 +175,11 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
   const { selectionActions: descriptionAiMenuActions } = useSelectionAIMenuItem(descriptionSelectionAI);
   // The review dialog when the surface has one, and the dropdown either way: an answer or a
   // check needs no editor, so switching the dialog off must not hide the button too.
-  const descriptionAiHandler = { ...descriptionInlineAiHandler, selectionAI: descriptionSelectionAI };
+  const descriptionAiHandler = {
+    ...descriptionInlineAiHandler,
+    selectionAI: descriptionSelectionAI,
+    templateSectionHandlers,
+  };
   const descriptionSelectionActions = {
     ...selectionActions,
     ...writingSelectionActions,
@@ -344,6 +363,7 @@ const IssueMainContentInner = observer(function IssueMainContentInner(props: Pro
           </DescriptionOverflow>
         )}
         <InlineEditDialog {...descriptionInlineDialogProps} />
+        {sectionRegeneratePanel}
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
