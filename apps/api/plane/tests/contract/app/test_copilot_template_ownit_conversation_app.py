@@ -61,12 +61,26 @@ class TestOwnit132Conversation:
             },
         )
         assert "error" not in filled, filled
+        assert filled["generation_id"]
 
-        # The evidence a single-sentence answer can be built from.
-        assert "Requests" in filled["verified"]["blank_values"]
-        assert "Requests" not in filled["filled"]
-        assert any(item["heading"] == "Requests" for item in filled["partial"])
-        assert "Requests" in filled["summary"] or "partly filled" in filled["summary"]
+        # The run is the job's state: run it and the blank card is a partial
+        # section, so the evidence a single-sentence answer can be built from is
+        # the stored section status.
+        from plane.utils import template_generation_job as job
+        from plane.utils.ai_provider import ResolvedAIProvider
+
+        job.run_generation(
+            str(filled["generation_id"]),
+            ResolvedAIProvider(
+                base_url="http://localhost:9/v1", model="stub", api_key="k", label="stub", source="user"
+            ),
+            manage_connections=False,
+        )
+        from plane.db.models import TemplateGeneration
+        from plane.db.models.template_generation import STATUS_PARTIAL
+
+        run = TemplateGeneration.objects.get(pk=filled["generation_id"])
+        assert run.section_runs.get(key="requests").status == STATUS_PARTIAL
 
     def test_the_card_for_a_fill_that_must_fail_is_never_offered(self, project, create_user, task_template):
         from plane.utils.ai_copilot import _proposal_problem

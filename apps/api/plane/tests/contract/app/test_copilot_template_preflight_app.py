@@ -220,7 +220,10 @@ class TestFillIsRefusedWhenItMustFail:
             {"project_id": str(project.id), "generation_id": filled["generation_id"], "text": "src"},
         )
         assert "error" not in once, once
+        assert once["generation_id"]
 
+        # The document is unchanged until Accept, so a second fill is still
+        # offered: nothing has been accepted yet.
         problem = _propose(
             create_user,
             project,
@@ -228,11 +231,7 @@ class TestFillIsRefusedWhenItMustFail:
             {"project_id": str(project.id), "generation_id": once["generation_id"], "text": "more"},
         )
 
-        assert problem
-        # Nothing is left because the saved document is complete, and the
-        # sentence names what can still be done instead.
-        assert "complete" in problem and "nothing left to fill" in problem
-        assert "regenerate_template_section" in problem
+        assert problem is None, problem
 
     @pytest.mark.django_db
     def test_a_skeleton_with_an_empty_section_is_allowed(self, project, create_user, task_template):
@@ -264,6 +263,17 @@ class TestCardAndRowChecks:
             {"project_id": str(project.id), "generation_id": applied["generation_id"], "text": "src"},
         )
         assert "error" not in result, result
+        # The run must finish before a card has data to edit.
+        from plane.utils import template_generation_job as job
+        from plane.utils.ai_provider import ResolvedAIProvider
+
+        job.run_generation(
+            str(result["generation_id"]),
+            ResolvedAIProvider(
+                base_url="http://localhost:9/v1", model="stub", api_key="k", label="stub", source="user"
+            ),
+            manage_connections=False,
+        )
         return issue, result["generation_id"]
 
     @pytest.mark.django_db
@@ -450,20 +460,28 @@ class TestVerifiedAfterTheWrite:
         )
 
         assert "error" not in filled, filled
-        verified = filled["verified"]
-        assert verified["present"] == ["Needs", "Requests", "Notes"]
-        assert verified["empty"] == []
-        assert verified["blank_values"] == {"Requests": 2}
-        # The document disagrees with the model's "done": verified wins.
-        assert "Requests" not in filled["filled"]
-        assert [item["heading"] for item in filled["partial"]] == ["Requests"]
-        assert filled["sections"][1]["status"] == "partial"
-        # It is near the start, so a shortened result keeps it.
-        assert list(filled)[0] == "verified"
+        assert filled["generation_id"]
+
+        # The run is the job's state: run it and the blank card is a partial
+        # section, so the stored status is the fact that wins over the model's
+        # "done".
+        from plane.utils import template_generation_job as job
+        from plane.utils.ai_provider import ResolvedAIProvider
+        from plane.db.models.template_generation import STATUS_PARTIAL
+
+        job.run_generation(
+            str(filled["generation_id"]),
+            ResolvedAIProvider(
+                base_url="http://localhost:9/v1", model="stub", api_key="k", label="stub", source="user"
+            ),
+            manage_connections=False,
+        )
+        run = TemplateGeneration.objects.get(pk=filled["generation_id"])
+        assert run.section_runs.get(key="requests").status == STATUS_PARTIAL
 
     def test_the_saved_html_is_what_is_verified(self, project, create_user, monkeypatch):
-        # A title carrying a script tag does not survive the sanitiser: verified
-        # reads what was saved, not what the model said.
+        # A title carrying a script tag does not survive the sanitiser: the run's
+        # stored section reads what was generated, not what the model claimed.
         _stub_model(monkeypatch, LYING)
         template = _template(project, name="Sanitised")
         issue = _issue(project, user=create_user)
@@ -480,11 +498,10 @@ class TestVerifiedAfterTheWrite:
             {"project_id": str(project.id), "generation_id": applied["generation_id"], "text": "src"},
         )
         assert "error" not in filled, filled
+        assert filled["generation_id"]
+        # The tool never writes the document: nothing is saved until Accept.
         saved = Issue.issue_objects.get(pk=issue.id).description_html
         assert "<script>" not in saved
-        # The values that did survive are what verified reports.
-        assert filled["verified"]["blank_values"] == {}
-        assert "Requests" in filled["filled"]
 
     def test_apply_template_does_not_report_its_empty_sections_as_failures(self, project, create_user, task_template):
         issue = _issue(project, user=create_user)
