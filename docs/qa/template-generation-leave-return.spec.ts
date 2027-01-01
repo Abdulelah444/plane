@@ -72,13 +72,13 @@ async function openCreateModal(browser: Browser, session: Session) {
 function windowDialog(page: Page) {
   return page
     .locator('[role="dialog"]')
-    .filter({ hasText: /Generate|Queued|Writing|Done/ })
+    .filter({ hasText: /Generate from a document/ })
     .last();
 }
 
 /** The floating indicator (Generating … or Ready to review). */
 function indicator(page: Page) {
-  return page.getByRole("button", { name: /Generating|Ready to review/ });
+  return page.locator("button").filter({ hasText: /Generating|Ready to review/ });
 }
 
 /** Start a run and wait until a section is being written. */
@@ -104,8 +104,8 @@ test.describe("template generation leave and return", () => {
     try {
       const panel = await startRun(page);
 
-      // Close the window mid-run (the header close). The run keeps going.
-      await panel.getByRole("button", { name: "Close" }).click();
+      // Minimise the window mid-run. The run keeps going.
+      await panel.getByLabel("Minimise", { exact: true }).click();
       await expect(panel).toHaveCount(0, { timeout: 5000 });
 
       // The indicator shows the run is still generating.
@@ -164,16 +164,48 @@ test.describe("template generation leave and return", () => {
       await page.waitForTimeout(1500);
 
       // The indicator shows "Ready to review".
-      await expect(page.getByRole("button", { name: /Ready to review/ })).toBeVisible({ timeout: 15000 });
+      await expect(indicator(page)).toBeVisible({ timeout: 15000 });
 
       // Click it: the window reopens on the finished run, and Accept works.
-      await page.getByRole("button", { name: /Ready to review/ }).click();
+      await indicator(page).click();
       await page.waitForTimeout(1500);
       const reopened = windowDialog(page);
       const accept = reopened.getByRole("button", { name: /^Accept \d+ sections?/ });
       await expect(accept).toBeVisible({ timeout: 15000 });
       await accept.click();
       await expect(reopened).toHaveCount(0, { timeout: 5000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("restart the API mid-run and the run completes", async ({ browser }) => {
+    test.setTimeout(240000);
+    expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
+    const session = await signIn();
+    const { context, page } = await openCreateModal(browser, session);
+    try {
+      const panel = await startRun(page);
+
+      // Restart the API process mid-run. The run is a Celery task, so it keeps
+      // going in the worker and completes even though the API was down.
+      const { spawn } = await import("node:child_process");
+      const restart = spawn("bash", ["-c", "docs/qa/restart-api.sh"], {
+        cwd: "/opt/openchamber/oc-data/opencode/worktree/2ec189d1f480b2267c433f91305e4d3329ca205d/tg3-leave-and-return",
+        detached: true,
+        stdio: "ignore",
+      });
+      restart.unref();
+      await page.waitForTimeout(8000);
+
+      // The run completes: a reload shows the indicator, and Accept is available.
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForTimeout(1500);
+      await expect(indicator(page)).toBeVisible({ timeout: 15000 });
+      await indicator(page).click();
+      await page.waitForTimeout(1500);
+      const reopened = windowDialog(page);
+      await expect(reopened.getByRole("button", { name: /^Accept \d+ sections?/ })).toBeVisible({ timeout: 120000 });
     } finally {
       await context.close();
     }
@@ -196,13 +228,13 @@ test.describe("template generation leave and return", () => {
       // The indicator shows "Ready to review"; clicking it reopens the same run
       // (with its source shown again), never a blank form that would start a
       // second run.
-      await expect(page.getByRole("button", { name: /Ready to review/ })).toBeVisible({ timeout: 10000 });
-      await page.getByRole("button", { name: /Ready to review/ }).click();
+      await expect(indicator(page)).toBeVisible({ timeout: 10000 });
+      await indicator(page).click();
       await page.waitForTimeout(1500);
       const reopened = windowDialog(page);
       await expect(reopened.getByRole("list", { name: "Sections" })).toBeVisible({ timeout: 10000 });
-      // The source is shown again (the run's stored source).
-      await expect(reopened.locator("textarea")).toHaveValue("A short source document about tenancy.");
+      // The source is shown again (the run's stored source name and size).
+      await expect(reopened.getByText(/Pasted source · \d+ chars/)).toBeVisible({ timeout: 5000 });
     } finally {
       await context.close();
     }

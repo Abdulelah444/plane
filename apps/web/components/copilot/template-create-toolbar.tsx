@@ -77,6 +77,10 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
 
   const targetKind = targetId ? "issue" : "new_issue";
 
+  // Read the reopen request during render so the observer re-renders when it
+  // changes (a click on the indicator asks this host to reopen a run).
+  const reopenRequest = generationTracker.reopenRunId;
+
   // Auto-select and apply the default template once, when the item is new and
   // the description is still untouched.
   const autoApplied = useRef(false);
@@ -93,7 +97,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
   // A click on the indicator asks this host to reopen a run: if the run belongs
   // to this target, open the panel on it (and clear the request).
   useEffect(() => {
-    const runId = generationTracker.reopenRunId;
+    const runId = reopenRequest;
     if (!runId || !projectId) return;
     const tracked = generationTracker.find(runId);
     if (!tracked) return;
@@ -103,7 +107,7 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
     setSelectedId(tracked.templateId);
     setReopenRunId(runId);
     setIsFilling(true);
-  }, [projectId]);
+  }, [reopenRequest, projectId]);
 
   const apply = (html: string) => {
     if (isUntouched(currentHtml)) {
