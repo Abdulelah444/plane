@@ -27,8 +27,7 @@ const PROJECT_ID = process.env.PLAPP_PROJECT_ID ?? "b108dfc8-a57a-4756-8752-5048
 const LONG_PAGE_ID = process.env.PLAPP_LONG_PAGE_ID ?? "a4c4b895-a7f0-4508-a277-2f43018cbb77";
 const SHORT_PAGE_ID = process.env.PLAPP_SHORT_PAGE_ID ?? "fce0e25e-1c49-4c72-a94f-879a5f6fe36a";
 
-const PAGE_PATH = (pageId: string) =>
-  `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${pageId}`;
+const PAGE_PATH = (pageId: string) => `/${WORKSPACE}/projects/${PROJECT_ID}/pages/${pageId}`;
 const LONG_PAGE_PATH = PAGE_PATH(LONG_PAGE_ID);
 const SHORT_PAGE_PATH = PAGE_PATH(SHORT_PAGE_ID);
 
@@ -113,10 +112,7 @@ async function measurePage(page: Page): Promise<PageMetrics> {
 
     const scrollables = ([...document.querySelectorAll("*")] as HTMLElement[]).filter((e) => {
       const s = getComputedStyle(e);
-      return (
-        (s.overflowY === "auto" || s.overflowY === "scroll") &&
-        e.scrollHeight > e.clientHeight + 2
-      );
+      return (s.overflowY === "auto" || s.overflowY === "scroll") && e.scrollHeight > e.clientHeight + 2;
     });
     // The page body must have exactly one scroller: count only in-flow scroll
     // containers, not the absolutely-positioned TOC hover preview overlay.
@@ -150,11 +146,7 @@ async function measurePage(page: Page): Promise<PageMetrics> {
 // The long seeded page has many h2+p sections; wait until its content renders.
 async function waitForLongContent(page: Page): Promise<void> {
   await expect(async () => {
-    const h2 = await page
-      .locator(".ProseMirror")
-      .nth(1)
-      .locator("h2")
-      .count();
+    const h2 = await page.locator(".ProseMirror").nth(1).locator("h2").count();
     expect(h2, "long page body should render its sections").toBeGreaterThan(5);
   }).toPass({ timeout: 60_000 });
 }
