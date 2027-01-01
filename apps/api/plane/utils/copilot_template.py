@@ -2726,20 +2726,18 @@ def create_issue_with_sections(
 
 
 def create_document(user, slug: str, project: Project, args: dict) -> dict:
-    """Generate every section from a source and write it into a new or existing document.
+    """Start a background generation run from a source, for a new or existing document.
 
     ``target_kind`` is ``issue`` or ``page`` and must match the template's kind.
-    Without a ``target_id`` a new document is created; with one, the sections
-    are written *in place* — a skeleton applied earlier is filled where it
-    stands and everything around it is kept — or appended to the description
-    when it carries no sections of this template yet. The run is stored so the
-    sections can be regenerated or edited.
-
-    Only the sections that are empty (or missing) are generated when filling an
-    existing document; ``all_sections: true`` regenerates every section.
+    Without a ``target_id`` a new document is created; with one, the sections are
+    written *in place* when the run is accepted in the generation window. The run
+    is the same background job the window starts, so there is one code path for
+    generation: the chat shows the run's progress and an "Open review" link, and
+    nothing reaches the document until the person accepts it.
     """
     from plane.utils.ai_provider import AIProviderError, resolve_provider
-    from plane.utils.template_generation import generate_document
+    from plane.utils.template_generation import MAX_SOURCE_CHARS
+    from plane.utils.template_generation_job import start_generation
 
     target_kind = normalize_target_kind(args.get("target_kind"))
     template = resolve_for_target(project, args.get("template_id") or args.get("template"), target_kind)
@@ -2774,98 +2772,45 @@ def create_document(user, slug: str, project: Project, args: dict) -> dict:
     source_text, source_name = source
 
     target = None
-    already: dict[str, str] = {}
     if target_id:
         target, error = resolve_target(project, target_kind, target_id, user=user, slug=slug)
         if error:
             return {"error": error}
-        already = section_bodies(
-            getattr(target, "description_html", "") or "",
-            template.id,
-            template.sections.values_list("key", flat=True),
-        )
-
-    """Which sections the model writes: everything for a new document, every
-    section on an explicit "all_sections", and otherwise only the empty ones and
-    the partly filled ones.
-
-    "Nothing to fill" is decided on the saved document, never on a run: a
-    whole-document run (a conversion) writes a row for every section, and a row
-    that says ``done`` or ``skipped`` is not a section complete on the page.
-    """
-    if target is None or args.get("all_sections"):
-        to_generate = {section.key for section in template.sections.all()}
-    else:
-        saved = verified_sections(template, getattr(target, "description_html", ""))
-        blanks = saved.get("blank_values") or {}
-        to_generate = {
-            section.key
-            for section in template.sections.all()
-            if not _has_content(already.get(section.key)) or blanks.get(section.heading)
-        }
-        if not to_generate:
-            return {"error": fill_complete_message(template), "filled_sections": sorted(already)}
-
-    # A partly filled section is worth another try (see fill_empty_sections) — but
-    # never at the cost of a person's edit on the document itself.
-    previous = _live_run(project, template, target, target_kind) if target is not None else None
-    preserved = _kept_partial_keys(previous, template, to_generate, already, previous) if previous else set()
-    for key in preserved:
-        to_generate.discard(key)
-
-    recovered = None
-    if target is not None and to_generate:
-        # An answer already in the database is used before the model is asked
-        # for another: a stored good answer repairs its section here, so only the
-        # sections that have none are generated (see recover_from_saved_runs).
-        # A visual-only attempt never needs a provider, so it runs first.
-        recovered = recover_from_saved_runs(project, template, target, target_kind)
-        to_generate -= {section.key for section in template.sections.all() if section.heading in recovered.sections}
-
-    if target is not None and not to_generate:
-        return _fill_existing(
-            user,
-            project,
-            template,
-            target,
-            target_kind,
-            mode,
-            {"sections": {}},
-            source_text,
-            source_name,
-            None,
-            to_generate,
-            preserved,
-            recovered,
-        )
 
     try:
         provider = resolve_provider(user, task="sections")
-        # The project and the acting person are where a document too large to
-        # inline is stored: this path has no stored run yet to read them from.
-        result = generate_document(provider, template, source_text, only=to_generate, project=project, user=user)
     except AIProviderError as exc:
         return {"error": str(exc), "code": getattr(exc, "code", None)}
 
-    if target is not None:
-        return _fill_existing(
-            user,
-            project,
-            template,
-            target,
-            target_kind,
-            mode,
-            result,
-            source_text,
-            source_name,
-            provider,
-            to_generate,
-            preserved,
-            recovered,
+    try:
+        generation = start_generation(
+            project=project,
+            template=template,
+            source_text=source_text,
+            source_name=source_name,
+            source_truncated=len(source_text) > MAX_SOURCE_CHARS,
+            target_kind=TemplateGeneration.TARGET_PAGE if target_kind == "page" else TemplateGeneration.TARGET_ISSUE,
+            target_issue=target if target_kind != "page" else None,
+            target_page=target if target_kind == "page" else None,
+            provider=provider,
+            user=user,
         )
-    return _fill_new(
-        user, project, template, target_kind, result, source_text, source_name, provider, args, module=module
-    )
+    except RuntimeError as exc:
+        return {"error": str(exc)}
+
+    return {
+        "generation_id": str(generation.id),
+        "status": generation.status,
+        "template": template.name,
+        "kind": target_kind,
+        "id": str(target.id) if target is not None else "",
+        "document": getattr(target, "name", "") if target is not None else "",
+        "mode": mode,
+        "sections": [
+            {"key": section.key, "heading": section.heading, "status": "queued"}
+            for section in template.sections.all()
+        ],
+    }
 
 
 def document_content_problem(args: dict, target, template) -> Optional[str]:
@@ -4167,9 +4112,13 @@ def _generate_for(user, template, refs, source_text) -> tuple[dict, Optional[str
 
 
 def regenerate_section(user, slug: str, project: Project, args: dict) -> dict:
-    """Regenerate one section of a stored run from its source."""
-    from plane.utils.ai_provider import AIProviderError, resolve_provider
+    """Regenerate one section of a stored run from its source, in the background.
 
+    The same single-section path the window's per-section Regenerate uses, run as
+    a background job so a Copilot-started regenerate never blocks the chat turn.
+    The run is the job's state; the chat shows its progress and an "Open review"
+    link, and the document changes only when the person accepts in the window.
+    """
     generation = _generation(project, args.get("generation_id"))
     if isinstance(generation, str):
         return {"error": generation}
@@ -4181,37 +4130,27 @@ def regenerate_section(user, slug: str, project: Project, args: dict) -> dict:
                 "with edit_template_card / edit_template_row."
             )
         }
+    section_key = args.get("section_key") or ""
+    if not generation.section_runs.filter(key=section_key).exists():
+        return {"error": "Section not found in this run"}
+
     try:
-        provider = resolve_provider(user, task="sections")
-    except AIProviderError as exc:
-        return {"error": str(exc), "code": getattr(exc, "code", None)}
+        from plane.bgtasks.template_generation_task import regenerate_template_section
 
-    from plane.app.views.template_generation import regenerate_section as _regenerate
+        regenerate_template_section.delay(str(generation.pk), section_key)
+    except Exception as exc:  # a worker that cannot be enqueued is reported, not silent
+        log_exception(exc)
+        return {"error": "The regeneration job could not start."}
 
-    payload, error, code = _regenerate(generation, args.get("section_key") or "", provider)
-    if payload is None:
-        return {"error": error or "Regeneration failed"}
-    # Re-render the target document from the freshly regenerated sections.
-    _apply_target(generation)
-    target_kind = target_for_kind(generation.template.kind)
-    target_id = generation.target_page_id or generation.target_issue_id
-    # Read back what the regenerated section holds now, so a card drawn blank is
-    # never reported as a complete section.
-    verified = verified_sections(generation.template, _document_html(project, target_kind, target_id))
-    payload = {**payload, "document": _rebuilt(generation)}
-    key = (payload.get("section") or {}).get("key")
-    row = next((item for item in generation.section_runs.all() if item.key == key), None)
-    if row is not None:
-        heading = row.heading
-        if heading in (verified.get("blank_values") or {}) or heading in (verified.get("empty") or []):
-            verified_partial = {"key": key, "heading": heading, "missing": ["The saved section is not complete."]}
-            if heading in (verified.get("blank_values") or {}):
-                count = verified["blank_values"][heading]
-                verified_partial["missing"] = [f"The saved section still shows {count} blank value(s)."]
-            _log_verified(heading, "done", "partial", verified_partial["missing"][0])
-            payload["section"] = {**payload["section"], "status": STATUS_PARTIAL}
-            payload["partial"] = [verified_partial]
-    return {**payload, "verified": verified}
+    return {
+        "generation_id": str(generation.id),
+        "status": generation.status,
+        "section_key": section_key,
+        "template": generation.template.name,
+        "kind": target_for_kind(generation.template.kind),
+        "id": str(generation.target_page_id or generation.target_issue_id or ""),
+        "document": getattr(generation.target_page or generation.target_issue, "name", "") or "",
+    }
 
 
 # ---------------------------------------------------------------------------

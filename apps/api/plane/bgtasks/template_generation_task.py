@@ -52,3 +52,36 @@ def run_template_generation(generation_id: str) -> None:
             pass
     finally:
         close_old_connections()
+
+
+@shared_task(name="plane.template_generation.regenerate_section")
+def regenerate_template_section(generation_id: str, section_key: str) -> None:
+    """Celery entry point: regenerate one section of a run from its stored source.
+
+    The same single-section path the window's per-section Regenerate uses, run in
+    the background worker so a Copilot-started regenerate never blocks the chat
+    turn. The run row is the job's state; the section's status is written as it
+    lands and the run's flags/open items are refreshed afterwards.
+    """
+    close_old_connections()
+    try:
+        generation = TemplateGeneration.objects.filter(pk=generation_id).first()
+        if generation is None:
+            return
+        user = generation.created_by
+        if user is None or not getattr(user, "is_authenticated", False):
+            user = User.objects.filter(pk=generation.created_by_id).first()
+        try:
+            provider = resolve_provider(user, task="sections")
+        except AIProviderError as exc:
+            TemplateGeneration.objects.filter(pk=generation_id).update(
+                status="failed", error=str(exc)[:300]
+            )
+            return
+        from plane.app.views.template_generation import regenerate_section
+
+        regenerate_section(generation, section_key, provider)
+    except Exception as exc:  # noqa: BLE001 - a failing job must still record itself
+        log_exception(exc)
+    finally:
+        close_old_connections()
