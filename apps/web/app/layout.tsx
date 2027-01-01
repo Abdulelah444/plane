@@ -28,7 +28,8 @@ export const clientMiddleware: Route.ClientMiddlewareFunction[] = [trailingSlash
 export default function AppShellLayout() {
   return (
     <AppProvider>
-      <div className={cn("relative flex h-screen w-full flex-col overflow-hidden bg-canvas", "desktop-app-container")}>
+      {/* h-dvh: the dynamic viewport height, so on a phone the shell is exactly the visible window. */}
+      <div className={cn("relative flex h-dvh w-full flex-col overflow-hidden bg-canvas", "desktop-app-container")}>
         <main className="relative h-full w-full overflow-hidden">
           <Outlet />
         </main>

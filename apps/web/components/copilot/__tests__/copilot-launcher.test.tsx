@@ -28,6 +28,12 @@ vi.mock("@/hooks/store/use-copilot", () => ({
   useCopilot: () => store,
 }));
 
+// The spot is saved per person; the signed-in user is whoever the store says.
+const userStore = vi.hoisted(() => ({ data: { id: "u-1" } }));
+vi.mock("@/hooks/store/user", () => ({
+  useUser: () => userStore,
+}));
+
 const renderLauncher = (overrides: { onOpen?: () => void } = {}) =>
   render(<CopilotLauncher onOpen={overrides.onOpen ?? vi.fn()} onCaptureTextSelection={vi.fn()} />);
 
@@ -105,5 +111,46 @@ describe("CopilotLauncher", () => {
     renderLauncher();
 
     expect(screen.queryByTestId("copilot-launcher")).toBeNull();
+  });
+
+  it("is fixed to the window, 24px from the bottom-right corner by default, adding nothing to the page", () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(900);
+    renderLauncher();
+
+    const launcher = screen.getByTestId("copilot-launcher");
+    expect(launcher.className).toMatch(/\bfixed\b/);
+    expect(launcher.className).not.toMatch(/\brelative\b/);
+    // The default spot: the orb's box (80px) ends 24px short of each window edge.
+    expect(launcher.style.left).toBe("1336px");
+    expect(launcher.style.top).toBe("796px");
+  });
+
+  it("draws the orb where the person left it, inside the window", () => {
+    window.localStorage.setItem("plane:copilot:launcher-geometry:u-1", JSON.stringify({ x: 100, y: 120 }));
+    const { container } = renderLauncher();
+
+    const launcher = screen.getByTestId("copilot-launcher");
+    expect(launcher.style.left).toBe("100px");
+    expect(launcher.style.top).toBe("120px");
+    // The spot is a viewport coordinate: the orb is portalled into <body>, outside the app's layout.
+    expect(container.contains(launcher)).toBe(false);
+    expect(launcher.parentElement).toBe(document.body);
+
+    window.localStorage.removeItem("plane:copilot:launcher-geometry:u-1");
+  });
+
+  it("corrects a spot that was saved off screen", () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(600);
+    window.localStorage.setItem("plane:copilot:launcher-geometry:u-1", JSON.stringify({ x: 5000, y: 5000 }));
+    renderLauncher();
+
+    const launcher = screen.getByTestId("copilot-launcher");
+    // The orb is 80px: its top-left corner can be at most 944 x 520.
+    expect(launcher.style.left).toBe("944px");
+    expect(launcher.style.top).toBe("520px");
+
+    window.localStorage.removeItem("plane:copilot:launcher-geometry:u-1");
   });
 });
