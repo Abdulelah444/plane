@@ -115,5 +115,5 @@ export const DEFAULT_MASCOT_CONFIG: MascotConfig = {
   intensityCurve: "linear",
   maxWorkThreshold: 40,
   reducedMotion: false,
-  size: 56,
+  size: 80,
 };

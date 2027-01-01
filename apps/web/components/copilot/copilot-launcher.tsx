@@ -44,10 +44,12 @@ type Props = {
 export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const { onOpen, onCaptureTextSelection, launcherRef, workspaceSlug } = props;
   const { t } = useTranslation();
-  const { isOpen, isStreaming, isApplyingDecision, needsAttention, pendingSuggestionCount, loadSuggestionCount } =
+  const { isOpen, isStreaming, isApplyingDecision, needsAttention, pendingSuggestionCount, loadSuggestionCount, mode, dockSide, dockedWidth } =
     useCopilot();
   const enabled = useCopilotInlineEnabled();
   const mascotConfig = useMascotConfig();
+  // When the panel is docked, the orb sits beside it (left of a right-docked panel) instead of hiding.
+  const besidePanel = isOpen && dockSide === "right" && mode !== "floating";
   const { point, setPoint } = useLauncherGeometry();
 
   // Agent suggestions arrive while the panel is closed, so the badge asks the
@@ -248,13 +250,17 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         // Faded out while the panel is open, never unmounted: the panel shows
         // in-flight turns in the DOM and a hidden launcher must not leave a
         // stray focus target behind.
-        isOpen ? "pointer-events-none opacity-0" : "opacity-100",
+        isOpen && !besidePanel ? "pointer-events-none opacity-0" : "opacity-100",
         "touch-none select-none"
       )}
       style={{
         width: mascotConfig.size,
         height: mascotConfig.size,
-        ...(drawn ? { transform: "translate(-50%, -50%)", left: drawn.x, top: drawn.y } : { right: 24, bottom: 24 }),
+        ...(besidePanel
+          ? { right: dockedWidth + 24, top: "40%", transform: "translateY(-50%)" }
+          : drawn
+            ? { transform: "translate(-50%, -50%)", left: drawn.x, top: drawn.y }
+            : { right: 24, bottom: 24 }),
       }}
     >
       <SparkMascot config={mascotConfig} className="size-full" />

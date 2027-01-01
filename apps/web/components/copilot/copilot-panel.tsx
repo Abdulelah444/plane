@@ -38,7 +38,6 @@ import {
   ThumbsUpOutline,
 } from "@makeplane/propel/icons";
 // spark
-import { SparkMascot } from "./spark-mascot/spark-mascot";
 import { MascotSettings } from "./spark-mascot/mascot-settings";
 import { resetMascotConfig, updateMascotConfig, useMascotConfig } from "./spark-mascot/mascot-settings.store";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -1251,7 +1250,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
             ) : (
               <>
                 <div className="flex items-center gap-2">
-                  <SparkMascot config={mascotConfig} className="size-6" />
+                  <AiStar1Outline className="size-4 text-accent-primary" />
                   <span className="text-body-sm-medium text-primary">{t("copilot.panel.label")}</span>
                   <CopilotModelPicker
                     isStreaming={isStreaming}
