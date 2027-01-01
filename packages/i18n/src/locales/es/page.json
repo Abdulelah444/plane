@@ -166,7 +166,13 @@
       "search": "Buscar comentarios",
       "name": "Comentarios",
       "empty": "Aún no hay comentarios. Selecciona texto y pulsa Comment.",
-      "resize": "Cambiar el tamaño del panel de comentarios"
+      "resize": "Cambiar el tamaño del panel de comentarios",
+      "more": "Más",
+      "remove_all_resolved": "Eliminar todos los comentarios resueltos",
+      "remove_all_resolved_confirm_title": "¿Eliminar todos los comentarios resueltos?",
+      "remove_all_resolved_confirm_content_one": "Esto elimina {count} comentario resuelto y su resaltado. Esta acción no se puede deshacer.",
+      "remove_all_resolved_confirm_content_other": "Esto elimina {count} comentarios resueltos y sus resaltados. Esta acción no se puede deshacer.",
+      "remove_all_resolved_confirm_action": "Eliminar"
     }
   },
   "page_display_error": {

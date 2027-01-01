@@ -166,7 +166,13 @@
       "search": "Opmerkingen zoeken",
       "name": "Reacties",
       "empty": "Nog geen reacties. Selecteer tekst en druk op Comment.",
-      "resize": "Formaat van reactiepaneel wijzigen"
+      "resize": "Formaat van reactiepaneel wijzigen",
+      "more": "Meer",
+      "remove_all_resolved": "Alle opgeloste opmerkingen verwijderen",
+      "remove_all_resolved_confirm_title": "Alle opgeloste opmerkingen verwijderen?",
+      "remove_all_resolved_confirm_content_one": "Hiermee wordt {count} opgeloste opmerking en de markering ervan verwijderd. Dit kan niet ongedaan worden gemaakt.",
+      "remove_all_resolved_confirm_content_other": "Hiermee worden {count} opgeloste opmerkingen en hun markeringen verwijderd. Dit kan niet ongedaan worden gemaakt.",
+      "remove_all_resolved_confirm_action": "Verwijderen"
     }
   },
   "page_display_error": {

@@ -166,7 +166,13 @@
       "search": "Hľadať komentáre",
       "name": "Komentáre",
       "empty": "Zatiaľ žiadne komentáre. Vyberte text a stlačte Comment.",
-      "resize": "Zmeniť veľkosť panela komentárov"
+      "resize": "Zmeniť veľkosť panela komentárov",
+      "more": "Viac",
+      "remove_all_resolved": "Odstrániť všetky vyriešené komentáre",
+      "remove_all_resolved_confirm_title": "Odstrániť všetky vyriešené komentáre?",
+      "remove_all_resolved_confirm_content_one": "Tým sa odstráni {count} vyriešený komentár a jeho zvýraznenie. Túto akciu nemožno vrátiť späť.",
+      "remove_all_resolved_confirm_content_other": "Tým sa odstráni {count} vyriešené komentáre a ich zvýraznenia. Túto akciu nemožno vrátiť späť.",
+      "remove_all_resolved_confirm_action": "Odstrániť"
     }
   },
   "page_display_error": {

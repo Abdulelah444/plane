@@ -166,7 +166,13 @@
       "search": "Tìm bình luận",
       "name": "Bình luận",
       "empty": "Chưa có bình luận. Chọn văn bản và nhấn Comment.",
-      "resize": "Thay đổi kích thước bảng bình luận"
+      "resize": "Thay đổi kích thước bảng bình luận",
+      "more": "Thêm",
+      "remove_all_resolved": "Xóa tất cả bình luận đã giải quyết",
+      "remove_all_resolved_confirm_title": "Xóa tất cả bình luận đã giải quyết?",
+      "remove_all_resolved_confirm_content_one": "Thao tác này xóa {count} bình luận đã giải quyết và phần đánh dấu của nó. Không thể hoàn tác.",
+      "remove_all_resolved_confirm_content_other": "Thao tác này xóa {count} bình luận đã giải quyết và phần đánh dấu của chúng. Không thể hoàn tác.",
+      "remove_all_resolved_confirm_action": "Xóa"
     }
   },
   "page_display_error": {

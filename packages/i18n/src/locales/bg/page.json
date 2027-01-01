@@ -166,7 +166,13 @@
       "search": "Търсене на коментари",
       "name": "Коментари",
       "empty": "Все още няма коментари. Изберете текст и натиснете Comment.",
-      "resize": "Промяна на размера на панела за коментари"
+      "resize": "Промяна на размера на панела за коментари",
+      "more": "Още",
+      "remove_all_resolved": "Премахни всички разрешени коментари",
+      "remove_all_resolved_confirm_title": "Да премахна всички разрешени коментари?",
+      "remove_all_resolved_confirm_content_one": "Това изтрива {count} разрешен коментар и неговото подчертаване. Това не може да се отмени.",
+      "remove_all_resolved_confirm_content_other": "Това изтрива {count} разрешени коментара и техните подчертавания. Това не може да се отмени.",
+      "remove_all_resolved_confirm_action": "Премахни"
     }
   },
   "page_display_error": {

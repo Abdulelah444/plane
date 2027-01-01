@@ -166,7 +166,13 @@
       "search": "コメントを検索",
       "name": "コメント",
       "empty": "まだコメントがありません。テキストを選択して Comment を押してください。",
-      "resize": "コメントパネルのサイズを変更"
+      "resize": "コメントパネルのサイズを変更",
+      "more": "その他",
+      "remove_all_resolved": "解決済みのすべてのコメントを削除",
+      "remove_all_resolved_confirm_title": "解決済みのすべてのコメントを削除しますか？",
+      "remove_all_resolved_confirm_content_one": "これにより {count} 件の解決済みコメントとそのハイライトが削除されます。この操作は元に戻せません。",
+      "remove_all_resolved_confirm_content_other": "これにより {count} 件の解決済みコメントとそのハイライトが削除されます。この操作は元に戻せません。",
+      "remove_all_resolved_confirm_action": "削除"
     }
   },
   "page_display_error": {

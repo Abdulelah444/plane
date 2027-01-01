@@ -166,7 +166,13 @@
       "search": "Поиск комментариев",
       "name": "Комментарии",
       "empty": "Комментариев пока нет. Выделите текст и нажмите Comment.",
-      "resize": "Изменить размер панели комментариев"
+      "resize": "Изменить размер панели комментариев",
+      "more": "Ещё",
+      "remove_all_resolved": "Удалить все решённые комментарии",
+      "remove_all_resolved_confirm_title": "Удалить все решённые комментарии?",
+      "remove_all_resolved_confirm_content_one": "Это удалит {count} решённый комментарий и его выделение. Это действие нельзя отменить.",
+      "remove_all_resolved_confirm_content_other": "Это удалит {count} решённых комментариев и их выделения. Это действие нельзя отменить.",
+      "remove_all_resolved_confirm_action": "Удалить"
     }
   },
   "page_display_error": {

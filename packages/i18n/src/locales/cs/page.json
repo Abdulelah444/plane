@@ -166,7 +166,13 @@
       "search": "Hledat komentáře",
       "name": "Komentáře",
       "empty": "Zatím žádné komentáře. Vyberte text a stiskněte Comment.",
-      "resize": "Změnit velikost panelu komentářů"
+      "resize": "Změnit velikost panelu komentářů",
+      "more": "Více",
+      "remove_all_resolved": "Odebrat všechny vyřešené komentáře",
+      "remove_all_resolved_confirm_title": "Odebrat všechny vyřešené komentáře?",
+      "remove_all_resolved_confirm_content_one": "Tím se smaže {count} vyřešený komentář a jeho zvýraznění. Tuto akci nelze vrátit zpět.",
+      "remove_all_resolved_confirm_content_other": "Tím se smaže {count} vyřešené komentáře a jejich zvýraznění. Tuto akci nelze vrátit zpět.",
+      "remove_all_resolved_confirm_action": "Odebrat"
     }
   },
   "page_display_error": {

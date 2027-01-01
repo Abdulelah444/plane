@@ -166,7 +166,13 @@
       "search": "Kommentare durchsuchen",
       "name": "Kommentare",
       "empty": "Noch keine Kommentare. Text auswählen und Comment drücken.",
-      "resize": "Kommentarbereich in der Größe ändern"
+      "resize": "Kommentarbereich in der Größe ändern",
+      "more": "Mehr",
+      "remove_all_resolved": "Alle erledigten Kommentare entfernen",
+      "remove_all_resolved_confirm_title": "Alle erledigten Kommentare entfernen?",
+      "remove_all_resolved_confirm_content_one": "Dadurch wird {count} erledigter Kommentar und seine Hervorhebung gelöscht. Dies kann nicht rückgängig gemacht werden.",
+      "remove_all_resolved_confirm_content_other": "Dadurch werden {count} erledigte Kommentare und ihre Hervorhebungen gelöscht. Dies kann nicht rückgängig gemacht werden.",
+      "remove_all_resolved_confirm_action": "Entfernen"
     }
   },
   "page_display_error": {

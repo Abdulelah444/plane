@@ -166,7 +166,13 @@
       "search": "Rechercher des commentaires",
       "name": "Commentaires",
       "empty": "Pas encore de commentaires. Sélectionnez du texte et appuyez sur Comment.",
-      "resize": "Redimensionner le panneau de commentaires"
+      "resize": "Redimensionner le panneau de commentaires",
+      "more": "Plus",
+      "remove_all_resolved": "Supprimer tous les commentaires résolus",
+      "remove_all_resolved_confirm_title": "Supprimer tous les commentaires résolus ?",
+      "remove_all_resolved_confirm_content_one": "Cela supprime {count} commentaire résolu et sa surbrillance. Cette action est irréversible.",
+      "remove_all_resolved_confirm_content_other": "Cela supprime {count} commentaires résolus et leurs surbrillances. Cette action est irréversible.",
+      "remove_all_resolved_confirm_action": "Supprimer"
     }
   },
   "page_display_error": {

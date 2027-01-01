@@ -166,7 +166,13 @@
       "search": "Caută comentarii",
       "name": "Comentarii",
       "empty": "Niciun comentariu încă. Selectați text și apăsați Comment.",
-      "resize": "Redimensionați panoul de comentarii"
+      "resize": "Redimensionați panoul de comentarii",
+      "more": "Mai mult",
+      "remove_all_resolved": "Elimină toate comentariile rezolvate",
+      "remove_all_resolved_confirm_title": "Eliminăm toate comentariile rezolvate?",
+      "remove_all_resolved_confirm_content_one": "Aceasta șterge {count} comentariu rezolvat și evidențierea acestuia. Această acțiune nu poate fi anulată.",
+      "remove_all_resolved_confirm_content_other": "Aceasta șterge {count} comentarii rezolvate și evidențierile acestora. Această acțiune nu poate fi anulată.",
+      "remove_all_resolved_confirm_action": "Elimină"
     }
   },
   "page_display_error": {

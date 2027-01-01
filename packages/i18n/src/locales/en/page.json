@@ -166,7 +166,14 @@
       "search": "Search comments",
       "name": "Comments",
       "empty": "No comments yet. Select text and press Comment.",
-      "resize": "Resize comments panel"
+      "resize": "Resize comments panel",
+      "more": "More",
+      "remove_all_resolved": "Remove all resolved comments",
+      "remove_all_resolved_confirm_title": "Remove all resolved comments?",
+      "remove_all_resolved_confirm_content": "This deletes {count} resolved comment thread and its highlight. This cannot be undone.",
+      "remove_all_resolved_confirm_action": "Remove",
+      "remove_all_resolved_confirm_content_one": "This deletes {count} resolved comment thread and its highlight. This cannot be undone.",
+      "remove_all_resolved_confirm_content_other": "This deletes {count} resolved comment threads and their highlights. This cannot be undone."
     }
   },
   "page_display_error": {

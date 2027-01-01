@@ -166,7 +166,13 @@
       "search": "Cari komentar",
       "name": "Komentar",
       "empty": "Belum ada komentar. Pilih teks dan tekan Comment.",
-      "resize": "Ubah ukuran panel komentar"
+      "resize": "Ubah ukuran panel komentar",
+      "more": "Lainnya",
+      "remove_all_resolved": "Hapus semua komentar yang selesai",
+      "remove_all_resolved_confirm_title": "Hapus semua komentar yang selesai?",
+      "remove_all_resolved_confirm_content_one": "Tindakan ini menghapus {count} komentar yang selesai beserta sorotannya. Tindakan ini tidak dapat dibatalkan.",
+      "remove_all_resolved_confirm_content_other": "Tindakan ini menghapus {count} komentar yang selesai beserta sorotannya. Tindakan ini tidak dapat dibatalkan.",
+      "remove_all_resolved_confirm_action": "Hapus"
     }
   },
   "page_display_error": {

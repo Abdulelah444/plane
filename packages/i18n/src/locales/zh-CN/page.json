@@ -166,7 +166,13 @@
       "search": "搜索评论",
       "name": "评论",
       "empty": "暂无评论。选择文本并按下 Comment。",
-      "resize": "调整评论面板大小"
+      "resize": "调整评论面板大小",
+      "more": "更多",
+      "remove_all_resolved": "移除所有已解决的评论",
+      "remove_all_resolved_confirm_title": "移除所有已解决的评论？",
+      "remove_all_resolved_confirm_content_one": "此操作将删除 {count} 条已解决的评论及其高亮内容。此操作无法撤销。",
+      "remove_all_resolved_confirm_content_other": "此操作将删除 {count} 条已解决的评论及其高亮内容。此操作无法撤销。",
+      "remove_all_resolved_confirm_action": "移除"
     }
   },
   "page_display_error": {

@@ -166,7 +166,13 @@
       "search": "Пошук коментарів",
       "name": "Коментарі",
       "empty": "Коментарів поки немає. Виділіть текст і натисніть Comment.",
-      "resize": "Змінити розмір панелі коментарів"
+      "resize": "Змінити розмір панелі коментарів",
+      "more": "Більше",
+      "remove_all_resolved": "Видалити всі вирішені коментарі",
+      "remove_all_resolved_confirm_title": "Видалити всі вирішені коментарі?",
+      "remove_all_resolved_confirm_content_one": "Це видалить {count} вирішений коментар і його виділення. Цю дію не можна скасувати.",
+      "remove_all_resolved_confirm_content_other": "Це видалить {count} вирішених коментарів та їхні виділення. Цю дію не можна скасувати.",
+      "remove_all_resolved_confirm_action": "Видалити"
     }
   },
   "page_display_error": {

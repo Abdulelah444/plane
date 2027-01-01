@@ -166,7 +166,13 @@
       "search": "Szukaj komentarzy",
       "name": "Komentarze",
       "empty": "Brak komentarzy. Zaznacz tekst i naciśnij Comment.",
-      "resize": "Zmień rozmiar panelu komentarzy"
+      "resize": "Zmień rozmiar panelu komentarzy",
+      "more": "Więcej",
+      "remove_all_resolved": "Usuń wszystkie rozwiązane komentarze",
+      "remove_all_resolved_confirm_title": "Usunąć wszystkie rozwiązane komentarze?",
+      "remove_all_resolved_confirm_content_one": "Spowoduje to usunięcie {count} rozwiązanych komentarza i jego wyróżnienia. Tej operacji nie można cofnąć.",
+      "remove_all_resolved_confirm_content_other": "Spowoduje to usunięcie {count} rozwiązanych komentarzy i ich wyróżnień. Tej operacji nie można cofnąć.",
+      "remove_all_resolved_confirm_action": "Usuń"
     }
   },
   "page_display_error": {

@@ -166,7 +166,13 @@
       "search": "Yorumlarda ara",
       "name": "Yorumlar",
       "empty": "Henüz yorum yok. Metin seçin ve Comment'a basın.",
-      "resize": "Yorum panelini yeniden boyutlandır"
+      "resize": "Yorum panelini yeniden boyutlandır",
+      "more": "Daha fazla",
+      "remove_all_resolved": "Tüm çözümlenen yorumları kaldır",
+      "remove_all_resolved_confirm_title": "Tüm çözümlenen yorumlar kaldırılsın mı?",
+      "remove_all_resolved_confirm_content_one": "Bu, {count} çözümlenen yorumu ve vurgusunu siler. Bu işlem geri alınamaz.",
+      "remove_all_resolved_confirm_content_other": "Bu, {count} çözümlenen yorumu ve vurgularını siler. Bu işlem geri alınamaz.",
+      "remove_all_resolved_confirm_action": "Kaldır"
     }
   },
   "page_display_error": {

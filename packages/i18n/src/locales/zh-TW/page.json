@@ -166,7 +166,13 @@
       "search": "搜尋評論",
       "name": "留言",
       "empty": "尚無留言。選取文字並按下 Comment。",
-      "resize": "調整留言面板大小"
+      "resize": "調整留言面板大小",
+      "more": "更多",
+      "remove_all_resolved": "移除所有已解決的評論",
+      "remove_all_resolved_confirm_title": "移除所有已解決的評論？",
+      "remove_all_resolved_confirm_content_one": "此操作將刪除 {count} 則已解決的評論及其醒目顯示。此操作無法復原。",
+      "remove_all_resolved_confirm_content_other": "此操作將刪除 {count} 則已解決的評論及其醒目顯示。此操作無法復原。",
+      "remove_all_resolved_confirm_action": "移除"
     }
   },
   "page_display_error": {

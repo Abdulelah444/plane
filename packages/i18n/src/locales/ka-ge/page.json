@@ -166,7 +166,13 @@
       "search": "კომენტარების ძიება",
       "name": "კომენტარები",
       "empty": "კომენტარები ჯერ არ არის. აირჩიეთ ტექსტი და დააჭირეთ Comment-ს.",
-      "resize": "კომენტარების პანელის ზომის შეცვლა"
+      "resize": "კომენტარების პანელის ზომის შეცვლა",
+      "more": "მეტი",
+      "remove_all_resolved": "ყველა გადაწყვეტილი კომენტარის წაშლა",
+      "remove_all_resolved_confirm_title": "წავშალოთ ყველა გადაწყვეტილი კომენტარი?",
+      "remove_all_resolved_confirm_content_one": "ეს წაშლის {count} გადაწყვეტილ კომენტარს და მის ხაზგასმას. ამის გაუქმება შეუძლებელია.",
+      "remove_all_resolved_confirm_content_other": "ეს წაშლის {count} გადაწყვეტილ კომენტარს და მათ ხაზგასმებს. ამის გაუქმება შეუძლებელია.",
+      "remove_all_resolved_confirm_action": "წაშლა"
     }
   },
   "page_display_error": {

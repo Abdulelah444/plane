@@ -166,7 +166,13 @@
       "search": "Cerca commenti",
       "name": "Commenti",
       "empty": "Ancora nessun commento. Seleziona il testo e premi Comment.",
-      "resize": "Ridimensiona il pannello commenti"
+      "resize": "Ridimensiona il pannello commenti",
+      "more": "Altro",
+      "remove_all_resolved": "Rimuovi tutti i commenti risolti",
+      "remove_all_resolved_confirm_title": "Rimuovere tutti i commenti risolti?",
+      "remove_all_resolved_confirm_content_one": "Questa operazione elimina {count} commento risolto e la sua evidenziazione. Non può essere annullata.",
+      "remove_all_resolved_confirm_content_other": "Questa operazione elimina {count} commenti risolti e le loro evidenziazioni. Non può essere annullata.",
+      "remove_all_resolved_confirm_action": "Rimuovi"
     }
   },
   "page_display_error": {

@@ -166,7 +166,13 @@
       "search": "댓글 검색",
       "name": "댓글",
       "empty": "아직 댓글이 없습니다. 텍스트를 선택하고 Comment를 누르세요.",
-      "resize": "댓글 패널 크기 조정"
+      "resize": "댓글 패널 크기 조정",
+      "more": "더 보기",
+      "remove_all_resolved": "해결된 모든 댓글 제거",
+      "remove_all_resolved_confirm_title": "해결된 모든 댓글을 제거하시겠습니까?",
+      "remove_all_resolved_confirm_content_one": "이 작업은 해결된 댓글 {count}개와 해당 하이라이트를 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+      "remove_all_resolved_confirm_content_other": "이 작업은 해결된 댓글 {count}개와 해당 하이라이트를 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+      "remove_all_resolved_confirm_action": "제거"
     }
   },
   "page_display_error": {
