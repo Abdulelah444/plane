@@ -43,7 +43,7 @@ function Slider({ label, value, min, max, step, onChange }: SliderProps) {
         step={step}
         value={value}
         onChange={(event: ChangeEvent<{ value: string }>) => onChange(Number(event.target.value))}
-        className="w-20 accent-accent-primary"
+        className="accent-accent-primary w-20"
       />
       <span className="w-8 shrink-0 text-right tabular-nums">{value}</span>
     </label>

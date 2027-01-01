@@ -44,8 +44,17 @@ type Props = {
 export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const { onOpen, onCaptureTextSelection, launcherRef, workspaceSlug } = props;
   const { t } = useTranslation();
-  const { isOpen, isStreaming, isApplyingDecision, needsAttention, pendingSuggestionCount, loadSuggestionCount, mode, dockSide, dockedWidth } =
-    useCopilot();
+  const {
+    isOpen,
+    isStreaming,
+    isApplyingDecision,
+    needsAttention,
+    pendingSuggestionCount,
+    loadSuggestionCount,
+    mode,
+    dockSide,
+    dockedWidth,
+  } = useCopilot();
   const enabled = useCopilotInlineEnabled();
   const mascotConfig = useMascotConfig();
   // When the panel is docked, the orb sits beside it (left of a right-docked panel) instead of hiding.
@@ -246,7 +255,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       onPointerCancel={() => (dragState.current = null)}
       onClick={handleClick}
       className={cn(
-        "copilot-launcher relative fixed z-40 grid place-items-center rounded-full transition-opacity duration-200",
+        "copilot-launcher fixed relative z-40 grid place-items-center rounded-full transition-opacity duration-200",
         // Faded out while the panel is open, never unmounted: the panel shows
         // in-flight turns in the DOM and a hidden launcher must not leave a
         // stray focus target behind.

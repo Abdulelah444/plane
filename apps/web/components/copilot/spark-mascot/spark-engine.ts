@@ -47,11 +47,66 @@ interface Particle {
 }
 
 const BASE: Record<MascotState, Omit<Params, "c">> = {
-  idle: { radius: 1.0, swirl: 1.0, energy: 0.55, amp: 0.06, freq: 0.5, core: 0.85, emit: 0, rise: 0, jitter: 0, ring: 0 },
-  thinking: { radius: 0.62, swirl: 2.6, energy: 0.85, amp: 0.12, freq: 1.5, core: 1.35, emit: 0, rise: 0, jitter: 0, ring: 1 },
-  typing: { radius: 0.95, swirl: 0.15, energy: 1.0, amp: 0.3, freq: 2.2, core: 1.1, emit: 0.6, rise: 0, jitter: 0, ring: 0 },
-  success: { radius: 1.12, swirl: 1.2, energy: 1.25, amp: 0.3, freq: 1.6, core: 1.3, emit: 0.3, rise: 1, jitter: 0, ring: 0 },
-  error: { radius: 0.92, swirl: 0.8, energy: 1.15, amp: 0.34, freq: 5, core: 0.75, emit: 0.2, rise: 0, jitter: 1, ring: 0 },
+  idle: {
+    radius: 1.0,
+    swirl: 1.0,
+    energy: 0.55,
+    amp: 0.06,
+    freq: 0.5,
+    core: 0.85,
+    emit: 0,
+    rise: 0,
+    jitter: 0,
+    ring: 0,
+  },
+  thinking: {
+    radius: 0.62,
+    swirl: 2.6,
+    energy: 0.85,
+    amp: 0.12,
+    freq: 1.5,
+    core: 1.35,
+    emit: 0,
+    rise: 0,
+    jitter: 0,
+    ring: 1,
+  },
+  typing: {
+    radius: 0.95,
+    swirl: 0.15,
+    energy: 1.0,
+    amp: 0.3,
+    freq: 2.2,
+    core: 1.1,
+    emit: 0.6,
+    rise: 0,
+    jitter: 0,
+    ring: 0,
+  },
+  success: {
+    radius: 1.12,
+    swirl: 1.2,
+    energy: 1.25,
+    amp: 0.3,
+    freq: 1.6,
+    core: 1.3,
+    emit: 0.3,
+    rise: 1,
+    jitter: 0,
+    ring: 0,
+  },
+  error: {
+    radius: 0.92,
+    swirl: 0.8,
+    energy: 1.15,
+    amp: 0.34,
+    freq: 5,
+    core: 0.75,
+    emit: 0.2,
+    rise: 0,
+    jitter: 1,
+    ring: 0,
+  },
 };
 
 const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
@@ -59,7 +114,15 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 function hexToRgb(hex: string): RGB {
   const h = hex.replace("#", "");
-  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  const n = parseInt(
+    h.length === 3
+      ? h
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : h,
+    16
+  );
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
@@ -162,7 +225,7 @@ export class SparkEngine {
       p.emit = lerp(0.5, 0.95, i);
       p.radius = lerp(0.95, 1.05, i);
     } else if (state === "idle") {
-      p.energy = base.energy * (0.4 + 0.6 * clamp(cfg.liveliness, 0, 2) / 1);
+      p.energy = base.energy * (0.4 + (0.6 * clamp(cfg.liveliness, 0, 2)) / 1);
     }
 
     if (cfg.reducedMotion) {

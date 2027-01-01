@@ -72,8 +72,7 @@ export function SparkMascot(props: SparkMascotProps) {
       last = now;
       engine.setConfig(configRef.current);
 
-      const s =
-        stateRef.current ?? deriveMascotState(storeRef.current?.copilot, signals, now);
+      const s = stateRef.current ?? deriveMascotState(storeRef.current?.copilot, signals, now);
       const i =
         intensityRef.current ??
         (stateRef.current ? 0 : deriveIntensity(storeRef.current?.copilot, signals, now, configRef.current));
