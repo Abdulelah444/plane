@@ -808,6 +808,9 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
       (comment) => `${comment.thread_id ?? ""}:${(comment.anchors ?? []).map((anchor) => anchor.thread_id).join(",")}`
     )
     .join("|");
+  // The fetch finishing is its own trigger: with no live comments the signature
+  // stays "" so the orphan pass would otherwise never re-run after the load.
+  const commentsLoaded = commentStore?.loader !== "fetch";
   useEffect(() => {
     let unsubscribe: (() => void) | undefined;
     let cancelled = false;
@@ -833,7 +836,7 @@ export const PageCommentThreadsProvider = observer(function PageCommentThreadsPr
     // `docVersion` is deliberately not a dependency: the subscription lives as
     // long as the editor does, and the re-place pass is gated per thread.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [commentSignature, refreshPresentThreads, tryReplaceAnchors, stripOrphanMarks]);
+  }, [commentSignature, commentsLoaded, refreshPresentThreads, tryReplaceAnchors, stripOrphanMarks]);
 
   const getAnchorPositions = useCallback((): Record<string, number> => {
     const editor = getEditor();
