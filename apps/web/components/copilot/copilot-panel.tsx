@@ -171,8 +171,11 @@ function stepGroupLabel(t: TTranslator, parts: TCopilotTurnPart[]): string {
 function CopilotTimeline(props: {
   turn: { state: string; parts?: TCopilotTurnPart[]; startedAt?: number; durationSeconds?: number };
   display: TReasoningDisplay;
+  workspaceSlug: string;
+  projectId: string | undefined;
 }) {
   const { t } = useTranslation();
+  const { workspaceSlug, projectId } = props;
   const parts = props.turn.parts ?? [];
   const running = props.turn.state === "streaming";
 
@@ -319,6 +322,12 @@ function CopilotTimeline(props: {
                             <p className="text-caption-xs-regular text-secondary">
                               {summarizeResult(t, part.tool ?? "", part.result)}
                             </p>
+                            <GenerationReviewLink
+                              workspaceSlug={workspaceSlug}
+                              projectId={projectId}
+                              tool={part.tool ?? ""}
+                              result={part.result}
+                            />
                           </div>
                         </details>
                       ) : (
@@ -383,6 +392,42 @@ const COUNT_LABEL_KEYS: Record<string, string> = {
   modules: "copilot.tools.modules_count",
   states: "copilot.tools.states_count",
 };
+
+/** The template tools whose result carries a generation run to review. */
+const GENERATION_TOOLS = new Set([
+  "create_document_from_template",
+  "fill_empty_sections",
+  "regenerate_template_section",
+]);
+
+/**
+ * An "Open review" link for a Copilot-started generation run. The tool returns
+ * the run id and a review target; the link navigates to the target (a work item
+ * or page), whose banner opens the generation window on that run.
+ */
+function GenerationReviewLink(props: {
+  workspaceSlug: string;
+  projectId: string | undefined;
+  tool: string;
+  result: Record<string, unknown>;
+}) {
+  const { workspaceSlug, projectId, tool, result } = props;
+  const generationId = typeof result.generation_id === "string" ? result.generation_id : "";
+  const targetId = typeof result.id === "string" ? result.id : "";
+  const kind = typeof result.kind === "string" ? result.kind : "";
+  if (!generationId || !GENERATION_TOOLS.has(tool) || !targetId || !projectId) return null;
+  const entity = kind === "page" ? "pages" : "issues";
+  const href = `/${workspaceSlug}/projects/${projectId}/${entity}/${targetId}`;
+  return (
+    <Link
+      to={href}
+      className="w-fit text-caption-xs-regular text-accent-primary hover:underline"
+      data-testid="copilot-generation-review-link"
+    >
+      Open review
+    </Link>
+  );
+}
 
 /** A short human summary of a read-tool result, e.g. "3 work items". */
 function summarizeResult(t: TTranslator, tool: string, result: Record<string, unknown>): string {
@@ -1840,7 +1885,12 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                         )}
                       >
                         {turn.role === "assistant" && (turn.parts ?? []).length > 0 && (
-                          <CopilotTimeline turn={turn} display={reasoningDisplay} />
+                          <CopilotTimeline
+                            turn={turn}
+                            display={reasoningDisplay}
+                            workspaceSlug={workspaceSlug}
+                            projectId={routeProjectId}
+                          />
                         )}
                         {isCopilotAdmin &&
                           turn.role === "assistant" &&
