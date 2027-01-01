@@ -324,9 +324,11 @@ export const TemplateGenerationPanel = observer(function TemplateGenerationPanel
       setError("Paste a source document or choose a file first.");
       return;
     }
-    // Starting a second run on the same thing asks first: an unfinished or
-    // unaccepted run already exists for this target, and a new run would orphan it.
-    if (targetKind && targetKind !== "page") {
+    // Starting a second run on the same saved work item or page asks first: an
+    // unfinished or unaccepted run already exists for that target, and a new run
+    // would orphan it. A new, unsaved item has no stable identity, so its run is
+    // reopened through the indicator instead.
+    if (targetKind === "issue" || targetKind === "page") {
       try {
         const existing = await generationService.list(workspaceSlug, projectId, templateId, targetKind, targetId ?? "");
         if (

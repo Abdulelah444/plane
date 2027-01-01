@@ -154,11 +154,13 @@ export const TemplateCreateToolbar = observer(function TemplateCreateToolbar(pro
                 setReopenRunId(null);
                 return;
               }
-              // Opening "Fill from document" on something with an unfinished or
-              // unaccepted run shows that run, not a blank form.
-              if (projectId) {
+              // Opening "Fill from document" on a saved work item or page with an
+              // unfinished or unaccepted run shows that run, not a blank form. A
+              // new, unsaved item has no stable identity, so its run is reopened
+              // through the indicator instead.
+              if (projectId && targetId) {
                 void generationService
-                  .list(workspaceSlug, projectId, selectedId, targetKind, targetId ?? "")
+                  .list(workspaceSlug, projectId, selectedId, targetKind, targetId)
                   .then((runs) => {
                     setReopenRunId(runs[0]?.id ?? null);
                     setIsFilling(true);

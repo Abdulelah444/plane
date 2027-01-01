@@ -179,7 +179,7 @@ test.describe("template generation leave and return", () => {
     }
   });
 
-  test("a second Generate on the same item asks first", async ({ browser }) => {
+  test("a finished run reopens instead of starting a second one", async ({ browser }) => {
     test.setTimeout(180000);
     expect(PROJECT, "set PLAPP_PROJECT_ID to the seeded QA project").toBeTruthy();
     const session = await signIn();
@@ -193,10 +193,12 @@ test.describe("template generation leave and return", () => {
       await panel.getByRole("button", { name: "Close without accepting" }).click();
       await expect(panel).toHaveCount(0, { timeout: 5000 });
 
-      // Reopen "Fill from document": it shows the existing run, not a blank form.
-      const dialog = page.locator('[role="dialog"]').first();
-      await dialog.getByRole("button", { name: "Fill from document" }).click();
-      await page.waitForTimeout(1000);
+      // The indicator shows "Ready to review"; clicking it reopens the same run
+      // (with its source shown again), never a blank form that would start a
+      // second run.
+      await expect(page.getByRole("button", { name: /Ready to review/ })).toBeVisible({ timeout: 10000 });
+      await page.getByRole("button", { name: /Ready to review/ }).click();
+      await page.waitForTimeout(1500);
       const reopened = windowDialog(page);
       await expect(reopened.getByRole("list", { name: "Sections" })).toBeVisible({ timeout: 10000 });
       // The source is shown again (the run's stored source).
