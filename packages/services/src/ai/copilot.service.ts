@@ -29,7 +29,6 @@ import type {
   TAICopilotUndoResult,
   TAIProvider,
   TAIProviderInput,
-  TAISectionGenerationResult,
   TSelectionSuggestion,
   TSelectionSuggestionStreamEvent,
   TCopilotAgentMonitor,
@@ -468,36 +467,6 @@ export class AICopilotService extends APIService {
     data: TProjectAISettings
   ): Promise<TProjectAISettings> {
     return this.patch(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/settings/`, data)
-      .then((response) => response?.data)
-      .catch((error) => {
-        throw error?.response?.data;
-      });
-  }
-
-  /**
-   * Regenerate a single section. Used by the refresh control on a section
-   * block; the source document is whatever the block already holds upstream,
-   * or the one the user supplies at regenerate time.
-   */
-  async regenerateSection(
-    workspaceSlug: string,
-    projectId: string,
-    data: { source: string; sectionKey: string }
-  ): Promise<TAISectionGenerationResult> {
-    return this.generateSections(workspaceSlug, projectId, {
-      source: data.source,
-      section_keys: [data.sectionKey],
-      include_html: true,
-      include_json: false,
-    });
-  }
-
-  async generateSections(
-    workspaceSlug: string,
-    projectId: string,
-    data: { source: string; section_keys?: string[]; include_html?: boolean; include_json?: boolean }
-  ): Promise<TAISectionGenerationResult> {
-    return this.post(`/api/workspaces/${workspaceSlug}/projects/${projectId}/ai/sections/generate/`, data)
       .then((response) => response?.data)
       .catch((error) => {
         throw error?.response?.data;

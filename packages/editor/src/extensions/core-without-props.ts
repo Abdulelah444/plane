@@ -22,8 +22,6 @@ import { CustomHorizontalRule } from "./horizontal-rule";
 import { ImageExtensionConfig } from "./image";
 import { CustomMentionExtensionConfig } from "./mentions/extension-config";
 import { CustomQuoteExtension } from "./quote";
-import SectionRegenerateExtension from "./section-regenerate";
-import { SectionHintParagraph } from "./section-paragraph";
 import { TemplateSectionExtension } from "./template-section";
 import { DataBlockExtension } from "./data-block";
 import { CustomStarterKitExtension } from "./starter-kit";
@@ -36,12 +34,6 @@ export const CoreEditorExtensionsWithoutProps = [
   CustomStarterKitExtension({
     enableHistory: true,
   }),
-  SectionHintParagraph.configure({
-    HTMLAttributes: {
-      class: "editor-paragraph-block",
-    },
-  }),
-  SectionRegenerateExtension(),
   TemplateSectionExtension(),
   DataBlockExtension(),
   EmojiExtension,

@@ -150,21 +150,6 @@ export type TProjectAISettings = {
   sections: TAISectionTemplate[];
 };
 
-/** One generated section, as returned by the generation endpoint. */
-export type TAIGeneratedSection = {
-  key: string;
-  name: string;
-  markdown: string;
-  html?: string;
-  json?: Record<string, unknown> | null;
-  error?: string;
-};
-
-export type TAISectionGenerationResult = {
-  sections: TAIGeneratedSection[];
-  source_truncated: boolean;
-};
-
 export type TAICopilotRole = "user" | "assistant";
 
 export type TAICopilotMessage = {

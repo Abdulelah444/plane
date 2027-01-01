@@ -111,7 +111,6 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
   const editorRef = useRef<EditorRefApi>(null);
   const submitBtnRef = useRef<HTMLButtonElement | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
-  const modalContainerRef = useRef<HTMLDivElement | null>(null);
 
   // router
   const { workspaceSlug, projectId: routeProjectId } = useParams();
@@ -333,23 +332,6 @@ export const IssueFormRoot = observer(function IssueFormRoot(props: IssueFormPro
     else onChange(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDirty]);
-
-  useEffect(() => {
-    const formElement = formRef?.current;
-    const modalElement = modalContainerRef?.current;
-
-    if (!formElement || !modalElement) return;
-
-    const resizeObserver = new ResizeObserver(() => {
-      modalElement.style.maxHeight = `${formElement?.offsetHeight}px`;
-    });
-
-    resizeObserver.observe(formElement);
-
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, [formRef, modalContainerRef]);
 
   return (
     <FormProvider {...methods}>

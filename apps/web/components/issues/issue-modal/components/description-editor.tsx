@@ -34,9 +34,7 @@ import { usePlatformOS } from "@/hooks/use-platform-os";
 // plane web services
 import { WorkspaceService } from "@/services/workspace.service";
 // services
-import { AIService } from "@/services/ai.service";
 const workspaceService = new WorkspaceService();
-const aiService = new AIService();
 
 type TIssueDescriptionEditorProps = {
   control: Control<TIssue>;
@@ -155,25 +153,6 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
     }
   };
 
-  const handleRegenerateSection = async (params: { heading: string; prompt: string; currentBody: string }) => {
-    if (!workspaceSlug || !projectId) return null;
-    try {
-      const result = await aiService.regenerateSection(workspaceSlug.toString(), projectId, {
-        heading: params.heading,
-        prompt: params.prompt,
-        current_body: params.currentBody,
-      });
-      return result.html;
-    } catch (caught) {
-      const message =
-        typeof caught === "object" && caught && "error" in caught
-          ? String((caught as { error: unknown }).error)
-          : "Section regeneration failed.";
-      setToast({ type: "error", title: "Could not regenerate", message });
-      return null;
-    }
-  };
-
   // ``/template`` removes the query and inserts the picked template's section HTML,
   // so we surface a picker and resolve the promise on pick/close.
   const handlePickTemplate = () =>
@@ -227,7 +206,6 @@ export const IssueDescriptionEditor = observer(function IssueDescriptionEditor(p
                 workspaceId={workspaceId}
                 projectId={projectId}
                 aiHandler={{
-                  onRegenerateSection: handleRegenerateSection,
                   onPickTemplate: handlePickTemplate,
                   onInlineEdit: (params) =>
                     onInlineEdit({ ...params, allowBackground: true, targetLabel: "the work item description" }),

@@ -53,12 +53,8 @@ import { useSelectionAI, useSelectionAIMenuItem } from "@/hooks/use-selection-ai
 import { TemplatePickerDialog } from "@/components/copilot/template-picker-dialog";
 import { GenerationRunBanner } from "@/components/copilot/generation-run-banner";
 import { mergeGeneratedSections } from "@/components/copilot/template-section-html";
-import { AIService } from "@/services/ai.service";
 import { useOptionalPageCommentThreads } from "./comment-threads/provider";
 import { PageEditorErrorBoundary } from "./page-editor-error-boundary";
-import { setToast } from "@plane/blocks/toast";
-
-const aiService = new AIService();
 
 export type TEditorBodyConfig = {
   fileHandler: TFileHandler;
@@ -234,29 +230,6 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
     templatePickerResolver.current = null;
     setTemplatePickerOpen(false);
   };
-
-  // Per-section regenerate: polish a section body against its own hint prompt.
-  const handleRegenerateSection = useCallback(
-    async (params: { heading: string; prompt: string; currentBody: string }) => {
-      if (!projectId) return null;
-      try {
-        const result = await aiService.regenerateSection(workspaceSlug, projectId, {
-          heading: params.heading,
-          prompt: params.prompt,
-          current_body: params.currentBody,
-        });
-        return result.html;
-      } catch (caught) {
-        const message =
-          typeof caught === "object" && caught && "error" in caught
-            ? String((caught as { error: unknown }).error)
-            : "Section regeneration failed.";
-        setToast({ type: "error", title: "Could not regenerate", message });
-        return null;
-      }
-    },
-    [projectId, workspaceSlug]
-  );
 
   // Inline AI edits: the ``/ai`` slash command and the selection bubble menu both
   // stream through this handler, which shows the Accept/Discard/Try-again dialog.
@@ -457,7 +430,6 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
                   currentSectionVersion,
                   onRefreshSection: handleRefreshSection,
                   onPickTemplate: handlePickTemplate,
-                  onRegenerateSection: handleRegenerateSection,
                   // The page body names itself, so the review dialog says where an
                   // accepted draft lands and can hand a long ask to the Copilot.
                   onInlineEdit: (params) =>

@@ -45,8 +45,6 @@ import type { IEditorProps } from "@/types";
 import { CustomImageExtension } from "./custom-image/extension";
 import { EmojiExtension } from "./emoji/extension";
 import { CustomPlaceholderExtension } from "./placeholder";
-import SectionRegenerateExtension from "./section-regenerate";
-import { SectionHintParagraph } from "./section-paragraph";
 import { CustomStarterKitExtension } from "./starter-kit";
 import { CustomTextStyle as TextStyle } from "./text-style";
 import { UniqueID } from "./unique-id/extension";
@@ -96,11 +94,6 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     CustomStarterKitExtension({
       enableHistory,
     }),
-    SectionHintParagraph.configure({
-      HTMLAttributes: {
-        class: "editor-paragraph-block",
-      },
-    }),
     EmojiExtension,
     CustomQuoteExtension,
     CustomHorizontalRule,
@@ -142,7 +135,6 @@ export const CoreEditorExtensions = (args: TArguments): Extensions => {
     CustomTextAlignExtension,
     CustomCalloutExtension,
     AISectionExtension(aiHandler),
-    SectionRegenerateExtension(aiHandler),
     TemplateSectionExtension(aiHandler?.templateSectionHandlers),
     DataBlockExtension({ handlers: aiHandler?.dataBlockCommentHandlers, documentSource, place: visualPlace }),
     UtilityExtension({
