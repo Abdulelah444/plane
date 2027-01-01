@@ -135,13 +135,18 @@ class TestConvertThenFillTheBlank:
         assert problem is None, problem
         assert copilot_template.fill_problem(convert_project, run) is None
 
-        # The model now answers Records completely, and the fill writes it in.
+        # The model now answers Records completely, and the fill starts a run.
         stub_convert_model(monkeypatch)
         filled = execute_action(create_user, convert_project.workspace.slug, "fill_empty_sections", args)
 
         assert "error" not in filled, filled
+        assert filled["generation_id"]
+        # The tool never writes the document: the blank value stays until the
+        # person accepts in the window.
         item.refresh_from_db()
-        assert copilot_template.verified_sections(convert_template, item.description_html)["blank_values"] == {}
+        assert copilot_template.verified_sections(convert_template, item.description_html)["blank_values"] == {
+            "Records": 1
+        }
 
     @pytest.mark.django_db
     def test_a_section_the_conversion_could_not_fill_is_offered(
