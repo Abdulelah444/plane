@@ -32,6 +32,7 @@ import type { TEditorSelectionActions } from "@plane/editor";
 import type { TIssueComment, TPageComment, TPageCommentAnchor, TThreadCopilotCard } from "@plane/types";
 import { calculateTimeAgo, getFileURL, renderFormattedDate, renderFormattedTime } from "@plane/utils";
 // components
+import { ConfirmDialog } from "@plane/blocks/dialog";
 import { useAskCopilotSelectionAction } from "@/components/copilot/ask-copilot-selection";
 import { CommentCreate } from "@/components/comments/comment-create";
 import { LiteTextEditor } from "@/components/editor/lite-text";
@@ -51,6 +52,8 @@ type Props = {
   workspaceSlug: string;
   projectId: string;
   pageId: string;
+  /** The page's owner id; alongside project admins, they may remove all resolved threads. */
+  pageOwnerId?: string;
   disabled?: boolean;
   /** One comment of a thread rendered as a margin card (inline in the gutter). */
   card?: {
@@ -232,7 +235,7 @@ function visibleThreadComments<T>(comments: T[], showAll: boolean): { visible: T
  * the same thread detail and reply composer.
  */
 export const PageCommentPanel = observer(function PageCommentPanel(props: Props) {
-  const { workspaceSlug, projectId, pageId, disabled = false, card } = props;
+  const { workspaceSlug, projectId, pageId, pageOwnerId, disabled = false, card } = props;
   // hooks
   const { t } = useTranslation();
   const {
@@ -254,6 +257,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
     submitComment,
     updateComment,
     destroyComment,
+    deleteThread,
     selectionActions,
     isSheet,
     focusReplyThreadId,
@@ -281,6 +285,10 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
   const [filter, setFilter] = useState<ThreadFilter>("open");
   const [sort, setSort] = useState<ThreadSort>("position");
   const [query, setQuery] = useState("");
+  // The "Remove all resolved comments" confirmation stays open until the delete
+  // finishes; the dialog disables its own buttons while `removeResolvedRunning`.
+  const [removeResolvedOpen, setRemoveResolvedOpen] = useState(false);
+  const [removeResolvedRunning, setRemoveResolvedRunning] = useState(false);
   // Columns by document position come from the live editor; refreshing when
   // the pane (re)opens picks up marks placed since.
   const [anchorPositions, setAnchorPositions] = useState<Record<string, number>>({});
@@ -425,20 +433,78 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       )
     ).length,
   };
+  // Only a page owner or a project admin may remove every resolved thread at
+  // once; the action is hidden from everyone else.
+  const { allowPermissions } = useUserPermissions();
+  const isAdmin = allowPermissions([EUserProjectRoles.ADMIN], EUserPermissionsLevel.PROJECT, workspaceSlug, projectId);
+  const canRemoveResolved = isAdmin || (Boolean(pageOwnerId) && pageOwnerId === currentUser?.id);
+  const resolvedThreads = allThreads.filter((thread) => thread.resolved);
+  const removeAllResolved = useCallback(async () => {
+    setRemoveResolvedRunning(true);
+    try {
+      await Promise.all(resolvedThreads.map((thread) => deleteThread(thread.threadId)));
+    } finally {
+      setRemoveResolvedRunning(false);
+      setRemoveResolvedOpen(false);
+    }
+  }, [resolvedThreads, deleteThread]);
 
   const title = (
     <div className="flex items-center justify-between gap-2 border-b border-subtle px-4 py-3">
       <span className="text-body-sm-medium text-primary">{t("page_comments.panel.name")}</span>
-      <button
-        type="button"
-        aria-label={t("issue.comments.thread.panel.close")}
-        className="grid size-7 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
-        onClick={closeThread}
-        data-testid="page-thread-panel-close"
-      >
-        <CloseOutline className="size-4" />
-      </button>
+      <div className="flex items-center gap-1">
+        {canRemoveResolved && (
+          <Menu>
+            <MenuTrigger
+              render={
+                <span className="grid size-7 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary">
+                  <IconButton
+                    icon={<Icon icon={MoreHorizontalOutline} />}
+                    aria-label={t("page_comments.panel.more")}
+                    variant="ghost"
+                    size="xs"
+                    data-testid="page-thread-panel-more"
+                  />
+                </span>
+              }
+            />
+            <MenuContent side="bottom" align="end">
+              <MenuItem
+                variant="danger"
+                label={t("page_comments.panel.remove_all_resolved")}
+                icon={<Icon icon={DeleteOutline} />}
+                disabled={resolvedThreads.length === 0}
+                onClick={() => setRemoveResolvedOpen(true)}
+              />
+            </MenuContent>
+          </Menu>
+        )}
+        <button
+          type="button"
+          aria-label={t("issue.comments.thread.panel.close")}
+          className="grid size-7 place-items-center rounded-sm text-tertiary hover:bg-surface-2 hover:text-primary"
+          onClick={closeThread}
+          data-testid="page-thread-panel-close"
+        >
+          <CloseOutline className="size-4" />
+        </button>
+      </div>
     </div>
+  );
+
+  const removeResolvedDialog = (
+    <ConfirmDialog
+      isOpen={removeResolvedOpen}
+      isSubmitting={removeResolvedRunning}
+      title={t("page_comments.panel.remove_all_resolved_confirm_title")}
+      content={t("page_comments.panel.remove_all_resolved_confirm_content", { count: resolvedThreads.length })}
+      primaryButtonText={{
+        default: t("page_comments.panel.remove_all_resolved_confirm_action"),
+        loading: t("deleting"),
+      }}
+      handleClose={() => !removeResolvedRunning && setRemoveResolvedOpen(false)}
+      handleSubmit={() => void removeAllResolved()}
+    />
   );
 
   const body = (
@@ -616,6 +682,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
           {title}
           {body}
         </div>
+        {removeResolvedDialog}
       </div>,
       document.body
     );
@@ -644,6 +711,7 @@ export const PageCommentPanel = observer(function PageCommentPanel(props: Props)
       />
       {title}
       {body}
+      {removeResolvedDialog}
     </aside>
   );
 });

@@ -209,7 +209,13 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
             </div>
           </div>
           {commentThreads && projectId && page.id && (
-            <PageCommentPanel workspaceSlug={workspaceSlug} projectId={projectId} pageId={page.id} disabled={false} />
+            <PageCommentPanel
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              pageId={page.id}
+              pageOwnerId={page.owned_by}
+              disabled={false}
+            />
           )}
           {commentThreads && projectId && page.id && (
             <PageCommentHoverPopover workspaceSlug={workspaceSlug} projectId={projectId} pageId={page.id} />

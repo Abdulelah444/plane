@@ -117,9 +117,10 @@ vi.mock("@/components/copilot/ask-copilot-selection", () => ({
 vi.mock("@/hooks/store/use-member", () => ({
   useMember: () => ({ getUserDetails: () => ({ display_name: "Ada", avatar_url: "" }) }),
 }));
+const userState = vi.hoisted(() => ({ isAdmin: false }));
 vi.mock("@/hooks/store/user", () => ({
   useUser: () => ({ data: { id: "u1", display_name: "Ada" } }),
-  useUserPermissions: () => ({ allowPermissions: () => false }),
+  useUserPermissions: () => ({ allowPermissions: () => userState.isAdmin }),
 }));
 vi.mock("@/hooks/store/use-workspace", () => ({
   useWorkspace: () => ({ getWorkspaceBySlug: () => ({ id: "w1" }) }),
@@ -175,7 +176,8 @@ const makeSpotAnchor = (threadId: string, prefix: string, suffix: string): TPage
   resolved_by: null,
 });
 
-const renderPanel = () => render(<PageCommentPanel workspaceSlug="acme" projectId="p1" pageId="page-1" />);
+const renderPanel = (pageOwnerId?: string) =>
+  render(<PageCommentPanel workspaceSlug="acme" projectId="p1" pageId="page-1" pageOwnerId={pageOwnerId} />);
 
 describe("PageCommentPanel", () => {
   beforeEach(() => {
@@ -893,6 +895,83 @@ describe("PageCommentPanel", () => {
     expect(screen.getByTestId("page-thread-list-empty").textContent).toBe(
       "No comments yet. Select text and press Comment."
     );
+  });
+
+  it("shows the 'Remove all resolved comments' menu to the page owner", async () => {
+    userState.isAdmin = false;
+    renderPanel("u1"); // u1 is the current user and the page owner
+    expect(screen.getByTestId("page-thread-panel-more")).toBeTruthy();
+  });
+
+  it("shows the 'Remove all resolved comments' menu to a project admin even when not the owner", async () => {
+    userState.isAdmin = true;
+    renderPanel("someone-else");
+    expect(screen.getByTestId("page-thread-panel-more")).toBeTruthy();
+  });
+
+  it("hides the 'Remove all resolved comments' menu from a non-owner, non-admin viewer", async () => {
+    userState.isAdmin = false;
+    renderPanel("someone-else");
+    expect(screen.queryByTestId("page-thread-panel-more")).toBeNull();
+  });
+
+  it("removes every resolved thread after confirmation, leaving the open ones", async () => {
+    userState.isAdmin = false;
+    panel.threads = [
+      {
+        threadId: "r1",
+        kind: "range",
+        quotedText: "kept",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: true,
+        orphaned: false,
+        lastActivityAt: "2026-12-29T00:00:00Z",
+      },
+      {
+        threadId: "r2",
+        kind: "range",
+        quotedText: "open",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        lastActivityAt: "2026-12-29T00:00:00Z",
+      },
+    ];
+    renderPanel("u1");
+
+    await userEvent.click(screen.getByTestId("page-thread-panel-more"));
+    await userEvent.click(await screen.findByText("Remove all resolved comments"));
+    // Confirm dialog appears; accept it.
+    await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+
+    expect(panel.deleteThread).toHaveBeenCalledTimes(1);
+    expect(panel.deleteThread).toHaveBeenCalledWith("r1");
+  });
+
+  it("disables 'Remove all resolved comments' when no thread is resolved", async () => {
+    userState.isAdmin = false;
+    panel.threads = [
+      {
+        threadId: "r-open",
+        kind: "range",
+        quotedText: "open",
+        authorId: "u1",
+        commentCount: 1,
+        resolved: false,
+        orphaned: false,
+        lastActivityAt: "2026-12-29T00:00:00Z",
+      },
+    ];
+    renderPanel("u1");
+
+    await userEvent.click(screen.getByTestId("page-thread-panel-more"));
+    const item = await screen.findByText("Remove all resolved comments");
+    expect(
+      item.closest("button")?.hasAttribute("aria-disabled") ||
+        item.closest("[role='menuitem']")?.getAttribute("aria-disabled")
+    ).toBeTruthy();
   });
 });
 
