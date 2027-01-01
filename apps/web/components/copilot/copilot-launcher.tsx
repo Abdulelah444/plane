@@ -83,9 +83,13 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       if (!current) return null;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      // Keep the whole orb on-screen: the margin is its half-size, so a
+      // position persisted on a different window size (resized window, another
+      // monitor, devtools open) can never strand the launcher below the fold.
+      const margin = Math.max(20, (mascotConfig.size ?? 80) / 2 + 8);
       const constrained = {
-        x: Math.min(Math.max(current.x, 20), vw - 20),
-        y: Math.min(Math.max(current.y, 20), vh - 20),
+        x: Math.min(Math.max(current.x, margin), Math.max(margin, vw - margin)),
+        y: Math.min(Math.max(current.y, margin), Math.max(margin, vh - margin)),
       };
       return nudgeAwayFromSidePanels(constrained);
     });
