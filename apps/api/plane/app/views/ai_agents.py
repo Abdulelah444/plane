@@ -1171,7 +1171,7 @@ class CopilotAgentAddBuiltinEndpoint(BaseAPIView):
                     {"stale_days": (f"Choose a whole number of days between {MIN_STALE_DAYS} and {MAX_STALE_DAYS}.")},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-        seed = builtin_seed(key, project=project, options=options)
+        seed = builtin_seed(key, project=project, options=options, timezone=request.user.user_timezone)
         rule = CopilotAgentRule.objects.create(
             workspace=workspace,
             owner=request.user,

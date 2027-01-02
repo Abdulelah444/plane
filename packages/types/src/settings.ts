@@ -44,7 +44,8 @@ export type TProjectSettingsTabs =
   | "labels"
   | "estimates"
   | "automations"
-  | "templates";
+  | "templates"
+  | "agents";
 export type TProjectSettingsItem = {
   key: TProjectSettingsTabs;
   i18n_label: string;

@@ -10,7 +10,7 @@ import { useTranslation } from "@plane/i18n";
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
 // local imports
-import { useCopilotInlineEnabled } from "../copilot/use-copilot-inline";
+import { useCopilotInlineEnabled, useCopilotSurface } from "../copilot/use-copilot-inline";
 
 type Props = {
   /** The comments in the thread, in order, as "author: text" lines. */
@@ -39,7 +39,8 @@ export function CommentThreadCopilotActions(props: Props) {
   const { focus } = useCopilot();
   const contextStore = useCopilotContextStore();
   const { t } = useTranslation();
-  const enabled = useCopilotInlineEnabled();
+  // The comment actions are both an entry point and "help with comments".
+  const enabled = useCopilotInlineEnabled() && useCopilotSurface("comments");
 
   if (!enabled || lines.length === 0) return null;
 

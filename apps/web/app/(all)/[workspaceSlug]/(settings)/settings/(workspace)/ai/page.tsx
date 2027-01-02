@@ -28,9 +28,9 @@ function WorkspaceAISettingsPage({ params }: Route.ComponentProps) {
   const isAdmin = allowPermissions([EUserPermissions.ADMIN], EUserPermissionsLevel.WORKSPACE, workspaceSlug);
   const pageTitle = currentWorkspace?.name ? `${currentWorkspace.name} - Copilot` : undefined;
 
-  if (
-    !allowPermissions([EUserPermissions.ADMIN, EUserPermissions.MEMBER], EUserPermissionsLevel.WORKSPACE, workspaceSlug)
-  ) {
+  // Admin only: every switch on this page is an admin's, and a member could
+  // only read twelve disabled sections.
+  if (!isAdmin) {
     return <NotAuthorizedView section="settings" className="h-auto" />;
   }
 

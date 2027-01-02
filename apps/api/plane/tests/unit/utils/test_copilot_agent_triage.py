@@ -265,6 +265,23 @@ class TestSimilarity:
         assert neighbour.issue_id == str(original.id)
         assert neighbour.score > triage.DEFAULT_SIMILARITY_CUTOFF
 
+    @pytest.mark.parametrize("stored", [{"index": {"enabled": False}}, {"index": False}])
+    def test_a_project_left_out_of_search_by_meaning_finds_no_meaning_duplicate(self, setup, monkeypatch, stored):
+        target = _issue(setup, "Login page throws 500 on refresh")
+        original = _issue(setup, "Login page crashes when you refresh it")
+        _enable_meaning(setup)
+        monkeypatch.setattr(copilot_embedding, "embed", lambda model, texts: [[1.0, 0.25, 0.0]] * len(texts))
+        _index(setup, original, [1.0, 0.25, 0.0])
+        # The project admin's switch on the project agents page.
+        project = setup["project"]
+        project.ai_settings = {**(project.ai_settings or {}), **stored}
+        project.save(update_fields=["ai_settings"])
+
+        neighbour, method = triage.find_duplicate(target, user=setup["user"])
+
+        assert method != "meaning"
+        assert neighbour is None
+
     def test_a_neighbour_below_the_cutoff_is_not_a_duplicate(self, setup, monkeypatch):
         target = _issue(setup, "Login page throws 500 on refresh")
         other = _issue(setup, "Billing invoices do not download")

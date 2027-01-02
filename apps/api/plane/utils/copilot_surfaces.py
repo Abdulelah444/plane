@@ -39,10 +39,11 @@ COPILOT_SURFACES: tuple[tuple[str, str, str], ...] = (
     # the row menus, the Power-K command, the comment actions, the create-form
     # suggestions and the launcher.
     ("inline_entries", "inline_entries_workspace_enabled", "inline_entries_enabled"),
-    # The places inline AI writes for you, one surface each.
+    # The places inline AI writes for you, one surface each. Intake has no
+    # surface of its own: sorting is the intake-triage agent and the Ask
+    # copilot button is an entry point.
     ("comments", "comments_workspace_enabled", "comments_enabled"),
     ("create_form", "create_form_workspace_enabled", "create_form_enabled"),
-    ("intake", "intake_workspace_enabled", "intake_enabled"),
     ("chat_slash", "chat_slash_workspace_enabled", "chat_slash_enabled"),
 )
 
@@ -55,7 +56,6 @@ SURFACE_EXPLANATIONS: dict[str, str] = {
     "inline_entries": "Put an Ask copilot button on screens, row menus and the command palette.",
     "comments": "Offer help writing comments, such as tidying up a rough note.",
     "create_form": "Suggest a title and description while someone fills in a new work item.",
-    "intake": "Help sort and answer requests as they arrive in intake.",
     "chat_slash": "Let people reach the copilot with @-mentions and slash commands in chat.",
 }
 

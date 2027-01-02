@@ -469,6 +469,8 @@ const CopilotMessageControlsSection = observer(function CopilotMessageControlsSe
     surfaceOverrides,
     selectionSuggestionsEnabled,
     setSelectionSuggestionsEnabled,
+    alwaysShowDiffs,
+    setAlwaysShowDiffs,
     loadWindowSettings,
     setSurfaceEnabled,
     setSurfaceWorkspaceEnabled,
@@ -497,6 +499,8 @@ const CopilotMessageControlsSection = observer(function CopilotMessageControlsSe
       onToggleWorkspace={setSurfaceWorkspaceEnabled}
       selectionSuggestionsEnabled={selectionSuggestionsEnabled}
       onToggleSelectionSuggestions={setSelectionSuggestionsEnabled}
+      alwaysShowDiffs={alwaysShowDiffs}
+      onToggleAlwaysShowDiffs={setAlwaysShowDiffs}
     />
   );
 });

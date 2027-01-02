@@ -29,7 +29,7 @@ vi.mock("@plane/i18n", async () => {
 });
 
 const store = vi.hoisted(() => ({
-  surfaces: { inlineEntries: true },
+  surfaces: { inlineEntries: true, createForm: true },
 }));
 vi.mock("@/hooks/store/use-copilot", () => ({ useCopilot: () => store }));
 

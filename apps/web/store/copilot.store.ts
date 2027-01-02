@@ -111,7 +111,6 @@ export type TCopilotInlineSurface =
   | "inlineEntries"
   | "comments"
   | "createForm"
-  | "intake"
   | "chatSlash";
 
 /** The effective on/off state of every inline surface, keyed by surface. */
@@ -137,8 +136,6 @@ export type TCopilotSurfaceSettings = {
   comments_enabled?: boolean;
   create_form_workspace_enabled?: boolean;
   create_form_enabled?: boolean;
-  intake_workspace_enabled?: boolean;
-  intake_enabled?: boolean;
   chat_slash_workspace_enabled?: boolean;
   chat_slash_enabled?: boolean;
 };
@@ -166,7 +163,6 @@ export function readSurfaceState(settings?: TSurfaceReadable | null): TCopilotSu
     inlineEntries: settings?.inline_entries_workspace_enabled !== false && settings?.inline_entries_enabled !== false,
     comments: settings?.comments_workspace_enabled !== false && settings?.comments_enabled !== false,
     createForm: settings?.create_form_workspace_enabled !== false && settings?.create_form_enabled !== false,
-    intake: settings?.intake_workspace_enabled !== false && settings?.intake_enabled !== false,
     chatSlash: settings?.chat_slash_workspace_enabled !== false && settings?.chat_slash_enabled !== false,
   };
 }
@@ -180,7 +176,6 @@ export function readPersonalSurfaceState(settings?: TSurfaceReadable | null): Re
     inlineEntries: settings?.inline_entries_enabled !== false,
     comments: settings?.comments_enabled !== false,
     createForm: settings?.create_form_enabled !== false,
-    intake: settings?.intake_enabled !== false,
     chatSlash: settings?.chat_slash_enabled !== false,
   };
 }
@@ -205,7 +200,6 @@ const SURFACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   inlineEntries: "inline_entries_enabled",
   comments: "comments_enabled",
   createForm: "create_form_enabled",
-  intake: "intake_enabled",
   chatSlash: "chat_slash_enabled",
 };
 
@@ -217,7 +211,6 @@ const SURFACE_WORKSPACE_SETTING_KEY: Record<TCopilotInlineSurface, string> = {
   inlineEntries: "inline_entries_workspace_enabled",
   comments: "comments_workspace_enabled",
   createForm: "create_form_workspace_enabled",
-  intake: "intake_workspace_enabled",
   chatSlash: "chat_slash_workspace_enabled",
 };
 

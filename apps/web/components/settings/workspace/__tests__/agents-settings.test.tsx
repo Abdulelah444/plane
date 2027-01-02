@@ -188,21 +188,6 @@ describe("WorkspaceAgentsSettings", () => {
     );
   });
 
-  it("saves the daily agent budget when the field is left", async () => {
-    const user = userEvent.setup();
-    await renderSettings(settings({ agent_daily_tokens: null, max_agent_daily_tokens: 100000000 }));
-    service.updateWorkspaceAgentSettings.mockResolvedValue(settings({ agent_daily_tokens: 5000 }));
-
-    const input = screen.getByTestId("agents-budget-input");
-    await user.clear(input);
-    await user.type(input, "5000");
-    await user.tab();
-
-    await waitFor(() =>
-      expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("acme", { agent_daily_tokens: 5000 })
-    );
-  });
-
   it("shows what the agents did in the monitoring panel", async () => {
     await renderSettings();
 

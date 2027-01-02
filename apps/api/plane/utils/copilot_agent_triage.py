@@ -49,6 +49,7 @@ from django.utils import timezone
 from plane.db.models import Issue, IssueComment
 from plane.utils import copilot_embedding, copilot_search
 from plane.utils.copilot_agent_builtins import project_agents_settings
+from plane.utils.copilot_project_settings import exclude_out_of_meaning_search
 from plane.utils.exception_logger import log_exception
 
 # The built-ins whose run behaviour this module owns.
@@ -250,6 +251,8 @@ def _meaning_neighbours(issue: Issue, *, user=None, project=None) -> Optional[li
         deleted_at__isnull=True,
         project_id=issue.project_id,
     ).exclude(entity_id=issue.id)
+    # A project admin may leave their project out of search by meaning.
+    rows = exclude_out_of_meaning_search(rows)
     scored: dict[str, tuple[float, str]] = {}
     for row in rows:
         score = copilot_search._cosine(query_vector, row.embedding or [])

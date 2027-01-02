@@ -19,12 +19,19 @@ vi.mock(
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("@plane/blocks/toast", () => ({ setToast: toast }));
 
-const service = vi.hoisted(() => ({ getCopilotBuiltinAgents: vi.fn(), addCopilotBuiltinAgent: vi.fn() }));
+const service = vi.hoisted(() => ({
+  getCopilotBuiltinAgents: vi.fn(),
+  addCopilotBuiltinAgent: vi.fn(),
+  fetchProjects: vi.fn(),
+}));
 vi.mock("@plane/services", () => ({
   AICopilotService: class {
     getCopilotBuiltinAgents = service.getCopilotBuiltinAgents;
     addCopilotBuiltinAgent = service.addCopilotBuiltinAgent;
   },
+}));
+vi.mock("@/hooks/store/use-project", () => ({
+  useProject: () => ({ fetchProjects: service.fetchProjects }),
 }));
 
 const builtins = (overrides: Partial<TCopilotEffectiveAgentSettings> = {}): TCopilotEffectiveAgentSettings => ({
@@ -68,9 +75,10 @@ const builtins = (overrides: Partial<TCopilotEffectiveAgentSettings> = {}): TCop
   ...overrides,
 });
 
-const renderReady = async (data = builtins()) => {
+const renderReady = async (data = builtins(), projects: { id: string; name: string }[] = []) => {
   service.getCopilotBuiltinAgents.mockResolvedValue(data);
   service.addCopilotBuiltinAgent.mockResolvedValue({ id: "rule-1" });
+  service.fetchProjects.mockResolvedValue(projects);
   // A fresh SWR cache per test, so one test's payload never leaks into the next.
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -85,7 +93,44 @@ describe("CopilotReadyAgents", () => {
     cleanup();
     service.getCopilotBuiltinAgents.mockReset();
     service.addCopilotBuiltinAgent.mockReset();
+    service.fetchProjects.mockReset();
     toast.mockReset();
+  });
+
+  it("adds the cycle report for the chosen project, and for none before that", async () => {
+    const user = userEvent.setup();
+    await renderReady(
+      builtins({
+        agents: [
+          {
+            key: "cycle_report",
+            label: "Cycle report",
+            description: "Reports how a cycle went when it ends.",
+            workspace_enabled: true,
+            project_enabled: true,
+            enabled: true,
+            preferences: [],
+          },
+        ],
+      }),
+      [{ id: "p1", name: "Launch" }]
+    );
+    const addButton = () => screen.getByTestId("ready-agent-add-cycle_report") as HTMLButtonElement;
+
+    // A cycle report watches one project's cycles; with no project it never fires.
+    expect(addButton().disabled).toBe(true);
+
+    await screen.findByRole("option", { name: "Launch" });
+    await user.selectOptions(screen.getByTestId("ready-agent-cycle-project"), "p1");
+    await waitFor(() => expect(addButton().disabled).toBe(false));
+    await user.click(addButton());
+
+    await waitFor(() =>
+      expect(service.addCopilotBuiltinAgent).toHaveBeenCalledWith("acme", {
+        builtin_key: "cycle_report",
+        project_id: "p1",
+      })
+    );
   });
 
   it("lists the built-ins the workspace offers, with their descriptions", async () => {

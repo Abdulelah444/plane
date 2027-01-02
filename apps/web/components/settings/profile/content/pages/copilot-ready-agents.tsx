@@ -12,6 +12,8 @@ import { useTranslation } from "@plane/i18n";
 import { AICopilotService } from "@plane/services";
 import type { TCopilotBuiltinAgent } from "@plane/types";
 import { cn } from "@plane/utils";
+// hooks
+import { useProject } from "@/hooks/store/use-project";
 
 const copilotService = new AICopilotService();
 
@@ -40,6 +42,15 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
   // Stale work asks how many quiet days count; the shipped default is 7.
   const [staleDays, setStaleDays] = useState(String(DEFAULT_STALE_DAYS));
   const [addedKey, setAddedKey] = useState<string | null>(null);
+  // The cycle report reports on one project's cycles, so it is added for one.
+  const [cycleProject, setCycleProject] = useState("");
+  const { fetchProjects } = useProject();
+  const { data: projects } = useSWR(
+    workspaceSlug ? `WORKSPACE_PROJECTS_${workspaceSlug}` : null,
+    workspaceSlug ? () => fetchProjects(workspaceSlug) : null,
+    { revalidateIfStale: false, revalidateOnFocus: false }
+  );
+  const cycleProjects = (projects ?? []).filter((project) => !project.archived_at);
 
   // A message about one row is about that row only: drop it once the list has
   // been re-read, so it never reads as "added" next to a different agent.
@@ -83,6 +94,8 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
         builtin_key: agent.key,
         // Only the digest takes a frequency; the backend rejects it elsewhere.
         ...(agent.key === "weekly_digest" ? { digest_frequency: digestFrequency } : {}),
+        // The cycle report is project-scoped; without a project it never fires.
+        ...(agent.key === "cycle_report" ? { project_id: cycleProject } : {}),
         ...staleOption,
       });
       setAddedKey(agent.key);
@@ -155,6 +168,24 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
                   </div>
                 )}
 
+                {agent.key === "cycle_report" && (
+                  <select
+                    aria-label={t("common.project")}
+                    className="rounded-sm border border-subtle bg-layer-1 px-2 py-1 text-body-sm-regular text-primary"
+                    value={cycleProject}
+                    disabled={busyKey !== null}
+                    onChange={(event) => setCycleProject(event.target.value)}
+                    data-testid="ready-agent-cycle-project"
+                  >
+                    <option value="">{t("common.project")}</option>
+                    {cycleProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 {agent.preferences?.includes("stale_days") && (
                   <label className="flex items-center gap-1 text-caption-sm-regular text-secondary">
                     <span>{t("copilot.agents.ready_stale_after")}</span>
@@ -178,7 +209,7 @@ export function CopilotReadyAgents({ workspaceSlug }: { workspaceSlug: string })
                 <button
                   type="button"
                   className="rounded-md border border-subtle px-2 py-1 text-body-sm-regular text-primary disabled:opacity-60"
-                  disabled={Boolean(blocked) || busyKey !== null}
+                  disabled={Boolean(blocked) || busyKey !== null || (agent.key === "cycle_report" && !cycleProject)}
                   title={blocked || undefined}
                   onClick={() => void add(agent)}
                   data-testid={`ready-agent-add-${agent.key}`}

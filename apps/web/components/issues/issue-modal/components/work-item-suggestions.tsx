@@ -17,7 +17,7 @@ import { useMember } from "@/hooks/store/use-member";
 import { useModule } from "@/hooks/store/use-module";
 import { useProjectState } from "@/hooks/store/use-project-state";
 // local imports
-import { useCopilotInlineEnabled } from "@/components/copilot/use-copilot-inline";
+import { useCopilotInlineEnabled, useCopilotSurface } from "@/components/copilot/use-copilot-inline";
 
 /** The suggestions the server sends back, already filtered to the project's own choices. */
 export type TWorkItemSuggestions = {
@@ -75,7 +75,8 @@ type Props = {
 export const WorkItemSuggestions = observer(function WorkItemSuggestions(props: Props) {
   const { projectId, workspaceSlug, title, description, values, onApply, suggest } = props;
   const { t } = useTranslation();
-  const enabled = useCopilotInlineEnabled();
+  // The form suggestions are both an entry point and a suggestion on the create form.
+  const enabled = useCopilotInlineEnabled() && useCopilotSurface("createForm");
   const { getProjectLabelIds, getLabelById } = useLabel();
   const { getModuleById } = useModule();
   const { getStateById } = useProjectState();

@@ -182,6 +182,11 @@
       "current": "Current estimate system",
       "select": "Select an estimate system"
     },
+    "agents": {
+      "label": "Agents",
+      "heading": "Agents",
+      "description": "How the copilot and its agents run in this project."
+    },
     "automations": {
       "label": "Automations",
       "heading": "Automations",

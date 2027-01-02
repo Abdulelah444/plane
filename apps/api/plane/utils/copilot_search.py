@@ -38,6 +38,7 @@ from django.db.models.fields import TextField
 from django.db.models.functions import Coalesce
 
 from plane.utils import copilot_embedding
+from plane.utils.copilot_project_settings import exclude_out_of_meaning_search
 
 # How many results a single hybrid search returns before the caller pages.
 SEARCH_LIMIT = 25
@@ -242,6 +243,8 @@ def vector_issue_matches(
     )
     if project_id:
         rows = rows.filter(project_id=project_id)
+    # A project admin may leave their project out of search by meaning.
+    rows = exclude_out_of_meaning_search(rows)
 
     accessible = _accessible_issue_ids(user, slug, project_id)
 
@@ -373,6 +376,8 @@ def find_similar(user, slug: str, entity_type: str, entity_id: str, project_id: 
         model_key=model.name,
         deleted_at__isnull=True,
     ).exclude(entity_id=entity_id)
+    # A project admin may leave their project out of search by meaning.
+    rows = exclude_out_of_meaning_search(rows)
     if project_id:
         rows = rows.filter(project_id=project_id)
     else:

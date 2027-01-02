@@ -38,6 +38,7 @@ from plane.db.models import (
     Project,
     ProjectMember,
     UserAIProvider,
+    UserCopilotSettings,
 )
 from plane.utils import ai_copilot
 from plane.utils.copilot_agent_runner import (
@@ -550,6 +551,39 @@ class TestScheduleTick:
         rule.refresh_from_db()
         assert due == []  # no burst of catch-up runs
         assert rule.next_run_at == datetime(2026, 12, 23, 9, 0, tzinfo=ZoneInfo("UTC"))
+
+    def test_a_digest_runs_at_the_persons_time_not_the_crons(self, setup):
+        from plane.bgtasks.copilot_agent_task import agents_schedule_tick
+
+        rule = _rule(
+            setup,
+            builtin_key="weekly_digest",
+            trigger_type=CopilotAgentRule.TRIGGER_SCHEDULE,
+            trigger_config={"cron": "0 9 * * 1", "timezone": "UTC"},
+        )
+        UserCopilotSettings.objects.create(user=setup["user"], digest_time="18:00")
+        # Monday 2026-12-21, the cron's own hour: nine hours early for this person.
+        cron_hour = datetime(2026, 12, 21, 9, 0, 10, tzinfo=dt_timezone.utc)
+        CopilotAgentRule.objects.filter(pk=rule.pk).update(
+            next_run_at=datetime(2026, 12, 21, 9, 0, tzinfo=dt_timezone.utc)
+        )
+
+        with (
+            mock.patch("plane.bgtasks.copilot_agent_task.run_agent_rule.apply_async") as queue,
+            mock.patch("plane.bgtasks.copilot_agent_task.timezone.now", return_value=cron_hour) as clock,
+        ):
+            agents_schedule_tick()
+            assert queue.call_count == 0
+
+            # 18:00 UTC: the person's time. Two ticks in that minute queue one run.
+            clock.return_value = datetime(2026, 12, 21, 18, 0, 10, tzinfo=dt_timezone.utc)
+            agents_schedule_tick()
+            agents_schedule_tick()
+
+        assert queue.call_count == 1
+        rule.refresh_from_db()
+        # The next run is next week's cron day, and so next week's 18:00.
+        assert rule.next_run_at == datetime(2026, 12, 28, 9, 0, tzinfo=dt_timezone.utc)
 
     def test_tick_queues_once_and_advances_before_queueing(self, setup):
         from plane.bgtasks.copilot_agent_task import agents_schedule_tick

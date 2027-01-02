@@ -172,7 +172,6 @@ beforeEach(async () => {
     inlineEntries: true,
     comments: true,
     createForm: true,
-    intake: true,
     chatSlash: true,
   };
   store.surfaceOverrides = {
@@ -182,7 +181,6 @@ beforeEach(async () => {
     inlineEntries: true,
     comments: true,
     createForm: true,
-    intake: true,
     chatSlash: true,
   };
 });

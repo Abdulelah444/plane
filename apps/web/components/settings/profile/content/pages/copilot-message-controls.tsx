@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 // plane imports
+import { useTranslation } from "@plane/i18n";
 import { cn } from "@plane/utils";
 
 /**
@@ -34,6 +35,9 @@ type Props = {
   /** The person's own switch for suggestions inferred from a selection (on by default). */
   selectionSuggestionsEnabled?: boolean;
   onToggleSelectionSuggestions?: (enabled: boolean) => Promise<void>;
+  /** Whether approval cards show before/after diffs by default (on by default). */
+  alwaysShowDiffs?: boolean;
+  onToggleAlwaysShowDiffs?: (enabled: boolean) => Promise<void>;
 };
 
 type TSwitchProps = {
@@ -89,7 +93,10 @@ export function CopilotMessageControlsSettings(props: Props) {
     onToggleWorkspace,
     selectionSuggestionsEnabled = true,
     onToggleSelectionSuggestions,
+    alwaysShowDiffs = true,
+    onToggleAlwaysShowDiffs,
   } = props;
+  const { t } = useTranslation();
   const [saving, setSaving] = useState<TCopilotMessageSurface | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
 
@@ -137,6 +144,13 @@ export function CopilotMessageControlsSettings(props: Props) {
           disabled={saving === "insertIntoPage"}
           testId="copilot-insert-into-page-switch"
           onChange={(next) => void save("insertIntoPage", next)}
+        />
+        <SurfaceSwitch
+          label={t("copilot.panel.show_diffs_label")}
+          description={t("copilot.panel.show_diffs_description")}
+          checked={alwaysShowDiffs}
+          testId="copilot-show-diffs-switch"
+          onChange={(next) => void onToggleAlwaysShowDiffs?.(next)}
         />
         <SurfaceSwitch
           label="Suggestions on selected text"

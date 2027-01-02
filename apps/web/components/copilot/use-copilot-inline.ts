@@ -8,6 +8,7 @@ import { useTranslation } from "@plane/i18n";
 // hooks
 import { useCopilot } from "@/hooks/store/use-copilot";
 import { useCopilotContextStore } from "@/hooks/store/use-copilot-context";
+import type { TCopilotInlineSurface } from "@/store/copilot.store";
 // local imports
 import { copilotAskPrompt } from "./copilot-ask-prompts";
 
@@ -45,10 +46,15 @@ export function copilotTargetFrom(context: Record<string, unknown> | undefined):
   return { title: title ?? label, label, type: typeof first.type === "string" ? first.type : "unknown" };
 }
 
+/** Whether one inline surface is on for this person right now (workspace allows it, they kept it on). */
+export function useCopilotSurface(surface: TCopilotInlineSurface): boolean {
+  const { surfaces } = useCopilot();
+  return surfaces[surface];
+}
+
 /** Whether the inline entry points are on for this person right now. */
 export function useCopilotInlineEnabled(): boolean {
-  const { surfaces } = useCopilot();
-  return surfaces.inlineEntries;
+  return useCopilotSurface("inlineEntries");
 }
 
 /**

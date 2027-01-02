@@ -39,8 +39,6 @@ from django.db.models import Max
 from django.utils import timezone
 
 from plane.db.models import IssueActivity, IssueRelation
-from plane.utils.ai_summary import SYSTEM_PROMPT as DIGEST_SYSTEM_PROMPT
-from plane.utils.ai_summary import call_model_text
 from plane.utils.copilot_builtin_agents import (
     DEFAULT_STALE_DAYS,
     DIGEST_DELIVERY_KEY,
@@ -721,50 +719,6 @@ def _changed_rows(workspace, *, since: datetime, now: datetime, project=None) ->
     return rows, queryset.count()
 
 
-DIGEST_SYSTEM_PROMPT_FULL = (
-    DIGEST_SYSTEM_PROMPT + "\n- You are writing a scheduled digest. Lead with what needs the reader's attention: "
-    "overdue work, then what is due soon, then what changed. Name each item by identifier. "
-    "Keep it to a few short bullets."
-)
-
-
-def render_digest_prompt(data: DigestData) -> str:
-    """The user message for a digest: the data bundle, fenced as data."""
-    lines = ["<digest>"]
-    lines.append(f"Window: {data.since} to {data.until}")
-    if data.needs_you:
-        lines.append("Needs you:")
-        for row in data.needs_you:
-            lines.append(f"- {row['identifier']} {row['title']} - {row['why']}")
-    if data.overdue:
-        lines.append("Overdue:")
-        for row in data.overdue:
-            lines.append(f"- {row['identifier']} {row['title']} - {row['target_date']}")
-    if data.changed:
-        lines.append(f"What changed ({data.changed_total} update(s)):")
-        for row in data.changed:
-            lines.append(f"- {row['actor']}: {row['count']} {row['field']} update(s)")
-    if data.stale:
-        lines.append("Not moving:")
-        for row in data.stale:
-            lines.append(f"- {row['identifier']} {row['title']} - {row['days_quiet']} days quiet")
-    lines.append("</digest>")
-    lines.append("")
-    lines.append("Write this person's digest now: what needs them, what is overdue, what changed.")
-    return "\n".join(lines)
-
-
-def compose_digest(provider, data: DigestData, *, now: Optional[datetime] = None) -> str:
-    """The digest report. Empty data never reaches the model.
-
-    Without a model (an unreachable provider) the caller falls back to
-    :func:`digest_text`, so a digest is still delivered.
-    """
-    if not data.has_data:
-        return ""
-    return call_model_text(provider, DIGEST_SYSTEM_PROMPT_FULL, render_digest_prompt(data), max_chars=8000)
-
-
 def digest_text(data: DigestData, *, heading: str = "Your digest") -> str:
     """A plain-text digest, rendered without a model (the deterministic fallback)."""
     lines = [heading]
@@ -867,14 +821,6 @@ def effective_delivery(rule) -> str:
     if is_digest(rule) and rule.kind == CopilotAgentRule.KIND_PERSONAL and rule.owner_id:
         return digest_delivery(rule.owner)
     return rule.delivery or "inbox"
-
-
-def digest_greeting(rule) -> str:
-    """The heading a digest is delivered under ("Weekly digest · Ada")."""
-    name = getattr(rule, "name", "") or "Digest"
-    owner = getattr(rule, "owner", None)
-    who = (getattr(owner, "display_name", "") or getattr(owner, "email", "") or "").strip()
-    return f"{name} · {who}" if who else name
 
 
 # ---------------------------------------------------------------------------

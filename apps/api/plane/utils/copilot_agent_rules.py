@@ -454,6 +454,14 @@ def check_rule_can_run(rule, *, user=None) -> Optional[RunBlock]:
         )
     if not rule.enabled:
         return RunBlock(CopilotAgentRule.PAUSE_DISABLED, "This agent is switched off.", kind="manual")
+    # The person's own switch ("Turn on my agents"). A workspace rule runs for
+    # everyone, so its owner's personal switch does not stop it.
+    if rule.kind == CopilotAgentRule.KIND_PERSONAL and not user_agents_enabled(rule.owner):
+        return RunBlock(
+            CopilotAgentRule.PAUSE_SETTING,
+            "Your agents are switched off. Turn them on in your profile to run this agent.",
+            kind="config",
+        )
 
     # The project admin's switch: it applies to every rule aimed at a project,
     # not only to a built-in, so it is checked before the narrower agent checks.

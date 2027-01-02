@@ -12,7 +12,7 @@ vi.mock("@plane/i18n", async () => await import("../../copilot/__tests__/test-i1
 
 const store = vi.hoisted(() => ({
   focus: vi.fn(),
-  surfaces: { inlineEntries: true },
+  surfaces: { inlineEntries: true, comments: true },
 }));
 
 vi.mock("@/hooks/store/use-copilot", () => ({ useCopilot: () => store }));
@@ -56,6 +56,15 @@ describe("CommentThreadCopilotActions", () => {
     render(<CommentThreadCopilotActions lines={["Ada: can we ship?"]} subject="OWNIT-12" />);
 
     expect(screen.queryByTestId("comment-thread-copilot-actions")).toBeNull();
+    store.surfaces.inlineEntries = true;
+  });
+
+  it("renders nothing when help with comments is switched off", () => {
+    store.surfaces.comments = false;
+    render(<CommentThreadCopilotActions lines={["Ada: can we ship?"]} subject="OWNIT-12" />);
+
+    expect(screen.queryByTestId("comment-thread-copilot-actions")).toBeNull();
+    store.surfaces.comments = true;
   });
 
   it("renders nothing for an empty thread", () => {

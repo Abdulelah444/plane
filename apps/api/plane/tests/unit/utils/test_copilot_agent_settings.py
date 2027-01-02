@@ -178,6 +178,10 @@ class TestBuiltinCatalogue:
         assert tools
         assert not set(tools) & set(DESTRUCTIVE_TOOLS)
 
+    def test_a_seed_runs_in_the_owners_timezone(self):
+        assert builtin_seed("weekly_digest")["trigger_config"]["timezone"] == "UTC"
+        assert builtin_seed("weekly_digest", timezone="Europe/Berlin")["trigger_config"]["timezone"] == "Europe/Berlin"
+
     def test_an_unknown_builtin_seeds_nothing(self):
         assert builtin_seed("nope") == {}
 
@@ -198,6 +202,26 @@ class TestKillSwitch:
         assert block is not None
         assert block.code == CopilotAgentRule.PAUSE_SETTING
         assert block.kind == "config"
+
+    def test_my_agents_off_pauses_my_rules_with_a_reason(self, workspace, create_user):
+        UserCopilotSettings.objects.create(user=create_user, agents_enabled=False)
+        rule = _rule(workspace, create_user)
+
+        block = check_rule_can_run(rule)
+
+        assert block is not None
+        assert block.code == CopilotAgentRule.PAUSE_SETTING
+        assert block.kind == "config"
+        assert "profile" in block.message
+
+    def test_my_agents_off_does_not_stop_a_workspace_rule(self, workspace, create_user):
+        UserCopilotSettings.objects.create(user=create_user, agents_enabled=False)
+        rule = _rule(workspace, create_user, kind=CopilotAgentRule.KIND_WORKSPACE)
+
+        block = check_rule_can_run(rule)
+        # Whatever else may stop it (here: no provider), the owner's own switch
+        # is never what stops a rule that runs for everyone.
+        assert block is None or block.code != CopilotAgentRule.PAUSE_SETTING
 
 
 # ---------------------------------------------------------------------------

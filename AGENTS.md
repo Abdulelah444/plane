@@ -54,6 +54,8 @@ See `apps/api/tests/RUNNING_TESTS.md` for the full walkthrough and troubleshooti
 
 Strings live in `packages/i18n/src/locales/<lang>/<namespace>.json`; `en` is the source of truth and every locale must have the same keys. Use the `translate` skill when changing locale files, and run `pnpm --filter=@plane/i18n sync:check` (CI runs it with `--ci`).
 
+**This fork (owner decision, Jan 2027): add new strings to `en` only.** Do not translate them into the other locales; the UI falls back to English and `sync:check` listing them as missing is expected. Do not invoke the `translate` skill for new keys.
+
 ## AI / Copilot
 
 - Provider resolution lives in `apps/api/plane/utils/ai_provider.py` (per-user provider → user default → instance key). There is no model allowlist any more: OpenRouter and local endpoints are supported through `base_url`, and local/private URLs are allowed deliberately.

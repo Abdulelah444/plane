@@ -185,7 +185,12 @@ def agents_schedule_tick():
     the stale queued runs an outage left behind are closed, so the kill switch
     and the run history never show a run that can no longer start.
     """
-    from plane.utils.copilot_agent_runner import advance_schedule, due_cycle_report_rules, due_schedule_rules
+    from plane.utils.copilot_agent_runner import (
+        advance_schedule,
+        due_cycle_report_rules,
+        due_schedule_rules,
+        schedule_due_at,
+    )
     from plane.utils.copilot_agent_safety import sane_to_enqueue
 
     try:
@@ -201,7 +206,8 @@ def agents_schedule_tick():
                 log_exception(exc)
         for rule in due_schedule_rules(now=now):
             config = rule.trigger_config if isinstance(rule.trigger_config, dict) else {}
-            due_at = rule.next_run_at
+            # Read before the schedule advances: the minute that made it due.
+            due_at = schedule_due_at(rule)
             # Advance first, queue second: the next tick reads the advanced
             # time, so a slow worker or a crashed run never re-fires this minute.
             advance_schedule(rule, now=now)

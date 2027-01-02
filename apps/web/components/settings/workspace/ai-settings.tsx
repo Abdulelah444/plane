@@ -306,6 +306,7 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
   const [liveSurfaces, setLiveSurfaces] = useState<Record<string, boolean> | null>(null);
   const [liveSafety, setLiveSafety] = useState<TCopilotSafetySettings | null>(null);
   const [liveBudgets, setLiveBudgets] = useState<TCopilotBudgets | null>(null);
+  const [liveAgentBudget, setLiveAgentBudget] = useState<number | null>(null);
   const [liveVersionHistory, setLiveVersionHistory] = useState<TVersionHistorySettings | null>(null);
   const [liveStepTitles, setLiveStepTitles] = useState<boolean | null>(null);
   const stepTitles = liveStepTitles ?? copilotSettings?.llm_step_titles ?? false;
@@ -548,8 +549,10 @@ export const WorkspaceAISettingsForm = observer(function WorkspaceAISettingsForm
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
           budgets={budgets}
-          onSaved={(next) => {
+          agentBudget={liveAgentBudget ?? copilotSettings?.agent_daily_tokens ?? null}
+          onSaved={(next, agentBudget) => {
             setLiveBudgets(next);
+            setLiveAgentBudget(agentBudget);
             void mutateCopilotSettings();
           }}
         />

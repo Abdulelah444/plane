@@ -349,7 +349,7 @@ def workspace_master_enabled(workspace) -> bool:
     return agents_enabled(workspace)
 
 
-def builtin_seed(key: str, *, project=None, options: dict | None = None) -> dict:
+def builtin_seed(key: str, *, project=None, options: dict | None = None, timezone: str | None = None) -> dict:
     """The field values that turn built-in ``key`` into a rule.
 
     Returns ``{}`` for an unknown key. ``allowed_tools`` is a catalogue entry, or
@@ -357,13 +357,15 @@ def builtin_seed(key: str, *, project=None, options: dict | None = None) -> dict
     destructive one, is ever a valid entry (the API enforces the same rule, and
     ``plane.utils.copilot_agent_runner.default_allowed_tools`` resolves a
     ``None``). The project filter is set so a project-scoped built-in only fires
-    there.
+    there. ``timezone`` is the owner's, so "09:00" is where they are.
     """
     agent = BUILTIN_AGENTS.get(key)
     if agent is None:
         return {}
     options = options if isinstance(options, dict) else {}
     trigger_config = dict(agent.trigger_config)
+    if timezone:
+        trigger_config["timezone"] = timezone
     if key == "weekly_digest":
         # A person may want their digest every day instead of once a week; the
         # cron switches with the frequency, and the timezone/time of day are

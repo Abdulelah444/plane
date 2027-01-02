@@ -17,8 +17,8 @@ from plane.utils.copilot_surfaces import COPILOT_SURFACES, SURFACE_FIELDS, effec
 @pytest.mark.unit
 def test_every_surface_is_reported_and_defaults_on():
     # Cards + charts, Sources, Insert into page, the inline entry points, and the
-    # four places inline AI writes for you (comments, the create form, intake and
-    # chat @-mentions / slash commands): two switches each.
+    # three places inline AI writes for you (comments, the create form and chat
+    # @-mentions / slash commands): two switches each.
     assert {key for key, _workspace, _personal in COPILOT_SURFACES} == {
         "rich_results",
         "sources",
@@ -26,7 +26,6 @@ def test_every_surface_is_reported_and_defaults_on():
         "inline_entries",
         "comments",
         "create_form",
-        "intake",
         "chat_slash",
     }
     expected = {

@@ -66,8 +66,8 @@ export const WORKSPACE_SETTINGS: Record<TWorkspaceSettingsTabs, TWorkspaceSettin
     key: "ai",
     i18n_label: "workspace_settings.settings.ai.title",
     href: `/settings/ai`,
-    // Members can see which tools are available; only admins may change them.
-    access: [EUserWorkspaceRoles.ADMIN, EUserWorkspaceRoles.MEMBER],
+    // Admin only: every switch here is an admin's.
+    access: [EUserWorkspaceRoles.ADMIN],
     highlight: (pathname: string, baseUrl: string) => pathname === `${baseUrl}/settings/ai/`,
   },
   about: {

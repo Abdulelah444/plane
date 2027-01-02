@@ -129,10 +129,10 @@ class TestWhoMayChangeEachSection:
         workspace.save(update_fields=["ai_settings"])
         session_client.force_authenticate(user=create_user)
 
-        session_client.patch(_settings_url(workspace), {"surfaces": {"intake": False}}, format="json")
+        session_client.patch(_settings_url(workspace), {"surfaces": {"chat_slash": False}}, format="json")
 
         workspace.refresh_from_db()
-        assert workspace.ai_settings[SURFACES_KEY] == {"comments": False, "intake": False}
+        assert workspace.ai_settings[SURFACES_KEY] == {"comments": False, "chat_slash": False}
 
     @pytest.mark.django_db
     def test_an_unknown_surface_is_refused(self, session_client, workspace, create_user):

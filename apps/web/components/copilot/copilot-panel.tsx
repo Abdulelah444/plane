@@ -2406,7 +2406,7 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                     onRemoveMention={(key) =>
                       setMentions((current) => current.filter((item) => `${item.kind}:${item.id}` !== key))
                     }
-                    enabled={composerEnabled}
+                    enabled={composerEnabled && surfaces.chatSlash}
                     onDropFiles={uploadFiles}
                     onPasteFiles={uploadFiles}
                     contextWindow={contextWindow}
@@ -2423,22 +2423,27 @@ export const CopilotPanel = observer(function CopilotPanel(props: Props) {
                       >
                         <AttachOutline className="size-4" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setComposerEnabled(!composerEnabled)}
-                        className={cn(
-                          "grid size-7 shrink-0 place-items-center rounded-sm",
-                          composerEnabled
-                            ? "text-accent-primary hover:bg-layer-1"
-                            : "text-tertiary hover:bg-layer-1 hover:text-primary"
-                        )}
-                        aria-label={t("copilot.composer.toggle_label")}
-                        title={t("copilot.composer.toggle_label")}
-                        aria-pressed={composerEnabled}
-                        data-testid="copilot-composer-toggle"
-                      >
-                        <AtOutline className="size-4" />
-                      </button>
+                      {/* The @-mentions and slash-commands switch: hidden when
+                          the "At-mentions and slash commands" surface is off,
+                          since it would then change nothing. */}
+                      {surfaces.chatSlash && (
+                        <button
+                          type="button"
+                          onClick={() => setComposerEnabled(!composerEnabled)}
+                          className={cn(
+                            "grid size-7 shrink-0 place-items-center rounded-sm",
+                            composerEnabled
+                              ? "text-accent-primary hover:bg-layer-1"
+                              : "text-tertiary hover:bg-layer-1 hover:text-primary"
+                          )}
+                          aria-label={t("copilot.composer.toggle_label")}
+                          title={t("copilot.composer.toggle_label")}
+                          aria-pressed={composerEnabled}
+                          data-testid="copilot-composer-toggle"
+                        >
+                          <AtOutline className="size-4" />
+                        </button>
+                      )}
                     </div>
                     {/* Shrinks (with an ellipsis) before Send or the icons can be pushed out. */}
                     <span className="min-w-0 grow truncate text-caption-sm-regular text-tertiary">

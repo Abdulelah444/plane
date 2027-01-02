@@ -1441,7 +1441,6 @@ describe("inline surface switches", () => {
     inlineEntries: true,
     comments: true,
     createForm: true,
-    intake: true,
     chatSlash: true,
   };
 

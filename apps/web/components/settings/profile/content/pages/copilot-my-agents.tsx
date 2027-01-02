@@ -11,11 +11,12 @@ import useSWR from "swr";
 import { setToast } from "@plane/blocks/toast";
 import { useTranslation } from "@plane/i18n";
 import { AICopilotService } from "@plane/services";
-import type { TCopilotMyAgentsSettings } from "@plane/types";
+import type { TCopilotAgentRule, TCopilotAgentRunNow, TCopilotMyAgentsSettings } from "@plane/types";
 // hooks
 import { useWorkspace } from "@/hooks/store/use-workspace";
 // local imports
 import { AgentsOffBanner, SettingRow } from "@/components/copilot/agents/agent-setting-row";
+import { AgentRuleCard } from "@/components/copilot/agents/agent-rule-card";
 import { CopilotReadyAgents } from "./copilot-ready-agents";
 
 const copilotService = new AICopilotService();
@@ -28,6 +29,9 @@ const copilotService = new AICopilotService();
  * devices, and none of them can widen what the workspace allows — if an admin
  * has switched agents off, the banner says so rather than leaving the switches
  * looking like they do something.
+ *
+ * Below the switches: the agents this person added, each as a card they can
+ * pause, test with "Run now" or delete. Before this there was no list at all.
  */
 export const CopilotMyAgentsSettings = observer(function CopilotMyAgentsSettings() {
   const { t } = useTranslation();
@@ -35,6 +39,10 @@ export const CopilotMyAgentsSettings = observer(function CopilotMyAgentsSettings
   const slug = currentWorkspace?.slug;
   const key = slug ? `COPILOT_MY_AGENTS_${slug}` : null;
   const { data, mutate, isLoading } = useSWR(key, () => copilotService.getMyAgentsSettings(slug as string));
+  const rulesKey = slug ? `COPILOT_MY_AGENT_RULES_${slug}` : null;
+  const { data: rulesData, mutate: mutateRules } = useSWR(rulesKey, () =>
+    copilotService.listCopilotAgentRules(slug as string)
+  );
   const [settings, setSettings] = useState<TCopilotMyAgentsSettings | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -64,6 +72,39 @@ export const CopilotMyAgentsSettings = observer(function CopilotMyAgentsSettings
   if (isLoading || !settings) {
     return <div className="py-6 text-body-sm-regular text-tertiary">{t("copilot.agents.loading")}</div>;
   }
+
+  // An admin's list also holds the workspace's shared agents; "mine" is only
+  // the personal ones.
+  const myRules = (rulesData?.rules ?? []).filter((rule) => rule.kind === "personal");
+
+  const reportError = (error: unknown) =>
+    setToast({
+      type: "error",
+      title: t("copilot.agents.error_title"),
+      message: (error as { error?: string })?.error ?? t("copilot.agents.error_save"),
+    });
+
+  const setPaused = async (rule: TCopilotAgentRule, paused: boolean) => {
+    try {
+      await copilotService.updateCopilotAgentRule(slug, rule.id, { pause: paused });
+      await mutateRules();
+    } catch (error) {
+      reportError(error);
+    }
+  };
+
+  const removeRule = async (rule: TCopilotAgentRule) => {
+    if (!window.confirm(t("copilot.agents.mine_delete_confirm", { name: rule.name }))) return;
+    try {
+      await copilotService.deleteCopilotAgentRule(slug, rule.id);
+      await mutateRules();
+    } catch (error) {
+      reportError(error);
+    }
+  };
+
+  const runNow = (rule: TCopilotAgentRule): Promise<TCopilotAgentRunNow> =>
+    copilotService.runCopilotAgentNow(slug, rule.id);
 
   return (
     <div className="flex flex-col gap-2" data-testid="my-agents-settings">
@@ -121,6 +162,25 @@ export const CopilotMyAgentsSettings = observer(function CopilotMyAgentsSettings
             <option value="notification">{t("copilot.agents.delivery_notification")}</option>
             <option value="email">{t("copilot.agents.delivery_email")}</option>
           </select>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2" data-testid="my-agents-list">
+        <h4 className="text-body-sm-medium text-primary">{t("copilot.agents.mine_list_title")}</h4>
+        {rulesData && myRules.length === 0 && (
+          <p className="text-caption-sm-regular text-tertiary">{t("copilot.agents.mine_list_empty")}</p>
+        )}
+        <div className="flex flex-col gap-3">
+          {myRules.map((rule) => (
+            <AgentRuleCard
+              key={rule.id}
+              rule={rule}
+              canEdit
+              onPause={setPaused}
+              onDelete={removeRule}
+              onRunNow={runNow}
+            />
+          ))}
         </div>
       </div>
 

@@ -112,9 +112,9 @@ class TestInlineSurfaces:
         assert effective_copilot_settings(other, workspace)["workspace"]["surfaces"]["comments"]["enabled"] is True
 
     def test_the_person_is_told_they_switched_it_off(self, workspace, create_user):
-        _row(create_user, intake_enabled=False)
+        _row(create_user, chat_slash_enabled=False)
 
-        entry = effective_copilot_settings(create_user, workspace)["workspace"]["surfaces"]["intake"]
+        entry = effective_copilot_settings(create_user, workspace)["workspace"]["surfaces"]["chat_slash"]
 
         assert entry["blocked_by"] == "personal"
         assert entry["workspace_enabled"] is True

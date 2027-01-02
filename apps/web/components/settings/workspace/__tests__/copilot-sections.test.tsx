@@ -36,7 +36,6 @@ const surface = (overrides: Record<string, unknown> = {}) => ({
   inline_entries: true,
   comments: true,
   create_form: true,
-  intake: true,
   chat_slash: true,
   ...overrides,
 });
@@ -128,7 +127,7 @@ describe("WorkspaceInlineAISection", () => {
       <WorkspaceInlineAISection workspaceSlug="ws" isAdmin surfaces={surface()} explanations={{}} onSaved={onSaved} />
     );
 
-    await user.click(screen.getByLabelText("Help with intake requests"));
+    await user.click(screen.getByLabelText("At-mentions and slash commands"));
     await user.click(screen.getByText("Save inline AI"));
 
     expect(onSaved).not.toHaveBeenCalled();
@@ -184,9 +183,35 @@ describe("WorkspaceBudgetsSection", () => {
     await user.type(field, "0");
     await user.click(screen.getByText("Save usage limits"));
 
-    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
-      budgets: expect.objectContaining({ user_token_budget: null }),
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith(
+      "ws",
+      expect.objectContaining({
+        budgets: expect.objectContaining({ user_token_budget: null }),
+      })
+    );
+  });
+
+  it("saves the agents' own daily cap with the other two", async () => {
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    service.updateWorkspaceAgentSettings.mockResolvedValue({
+      budgets: budgets(),
+      agent_daily_tokens: 5000,
     });
+    render(
+      <WorkspaceBudgetsSection workspaceSlug="ws" isAdmin budgets={budgets()} agentBudget={null} onSaved={onSaved} />
+    );
+
+    const field = screen.getByTestId("budget-agents") as HTMLInputElement;
+    expect(field.value).toBe("0");
+    await user.type(field, "5000");
+    await user.click(screen.getByText("Save usage limits"));
+
+    expect(service.updateWorkspaceAgentSettings).toHaveBeenCalledWith("ws", {
+      budgets: { workspace_token_budget: null, user_token_budget: null },
+      agent_daily_tokens: 5000,
+    });
+    expect(onSaved).toHaveBeenCalledWith(budgets(), 5000);
   });
 });
 

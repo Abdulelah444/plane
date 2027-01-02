@@ -360,6 +360,11 @@ export const coreRoutes: RouteConfigEntry[] = [
               ":workspaceSlug/settings/projects/:projectId/templates",
               "./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/templates/page.tsx"
             ),
+            // Project Agents (how the copilot and its agents run in this project)
+            route(
+              ":workspaceSlug/settings/projects/:projectId/agents",
+              "./(all)/[workspaceSlug]/(settings)/settings/projects/[projectId]/agents/page.tsx"
+            ),
           ]),
         ]),
       ]),

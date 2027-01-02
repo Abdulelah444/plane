@@ -57,6 +57,29 @@ def project_indexed(project) -> bool:
     return _flag(project, PROJECT_INDEX_KEY, True)
 
 
+def projects_out_of_meaning_search():
+    """The ids of the projects a project admin left out of search by meaning.
+
+    Both stored shapes are matched: ``{"index": {"enabled": false}}`` and the
+    bare ``{"index": false}`` that :func:`_flag` also accepts. Readers exclude
+    these ids from a ``CopilotEmbedding`` queryset. A positive match, never a
+    negated one: a project with no ``index`` key compares as NULL, and
+    ``NOT (NULL OR NULL)`` would drop every row of a project that never chose.
+    """
+    from django.db.models import Q
+
+    from plane.db.models import Project
+
+    opted_out = Q(ai_settings__index__enabled=False) | Q(ai_settings__index=False)
+    return list(Project.objects.filter(opted_out).values_list("id", flat=True))
+
+
+def exclude_out_of_meaning_search(rows):
+    """``rows`` (a ``CopilotEmbedding`` queryset) without opted-out projects' rows."""
+    excluded = projects_out_of_meaning_search()
+    return rows.exclude(project_id__in=excluded) if excluded else rows
+
+
 def store_project_copilot_enabled(project, enabled: bool) -> None:
     """Save the project's copilot switch, leaving every other key untouched."""
     from plane.db.models import Project

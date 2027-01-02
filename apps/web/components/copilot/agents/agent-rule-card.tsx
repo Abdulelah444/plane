@@ -18,7 +18,8 @@ type Props = {
   /** This caller may pause, edit, delete and test this rule. */
   canEdit: boolean;
   onPause: (rule: TCopilotAgentRule, paused: boolean) => Promise<void> | void;
-  onEdit: (rule: TCopilotAgentRule) => void;
+  /** Opens the rule's editor; when absent there is no editor to open, so no Edit button. */
+  onEdit?: (rule: TCopilotAgentRule) => void;
   onDelete: (rule: TCopilotAgentRule) => Promise<void> | void;
   /** "Run now": the server answers with what it would suggest, saving nothing. */
   onRunNow: (rule: TCopilotAgentRule) => Promise<TCopilotAgentRunNow>;
@@ -104,13 +105,15 @@ export const AgentRuleCard = observer(function AgentRuleCard(props: Props) {
               }}
               loading={busy === "pause"}
             />
-            <Button
-              variant="secondary"
-              size="sm"
-              stretch="auto"
-              label={t("copilot.agents.edit")}
-              onClick={() => onEdit(rule)}
-            />
+            {onEdit && (
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                label={t("copilot.agents.edit")}
+                onClick={() => onEdit(rule)}
+              />
+            )}
             <Button
               variant="secondary"
               size="sm"

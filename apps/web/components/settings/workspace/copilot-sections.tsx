@@ -10,6 +10,7 @@ import useSWR from "swr";
 // plane imports
 import { Button } from "@makeplane/propel/components/button";
 import { setToast } from "@plane/blocks/toast";
+import { useTranslation } from "@plane/i18n";
 import { AICopilotService } from "@plane/services";
 import type { TCopilotBudgets, TCopilotSafetySettings, TVersionHistorySettings } from "@plane/types";
 // local imports
@@ -37,7 +38,6 @@ const SURFACE_LABELS: Record<string, string> = {
   inline_entries: "Ask copilot buttons on screens",
   comments: "Helping write comments",
   create_form: "Suggestions on the new-item form",
-  intake: "Help with intake requests",
   chat_slash: "At-mentions and slash commands",
 };
 
@@ -278,20 +278,35 @@ export const WorkspaceSafetySection = observer(function WorkspaceSafetySection({
 });
 
 /**
- * The workspace admin's daily token caps: the whole workspace, and each person.
+ * The workspace admin's daily token caps: the whole workspace, each person,
+ * and (on its own ceiling) the background agents. One section, one save.
  */
 export const WorkspaceBudgetsSection = observer(function WorkspaceBudgetsSection({
   workspaceSlug,
   isAdmin,
   budgets,
+  agentBudget = null,
   onSaved,
-}: Props & { budgets: TCopilotBudgets; onSaved: (next: TCopilotBudgets) => void }) {
-  const [draft, setDraft] = useState<TCopilotBudgets | null>(null);
+}: Props & {
+  budgets: TCopilotBudgets;
+  /** The separate daily ceiling for background agents (``null`` = no ceiling). */
+  agentBudget?: number | null;
+  onSaved: (next: TCopilotBudgets, agentBudget: number | null) => void;
+}) {
+  const { t } = useTranslation();
+  // ``null`` draft means "unchanged"; the agent cap is edited in the same draft.
+  const [draft, setDraft] = useState<{ budgets: TCopilotBudgets; agent: number | null } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const value = draft ?? budgets;
+  const value = draft?.budgets ?? budgets;
+  const agentValue = draft?.agent ?? agentBudget;
   const set = (key: keyof TCopilotBudgets, next: number) =>
-    setDraft((previous) => ({ ...(previous ?? budgets), [key]: next > 0 ? next : null }));
+    setDraft((previous) => ({
+      budgets: { ...(previous?.budgets ?? budgets), [key]: next > 0 ? next : null },
+      agent: previous?.agent ?? agentBudget,
+    }));
+  const setAgent = (next: number) =>
+    setDraft((previous) => ({ budgets: previous?.budgets ?? budgets, agent: next > 0 ? next : null }));
 
   const save = async () => {
     if (draft === null) return;
@@ -299,11 +314,12 @@ export const WorkspaceBudgetsSection = observer(function WorkspaceBudgetsSection
     try {
       const response = await copilotService.updateWorkspaceAgentSettings(workspaceSlug, {
         budgets: {
-          workspace_token_budget: draft.workspace_token_budget,
-          user_token_budget: draft.user_token_budget,
+          workspace_token_budget: draft.budgets.workspace_token_budget,
+          user_token_budget: draft.budgets.user_token_budget,
         },
+        agent_daily_tokens: draft.agent,
       });
-      onSaved(response?.budgets ?? draft);
+      onSaved(response?.budgets ?? draft.budgets, response?.agent_daily_tokens ?? draft.agent);
       setDraft(null);
       setToast({ type: "success", title: "Saved", message: "Usage budgets updated." });
     } catch {
@@ -340,6 +356,15 @@ export const WorkspaceBudgetsSection = observer(function WorkspaceBudgetsSection
           max={100000000}
           onChange={(next) => set("user_token_budget", next)}
           testId="budget-user"
+        />
+        <NumberField
+          label={t("copilot.agents.budget_label")}
+          hint={t("copilot.agents.budget_hint")}
+          value={budgetAsNumber(agentValue)}
+          min={0}
+          max={100000000}
+          onChange={setAgent}
+          testId="budget-agents"
         />
       </div>
       {isAdmin && draft !== null && (

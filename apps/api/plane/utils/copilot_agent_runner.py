@@ -534,8 +534,25 @@ def advance_schedule(rule, *, now: Optional[datetime] = None) -> Optional[dateti
     return nxt
 
 
+# The shipped digest: the one schedule rule whose owner picks the hour.
+DIGEST_BUILTIN = "weekly_digest"
+
+
+def schedule_due_at(rule) -> Optional[datetime]:
+    """When ``rule``'s next scheduled run is due.
+
+    A digest's owner may have chosen a time of day in "My agents"; the run is
+    then due at that time on the cron's own day, not at the cron's hour.
+    """
+    if getattr(rule, "builtin_key", "") == DIGEST_BUILTIN:
+        from plane.utils.copilot_agent_builtins import next_digest_time
+
+        return next_digest_time(rule)
+    return rule.next_run_at
+
+
 def due_schedule_rules(*, now: Optional[datetime] = None, limit: int = 200) -> list[CopilotAgentRule]:
-    """Enabled schedule rules whose stored ``next_run_at`` has arrived.
+    """Enabled schedule rules whose due time (:func:`schedule_due_at`) has arrived.
 
     A schedule rule with no ``next_run_at`` (saved before this card, or written
     directly) is given one from its cron first, so its first chance to run is
@@ -554,7 +571,8 @@ def due_schedule_rules(*, now: Optional[datetime] = None, limit: int = 200) -> l
     for rule in queryset:
         if rule.next_run_at is None:
             advance_schedule(rule, now=now)
-        if rule.next_run_at is not None and rule.next_run_at <= now:
+        due_at = schedule_due_at(rule)
+        if due_at is not None and due_at <= now:
             due.append(rule)
     return due
 
