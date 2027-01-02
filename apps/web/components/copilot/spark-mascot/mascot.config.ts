@@ -145,9 +145,10 @@ export const DEFAULT_MASCOT_CONFIG: MascotConfig = {
   reducedMotion: false,
   formations: true,
   size: 80,
-  quips: "canned",
+  quips: "ai",
   quipPersonality: "dry, sharp, affectionately cheeky — never mean",
-  quipEndpoint: "",
-  quipModel: "",
+  // the homelab LiteLLM; when empty, or on any failure, quips fall back to canned
+  quipEndpoint: "http://192.168.88.25:4000/v1/chat/completions",
+  quipModel: "deepseek-v4.1-flash",
   quipKey: "",
 };

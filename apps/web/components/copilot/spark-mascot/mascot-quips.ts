@@ -47,13 +47,16 @@ export function quipSystemPrompt(personality: string): string {
 export async function aiQuip(state: MascotState, config: MascotConfig): Promise<string | null> {
   const endpoint = config.quipEndpoint?.trim();
   if (!endpoint) return null;
+  // the key can come from the build (VITE_SPARK_QUIP_KEY) when the user has
+  // not typed one, so a fresh install works without pasting anything
+  const key = config.quipKey || import.meta.env.VITE_SPARK_QUIP_KEY || "";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
   try {
     const res = await fetch(endpoint, {
       method: "POST",
       signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...(config.quipKey ? { Authorization: `Bearer ${config.quipKey}` } : {}) },
+      headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
       body: JSON.stringify({
         model: config.quipModel || "default",
         max_tokens: 40,
