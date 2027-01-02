@@ -16,6 +16,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from freezegun import freeze_time
 
 from plane.db.models import (
     Cycle,
@@ -272,22 +273,25 @@ class TestAggregateWorkItems:
 
     @pytest.mark.django_db
     def test_a_time_series_buckets_by_interval(self, workspace, project, create_user, states):
-        for days_ago in (1, 2, 40):
-            issue = _issue(project, create_user, f"Done {days_ago}", state=states["completed"])
-            issue.completed_at = timezone.now() - timedelta(days=days_ago)
-            issue.save()
+        # "1 and 2 days ago" share a month only when today is past the 2nd, so
+        # the clock is pinned mid-month: otherwise this fails on the 1st and 2nd.
+        with freeze_time("2026-06-15T12:00:00Z"):
+            for days_ago in (1, 2, 40):
+                issue = _issue(project, create_user, f"Done {days_ago}", state=states["completed"])
+                issue.completed_at = timezone.now() - timedelta(days=days_ago)
+                issue.save()
 
-        result = run_read_tool(
-            create_user,
-            workspace.slug,
-            "aggregate_work_items",
-            {
-                "project_id": str(project.id),
-                "group_by": "state_group",
-                "date_field": "completed_at",
-                "interval": "month",
-            },
-        )
+            result = run_read_tool(
+                create_user,
+                workspace.slug,
+                "aggregate_work_items",
+                {
+                    "project_id": str(project.id),
+                    "group_by": "state_group",
+                    "date_field": "completed_at",
+                    "interval": "month",
+                },
+            )
         assert "error" not in result, result
         assert "series" in result
         # Two buckets: this month (1 and 2 days ago) and last month (40 days ago).
