@@ -6,14 +6,22 @@
  *
  * One persistent particle field; every visual parameter (color, radius,
  * swirl, energy, pulse, emission, rise, jitter) is interpolated each frame,
- * so states morph into each other instead of cutting. Work intensity
- * scales the pulse, so heavy work pulses harder while it runs.
+ * so states morph into each other instead of cutting. Work intensity scales
+ * the pulse, so heavy work pulses harder while it runs.
+ *
+ * Life on top of the state machine:
+ *  - idle life: a periodic shimmer ripples through the field so idle never
+ *    reads as a loop
+ *  - deep work: thinking for a long time settles into a slower, heavier rhythm
+ *  - choreography: entering/leaving a reaction bursts outward or regathers
+ *  - pointer: particles lean toward the cursor, a press kicks them outward,
+ *    and dragging leaves a comet-like wake
  */
 
 import type { MascotConfig } from "./mascot.config";
 import { DEFAULT_MASCOT_CONFIG } from "./mascot.config";
 
-export type MascotState = "idle" | "thinking" | "typing" | "success" | "error";
+export type MascotState = "idle" | "thinking" | "typing" | "success" | "error" | "attention";
 
 type RGB = [number, number, number];
 
@@ -107,7 +115,29 @@ const BASE: Record<MascotState, Omit<Params, "c">> = {
     jitter: 1,
     ring: 0,
   },
+  // the copilot needs you: an approval or a suggestion is waiting. Amber and
+  // slow, so it reads as a nudge rather than an alarm (that is error's job).
+  attention: {
+    radius: 0.9,
+    swirl: 0.5,
+    energy: 0.7,
+    amp: 0.18,
+    freq: 0.6,
+    core: 1.0,
+    emit: 0.15,
+    rise: 0,
+    jitter: 0,
+    ring: 1,
+  },
 };
+
+const ATTENTION_FALLBACK = "#f59e0b";
+/** seconds of thinking before the deep-work rhythm starts / is fully in */
+const DEEP_WORK_AFTER_S = 10;
+const DEEP_WORK_RAMP_S = 4;
+/** seconds between idle shimmers */
+const SHIMMER_PERIOD_S = 9;
+const SHIMMER_LEN_S = 1.8;
 
 const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -153,6 +183,21 @@ export class SparkEngine {
   private tintCtx: CanvasRenderingContext2D | null = null;
   private tintKey = "";
 
+  // ---- life ----
+  private lastState: MascotState = "idle";
+  private stateSince = 0;
+  /** 0..1 strength of the current idle shimmer */
+  private shimmer = 0;
+  /** press / reaction impulse, decays */
+  private kick = 0;
+  /** choreographed burst (+, outward) or regather (−, inward), decays */
+  private impulse = 0;
+  /** pointer position in canvas px, and an eased 0..1 presence */
+  private pointer: { x: number; y: number } | null = null;
+  private pointerIn = 0;
+  /** launcher drag velocity, px/s (set each frame by the host) */
+  private dragV = { x: 0, y: 0 };
+
   constructor(config: MascotConfig = DEFAULT_MASCOT_CONFIG) {
     this.config = config;
     this.cur = this.paramsFor("idle", 0);
@@ -187,10 +232,29 @@ export class SparkEngine {
     if (countChanged) this.initParticles();
   }
 
+  // ---- interaction (the host wires these to pointer / drag events) ----
+
+  /** Pointer position relative to the canvas, or null when it leaves. */
+  setPointer(x: number | null, y: number | null): void {
+    this.pointer = x === null || y === null ? null : { x, y };
+  }
+
+  /** A press: particles kick outward and brighten briefly. */
+  press(): void {
+    if (this.config.reducedMotion) return;
+    this.kick = 1;
+  }
+
+  /** Launcher drag velocity in px/s — outer particles lag behind it (a wake). */
+  setMotion(vx: number, vy: number): void {
+    this.dragV.x = vx;
+    this.dragV.y = vy;
+  }
+
   private colorFor(state: MascotState): RGB {
     const { colors, colorShiftStrength } = this.config;
     const idle = hexToRgb(colors.idle);
-    const target = hexToRgb(colors[state] ?? colors.idle);
+    const target = hexToRgb(colors[state] ?? (state === "attention" ? ATTENTION_FALLBACK : colors.idle));
     const t = clamp(colorShiftStrength, 0, 1);
     return [lerp(idle[0], target[0], t), lerp(idle[1], target[1], t), lerp(idle[2], target[2], t)];
   }
@@ -224,8 +288,26 @@ export class SparkEngine {
       p.core = lerp(1.1, 1.4, i);
       p.emit = lerp(0.5, 0.95, i);
       p.radius = lerp(0.95, 1.05, i);
+    } else if (state === "thinking") {
+      // deep work: after a while the frantic spin settles into a slow, heavy
+      // rhythm, so a long think never reads as "stuck"
+      const deep = clamp((this.time - this.stateSince - DEEP_WORK_AFTER_S) / DEEP_WORK_RAMP_S, 0, 1);
+      p.freq = lerp(p.freq, 0.45, deep);
+      p.swirl *= 1 - 0.35 * deep;
+      p.energy *= 1 - 0.15 * deep;
+      p.radius = lerp(p.radius, 0.72, deep);
     } else if (state === "idle") {
-      p.energy = base.energy * (0.4 + (0.6 * clamp(cfg.liveliness, 0, 2)) / 1);
+      const liv = clamp(cfg.liveliness, 0, 2);
+      p.energy = base.energy * (0.4 + 0.6 * liv);
+      // idle life: every few seconds a shimmer ripples out through the field
+      const cycle = this.time % SHIMMER_PERIOD_S;
+      this.shimmer = cycle < SHIMMER_LEN_S ? Math.sin((Math.PI * cycle) / SHIMMER_LEN_S) : 0;
+      if (cfg.reducedMotion) this.shimmer = 0;
+      p.energy *= 1 + 0.45 * this.shimmer * Math.min(liv, 1.5);
+      p.swirl *= 1 + 0.6 * this.shimmer;
+      p.amp += 0.06 * this.shimmer;
+    } else {
+      this.shimmer = 0;
     }
 
     if (cfg.reducedMotion) {
@@ -241,6 +323,26 @@ export class SparkEngine {
   /** Advance the simulation and ease the current params toward the target. */
   update(dt: number, state: MascotState, intensity: number): void {
     this.time += Math.min(dt, 0.05);
+    if (state !== this.lastState) {
+      // choreography: a reaction bursts outward; leaving one regathers the
+      // scattered/bloomed particles back into the idle field
+      this.impulse =
+        state === "success"
+          ? 0.55
+          : state === "error"
+            ? 0.8
+            : state === "attention"
+              ? 0.3
+              : this.lastState === "success" || this.lastState === "error"
+                ? -0.45
+                : 0;
+      this.lastState = state;
+      this.stateSince = this.time;
+    }
+    this.kick *= Math.exp(-dt * 4);
+    this.impulse *= Math.exp(-dt * (this.impulse > 0 ? 2.2 : 3.5));
+    this.pointerIn = lerp(this.pointerIn, this.pointer ? 1 : 0, 1 - Math.exp(-dt * 8));
+
     const target = this.paramsFor(state, intensity);
     const isReaction = state === "success" || state === "error";
     // reactions settle over decayTime; ordinary morphs over transitionSpeed
@@ -293,6 +395,9 @@ export class SparkEngine {
     const glow = clamp(cfg.glow, 0.3, 2);
     const sizeScale = clamp(cfg.particleSize, 0.5, 3);
     const trailN = Math.max(1, Math.round(clamp(cfg.trailLength, 0, 2) * 2));
+    const impulse = this.kick * 0.35 + this.impulse * 0.45;
+    const wakeX = this.dragV.x * 0.02 * scale;
+    const wakeY = this.dragV.y * 0.02 * scale;
 
     ctx.clearRect(0, 0, w, h);
     this.ensureTinted(P.c);
@@ -300,7 +405,11 @@ export class SparkEngine {
     ctx.globalCompositeOperation = "lighter";
     for (const p of this.particles) {
       const ang = p.ang + t * p.spd * P.swirl * (0.5 + P.energy);
-      const rad = p.r * P.radius * maxR * (1 + P.amp * 0.7 * Math.sin(2 * Math.PI * P.freq * t + p.ph));
+      let rad = p.r * P.radius * maxR * (1 + P.amp * 0.7 * Math.sin(2 * Math.PI * P.freq * t + p.ph));
+      // idle shimmer: a ripple travelling out through the field
+      if (this.shimmer > 0.01) rad += Math.sin(t * 6 - p.r * 7) * this.shimmer * 6 * scale;
+      // press / reaction impulse: outward burst (+) or regather (−)
+      rad *= 1 + impulse * p.r;
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
       let x = cx + ca * rad;
@@ -314,8 +423,23 @@ export class SparkEngine {
       // jitter (error)
       x += Math.sin(t * 15 + p.ph) * P.jitter * 5 * scale;
       y += Math.cos(t * 13 + p.ph) * P.jitter * 5 * scale;
+      // drag wake: the outer particles trail behind the motion
+      x -= wakeX * p.r;
+      y -= wakeY * p.r;
+      // pointer lean: particles near the cursor are drawn toward it
+      if (this.pointer && this.pointerIn > 0.01) {
+        const pull = this.pointerIn * 0.14 * p.r;
+        x += (this.pointer.x - x) * pull;
+        y += (this.pointer.y - y) * pull;
+      }
 
-      const inten = (0.12 + 0.3 * p.cc) * (1 - 0.55 * p.r) * P.energy * pulse * glow;
+      const inten =
+        (0.12 + 0.3 * p.cc) *
+        (1 - 0.55 * p.r) *
+        P.energy *
+        pulse *
+        glow *
+        (1 + Math.abs(impulse) * 0.4);
       // trail along the tangential motion direction
       const tx = -sa;
       const ty = ca * 0.92;
@@ -333,13 +457,14 @@ export class SparkEngine {
       }
     }
 
-    // thinking ring
+    // orbit ring (thinking: fast violet; attention: a slow amber halo)
     if (P.ring > 0.05) {
-      const rr = maxR * P.radius * 0.8;
+      const rr = maxR * P.radius * (this.lastState === "attention" ? 1.08 : 0.8);
       const s = 2.6 * sizeScale * scale;
-      ctx.globalAlpha = clamp(0.3 * P.ring * glow, 0, 1);
+      const speed = this.lastState === "attention" ? 0.12 : 0.35;
+      ctx.globalAlpha = clamp((this.lastState === "attention" ? 0.45 : 0.3) * P.ring * glow * (0.7 + 0.3 * Math.sin(t * 2)), 0, 1);
       for (let k = 0; k < 80; k += 1) {
-        const a = (2 * Math.PI * k) / 80 + t * 0.35;
+        const a = (2 * Math.PI * k) / 80 + t * speed;
         ctx.drawImage(this.spriteTinted, cx + Math.cos(a) * rr - s / 2, cy + Math.sin(a) * rr * 0.92 - s / 2, s, s);
       }
     }

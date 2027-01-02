@@ -119,20 +119,63 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // True from the moment a drag ends until the browser fires its click, so that
   // click is recognised as "end of a drag" and never reopens the panel.
   const justDraggedRef = useRef(false);
+  // True while the launcher is being dragged — drives the orb's comet wake.
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Springy snap-to-edge: the launcher glides to its new edge with a slight
+  // overshoot instead of teleporting. Reduced motion settles instantly.
+  const drawnRef = useRef<TCopilotLauncherPoint | null>(null);
+  drawnRef.current = drawn;
+  const springRaf = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(springRaf.current), []);
+  const springTo = useCallback(
+    (target: TCopilotLauncherPoint) => {
+      cancelAnimationFrame(springRaf.current);
+      const from = drawnRef.current;
+      if (!from || mascotConfig.reducedMotion || typeof window === "undefined") {
+        setDrawn(target);
+        return;
+      }
+      let x = from.x;
+      let y = from.y;
+      let vx = 0;
+      let vy = 0;
+      let last = performance.now();
+      const stiffness = 170;
+      const damping = 22;
+      const step = (now: number) => {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        vx += (-stiffness * (x - target.x) - damping * vx) * dt;
+        vy += (-stiffness * (y - target.y) - damping * vy) * dt;
+        x += vx * dt;
+        y += vy * dt;
+        if (Math.abs(x - target.x) < 0.5 && Math.abs(y - target.y) < 0.5 && Math.abs(vx) < 10 && Math.abs(vy) < 10) {
+          setDrawn(target);
+          return;
+        }
+        setDrawn({ x, y });
+        springRaf.current = requestAnimationFrame(step);
+      };
+      springRaf.current = requestAnimationFrame(step);
+    },
+    [mascotConfig.reducedMotion]
+  );
 
   // Persist the spot the orb was dropped at, nudged clear of the page's primary buttons.
   const settle = useCallback(
     (next: TCopilotLauncherPoint) => {
       const nudged = nudgeAwayFromPrimaryButtons(next, size);
       setBase(nudged);
-      setDrawn(nudged);
       setPoint(nudged);
+      springTo(nudged);
     },
-    [setPoint, size]
+    [setPoint, springTo, size]
   );
 
   const handlePointerDown = (e: React.PointerEvent) => {
     onCaptureTextSelection();
+    cancelAnimationFrame(springRaf.current);
     justDraggedRef.current = false;
     dragState.current = {
       pointerId: e.pointerId,
@@ -151,6 +194,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     const dy = e.clientY - state.startY;
     if (!state.moved && Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
     state.moved = true;
+    setIsDragging(true);
     // Clamped while dragging: the orb can never be dragged off screen.
     setDrawn(constrainLauncherPoint({ x: state.origin.x + dx, y: state.origin.y + dy }, size));
   };
@@ -159,6 +203,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     const state = dragState.current;
     if (!state || state.pointerId !== e.pointerId) return;
     dragState.current = null;
+    setIsDragging(false);
     if (state.moved) {
       justDraggedRef.current = true;
       settle(drawn ?? state.origin);
@@ -211,7 +256,10 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => (dragState.current = null)}
+      onPointerCancel={() => {
+        dragState.current = null;
+        setIsDragging(false);
+      }}
       onClick={handleClick}
       className={cn(
         // `fixed` + a portal into <body>: anchored to the viewport, never to the
@@ -234,7 +282,12 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
             : { right: 24, bottom: 24 }),
       }}
     >
-      <SparkMascot config={mascotConfig} className="size-full" />
+      <SparkMascot
+        config={mascotConfig}
+        className="size-full"
+        interactive
+        dragPosition={isDragging ? drawn : null}
+      />
       {working && (
         <span
           aria-hidden

@@ -26,10 +26,14 @@ export interface SparkMascotProps {
   intensity?: number;
   config?: MascotConfig;
   className?: string;
+  /** Pointer lean + press kick (wire it on the launcher, not on static previews). */
+  interactive?: boolean;
+  /** Current centre while the launcher is being dragged, else null — drives the wake. */
+  dragPosition?: { x: number; y: number } | null;
 }
 
 export function SparkMascot(props: SparkMascotProps) {
-  const { state, intensity, config = DEFAULT_MASCOT_CONFIG, className } = props;
+  const { state, intensity, config = DEFAULT_MASCOT_CONFIG, className, interactive = false, dragPosition = null } = props;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const store = useContext(StoreContext);
@@ -38,10 +42,12 @@ export function SparkMascot(props: SparkMascotProps) {
   const intensityRef = useRef<number | undefined>(intensity);
   const configRef = useRef<MascotConfig>(config);
   const storeRef = useRef(store);
+  const dragRef = useRef<{ x: number; y: number } | null>(dragPosition);
   stateRef.current = state;
   intensityRef.current = intensity;
   configRef.current = config;
   storeRef.current = store;
+  dragRef.current = dragPosition;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -54,6 +60,20 @@ export function SparkMascot(props: SparkMascotProps) {
     let raf = 0;
     let w = 1;
     let h = 1;
+    // Interaction: the canvas leans toward the pointer and kicks on press.
+    // Static previews skip this (interactive=false).
+    const onMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      engine.setPointer(e.clientX - rect.left, e.clientY - rect.top);
+    };
+    const onLeave = () => engine.setPointer(null, null);
+    const onDown = () => engine.press();
+    if (interactive) {
+      canvas.addEventListener("pointermove", onMove);
+      canvas.addEventListener("pointerleave", onLeave);
+      canvas.addEventListener("pointerdown", onDown);
+    }
+    let lastDrag: { x: number; y: number; t: number } | null = null;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -77,6 +97,12 @@ export function SparkMascot(props: SparkMascotProps) {
         intensityRef.current ??
         (stateRef.current ? 0 : deriveIntensity(storeRef.current?.copilot, signals, now, configRef.current));
 
+      // drag wake: velocity from the launcher's own motion, px/s
+      const dp = dragRef.current;
+      if (dp && lastDrag && now > lastDrag.t) engine.setMotion(((dp.x - lastDrag.x) * 1000) / (now - lastDrag.t), ((dp.y - lastDrag.y) * 1000) / (now - lastDrag.t));
+      else engine.setMotion(0, 0);
+      lastDrag = dp ? { x: dp.x, y: dp.y, t: now } : null;
+
       engine.update(dt, s, i);
       engine.draw(ctx, w, h);
       raf = requestAnimationFrame(loop);
@@ -89,6 +115,9 @@ export function SparkMascot(props: SparkMascotProps) {
     return () => {
       cancelAnimationFrame(raf);
       ro?.disconnect();
+      canvas.removeEventListener("pointermove", onMove);
+      canvas.removeEventListener("pointerleave", onLeave);
+      canvas.removeEventListener("pointerdown", onDown);
     };
   }, []);
 

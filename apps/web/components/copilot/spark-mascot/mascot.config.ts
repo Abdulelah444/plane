@@ -17,6 +17,8 @@ export interface MascotColors {
   typing: string;
   success: string;
   error: string;
+  /** approval / suggestion waiting — amber by default */
+  attention: string;
 }
 
 export type MascotIntensityCurve = "linear" | "aggressive" | "logarithmic";
@@ -73,6 +75,7 @@ export const PALETTES: Record<MascotPalette, MascotColors> = {
     typing: "#fbbf24",
     success: "#34d399",
     error: "#ef4444",
+    attention: "#f59e0b",
   },
   ember: {
     idle: "#fb923c",
@@ -80,6 +83,7 @@ export const PALETTES: Record<MascotPalette, MascotColors> = {
     typing: "#fbbf24",
     success: "#4ade80",
     error: "#ef4444",
+    attention: "#fbbf24",
   },
   ocean: {
     idle: "#38bdf8",
@@ -87,6 +91,7 @@ export const PALETTES: Record<MascotPalette, MascotColors> = {
     typing: "#7dd3fc",
     success: "#2dd4bf",
     error: "#fb7185",
+    attention: "#f59e0b",
   },
   mono: {
     idle: "#e5e7eb",
@@ -94,6 +99,7 @@ export const PALETTES: Record<MascotPalette, MascotColors> = {
     typing: "#f9fafb",
     success: "#a7f3d0",
     error: "#fca5a5",
+    attention: "#fcd34d",
   },
 };
 

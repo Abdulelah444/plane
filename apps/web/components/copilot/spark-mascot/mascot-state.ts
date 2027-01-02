@@ -4,7 +4,7 @@
  *
  * Derives the mascot's state and work-intensity from the copilot store.
  *
- *  state      idle | thinking | typing | success | error
+ *  state      idle | thinking | typing | success | error | attention
  *  intensity  0..1 — from tokens/sec (streamTick), so the pulse scales
  *             with how hard the copilot is actually working.
  */
@@ -47,6 +47,12 @@ export function deriveMascotState(copilot: ICopilotStore | undefined, sig: Masco
 
   // a new turn started — reset the reaction tracker
   if (ls === "streaming") sig.lastTurnId = (last as { id?: string } | undefined)?.id ?? null;
+
+  // the copilot needs you (an approval or a suggestion is waiting) and the
+  // panel is closed — nudge, don't alarm. Once the panel is open the user is
+  // already looking at it, so the orb goes back to its ordinary state.
+  const waiting = Boolean(copilot.needsAttention) || (copilot.pendingSuggestionCount ?? 0) > 0;
+  if (waiting && !copilot.isOpen) return "attention";
 
   if (copilot.isStreaming) return "typing";
   if (copilot.isLoadingSession || ls === "streaming") return "thinking";
