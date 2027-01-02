@@ -226,7 +226,8 @@ function sampleShape(key: string, draw: (g: CanvasRenderingContext2D, S: number)
       const d = g.getImageData(0, 0, S, S).data;
       const px: number[] = [];
       for (let y = 0; y < S; y += 1)
-        for (let x = 0; x < S; x += 1) if (d[(y * S + x) * 4 + 3] > 120) px.push(((x + 0.5) / S) * 2 - 1, ((y + 0.5) / S) * 2 - 1);
+        for (let x = 0; x < S; x += 1)
+          if (d[(y * S + x) * 4 + 3] > 120) px.push(((x + 0.5) / S) * 2 - 1, ((y + 0.5) / S) * 2 - 1);
       if (px.length >= 40) {
         const r = seededRandom(11);
         out = new Float32Array(count * 2);
@@ -310,7 +311,14 @@ export class SparkEngine {
   private dragV = { x: 0, y: 0 };
 
   // ---- formations: the field gathers into a shape, holds, dissolves ----
-  private formation: { key: string; pts: Float32Array; started: number; seek: number; holdEnd: number; end: number } | null = null;
+  private formation: {
+    key: string;
+    pts: Float32Array;
+    started: number;
+    seek: number;
+    holdEnd: number;
+    end: number;
+  } | null = null;
   /** 0..1 how far the particles are pulled into the formation */
   private formationW = 0;
   private nextFormationAt = 5;
@@ -464,7 +472,8 @@ export class SparkEngine {
       this.stateSince = this.time;
       // a reaction gathers into its glyph for the length of its hold
       const glyph = STATE_GLYPHS[state];
-      if (glyph && this.config.formations && !this.config.reducedMotion) this.startFormation(`glyph:${glyph}`, (g, S) => drawGlyph(g, S, glyph), 0.45, 1.25, 1.6);
+      if (glyph && this.config.formations && !this.config.reducedMotion)
+        this.startFormation(`glyph:${glyph}`, (g, S) => drawGlyph(g, S, glyph), 0.45, 1.25, 1.6);
       else if (this.formation?.key.startsWith("glyph:")) this.endFormation(0.4);
     }
     this.updateFormation(state);
@@ -494,7 +503,13 @@ export class SparkEngine {
   }
 
   /** Begin a formation: seek for `seek` s, hold until `holdEnd`, fully released by `end`. */
-  private startFormation(key: string, draw: (g: CanvasRenderingContext2D, S: number) => void, seek: number, holdEnd: number, end: number): void {
+  private startFormation(
+    key: string,
+    draw: (g: CanvasRenderingContext2D, S: number) => void,
+    seek: number,
+    holdEnd: number,
+    end: number
+  ): void {
     const pts = sampleShape(key, draw, this.particles.length);
     if (pts.length === 0) return;
     this.formation = { key, pts, started: this.time, seek, holdEnd, end };
@@ -517,7 +532,8 @@ export class SparkEngine {
         this.formationW = 0;
         this.nextFormationAt = this.time + Math.max(4, 10 + this.rnd() * 6 - clamp(cfg.liveliness, 0, 2) * 2);
       } else {
-        this.formationW = a < f.seek ? easeOut(a / f.seek) : a < f.holdEnd ? 1 : 1 - easeIn((a - f.holdEnd) / (f.end - f.holdEnd));
+        this.formationW =
+          a < f.seek ? easeOut(a / f.seek) : a < f.holdEnd ? 1 : 1 - easeIn((a - f.holdEnd) / (f.end - f.holdEnd));
       }
       return;
     }
@@ -660,7 +676,11 @@ export class SparkEngine {
       const rr = maxR * P.radius * (this.lastState === "attention" ? 1.08 : 0.8);
       const s = 2.6 * sizeScale * scale;
       const speed = this.lastState === "attention" ? 0.12 : 0.35;
-      ctx.globalAlpha = clamp((this.lastState === "attention" ? 0.45 : 0.3) * P.ring * glow * (0.7 + 0.3 * Math.sin(t * 2)), 0, 1);
+      ctx.globalAlpha = clamp(
+        (this.lastState === "attention" ? 0.45 : 0.3) * P.ring * glow * (0.7 + 0.3 * Math.sin(t * 2)),
+        0,
+        1
+      );
       for (let k = 0; k < 80; k += 1) {
         const a = (2 * Math.PI * k) / 80 + t * speed;
         ctx.drawImage(this.spriteTinted, cx + Math.cos(a) * rr - s / 2, cy + Math.sin(a) * rr * 0.92 - s / 2, s, s);

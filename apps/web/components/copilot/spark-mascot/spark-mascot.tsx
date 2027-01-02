@@ -35,7 +35,15 @@ export interface SparkMascotProps {
 }
 
 export function SparkMascot(props: SparkMascotProps) {
-  const { state, intensity, config = DEFAULT_MASCOT_CONFIG, className, interactive = false, dragPosition = null, onStateChange } = props;
+  const {
+    state,
+    intensity,
+    config = DEFAULT_MASCOT_CONFIG,
+    className,
+    interactive = false,
+    dragPosition = null,
+    onStateChange,
+  } = props;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const store = useContext(StoreContext);
@@ -104,7 +112,11 @@ export function SparkMascot(props: SparkMascotProps) {
 
       // drag wake: velocity from the launcher's own motion, px/s
       const dp = dragRef.current;
-      if (dp && lastDrag && now > lastDrag.t) engine.setMotion(((dp.x - lastDrag.x) * 1000) / (now - lastDrag.t), ((dp.y - lastDrag.y) * 1000) / (now - lastDrag.t));
+      if (dp && lastDrag && now > lastDrag.t)
+        engine.setMotion(
+          ((dp.x - lastDrag.x) * 1000) / (now - lastDrag.t),
+          ((dp.y - lastDrag.y) * 1000) / (now - lastDrag.t)
+        );
       else engine.setMotion(0, 0);
       lastDrag = dp ? { x: dp.x, y: dp.y, t: now } : null;
 

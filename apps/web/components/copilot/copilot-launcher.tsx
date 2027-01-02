@@ -138,39 +138,42 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
     window.clearTimeout(quipTimer.current);
     quipTimer.current = window.setTimeout(() => setQuip(null), 4500);
   }, []);
-  const handleStateChange = useCallback((s: MascotState) => {
-    const cfg = mascotConfigRef.current;
-    if (cfg.quips === "off" || document.hidden) return;
-    const q = quipRef.current;
-    const now = Date.now();
-    const isReaction = s === "success" || s === "error" || s === "attention";
-    if (!isReaction && (s === "idle" ? now - q.lastAt < 90_000 : Math.random() > 0.25)) return;
-    if (now - q.lastAt < (isReaction ? 20_000 : 60_000)) return;
-    q.lastAt = now;
-    const say = (text: string) => {
-      q.lastText = text;
-      showQuip(text);
-    };
-    const canned = () => say(pickCanned(s, q.lastText));
-    if (cfg.quips !== "ai" || !cfg.quipEndpoint.trim()) {
-      canned();
-      return;
-    }
-    const key = s;
-    const known = q.cache.get(key) ?? [];
-    if (known.length >= 4 && Math.random() < 0.6) {
-      say(known[Math.floor(Math.random() * known.length)]);
-      return;
-    }
-    void aiQuip(s, cfg).then((text) => {
-      if (!text) {
+  const handleStateChange = useCallback(
+    (s: MascotState) => {
+      const cfg = mascotConfigRef.current;
+      if (cfg.quips === "off" || document.hidden) return;
+      const q = quipRef.current;
+      const now = Date.now();
+      const isReaction = s === "success" || s === "error" || s === "attention";
+      if (!isReaction && (s === "idle" ? now - q.lastAt < 90_000 : Math.random() > 0.25)) return;
+      if (now - q.lastAt < (isReaction ? 20_000 : 60_000)) return;
+      q.lastAt = now;
+      const say = (text: string) => {
+        q.lastText = text;
+        showQuip(text);
+      };
+      const canned = () => say(pickCanned(s, q.lastText));
+      if (cfg.quips !== "ai" || !cfg.quipEndpoint.trim()) {
         canned();
         return;
       }
-      q.cache.set(key, [...known, text].slice(-8));
-      say(text);
-    });
-  }, [showQuip]);
+      const key = s;
+      const known = q.cache.get(key) ?? [];
+      if (known.length >= 4 && Math.random() < 0.6) {
+        say(known[Math.floor(Math.random() * known.length)]);
+        return;
+      }
+      void aiQuip(s, cfg).then((text) => {
+        if (!text) {
+          canned();
+          return;
+        }
+        q.cache.set(key, [...known, text].slice(-8));
+        say(text);
+      });
+    },
+    [showQuip]
+  );
 
   // Springy snap-to-edge: the launcher glides to its new edge with a slight
   // overshoot instead of teleporting. Reduced motion settles instantly.
@@ -347,7 +350,7 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
           aria-hidden
           data-testid="copilot-launcher-quip"
           className={cn(
-            "pointer-events-none absolute bottom-full z-50 mb-2 max-w-[14rem] whitespace-normal rounded-lg border border-subtle bg-layer-1 px-2 py-1 text-left text-caption-xs-regular text-secondary",
+            "pointer-events-none absolute bottom-full z-50 mb-2 max-w-[14rem] rounded-lg border border-subtle bg-layer-1 px-2 py-1 text-left text-caption-xs-regular whitespace-normal text-secondary",
             // grow away from the nearest screen edge
             quipGrowsLeft ? "right-0" : "left-0"
           )}

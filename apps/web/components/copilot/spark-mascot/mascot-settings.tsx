@@ -43,7 +43,7 @@ function Slider({ label, value, min, max, step, onChange }: SliderProps) {
         step={step}
         value={value}
         onChange={(event: ChangeEvent<{ value: string }>) => onChange(Number(event.target.value))}
-        className="w-20 accent-accent-primary"
+        className="accent-accent-primary w-20"
       />
       <span className="w-8 shrink-0 text-right tabular-nums">{value}</span>
     </label>
@@ -72,7 +72,14 @@ export function MascotSettings({ config, onChange, onReset }: Props) {
         onChange={(v) => onChange({ sensitivity: v })}
       />
       <Slider label="Depth" value={config.depth} min={0} max={2} step={0.1} onChange={(v) => onChange({ depth: v })} />
-      <Slider label="Variety" value={config.variety} min={0} max={2} step={0.1} onChange={(v) => onChange({ variety: v })} />
+      <Slider
+        label="Variety"
+        value={config.variety}
+        min={0}
+        max={2}
+        step={0.1}
+        onChange={(v) => onChange({ variety: v })}
+      />
       <Slider
         label="Particles"
         value={config.particleCount}
@@ -100,7 +107,12 @@ export function MascotSettings({ config, onChange, onReset }: Props) {
       </label>
       <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
         <span className="w-16 shrink-0">Shapes</span>
-        <input type="checkbox" checked={config.formations} onChange={(event: ChangeEvent<{ checked: boolean }>) => onChange({ formations: event.target.checked })} className="accent-accent-primary" />
+        <input
+          type="checkbox"
+          checked={config.formations}
+          onChange={(event: ChangeEvent<{ checked: boolean }>) => onChange({ formations: event.target.checked })}
+          className="accent-accent-primary"
+        />
       </label>
       <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
         <span className="w-16 shrink-0">Quips</span>

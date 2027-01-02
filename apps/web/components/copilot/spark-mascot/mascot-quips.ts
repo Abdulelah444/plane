@@ -13,11 +13,31 @@ import type { MascotConfig } from "./mascot.config";
 import type { MascotState } from "./spark-engine";
 
 export const CANNED_QUIPS: Record<MascotState, string[]> = {
-  idle: ["Still here. Judging silently.", "Nothing to do? Fine. I'll wait.", "Press me when you need me.", "Idling at full brightness."],
-  thinking: ["Thinking. Give me a second.", "Running the numbers.", "Hold on, something's cooking.", "Quiet. I'm being clever."],
-  typing: ["Writing. Don't rush me.", "Typing as fast as the model allows.", "Words are coming. Promise.", "Drafting. Gently."],
+  idle: [
+    "Still here. Judging silently.",
+    "Nothing to do? Fine. I'll wait.",
+    "Press me when you need me.",
+    "Idling at full brightness.",
+  ],
+  thinking: [
+    "Thinking. Give me a second.",
+    "Running the numbers.",
+    "Hold on, something's cooking.",
+    "Quiet. I'm being clever.",
+  ],
+  typing: [
+    "Writing. Don't rush me.",
+    "Typing as fast as the model allows.",
+    "Words are coming. Promise.",
+    "Drafting. Gently.",
+  ],
   success: ["Done. You're welcome.", "Shipped. Barely broke anything.", "That one was easy.", "Task dissolved."],
-  error: ["That broke. Not my fault. Probably.", "I tripped. Try me again.", "Well, that was ugly. Again?", "Error. Your move."],
+  error: [
+    "That broke. Not my fault. Probably.",
+    "I tripped. Try me again.",
+    "Well, that was ugly. Again?",
+    "Error. Your move.",
+  ],
   attention: ["I need a yes or a no.", "Your call — I'm waiting.", "Psst. Decide something.", "Two buttons. Pick one."],
 };
 
@@ -69,7 +89,10 @@ export async function aiQuip(state: MascotState, config: MascotConfig): Promise<
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const text = (data.choices?.[0]?.message?.content ?? "").replace(/^["'\s]+|["'\s]+$/g, "").split("\n")[0]?.trim();
+    const text = (data.choices?.[0]?.message?.content ?? "")
+      .replace(/^["'\s]+|["'\s]+$/g, "")
+      .split("\n")[0]
+      ?.trim();
     return text ? text.slice(0, 140) : null;
   } catch {
     return null;
