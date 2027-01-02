@@ -8,7 +8,7 @@
 
 import { type ChangeEvent } from "react";
 import { PALETTES } from "./mascot.config";
-import type { MascotConfig, MascotPalette } from "./mascot.config";
+import type { MascotConfig, MascotPalette, QuipMode } from "./mascot.config";
 
 type Props = {
   config: MascotConfig;
@@ -98,6 +98,66 @@ export function MascotSettings({ config, onChange, onReset }: Props) {
           ))}
         </select>
       </label>
+      <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+        <span className="w-16 shrink-0">Shapes</span>
+        <input type="checkbox" checked={config.formations} onChange={(event: ChangeEvent<{ checked: boolean }>) => onChange({ formations: event.target.checked })} className="accent-accent-primary" />
+      </label>
+      <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+        <span className="w-16 shrink-0">Quips</span>
+        <select
+          value={config.quips}
+          onChange={(event: ChangeEvent<{ value: string }>) => onChange({ quips: event.target.value as QuipMode })}
+          className="rounded-sm border border-subtle bg-transparent px-1 py-0.5 text-secondary"
+        >
+          <option value="off">Off</option>
+          <option value="canned">Canned</option>
+          <option value="ai">AI</option>
+        </select>
+      </label>
+      {config.quips !== "off" && (
+        <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+          <span className="w-16 shrink-0">Personality</span>
+          <input
+            type="text"
+            value={config.quipPersonality}
+            onChange={(event: ChangeEvent<{ value: string }>) => onChange({ quipPersonality: event.target.value })}
+            className="w-40 rounded-sm border border-subtle bg-transparent px-1 py-0.5 text-secondary"
+          />
+        </label>
+      )}
+      {config.quips === "ai" && (
+        <>
+          <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+            <span className="w-16 shrink-0">Endpoint</span>
+            <input
+              type="text"
+              placeholder="http://192.168.88.25:4000/v1/chat/completions"
+              value={config.quipEndpoint}
+              onChange={(event: ChangeEvent<{ value: string }>) => onChange({ quipEndpoint: event.target.value })}
+              className="w-56 rounded-sm border border-subtle bg-transparent px-1 py-0.5 text-secondary"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+            <span className="w-16 shrink-0">Model</span>
+            <input
+              type="text"
+              placeholder="ds4"
+              value={config.quipModel}
+              onChange={(event: ChangeEvent<{ value: string }>) => onChange({ quipModel: event.target.value })}
+              className="w-20 rounded-sm border border-subtle bg-transparent px-1 py-0.5 text-secondary"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
+            <span className="w-16 shrink-0">Key</span>
+            <input
+              type="password"
+              value={config.quipKey}
+              onChange={(event: ChangeEvent<{ value: string }>) => onChange({ quipKey: event.target.value })}
+              className="w-24 rounded-sm border border-subtle bg-transparent px-1 py-0.5 text-secondary"
+            />
+          </label>
+        </>
+      )}
       <button
         type="button"
         onClick={onReset}

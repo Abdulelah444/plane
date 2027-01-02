@@ -143,6 +143,110 @@ const DEEP_WORK_RAMP_S = 4;
 const SHIMMER_PERIOD_S = 9;
 const SHIMMER_LEN_S = 1.8;
 
+/** Shapes the idle field gathers into. Glyph shapes depend on the OS emoji font;
+ * drawn shapes are font-independent. */
+const FORMATIONS: Record<string, (g: CanvasRenderingContext2D, S: number) => void> = {
+  // four-point concave star — the "AI spark"
+  spark: (g, S) => {
+    const c = S / 2;
+    const R = S * 0.46;
+    const r = S * 0.1;
+    g.beginPath();
+    g.moveTo(c, c - R);
+    g.quadraticCurveTo(c + r, c - r, c + R, c);
+    g.quadraticCurveTo(c + r, c + r, c, c + R);
+    g.quadraticCurveTo(c - r, c + r, c - R, c);
+    g.quadraticCurveTo(c - r, c - r, c, c - R);
+    g.fill();
+  },
+  triangle: (g, S) => {
+    g.beginPath();
+    g.moveTo(S / 2, S * 0.1);
+    g.lineTo(S * 0.9, S * 0.85);
+    g.lineTo(S * 0.1, S * 0.85);
+    g.closePath();
+    g.stroke();
+  },
+  pokeball: (g, S) => {
+    const c = S / 2;
+    const R = S * 0.42;
+    g.lineWidth = 5;
+    g.beginPath();
+    g.arc(c, c, R, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(c - R, c);
+    g.lineTo(c + R, c);
+    g.stroke();
+    g.beginPath();
+    g.arc(c, c, S * 0.1, 0, Math.PI * 2);
+    g.stroke();
+  },
+  person: (g, S) => drawEmoji(g, S, "🧍"),
+  car: (g, S) => drawEmoji(g, S, "🚗"),
+  bolt: (g, S) => drawEmoji(g, S, "⚡"),
+};
+const FORMATION_NAMES = Object.keys(FORMATIONS);
+/** Reactions gather into a glyph for their short hold. */
+const STATE_GLYPHS: Partial<Record<MascotState, string>> = { success: "✓", attention: "!", error: "×" };
+
+function drawEmoji(g: CanvasRenderingContext2D, S: number, glyph: string): void {
+  g.font = `${Math.round(S * 0.85)}px "Segoe UI Emoji","Noto Color Emoji","Apple Color Emoji",sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(glyph, S / 2, S / 2 + S * 0.03);
+}
+
+function drawGlyph(g: CanvasRenderingContext2D, S: number, glyph: string): void {
+  g.font = `bold ${Math.round(S * 0.82)}px system-ui, sans-serif`;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(glyph, S / 2, S / 2 + S * 0.03);
+}
+
+const sampleCache = new Map<string, Float32Array>();
+/** Sample `count` points from a shape's opaque pixels, normalised to −1..1. */
+function sampleShape(key: string, draw: (g: CanvasRenderingContext2D, S: number) => void, count: number): Float32Array {
+  const cached = sampleCache.get(key);
+  if (cached) return cached;
+  let out = new Float32Array(0);
+  try {
+    const S = 64;
+    const c = document.createElement("canvas");
+    c.width = S;
+    c.height = S;
+    const g = c.getContext("2d");
+    if (g) {
+      g.fillStyle = "#fff";
+      g.strokeStyle = "#fff";
+      g.lineWidth = 4;
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      draw(g, S);
+      const d = g.getImageData(0, 0, S, S).data;
+      const px: number[] = [];
+      for (let y = 0; y < S; y += 1)
+        for (let x = 0; x < S; x += 1) if (d[(y * S + x) * 4 + 3] > 120) px.push(((x + 0.5) / S) * 2 - 1, ((y + 0.5) / S) * 2 - 1);
+      if (px.length >= 40) {
+        const r = seededRandom(11);
+        out = new Float32Array(count * 2);
+        for (let i = 0; i < count; i += 1) {
+          const k = Math.floor((r() * px.length) / 2) * 2;
+          out[i * 2] = px[k];
+          out[i * 2 + 1] = px[k + 1];
+        }
+      }
+    }
+  } catch {
+    // ignore — the shape is simply skipped
+  }
+  sampleCache.set(key, out);
+  return out;
+}
+
+const easeOut = (t: number) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+const easeIn = (t: number) => Math.pow(clamp(t, 0, 1), 3);
+
 const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -204,6 +308,13 @@ export class SparkEngine {
   private pointerIn = 0;
   /** launcher drag velocity, px/s (set each frame by the host) */
   private dragV = { x: 0, y: 0 };
+
+  // ---- formations: the field gathers into a shape, holds, dissolves ----
+  private formation: { key: string; pts: Float32Array; started: number; seek: number; holdEnd: number; end: number } | null = null;
+  /** 0..1 how far the particles are pulled into the formation */
+  private formationW = 0;
+  private nextFormationAt = 5;
+  private rnd = seededRandom(7);
 
   constructor(config: MascotConfig = DEFAULT_MASCOT_CONFIG) {
     this.config = config;
@@ -351,7 +462,12 @@ export class SparkEngine {
                 : 0;
       this.lastState = state;
       this.stateSince = this.time;
+      // a reaction gathers into its glyph for the length of its hold
+      const glyph = STATE_GLYPHS[state];
+      if (glyph && this.config.formations && !this.config.reducedMotion) this.startFormation(`glyph:${glyph}`, (g, S) => drawGlyph(g, S, glyph), 0.45, 1.25, 1.6);
+      else if (this.formation?.key.startsWith("glyph:")) this.endFormation(0.4);
     }
+    this.updateFormation(state);
     this.kick *= Math.exp(-dt * 4);
     this.impulse *= Math.exp(-dt * (this.impulse > 0 ? 2.2 : 3.5));
     this.pointerIn = lerp(this.pointerIn, this.pointer ? 1 : 0, 1 - Math.exp(-dt * 8));
@@ -375,6 +491,42 @@ export class SparkEngine {
     c.rise = lerp(c.rise, target.rise, k);
     c.jitter = lerp(c.jitter, target.jitter, k);
     c.ring = lerp(c.ring, target.ring, k);
+  }
+
+  /** Begin a formation: seek for `seek` s, hold until `holdEnd`, fully released by `end`. */
+  private startFormation(key: string, draw: (g: CanvasRenderingContext2D, S: number) => void, seek: number, holdEnd: number, end: number): void {
+    const pts = sampleShape(key, draw, this.particles.length);
+    if (pts.length === 0) return;
+    this.formation = { key, pts, started: this.time, seek, holdEnd, end };
+  }
+
+  /** Start releasing now (hold over). */
+  private endFormation(release: number): void {
+    if (!this.formation) return;
+    this.formation.holdEnd = this.time;
+    this.formation.end = this.time + release;
+  }
+
+  private updateFormation(state: MascotState): void {
+    const cfg = this.config;
+    const f = this.formation;
+    if (f) {
+      const a = this.time - f.started;
+      if (a >= f.end || f.pts.length === 0) {
+        this.formation = null;
+        this.formationW = 0;
+        this.nextFormationAt = this.time + Math.max(4, 10 + this.rnd() * 6 - clamp(cfg.liveliness, 0, 2) * 2);
+      } else {
+        this.formationW = a < f.seek ? easeOut(a / f.seek) : a < f.holdEnd ? 1 : 1 - easeIn((a - f.holdEnd) / (f.end - f.holdEnd));
+      }
+      return;
+    }
+    this.formationW = 0;
+    // idle life: now and then the field gathers into a shape
+    if (state === "idle" && cfg.formations && !cfg.reducedMotion && this.time > this.nextFormationAt) {
+      const name = FORMATION_NAMES[Math.floor(this.rnd() * FORMATION_NAMES.length)];
+      this.startFormation(name, FORMATIONS[name], 1.1, 2.7, 3.7);
+    }
   }
 
   private ensureTinted(c: RGB): void {
@@ -430,7 +582,11 @@ export class SparkEngine {
     this.ensureTinted(P.c);
 
     ctx.globalCompositeOperation = "lighter";
-    for (const p of this.particles) {
+    const fw = this.formationW;
+    const fpts = this.formation?.pts ?? null;
+    const nPts = fpts ? fpts.length / 2 : 0;
+    for (let idx = 0; idx < this.particles.length; idx += 1) {
+      const p = this.particles[idx];
       // depth: near particles orbit faster, slightly wider and rounder
       const dz = (p.z - 0.5) * 2;
       const zf = 1 + depth * 0.16 * dz;
@@ -457,6 +613,12 @@ export class SparkEngine {
       // drag wake: the outer particles trail behind the motion
       x -= wakeX * p.r;
       y -= wakeY * p.r;
+      // formation: ease toward this particle's slot in the shape
+      if (fw > 0.001 && fpts && nPts > 0) {
+        const j = (idx * 7919) % nPts;
+        x = lerp(x, cx + fpts[j * 2] * maxR * 1.25, fw);
+        y = lerp(y, cy + fpts[j * 2 + 1] * maxR * 1.25, fw);
+      }
       // pointer lean: particles near the cursor are drawn toward it
       if (this.pointer && this.pointerIn > 0.01) {
         const pull = this.pointerIn * 0.14 * p.r;
@@ -477,7 +639,8 @@ export class SparkEngine {
         P.energy *
         pulse *
         glow *
-        (1 + Math.abs(impulse) * 0.4);
+        (1 + Math.abs(impulse) * 0.4) *
+        (1 + 0.35 * fw);
       const sprite = p.cls === 2 ? this.spriteWhite : p.cls === 1 ? this.spriteLight : this.spriteTinted;
       const clsSize = p.cls === 0 ? 0.8 : p.cls === 1 ? 1.35 : 1;
       // trail along the tangential motion direction
@@ -505,7 +668,8 @@ export class SparkEngine {
     }
 
     // core — brightness pulses with intensity
-    const cs = clamp(P.core * (1 + P.amp * Math.sin(2 * Math.PI * P.freq * t)) * glow, 0, 2);
+    // the core dims while a shape is held so the silhouette reads
+    const cs = clamp(P.core * (1 + P.amp * Math.sin(2 * Math.PI * P.freq * t)) * glow, 0, 2) * (1 - 0.6 * fw);
     ctx.globalAlpha = 1;
     const rgb = `${(P.c[0] * 255) | 0},${(P.c[1] * 255) | 0},${(P.c[2] * 255) | 0}`;
     drawGlow(ctx, cx, cy, Math.min(w, h) * 0.05, `rgba(255,255,255,${clamp(0.9 * cs, 0, 1)})`);

@@ -24,6 +24,8 @@ import {
 } from "./window-geometry";
 import { SparkMascot } from "./spark-mascot/spark-mascot";
 import { useMascotConfig } from "./spark-mascot/mascot-settings.store";
+import type { MascotState } from "./spark-mascot/spark-engine";
+import { aiQuip, pickCanned } from "./spark-mascot/mascot-quips";
 
 type Props = {
   /** Opens the panel; called only on a click (never after a drag). */
@@ -121,6 +123,54 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   const justDraggedRef = useRef(false);
   // True while the launcher is being dragged — drives the orb's comet wake.
   const [isDragging, setIsDragging] = useState(false);
+
+  // Quips: one short line the orb says when something happens. Reactions always
+  // get a word; quieter states only now and then — and never more than once
+  // per 20 s, so it stays charming rather than chatty.
+  const [quip, setQuip] = useState<{ text: string; key: number } | null>(null);
+  const mascotConfigRef = useRef(mascotConfig);
+  mascotConfigRef.current = mascotConfig;
+  const quipRef = useRef({ lastAt: 0, lastText: "", cache: new Map<string, string[]>() });
+  const quipTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(quipTimer.current), []);
+  const showQuip = useCallback((text: string) => {
+    setQuip({ text, key: Date.now() });
+    window.clearTimeout(quipTimer.current);
+    quipTimer.current = window.setTimeout(() => setQuip(null), 4500);
+  }, []);
+  const handleStateChange = useCallback((s: MascotState) => {
+    const cfg = mascotConfigRef.current;
+    if (cfg.quips === "off" || document.hidden) return;
+    const q = quipRef.current;
+    const now = Date.now();
+    const isReaction = s === "success" || s === "error" || s === "attention";
+    if (!isReaction && (s === "idle" ? now - q.lastAt < 90_000 : Math.random() > 0.25)) return;
+    if (now - q.lastAt < (isReaction ? 20_000 : 60_000)) return;
+    q.lastAt = now;
+    const say = (text: string) => {
+      q.lastText = text;
+      showQuip(text);
+    };
+    const canned = () => say(pickCanned(s, q.lastText));
+    if (cfg.quips !== "ai" || !cfg.quipEndpoint.trim()) {
+      canned();
+      return;
+    }
+    const key = s;
+    const known = q.cache.get(key) ?? [];
+    if (known.length >= 4 && Math.random() < 0.6) {
+      say(known[Math.floor(Math.random() * known.length)]);
+      return;
+    }
+    void aiQuip(s, cfg).then((text) => {
+      if (!text) {
+        canned();
+        return;
+      }
+      q.cache.set(key, [...known, text].slice(-8));
+      say(text);
+    });
+  }, [showQuip]);
 
   // Springy snap-to-edge: the launcher glides to its new edge with a slight
   // overshoot instead of teleporting. Reduced motion settles instantly.
@@ -231,6 +281,8 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
   // The launcher stays mounted (it fades to opacity-0 while the panel is open)
   // so its position persists and it fades back in on close.
   const working = isStreaming || isApplyingDecision;
+  // A bubble on the right half of the screen grows leftward so it never leaves the viewport.
+  const quipGrowsLeft = typeof window === "undefined" ? true : (drawn?.x ?? window.innerWidth) > window.innerWidth / 2;
   // The badge counts agent suggestions when there are any, otherwise it is the
   // chat's single "approval waiting" attention dot. A screen reader always gets
   // the fuller label.
@@ -287,7 +339,22 @@ export const CopilotLauncher = observer(function CopilotLauncher(props: Props) {
         className="size-full"
         interactive
         dragPosition={isDragging ? drawn : null}
+        onStateChange={handleStateChange}
       />
+      {quip && (
+        <span
+          key={quip.key}
+          aria-hidden
+          data-testid="copilot-launcher-quip"
+          className={cn(
+            "pointer-events-none absolute bottom-full z-50 mb-2 max-w-[14rem] whitespace-normal rounded-lg border border-subtle bg-layer-1 px-2 py-1 text-left text-caption-xs-regular text-secondary",
+            // grow away from the nearest screen edge
+            quipGrowsLeft ? "right-0" : "left-0"
+          )}
+        >
+          {quip.text}
+        </span>
+      )}
       {working && (
         <span
           aria-hidden

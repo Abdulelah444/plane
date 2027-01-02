@@ -60,6 +60,10 @@ export interface MascotConfig {
   /** 0 – 1 : how much the color changes between states (0 = one color always, 1 = full shift). */
   colorShiftStrength: number;
 
+  // ---- life ----
+  /** Idle particles now and then gather into a shape (spark, triangle, Pokéball, person, car, bolt). */
+  formations: boolean;
+
   // ---- advanced ----
   /** 200 – 1200 : particle density (quality vs perf). */
   particleCount: number;
@@ -70,7 +74,19 @@ export interface MascotConfig {
   reducedMotion: boolean;
   /** 24 – 120 : launcher orb size in px. */
   size: number;
+
+  // ---- quips ----
+  /** off = silent · canned = built-in one-liners · ai = improvised by a model. */
+  quips: QuipMode;
+  /** Personality for the quips, e.g. "dry, sharp, affectionately cheeky". */
+  quipPersonality: string;
+  /** OpenAI-compatible chat endpoint for ai quips (empty = fall back to canned). */
+  quipEndpoint: string;
+  quipModel: string;
+  quipKey: string;
 }
+
+export type QuipMode = "off" | "canned" | "ai";
 
 export const PALETTES: Record<MascotPalette, MascotColors> = {
   "cyan-violet": {
@@ -127,5 +143,11 @@ export const DEFAULT_MASCOT_CONFIG: MascotConfig = {
   intensityCurve: "linear",
   maxWorkThreshold: 40,
   reducedMotion: false,
+  formations: true,
   size: 80,
+  quips: "canned",
+  quipPersonality: "dry, sharp, affectionately cheeky — never mean",
+  quipEndpoint: "",
+  quipModel: "",
+  quipKey: "",
 };

@@ -30,10 +30,12 @@ export interface SparkMascotProps {
   interactive?: boolean;
   /** Current centre while the launcher is being dragged, else null — drives the wake. */
   dragPosition?: { x: number; y: number } | null;
+  /** Called whenever the derived state changes (the host shows a quip). */
+  onStateChange?: (state: MascotState) => void;
 }
 
 export function SparkMascot(props: SparkMascotProps) {
-  const { state, intensity, config = DEFAULT_MASCOT_CONFIG, className, interactive = false, dragPosition = null } = props;
+  const { state, intensity, config = DEFAULT_MASCOT_CONFIG, className, interactive = false, dragPosition = null, onStateChange } = props;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const store = useContext(StoreContext);
@@ -43,11 +45,13 @@ export function SparkMascot(props: SparkMascotProps) {
   const configRef = useRef<MascotConfig>(config);
   const storeRef = useRef(store);
   const dragRef = useRef<{ x: number; y: number } | null>(dragPosition);
+  const onStateChangeRef = useRef(onStateChange);
   stateRef.current = state;
   intensityRef.current = intensity;
   configRef.current = config;
   storeRef.current = store;
   dragRef.current = dragPosition;
+  onStateChangeRef.current = onStateChange;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -74,6 +78,7 @@ export function SparkMascot(props: SparkMascotProps) {
       canvas.addEventListener("pointerdown", onDown);
     }
     let lastDrag: { x: number; y: number; t: number } | null = null;
+    let lastReported: MascotState | null = null;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -103,6 +108,10 @@ export function SparkMascot(props: SparkMascotProps) {
       else engine.setMotion(0, 0);
       lastDrag = dp ? { x: dp.x, y: dp.y, t: now } : null;
 
+      if (s !== lastReported) {
+        lastReported = s;
+        onStateChangeRef.current?.(s);
+      }
       engine.update(dt, s, i);
       engine.draw(ctx, w, h);
       raf = requestAnimationFrame(loop);
