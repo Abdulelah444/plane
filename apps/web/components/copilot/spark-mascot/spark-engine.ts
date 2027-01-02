@@ -52,6 +52,10 @@ interface Particle {
   sz: number;
   /** color/brightness variance */
   cc: number;
+  /** depth 0 (far) .. 1 (near) — near particles move faster and read brighter */
+  z: number;
+  /** 0 dust · 1 ember (brighter, larger) · 2 spark (white) */
+  cls: 0 | 1 | 2;
 }
 
 const BASE: Record<MascotState, Omit<Params, "c">> = {
@@ -182,6 +186,9 @@ export class SparkEngine {
   private spriteTinted: HTMLCanvasElement;
   private tintCtx: CanvasRenderingContext2D | null = null;
   private tintKey = "";
+  private spriteLight: HTMLCanvasElement;
+  private lightCtx: CanvasRenderingContext2D | null = null;
+  private lightKey = "";
 
   // ---- life ----
   private lastState: MascotState = "idle";
@@ -207,6 +214,10 @@ export class SparkEngine {
     this.spriteTinted.width = 64;
     this.spriteTinted.height = 64;
     this.tintCtx = this.spriteTinted.getContext("2d");
+    this.spriteLight = document.createElement("canvas");
+    this.spriteLight.width = 64;
+    this.spriteLight.height = 64;
+    this.lightCtx = this.spriteLight.getContext("2d");
   }
 
   private initParticles(): void {
@@ -222,6 +233,8 @@ export class SparkEngine {
         ph: rnd() * Math.PI * 2,
         sz: 1.5 + rnd() * 1.5,
         cc: rnd(),
+        z: rnd(),
+        cls: (rnd() < 0.65 ? 0 : rnd() < 0.85 ? 1 : 2) as 0 | 1 | 2,
       });
     }
   }
@@ -366,9 +379,21 @@ export class SparkEngine {
 
   private ensureTinted(c: RGB): void {
     const key = `${(c[0] * 255) | 0},${(c[1] * 255) | 0},${(c[2] * 255) | 0}`;
-    if (key === this.tintKey) return;
-    this.tintKey = key;
-    const ctx = this.tintCtx;
+    if (key !== this.tintKey) {
+      this.tintKey = key;
+      this.tint(this.tintCtx, c);
+    }
+    // embers: the state colour lifted 55% toward white, so the field has two
+    // materials instead of one flat wash
+    const light: RGB = [lerp(c[0], 1, 0.55), lerp(c[1], 1, 0.55), lerp(c[2], 1, 0.55)];
+    const lkey = `${(light[0] * 255) | 0},${(light[1] * 255) | 0},${(light[2] * 255) | 0}`;
+    if (lkey !== this.lightKey) {
+      this.lightKey = lkey;
+      this.tint(this.lightCtx, light);
+    }
+  }
+
+  private tint(ctx: CanvasRenderingContext2D | null, c: RGB): void {
     if (!ctx) return;
     ctx.clearRect(0, 0, 64, 64);
     ctx.globalCompositeOperation = "source-over";
@@ -395,6 +420,8 @@ export class SparkEngine {
     const glow = clamp(cfg.glow, 0.3, 2);
     const sizeScale = clamp(cfg.particleSize, 0.5, 3);
     const trailN = Math.max(1, Math.round(clamp(cfg.trailLength, 0, 2) * 2));
+    const depth = clamp(cfg.depth ?? 1, 0, 2);
+    const variety = clamp(cfg.variety ?? 1, 0, 2);
     const impulse = this.kick * 0.35 + this.impulse * 0.45;
     const wakeX = this.dragV.x * 0.02 * scale;
     const wakeY = this.dragV.y * 0.02 * scale;
@@ -404,16 +431,20 @@ export class SparkEngine {
 
     ctx.globalCompositeOperation = "lighter";
     for (const p of this.particles) {
-      const ang = p.ang + t * p.spd * P.swirl * (0.5 + P.energy);
-      let rad = p.r * P.radius * maxR * (1 + P.amp * 0.7 * Math.sin(2 * Math.PI * P.freq * t + p.ph));
+      // depth: near particles orbit faster, slightly wider and rounder
+      const dz = (p.z - 0.5) * 2;
+      const zf = 1 + depth * 0.16 * dz;
+      const ang = p.ang + t * p.spd * P.swirl * (0.5 + P.energy) * (1 + depth * 0.3 * dz);
+      let rad = p.r * P.radius * maxR * zf * (1 + P.amp * 0.7 * Math.sin(2 * Math.PI * P.freq * t + p.ph));
       // idle shimmer: a ripple travelling out through the field
       if (this.shimmer > 0.01) rad += Math.sin(t * 6 - p.r * 7) * this.shimmer * 6 * scale;
       // press / reaction impulse: outward burst (+) or regather (−)
       rad *= 1 + impulse * p.r;
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
+      const squash = 0.92 - depth * 0.1 * dz;
       let x = cx + ca * rad;
-      let y = cy + sa * rad * 0.92;
+      let y = cy + sa * rad * squash;
       // emission drift (typing energy)
       const ed = P.emit * 26 * scale * (0.5 + 0.5 * Math.sin(t * 2.5 + p.ph));
       x += ca * ed;
@@ -433,27 +464,31 @@ export class SparkEngine {
         y += (this.pointer.y - y) * pull;
       }
 
+      // variety: spread brightness and size so the field is not one flat wash.
+      // dust is dim and small, embers brighter and larger, sparks are white.
+      const clsMul = p.cls === 0 ? 0.75 : p.cls === 1 ? 1.5 : 1.1;
+      const spread = 1 - 0.3 * variety + 0.6 * variety * p.cc;
       const inten =
         (0.12 + 0.3 * p.cc) *
+        clsMul *
+        spread *
+        (0.8 + 0.5 * p.z) *
         (1 - 0.55 * p.r) *
         P.energy *
         pulse *
         glow *
         (1 + Math.abs(impulse) * 0.4);
+      const sprite = p.cls === 2 ? this.spriteWhite : p.cls === 1 ? this.spriteLight : this.spriteTinted;
+      const clsSize = p.cls === 0 ? 0.8 : p.cls === 1 ? 1.35 : 1;
       // trail along the tangential motion direction
       const tx = -sa;
-      const ty = ca * 0.92;
+      const ty = ca * squash;
       const step = 1.5 * scale;
       for (let k = 0; k < trailN; k += 1) {
         const f = 1 - k * 0.26;
-        const s = p.sz * f * sizeScale * 6 * scale;
+        const s = p.sz * f * clsSize * (0.85 + 0.3 * p.z * variety) * sizeScale * 6 * scale;
         ctx.globalAlpha = clamp(inten * f, 0, 1);
-        ctx.drawImage(this.spriteTinted, x - tx * k * step - s / 2, y - ty * k * step - s / 2, s, s);
-      }
-      if (p.cc > 0.96) {
-        const s = 3.4 * sizeScale * scale;
-        ctx.globalAlpha = clamp(0.9 * glow, 0, 1);
-        ctx.drawImage(this.spriteWhite, x - s / 2, y - s / 2, s, s);
+        ctx.drawImage(sprite, x - tx * k * step - s / 2, y - ty * k * step - s / 2, s, s);
       }
     }
 
@@ -475,7 +510,7 @@ export class SparkEngine {
     const rgb = `${(P.c[0] * 255) | 0},${(P.c[1] * 255) | 0},${(P.c[2] * 255) | 0}`;
     drawGlow(ctx, cx, cy, Math.min(w, h) * 0.05, `rgba(255,255,255,${clamp(0.9 * cs, 0, 1)})`);
     drawGlow(ctx, cx, cy, Math.min(w, h) * 0.14, `rgba(${rgb},${clamp(0.32 * cs, 0, 1)})`);
-    drawGlow(ctx, cx, cy, Math.min(w, h) * 0.4, `rgba(${rgb},${clamp(0.09 * cs, 0, 1)})`);
+    drawGlow(ctx, cx, cy, Math.min(w, h) * 0.4, `rgba(${rgb},${clamp(0.06 * cs, 0, 1)})`);
 
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;

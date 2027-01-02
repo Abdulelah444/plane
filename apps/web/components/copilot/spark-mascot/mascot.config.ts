@@ -42,6 +42,10 @@ export interface MascotConfig {
   transitionSpeed: number;
   /** 0 – 2 : motion-blur length (0 = crisp dots, 2 = long comet streaks). */
   trailLength: number;
+  /** 0 – 2 : pseudo-3D depth — near particles orbit faster and brighter (0 = flat). */
+  depth: number;
+  /** 0 – 2 : spread of size/brightness between particles (0 = uniform wash). */
+  variety: number;
 
   // ---- reactions (the transients) ----
   /** 0.5 – 2 : how violent success/error impulses are. */
@@ -112,12 +116,14 @@ export const DEFAULT_MASCOT_CONFIG: MascotConfig = {
   swirlSpeed: 1,
   transitionSpeed: 1,
   trailLength: 1,
+  depth: 1,
+  variety: 1,
   reactionStrength: 1,
   decayTime: 1.5,
   scatterAmount: 1,
   colors: PALETTES["cyan-violet"],
   colorShiftStrength: 1,
-  particleCount: 560,
+  particleCount: 700,
   intensityCurve: "linear",
   maxWorkThreshold: 40,
   reducedMotion: false,

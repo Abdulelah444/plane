@@ -43,7 +43,7 @@ function Slider({ label, value, min, max, step, onChange }: SliderProps) {
         step={step}
         value={value}
         onChange={(event: ChangeEvent<{ value: string }>) => onChange(Number(event.target.value))}
-        className="accent-accent-primary w-20"
+        className="w-20 accent-accent-primary"
       />
       <span className="w-8 shrink-0 text-right tabular-nums">{value}</span>
     </label>
@@ -70,6 +70,16 @@ export function MascotSettings({ config, onChange, onReset }: Props) {
         max={2}
         step={0.1}
         onChange={(v) => onChange({ sensitivity: v })}
+      />
+      <Slider label="Depth" value={config.depth} min={0} max={2} step={0.1} onChange={(v) => onChange({ depth: v })} />
+      <Slider label="Variety" value={config.variety} min={0} max={2} step={0.1} onChange={(v) => onChange({ variety: v })} />
+      <Slider
+        label="Particles"
+        value={config.particleCount}
+        min={200}
+        max={1200}
+        step={50}
+        onChange={(v) => onChange({ particleCount: v })}
       />
       <label className="flex items-center gap-2 text-caption-xs-regular text-secondary">
         <span className="w-16 shrink-0">Palette</span>
